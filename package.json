@@ -1,7 +1,7 @@
 {
   "name": "mcpwarden",
   "version": "0.1.0",
-  "description": "Security proxy for MCP stdio servers: tool allowlists, injection filtering, taint tracking, credential brokering and a tamper-evident audit log",
+  "description": "Beta: security proxy for MCP stdio servers: tool allowlists, injection filtering, taint tracking, credential brokering and a tamper-evident audit log",
   "keywords": ["mcp", "model-context-protocol", "security", "proxy", "prompt-injection", "ai-agents", "claude"],
   "license": "MIT",
   "author": "bider-web",
