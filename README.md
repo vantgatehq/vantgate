@@ -1,162 +1,195 @@
 # mcpwarden
 
-**베타(0.1.0)** MCP 서버 앞에 두는 보안 프록시입니다. 에이전트(Claude Code 등)와 MCP 서버 사이에 끼어서, 어떤 도구를 어떤 인자로 부를 수 있는지 정책으로 정하고, 도구 설명과 응답에 숨은 지시문을 걸러내고, 비밀값이 모델에게 새지 않게 하고, 모든 결정을 위조가 드러나는 로그로 남깁니다. 서버와 클라이언트 코드는 고치지 않습니다.
+**Beta (0.1.0).** mcpwarden is a security proxy for MCP servers that run over stdio. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. mcpwarden filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
 
-베타 버전입니다. 정식 출시는 1.0.0입니다. 탐지는 규칙 기반이라 우회될 수 있습니다. 한계는 [ARCHITECTURE.md](ARCHITECTURE.md) 6장에 있습니다.
+This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
 
-MCP 규격은 2025-11-25 이전 방식(`initialize`로 시작)과 2026-07-28 방식(`server/discover`, 요청마다 `_meta`, 결과 안에서 되묻기, `subscriptions/listen`, tasks 확장)을 모두 받습니다.
+mcpwarden speaks both protocol eras: servers that start with `initialize` (2025-11-25 and earlier) and servers that implement the 2026-07-28 specification (`server/discover`, per-request `_meta`, input requests inside results, `subscriptions/listen` and the tasks extension).
 
-## 막는 것
+[한국어 README](README.ko.md)
 
-| 공격 | mcpwarden이 하는 일 |
+## Why you might want it
+
+An MCP server runs with your user's permissions and its output goes straight into the model's context. That opens a few well-known holes:
+
+- A server offers more tools than you need, and the model calls one you never meant to allow.
+- A tool description carries hidden instructions ("tool poisoning"), or a tool result contains a prompt injection picked up from a web page or a file.
+- The model reads untrusted content and is then talked into sending your data somewhere else.
+- A server you approved quietly changes its tools or its version after you approved it ("rug pull").
+- API keys from your shell environment leak to a server that has no business seeing them.
+
+mcpwarden closes these holes at the protocol level, for any stdio server, without trusting the server to behave.
+
+## What it blocks
+
+| Threat | What mcpwarden does |
 |---|---|
-| 과도한 권한 | 정책에 적힌 도구만, 적힌 인자 조건(정규식)으로만 호출 허용. 기본은 전부 차단 |
-| 도구 오염 | 설명에 숨은 지시문(`<IMPORTANT>`, 숨김 유니코드, 자격 증명 경로 등)이 있는 도구를 목록에서 빼고 호출도 차단 |
-| 응답 인젝션 | 도구·리소스·프롬프트 응답에서 지시문이 보이면 모델에 넘기지 않음 |
-| 탐지를 피한 유출 | 웹 페이지처럼 믿을 수 없는 입력(`source`)을 읽은 세션에서는 밖으로 보내는 도구(`sink`)를 차단 |
-| 몰래 바꾸기 | 도구 정의와 서버 이름·버전을 처음 본 값으로 고정하고, 바뀌면 차단 |
-| 자격 증명 노출 | 서버에는 허용한 환경 변수와 비밀값만 넘기고, 서버 응답에 비밀값이 나오면 가림 |
-| 검사 우회 | 같은 JSON 키 중복, 요청하지 않은 응답 id, 허용하지 않은 메서드, 서버가 시키는 sampling(직접 요청이든 결과 안의 되묻기든), 모르는 결과 유형을 거부. 검사한 내용을 다시 직렬화해 전달 |
-| 자기 파일 변조 | 정책·해시·로그를 프로젝트 밖에 두고, 그 경로를 가리키는 요청을 차단 |
-| 자원 고갈 | 메시지 크기·중첩 깊이 제한, 응답 없는 호출 시간 제한 |
-| 기록 조작 | 감사 로그를 해시 체인으로 묶어 줄을 고치거나 지우면 드러남 |
+| Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. Everything else is denied by default. |
+| Tool poisoning | Tools whose descriptions contain hidden instructions (`<IMPORTANT>` blocks, invisible Unicode, credential paths and similar) are removed from the tool list, and calls to them are blocked. |
+| Prompt injection in results | Tool, resource and prompt results that look like injected instructions are withheld from the model. |
+| Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session. |
+| Rug pulls | Tool definitions and the server's name and version are pinned the first time they are seen. A change is blocked until you approve it. |
+| Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked. |
+| Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling or elicitation the policy doesn't permit (whether sent directly or as an input request inside a result) and unknown result types are rejected. Every message that passes is re-serialized from the parsed form. |
+| Tampering with mcpwarden itself | The policy, pins and logs live outside the project folder, and any request that names those paths is blocked. mcpwarden refuses to start if the server could reach them. |
+| Resource exhaustion | Message size and nesting depth are capped, and calls that never get an answer time out. |
+| Log tampering | The audit log is a hash chain, so editing or deleting a line is detected. |
 
-## 바로 시연해 보기
+## Tested against real servers
 
-Node.js 22.18 이상이 필요합니다.
+Before this release mcpwarden was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of mcpwarden's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
+
+## Try the demo
+
+You need Node.js 22.18 or newer.
 
 ```
+git clone https://github.com/bider-web/mcpwarden
+cd mcpwarden
 npm install
 npm run demo
 ```
 
-가짜 업무 서버(`demo/server.ts`)를 상대로 공격 10가지가 어떻게 막히는지 장면별로 보여 줍니다. 발표할 때는 `npm run demo -- --step`으로 Enter를 누를 때마다 한 장면씩 넘길 수 있습니다. 시연 순서와 설명할 말은 [DEMO.md](DEMO.md)에 있습니다.
+The demo runs a fake business server (`demo/server.ts`) and walks through ten attacks, showing how each one is stopped. Add `-- --step` to advance one scene at a time with Enter. The demo itself is in Korean; the scenes are described in [DEMO.md](DEMO.md).
 
-## 설치
+## Install
 
-Node.js 22.18 이상이 필요합니다.
+You need Node.js 22.18 or newer.
 
 ```
 npm install -g mcpwarden
 ```
 
+## Usage
 
-## 사용
-
-1. 상태 폴더에 정책 파일을 만듭니다. 상태 폴더는 사용자별 폴더이고 프로젝트 밖에 있습니다.
+1. Create a policy file in the state folder. The state folder belongs to your user and sits outside any project.
 
    ```
    mcpwarden init
    ```
 
-   만들어진 `policy.yaml`을 열어 쓰는 서버의 도구에 맞게 고칩니다.
+   Open the generated `policy.yaml` and adjust it to the tools of the servers you use.
 
-   | OS | 기본 상태 폴더 |
+   | OS | Default state folder |
    |---|---|
    | Windows | `%APPDATA%\mcpwarden` |
    | macOS | `~/Library/Application Support/mcpwarden` |
-   | Linux | `$XDG_STATE_HOME/mcpwarden` (없으면 `~/.local/state/mcpwarden`) |
+   | Linux | `$XDG_STATE_HOME/mcpwarden` (or `~/.local/state/mcpwarden`) |
 
-   상태 폴더는 환경 변수 `MCPWARDEN_HOME`이나 `--dir`로 바꿀 수 있습니다. 정책 파일의 기본 위치는 `<상태 폴더>/policy.yaml`이고 `--policy`로 바꿀 수 있습니다. 정책 문법은 [mcpwarden.example.yaml](mcpwarden.example.yaml)에 주석과 함께 있습니다.
+   You can move the state folder with the `MCPWARDEN_HOME` environment variable or `--dir`. The policy defaults to `<state folder>/policy.yaml`; use `--policy` to point elsewhere. The full policy syntax, with comments, is in [mcpwarden.example.yaml](mcpwarden.example.yaml).
 
-2. 점검합니다. 서버 명령까지 주면 서버를 잠깐 띄워 어떤 도구가 허용·차단·숨김 되는지 보여 줍니다. 아무것도 기록하지 않습니다.
+   A small policy looks like this:
+
+   ```yaml
+   default: deny
+   onInjection: block
+   tools:
+     read_note:
+       args:
+         name: { pattern: "^[a-z0-9-]+$" }
+     fetch_page: { source: true }   # untrusted input: taints the session
+     send_email: { sink: true }     # sends data out: blocked once tainted
+     run_query: { action: deny }
+   ```
+
+2. Check your setup. Given a server command, `doctor` starts the server briefly and shows which tools would be allowed, blocked or hidden. It writes nothing.
 
    ```
-   mcpwarden doctor -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
+   mcpwarden doctor -- npx -y @modelcontextprotocol/server-filesystem@<version> /home/me/project
    ```
 
-3. 원래 쓰던 서버 실행 명령 앞에 mcpwarden을 붙입니다. `--` 뒤가 원래 명령입니다. Claude Code라면:
+3. Put `mcpwarden --` in front of the command you already use to start the server. With Claude Code:
 
    ```
-   claude mcp add files -- mcpwarden -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
+   claude mcp add files -- mcpwarden -- npx -y @modelcontextprotocol/server-filesystem@<version> /home/me/project
    ```
 
-   설정 파일로 적는다면:
+   Or in a configuration file:
 
    ```json
    {
      "mcpServers": {
        "files": {
          "command": "mcpwarden",
-         "args": ["--", "npx", "-y", "@modelcontextprotocol/server-filesystem@<버전>", "/home/me/project"]
+         "args": ["--", "npx", "-y", "@modelcontextprotocol/server-filesystem@<version>", "/home/me/project"]
        }
      }
    }
    ```
 
-   Windows에서는 npm으로 설치한 명령(`mcpwarden`, `npx`)이 `.cmd` 파일이라 셸 없이 바로 실행되지 않습니다. 둘 다 `cmd /c`를 앞에 붙이세요: `claude mcp add files -- cmd /c mcpwarden -- cmd /c npx -y ...`. 설정 파일이라면 `"command": "cmd"`, `"args": ["/c", "mcpwarden", "--", "cmd", "/c", "npx", ...]`입니다.
+   On Windows, commands installed by npm (`mcpwarden`, `npx`) are `.cmd` files and won't start without a shell. Prefix both with `cmd /c`: `claude mcp add files -- cmd /c mcpwarden -- cmd /c npx -y ...`. In a configuration file that is `"command": "cmd"`, `"args": ["/c", "mcpwarden", "--", "cmd", "/c", "npx", ...]`.
 
-   서버 패키지에는 버전을 붙이세요. 붙이지 않으면 실행할 때마다 최신 버전을 받아 옵니다(`doctor`가 경고합니다).
+   Pin the server package to a version. Without one, `npx` fetches whatever is newest on every start, and `doctor` warns about it.
 
-## 비밀값 중개
+## Secrets
 
-서버에 API 토큰이 필요하면 프로젝트의 `.env`가 아니라 상태 폴더의 `secrets.env`에 둡니다.
+If a server needs an API token, put it in `secrets.env` in the state folder, not in your project's `.env`.
 
 ```
-# <상태 폴더>/secrets.env
+# <state folder>/secrets.env
 GITHUB_TOKEN=ghp_...
 ```
 
 ```yaml
 # policy.yaml
 server:
-  secrets: [GITHUB_TOKEN]   # 서버에만 환경 변수로 넘기고, 서버가 돌려주는 글에서는 가림
-  env: [GITHUB_API_URL]     # 그대로 넘길 다른 환경 변수
+  secrets: [GITHUB_TOKEN]   # passed to the server only, and masked in anything it returns
+  env: [GITHUB_API_URL]     # other environment variables to pass through as they are
 ```
 
-서버는 실행에 꼭 필요한 기본 환경 변수(PATH 등)와 여기에 적은 것만 받습니다. 클라우드 키처럼 mcpwarden을 띄운 셸에 있던 다른 값은 넘어가지 않습니다.
+The server receives only the basic variables it needs to run (such as `PATH`) plus the ones you list. Anything else in the shell that started mcpwarden, such as cloud credentials, stays behind.
 
-## 상태 폴더에 생기는 파일
+## Files in the state folder
 
-- `audit.jsonl`: 결정 기록. 한 줄에 하나씩 도구 이름, 허용·차단, 이유가 남습니다. 인자 값은 남기지 않습니다. 줄마다 앞 줄의 해시가 들어 있습니다.
-- `audit.jsonl.head`: 마지막 줄의 해시와 줄 수. 끝부분을 잘라 낸 것을 알아채는 데 씁니다.
-- `pins-*.json`: 처음 승인된 도구 정의와 서버 이름·버전의 해시. 서버를 정상적으로 업데이트해서 막혔다면 이 파일을 지우면 다시 승인됩니다.
+- `audit.jsonl`: the decision log. One line per decision with the tool name, allow or block, and the reason. Argument values are never logged. Each line contains the hash of the line before it.
+- `audit.jsonl.head`: the hash of the last line and the line count, so truncation is detected too.
+- `pins-*.json`: hashes of the approved tool definitions and of the server's name and version. If a legitimate server update gets blocked, delete this file to approve the new version.
 
-로그가 고쳐지지 않았는지 확인:
+To check that the log hasn't been altered:
 
 ```
 mcpwarden verify-log
 ```
 
-정책 파일과 상태 폴더가 프로젝트 폴더(mcpwarden을 실행한 폴더)나 서버 명령에 적은 폴더 안에 있으면 시작하지 않습니다. 서버가 그 파일을 고쳐서 검사를 끌 수 있기 때문입니다.
+mcpwarden won't start if the policy file or the state folder is inside the project folder (where mcpwarden was started) or inside a folder named in the server command, because the server could then edit them and switch the checks off.
 
-## 버그 신고
+## Reporting bugs
 
-mcpwarden 자체가 오류를 내거나 죽으면, 그 내용이 상태 폴더의 로컬 버그 데이터베이스(`bugs.sqlite`)에 자동으로 기록됩니다. 같은 버그는 한 줄로 묶여 횟수가 올라갑니다. 기록되는 것은 오류 종류, 따옴표 안 글·경로·긴 토큰을 지운 메시지, mcpwarden 코드 안의 함수 이름과 줄 번호뿐입니다. 메시지 내용, 도구 인자, 정책, 환경 변수, 비밀값은 기록하지 않습니다. 직접 켜기 전에는 어디로도 보내지 않습니다.
-
-```
-mcpwarden bugs          # 기록된 내부 오류 목록
-mcpwarden bug-report -- <서버 명령>   # 이슈에 붙여 넣을 진단 보고 (홈 폴더·사용자 이름 가림)
-```
-
-### 버그 자동 공유 (선택, 기본은 꺼짐)
-
-켜 두면 기록된 내부 오류를 프로젝트의 버그 수집 서버로 보냅니다. 프록시를 시작할 때 한 번, 뒤에서 조용히 보내고, 실패해도 프록시에는 영향이 없습니다(다음 시작 때 다시 보냄).
+When mcpwarden itself hits an internal error, the error is recorded in a local bug database (`bugs.sqlite`) in the state folder. Repeats of the same bug are counted on one row. Only the error type, a scrubbed message (quoted text, paths and long tokens removed), and function names with line numbers inside mcpwarden's own code are stored. Message contents, tool arguments, the policy, environment variables and secrets are never stored, and nothing is sent anywhere unless you turn sharing on.
 
 ```
-mcpwarden bugs share on --endpoint https://<수집 서버 주소>
-mcpwarden bugs send     # 지금 바로 보내기
+mcpwarden bugs                          # list recorded internal errors
+mcpwarden bug-report -- <server command>   # diagnostic report to paste into an issue (home folder and user name masked)
+```
+
+### Optional bug sharing (off by default)
+
+If you turn it on, recorded internal errors are sent to the project's bug collector. This happens once in the background when the proxy starts; a failure never affects the proxy, and unsent records are retried on the next start.
+
+```
+mcpwarden bugs share on --endpoint https://<collector address>
+mcpwarden bugs send     # send now
 mcpwarden bugs share off
 ```
 
-보내는 것은 `mcpwarden bugs`에 보이는 줄 그대로입니다: 오류 종류, 지운 메시지, mcpwarden 코드의 함수와 줄 번호, mcpwarden·Node 버전, OS 이름, 횟수, 처음·마지막 시각, 그리고 몇 대의 설치에서 났는지 세기 위한 무작위 설치 ID(`bug-sharing.json`). 정책, 감사 로그, 경로, 환경 변수, 서버 명령은 보내지 않습니다. 수집 서버는 https만 받고(이 컴퓨터 안의 주소는 예외), 받은 내용을 다시 검사하고 지웁니다. 수집 서버 코드는 저장소의 `server/`에 있습니다.
+What is sent is exactly what `mcpwarden bugs` shows: the error type, the scrubbed message, function names and line numbers in mcpwarden's code, the mcpwarden and Node versions, the OS name, the count, first and last seen times, and a random install ID (stored in `bug-sharing.json`) used to count how many installs hit the same bug. The policy, audit log, paths, environment variables and server commands are never sent. The collector accepts only https (local addresses excepted) and checks and scrubs everything it receives again. Its code is in `server/` in this repository.
 
-[이슈 양식](https://github.com/bider-web/mcpwarden/issues/new/choose)에 `bug-report` 출력을 붙여 주세요. 차단해야 할 것이 통과하는 보안 문제는 [비공개 신고](https://github.com/bider-web/mcpwarden/security/advisories/new)로 부탁드립니다.
+Please file bugs through the [issue forms](https://github.com/bider-web/mcpwarden/issues/new/choose) with the `bug-report` output attached. If something that should be blocked gets through, please report it [privately](https://github.com/bider-web/mcpwarden/security/advisories/new) instead.
 
-내부 오류가 나면 mcpwarden은 메시지를 통과시키지 않고 버리거나(그 메시지만), 예상하지 못한 오류라면 서버를 멈추고 종료합니다(막히는 쪽으로 실패).
+mcpwarden fails closed. On an internal error it drops the message in question, and on an unexpected error it stops the server and exits.
 
-## 개발
+## Development
 
-저장소에서는 빌드 없이 `node src/cli.ts ...`로 바로 실행됩니다.
+Inside the repository you can run the source directly with `node src/cli.ts ...`, no build step needed.
 
 ```
-npm test           # 단위·공격 회귀·퍼징·종단 테스트
-npm run test:dist  # 빌드한 dist/로 종단 테스트
+npm test           # unit, attack regression, fuzzing and end-to-end tests
+npm run test:dist  # end-to-end tests against the built dist/
 npm run typecheck
-ADMIN_TOKEN=<24자 이상> node server/main.ts --port 8787 --db collected.sqlite   # 버그 수집 서버
-npm pack           # 배포 파일 만들기 (dist/와 예시 정책만 들어감)
+ADMIN_TOKEN=<24+ characters> node server/main.ts --port 8787 --db collected.sqlite   # bug collector
+npm pack           # build the package (only dist/ and the example policy are included)
 ```
 
-## 라이선스
+## License
 
-MIT. 우회 방법을 찾으셨다면 [SECURITY.md](SECURITY.md)대로 비공개로 알려 주세요.
+MIT. If you find a way around mcpwarden, please report it privately as described in [SECURITY.md](SECURITY.md).
