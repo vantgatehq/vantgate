@@ -10,7 +10,7 @@
   "bugs": { "url": "https://github.com/bider-web/mcpwarden/issues" },
   "type": "module",
   "bin": { "mcpwarden": "dist/cli.js" },
-  "files": ["dist", "mcpwarden.example.yaml", "CHANGELOG.md", "SECURITY.md"],
+  "files": ["dist", "presets", "mcpwarden.example.yaml", "CHANGELOG.md", "SECURITY.md"],
   "engines": { "node": ">=22.18" },
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",

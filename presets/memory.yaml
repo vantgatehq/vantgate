@@ -1,0 +1,22 @@
+# Preset for @modelcontextprotocol/server-memory.
+# Verified by the mcpwarden maintainers against version 2.2.3 (2026-12-15).
+# Deleting from the knowledge graph is denied; change to `action: allow` if you need it.
+default: deny
+onInjection: block
+onToolChange: block
+
+server:
+  # Where the server keeps its knowledge graph. Without it the graph lands inside node_modules.
+  env: [MEMORY_FILE_PATH]
+
+tools:
+  # Stored memories may hold text that came from untrusted sources earlier.
+  read_graph: { source: true }
+  search_nodes: { source: true }
+  open_nodes: { source: true }
+  create_entities: {}
+  create_relations: {}
+  add_observations: {}
+  delete_entities: { action: deny }
+  delete_observations: { action: deny }
+  delete_relations: { action: deny }

@@ -1,0 +1,25 @@
+# Preset for @modelcontextprotocol/server-filesystem.
+# Verified by the mcpwarden maintainers against version 2.4.3 (2026-12-15).
+# Read-only by default: change a write tool to `action: allow` if the agent should edit files.
+default: deny
+onInjection: block
+onToolChange: block
+
+tools:
+  # File contents can carry prompt injections, so reading them taints the session.
+  read_text_file: { source: true }
+  read_file: { source: true }
+  read_multiple_files: { source: true }
+  read_media_file: { source: true }
+  search_files: {}
+  list_directory: {}
+  list_directory_with_sizes: {}
+  directory_tree: {}
+  get_file_info: {}
+  list_allowed_directories: {}
+  write_file: { action: deny }
+  edit_file: { action: deny }
+  append_file: { action: deny }
+  create_directory: { action: deny }
+  move_file: { action: deny }
+  copy_file: { action: deny }

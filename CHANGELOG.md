@@ -1,5 +1,10 @@
 # 변경 기록
 
+## 다음 버전
+
+- `mcpwarden init --preset <이름>`: 실제 서버로 검증한 정책 프리셋(filesystem, memory, sequential-thinking). 각 프리셋에 검증한 서버 버전을 적어 둠
+- 릴리스 워크플로(`release.yml`): `v*` 태그를 올리면 npm provenance를 붙여 배포. 진짜 배포본인지 `npm audit signatures`로 확인 가능
+
 ## 0.1.0 (베타, 2026-12-15)
 
 베타 공개 버전입니다. 정식 출시는 1.0.0입니다. 공식 MCP 서버 4종(filesystem, memory, everything, sequential-thinking)에 붙여 검증했습니다.

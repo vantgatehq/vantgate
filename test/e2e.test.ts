@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { parsePolicy } from '../src/policy.ts';
 
 const root = join(import.meta.dirname, '..');
 // npm run test:dist points this at the built dist/cli.js.
@@ -95,6 +96,32 @@ test('cli: init writes a starting policy once, and --version prints the version'
   assert.match((await run(['init', '--dir', dir])).out, /already exists/);
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   assert.equal((await run(['--version'])).out.trim(), version);
+});
+
+test('cli: init --preset writes a verified preset, and every preset is a valid deny-by-default policy', async () => {
+  const run = async (args: string[]) => {
+    const p = spawn(process.execPath, [CLI, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (out += d));
+    const [code] = await once(p, 'close');
+    return { code, out };
+  };
+  const names = readdirSync(join(root, 'presets')).filter((f) => f.endsWith('.yaml'));
+  assert.ok(names.length >= 3);
+  for (const file of names) {
+    const text = readFileSync(join(root, 'presets', file), 'utf8');
+    const policy = parsePolicy(text);
+    assert.equal(policy.default, 'deny', file);
+    assert.match(text, /Verified by the mcpwarden maintainers against version \d+\.\d+\.\d+/, file);
+    const dir = join(mkdtempSync(join(tmpdir(), 'mcpwarden-e2e-')), 'state');
+    const r = await run(['init', '--preset', file.slice(0, -5), '--dir', dir]);
+    assert.equal(r.code, 0);
+    assert.equal(readFileSync(join(dir, 'policy.yaml'), 'utf8'), text);
+  }
+  const bad = await run(['init', '--preset', '../package', '--dir', join(mkdtempSync(join(tmpdir(), 'mcpwarden-e2e-')), 'state')]);
+  assert.equal(bad.code, 2);
+  assert.match(bad.out, /unknown preset/);
 });
 
 test('cli: bug-report includes the checks and audit entries but no secrets or argument patterns', async () => {

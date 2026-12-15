@@ -39,6 +39,16 @@ mcpwarden closes these holes at the protocol level, for any stdio server, withou
 
 Before this release mcpwarden was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of mcpwarden's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
 
+## Genuine releases
+
+mcpwarden is MIT-licensed, so copies and look-alikes are allowed and some already exist. Releases of this project are published to npm as `mcpwarden` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records which repository and commit a package was built from. To check the package you installed:
+
+```
+npm audit signatures
+```
+
+The provenance line on the npm package page should point to `github.com/bider-web/mcpwarden`. Report security problems with look-alike packages to the [security advisories page](https://github.com/bider-web/mcpwarden/security/advisories/new).
+
 ## Try the demo
 
 You need Node.js 22.18 or newer.
@@ -69,6 +79,14 @@ npm install -g mcpwarden
    ```
 
    Open the generated `policy.yaml` and adjust it to the tools of the servers you use.
+
+   For some official servers there are ready-made presets that the maintainers have tested against a real server. Each preset names the server version it was checked with:
+
+   ```
+   mcpwarden init --preset filesystem            # read-only; writes denied until you allow them
+   mcpwarden init --preset memory                # deleting from the graph denied
+   mcpwarden init --preset sequential-thinking
+   ```
 
    | OS | Default state folder |
    |---|---|

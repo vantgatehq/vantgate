@@ -1,0 +1,8 @@
+# Preset for @modelcontextprotocol/server-sequential-thinking.
+# Verified by the mcpwarden maintainers against version 2.2.1 (2026-12-15).
+default: deny
+onInjection: block
+onToolChange: block
+
+tools:
+  sequentialthinking: {}

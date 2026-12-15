@@ -53,6 +53,8 @@ npm install -g mcpwarden
 
    만들어진 `policy.yaml`을 열어 쓰는 서버의 도구에 맞게 고칩니다.
 
+   공식 서버 일부는 실제 서버로 검증한 프리셋이 있습니다(검증한 서버 버전이 파일에 적혀 있음): `mcpwarden init --preset filesystem`, `memory`, `sequential-thinking`.
+
    | OS | 기본 상태 폴더 |
    |---|---|
    | Windows | `%APPDATA%\mcpwarden` |

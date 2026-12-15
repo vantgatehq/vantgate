@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
@@ -17,7 +17,7 @@ import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from 
 
 const USAGE = `usage:
   mcpwarden [--policy <file>] [--dir <state dir>] -- <server command> [args...]
-  mcpwarden init [--dir <state dir>]
+  mcpwarden init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
   mcpwarden bug-report [--dir <state dir>] [-- <server command> [args...]]
   mcpwarden bugs [--dir <state dir>]
   mcpwarden bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
@@ -45,7 +45,7 @@ const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), '
 const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -57,8 +57,12 @@ if (sub === 'init') {
   if (existsSync(setup.policyFile)) {
     process.stdout.write(`${setup.policyFile} already exists; left as it is\n`);
   } else {
-    copyFileSync(join(pkgRoot, 'mcpwarden.example.yaml'), setup.policyFile);
-    process.stdout.write(`created ${setup.policyFile}\nedit it, then check with: mcpwarden doctor -- <server command>\n`);
+    // A preset is a policy the maintainers tested against a real server; the name must be one we ship.
+    const preset = args.values.preset;
+    const presets = readdirSync(join(pkgRoot, 'presets')).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5));
+    if (preset !== undefined && !presets.includes(preset)) fail(`unknown preset "${preset}"; available: ${presets.join(', ')}`);
+    copyFileSync(preset === undefined ? join(pkgRoot, 'mcpwarden.example.yaml') : join(pkgRoot, 'presets', `${preset}.yaml`), setup.policyFile);
+    process.stdout.write(`created ${setup.policyFile}${preset ? ` from the ${preset} preset` : ''}\nedit it, then check with: mcpwarden doctor -- <server command>\n`);
   }
 } else if (sub === 'bugs' && args.positionals[0] === 'share') {
   const on = args.positionals[1];
