@@ -30,9 +30,26 @@ npm run demo
 
 가짜 업무 서버(`demo/server.ts`)를 상대로 공격 10가지가 어떻게 막히는지 장면별로 보여 줍니다. 발표할 때는 `npm run demo -- --step`으로 Enter를 누를 때마다 한 장면씩 넘길 수 있습니다. 시연 순서와 설명할 말은 [DEMO.md](DEMO.md)에 있습니다.
 
+## 설치
+
+Node.js 22.18 이상이 필요합니다.
+
+```
+npm install -g mcpwarden
+```
+
+<!-- TODO: npm에 공개하기 전까지는 아래처럼 패키지 파일이나 저장소에서 설치 -->
+공개 전에는 저장소에서 `npm pack`으로 만든 파일을 설치합니다: `npm install -g ./mcpwarden-0.1.0.tgz`
+
 ## 사용
 
 1. 상태 폴더에 정책 파일을 만듭니다. 상태 폴더는 사용자별 폴더이고 프로젝트 밖에 있습니다.
+
+   ```
+   mcpwarden init
+   ```
+
+   만들어진 `policy.yaml`을 열어 쓰는 서버의 도구에 맞게 고칩니다.
 
    | OS | 기본 상태 폴더 |
    |---|---|
@@ -40,18 +57,18 @@ npm run demo
    | macOS | `~/Library/Application Support/mcpwarden` |
    | Linux | `$XDG_STATE_HOME/mcpwarden` (없으면 `~/.local/state/mcpwarden`) |
 
-   환경 변수 `MCPWARDEN_HOME`이나 `--dir`로 바꿀 수 있습니다. 정책 파일의 기본 위치는 `<상태 폴더>/policy.yaml`이고 `--policy`로 바꿀 수 있습니다. 정책 문법은 [mcpwarden.example.yaml](mcpwarden.example.yaml)에 주석과 함께 있습니다.
+   상태 폴더는 환경 변수 `MCPWARDEN_HOME`이나 `--dir`로 바꿀 수 있습니다. 정책 파일의 기본 위치는 `<상태 폴더>/policy.yaml`이고 `--policy`로 바꿀 수 있습니다. 정책 문법은 [mcpwarden.example.yaml](mcpwarden.example.yaml)에 주석과 함께 있습니다.
 
 2. 점검합니다. 서버 명령까지 주면 서버를 잠깐 띄워 어떤 도구가 허용·차단·숨김 되는지 보여 줍니다. 아무것도 기록하지 않습니다.
 
    ```
-   node src/cli.ts doctor -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
+   mcpwarden doctor -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
    ```
 
 3. 원래 쓰던 서버 실행 명령 앞에 mcpwarden을 붙입니다. `--` 뒤가 원래 명령입니다. Claude Code라면:
 
    ```
-   claude mcp add files -- node /절대경로/mcpwarden/src/cli.ts -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
+   claude mcp add files -- mcpwarden -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
    ```
 
    설정 파일로 적는다면:
@@ -60,14 +77,16 @@ npm run demo
    {
      "mcpServers": {
        "files": {
-         "command": "node",
-         "args": ["/절대경로/mcpwarden/src/cli.ts", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem@<버전>", "/home/me/project"]
+         "command": "mcpwarden",
+         "args": ["--", "npx", "-y", "@modelcontextprotocol/server-filesystem@<버전>", "/home/me/project"]
        }
      }
    }
    ```
 
-   Windows에서는 `npx`를 직접 실행할 수 없습니다. `--` 뒤를 `cmd /c npx ...`로 적으세요. 서버 패키지에는 버전을 붙이세요. 붙이지 않으면 실행할 때마다 최신 버전을 받아 옵니다(`doctor`가 경고합니다).
+   Windows에서는 npm으로 설치한 명령(`mcpwarden`, `npx`)이 `.cmd` 파일이라 셸 없이 바로 실행되지 않습니다. 둘 다 `cmd /c`를 앞에 붙이세요: `claude mcp add files -- cmd /c mcpwarden -- cmd /c npx -y ...`. 설정 파일이라면 `"command": "cmd"`, `"args": ["/c", "mcpwarden", "--", "cmd", "/c", "npx", ...]`입니다.
+
+   서버 패키지에는 버전을 붙이세요. 붙이지 않으면 실행할 때마다 최신 버전을 받아 옵니다(`doctor`가 경고합니다).
 
 ## 비밀값 중개
 
@@ -96,14 +115,18 @@ server:
 로그가 고쳐지지 않았는지 확인:
 
 ```
-node src/cli.ts verify-log
+mcpwarden verify-log
 ```
 
 정책 파일과 상태 폴더가 프로젝트 폴더(mcpwarden을 실행한 폴더)나 서버 명령에 적은 폴더 안에 있으면 시작하지 않습니다. 서버가 그 파일을 고쳐서 검사를 끌 수 있기 때문입니다.
 
 ## 개발
 
+저장소에서는 빌드 없이 `node src/cli.ts ...`로 바로 실행됩니다.
+
 ```
 npm test           # 단위·공격 회귀·퍼징·종단 테스트
+npm run test:dist  # 빌드한 dist/로 종단 테스트
 npm run typecheck
+npm pack           # 배포 파일 만들기 (dist/와 예시 정책만 들어감)
 ```

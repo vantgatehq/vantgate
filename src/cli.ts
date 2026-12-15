@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { openAudit, verifyAudit } from './audit.ts';
@@ -13,6 +14,7 @@ import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from 
 
 const USAGE = `usage:
   mcpwarden [--policy <file>] [--dir <state dir>] -- <server command> [args...]
+  mcpwarden init [--dir <state dir>]
   mcpwarden doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   mcpwarden verify-log [--dir <state dir>]`;
 
@@ -22,8 +24,17 @@ function fail(message: string): never {
   process.exit(2);
 }
 
+const pkgRoot = join(import.meta.dirname, '..');
 const argv = process.argv.slice(2);
-const sub = argv[0] === 'doctor' || argv[0] === 'verify-log' ? argv.shift() : undefined;
+if (argv[0] === '--version' || argv[0] === '-v') {
+  process.stdout.write(JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version + '\n');
+  process.exit(0);
+}
+if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
+  process.stdout.write(USAGE + '\n');
+  process.exit(argv.length === 0 ? 2 : 0);
+}
+const sub = ['doctor', 'verify-log', 'init'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' } }, allowPositionals: true });
@@ -32,7 +43,16 @@ try {
 }
 const setup = resolveSetup(args.values, args.positionals);
 
-if (sub === 'doctor') {
+if (sub === 'init') {
+  // A starting policy in the state folder; an existing one is never overwritten.
+  mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+  if (existsSync(setup.policyFile)) {
+    process.stdout.write(`${setup.policyFile} already exists; left as it is\n`);
+  } else {
+    copyFileSync(join(pkgRoot, 'mcpwarden.example.yaml'), setup.policyFile);
+    process.stdout.write(`created ${setup.policyFile}\nedit it, then check with: mcpwarden doctor -- <server command>\n`);
+  }
+} else if (sub === 'doctor') {
   process.exitCode = await doctor(setup);
 } else if (sub === 'verify-log') {
   const check = verifyAudit(setup.auditFile);

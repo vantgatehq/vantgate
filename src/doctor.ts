@@ -112,7 +112,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     const init = await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mcpwarden-doctor', version: '0' } });
     if (!init) return say('fail', 'the server did not answer initialize within 20 seconds');
     const info = (init.raw as { result?: { serverInfo?: { name?: string; version?: string } } }).result?.serverInfo;
-    say(init.passed?.includes('"error"') ? 'fail' : 'ok', `server: ${info?.name ?? '?'} ${info?.version ?? '?'}${init.passed?.includes('changed') ? ' (CHANGED since it was pinned)' : ''}`);
+    say(init.passed?.includes('"error"') ? 'fail' : 'ok', `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${init.passed?.includes('changed') ? ' (CHANGED since it was pinned)' : ''}`);
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     const list = await ask(2, 'tools/list', {});
     if (!list) return say('fail', 'the server did not answer tools/list within 20 seconds');

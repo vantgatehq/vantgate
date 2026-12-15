@@ -8,6 +8,8 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
 const root = join(import.meta.dirname, '..');
+// npm run test:dist points this at the built dist/cli.js.
+const CLI = process.env.MCPWARDEN_CLI ?? join(root, 'src/cli.ts');
 
 test('cli: proxies a real child process over stdio', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mcpwarden-e2e-'));
@@ -15,7 +17,7 @@ test('cli: proxies a real child process over stdio', async () => {
   writeFileSync(policy, 'default: allow\ntools:\n  delete_all: { action: deny }\n');
   const proxy = spawn(
     process.execPath,
-    [join(root, 'src/cli.ts'), '--policy', policy, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')],
+    [CLI, '--policy', policy, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')],
     { stdio: ['pipe', 'pipe', 'inherit'] },
   );
   const lines = createInterface({ input: proxy.stdout })[Symbol.asyncIterator]();
@@ -45,7 +47,7 @@ test('cli: proxies a real child process over stdio', async () => {
   );
   assert.deepEqual(audit[0].env.includes('PATH') || audit[0].env.includes('Path'), true);
 
-  const verify = spawn(process.execPath, [join(root, 'src/cli.ts'), 'verify-log', '--dir', dir], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const verify = spawn(process.execPath, [CLI, 'verify-log', '--dir', dir], { stdio: ['ignore', 'pipe', 'inherit'] });
   let report = '';
   verify.stdout.on('data', (d) => (report += d));
   assert.equal((await once(verify, 'close'))[0], 0);
@@ -53,7 +55,7 @@ test('cli: proxies a real child process over stdio', async () => {
 });
 
 test('cli: refuses to start without a policy file', async () => {
-  const proxy = spawn(process.execPath, [join(root, 'src/cli.ts'), '--policy', '/nonexistent.yaml', '--', 'true'], {
+  const proxy = spawn(process.execPath, [CLI, '--policy', '/nonexistent.yaml', '--', 'true'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const [code] = await once(proxy, 'close');
@@ -65,7 +67,7 @@ test('cli: refuses to start when its state would be inside the project or a serv
   const policy = join(outside, 'policy.yaml');
   writeFileSync(policy, 'default: deny\n');
   const run = async (args: string[]) => {
-    const proxy = spawn(process.execPath, [join(root, 'src/cli.ts'), ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proxy = spawn(process.execPath, [CLI, ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
     proxy.stderr.on('data', (d) => (err += d));
     const [code] = await once(proxy, 'close');
@@ -77,4 +79,20 @@ test('cli: refuses to start when its state would be inside the project or a serv
   const inServerRoot = await run(['--policy', policy, '--dir', join(outside, 'state'), '--', process.execPath, 'server.js', outside]);
   assert.equal(inServerRoot.code, 2);
   assert.match(inServerRoot.err, /policy file .* is inside/);
+});
+
+test('cli: init writes a starting policy once, and --version prints the version', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'mcpwarden-e2e-')), 'state');
+  const run = async (args: string[]) => {
+    const p = spawn(process.execPath, [CLI, ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    const [code] = await once(p, 'close');
+    return { code, out };
+  };
+  assert.match((await run(['init', '--dir', dir])).out, /created/);
+  assert.equal(readFileSync(join(dir, 'policy.yaml'), 'utf8'), readFileSync(join(root, 'mcpwarden.example.yaml'), 'utf8'));
+  assert.match((await run(['init', '--dir', dir])).out, /already exists/);
+  const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  assert.equal((await run(['--version'])).out.trim(), version);
 });

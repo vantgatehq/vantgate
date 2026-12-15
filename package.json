@@ -1,19 +1,22 @@
 {
   "name": "mcpwarden",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
-  "description": "Policy, audit and injection-filtering proxy for MCP stdio servers",
+  "description": "Security proxy for MCP stdio servers: tool allowlists, injection filtering, taint tracking, credential brokering and a tamper-evident audit log",
+  "keywords": ["mcp", "model-context-protocol", "security", "proxy", "prompt-injection", "ai-agents", "claude"],
   "type": "module",
   "bin": { "mcpwarden": "dist/cli.js" },
-  "files": ["dist"],
+  "files": ["dist", "mcpwarden.example.yaml", "CHANGELOG.md", "SECURITY.md"],
   "engines": { "node": ">=22.18" },
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",
+    "test:dist": "npm run build && node test/dist-smoke.ts",
     "demo": "node demo/run.ts",
     "demo:setup": "node demo/setup.ts",
     "doctor": "node src/cli.ts doctor",
     "typecheck": "tsc",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "yaml": "^2.9.1"
