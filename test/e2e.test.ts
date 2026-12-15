@@ -126,6 +126,7 @@ test('cli: doctor talks to servers of both protocol eras', async () => {
     p.stdout.on('data', (d) => (out += d));
     await once(p, 'close');
     assert.match(out, modern ? /server: fake 1\.0\.0, protocol 2026-07-28/ : /server: fake 0\.9\.0, protocol before 2026-07-28/);
+    assert.doesNotMatch(out, /CHANGED/); // text such as "changed" in a real server's reply once tripped this
     assert.match(out, /tool echo: allowed/);
     assert.match(out, /tool add: hidden/);
   }

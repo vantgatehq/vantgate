@@ -86,7 +86,8 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   } catch {
     return; // already reported above
   }
-  const gate = createGate({ policy, pins: openPins(s.pinsFile, s.server, { readOnly: true }), audit: () => {} });
+  const pins = openPins(s.pinsFile, s.server, { readOnly: true });
+  const gate = createGate({ policy, pins, audit: () => {} });
   const child = spawn(s.command!, s.commandArgs, { stdio: ['pipe', 'pipe', 'ignore'], env });
   const lines = createInterface({ input: child.stdout });
   const replies = new Map<number, { raw: unknown; passed?: string }>();
@@ -124,7 +125,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     }
     say(
       hello!.passed?.includes('"error"') ? 'fail' : 'ok',
-      `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${hello!.passed?.includes('changed') ? ' (CHANGED since it was pinned)' : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,
+      `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${info && pins.checkServer({ name: info.name, version: info.version }) === 'changed' ? ' (CHANGED since it was pinned)' : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,
     );
     if (!modern) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     const list = await ask(3, 'tools/list', modern ? { _meta: meta } : {});
