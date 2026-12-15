@@ -5,6 +5,7 @@ import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
+import { unpinnedPackage } from './configs.ts';
 import { checkServerUrl, createHttpUpstream } from './http.ts';
 import { childEnv, loadSecrets, locationProblems, type Setup } from './setup.ts';
 
@@ -70,13 +71,8 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
     if (policy && !bad) await probe(s, policy, say);
   } else if (s.command) {
     // A package runner fetches whatever version is newest today unless the version is written down.
-    const words = [s.command, ...s.commandArgs];
-    const runner = words.findIndex((w) => /^(npx|uvx|bunx|dlx)(\.cmd|\.exe)?$/i.test(w!));
-    const pkg = runner < 0 ? undefined : words.slice(runner + 1).find((w) => !w!.startsWith('-'));
-    if (pkg) {
-      const pinned = pkg.slice(1).includes('@') || pkg.includes('==');
-      say(pinned ? 'ok' : 'warn', pinned ? `server package version is pinned: ${pkg}` : `the server package "${pkg}" has no version; write it as ${pkg}@<version> so an update cannot slip in`);
-    }
+    const pkg = unpinnedPackage([s.command, ...s.commandArgs]);
+    if (pkg) say('warn', `the server package "${pkg}" has no version; write it as ${pkg}@<version> so an update cannot slip in`);
     if (policy) await probe(s, policy, say);
   } else {
     say('info', 'add "-- <server command>" to also check which tools the server would offer');

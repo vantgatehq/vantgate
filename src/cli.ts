@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { openAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
+import { audit, wrapConfig } from './configs.ts';
 import { doctor } from './doctor.ts';
 import { createGate, type Out } from './gate.ts';
 import { checkServerUrl, createHttpUpstream } from './http.ts';
@@ -25,7 +27,9 @@ const USAGE = `usage:
   vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
   vantgate bugs send [--dir <state dir>]
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
-  vantgate verify-log [--dir <state dir>]`;
+  vantgate verify-log [--dir <state dir>]
+  vantgate audit [--user] [<project folder>]   (checks the MCP servers in client config files)
+  vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)`;
 
 function fail(message: string): never {
   // stdout carries protocol messages only; everything for humans goes to stderr.
@@ -44,10 +48,10 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
   process.exit(argv.length === 0 ? 2 : 0);
 }
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -114,6 +118,42 @@ if (sub === 'init') {
       : `BROKEN: ${setup.auditFile} line ${check.brokenAt}: ${check.reason}\n`,
   );
   process.exitCode = check.ok ? 0 : 1;
+} else if (sub === 'audit') {
+  const root = resolve(args.positionals[0] ?? process.cwd());
+  const { files, findings } = audit(root, args.values.user ? { home: homedir(), platform: process.platform, env: process.env } : undefined);
+  const MARK = { fail: '[FAIL]', warn: '[warn]', info: '[info]' } as const;
+  if (!files.length) process.stdout.write(`no MCP client config files found in ${root}${args.values.user ? ' or in your user folder' : ' (add --user to also check your own client configs)'}\n`);
+  for (const file of files) {
+    process.stdout.write(`${file.startsWith(root) ? relative(root, file) : file}\n`);
+    if (!findings.some((x) => x.file === file)) process.stdout.write('  [info] no MCP servers defined\n');
+    for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${f.server}": `}${f.text}\n`);
+  }
+  process.exitCode = findings.some((f) => f.level !== 'info') ? 1 : 0;
+} else if (sub === 'wrap') {
+  const file = args.positionals[0];
+  if (!file) fail('wrap needs the config file to change, such as .mcp.json');
+  let result: ReturnType<typeof wrapConfig>;
+  try {
+    result = wrapConfig(readFileSync(file, 'utf8'), process.platform);
+  } catch (e) {
+    fail(`${file}: ${(e as Error).message}`);
+  }
+  for (const s of result.skipped) process.stderr.write(`left as it is: server "${s.name}" ${s.reason}\n`);
+  if (!result.wrapped.length) process.stderr.write('nothing to wrap: every server is already behind vantgate or was left as it is\n');
+  else if (!args.values.write) {
+    process.stdout.write(result.text);
+    process.stderr.write(`would wrap: ${result.wrapped.join(', ')}. Nothing was changed; add --write to save it (the old file is kept as a backup).\n`);
+  } else {
+    let backup = `${file}.before-vantgate`;
+    try {
+      copyFileSync(file, backup, constants.COPYFILE_EXCL);
+    } catch {
+      backup = `${file}.before-vantgate-${Date.now()}`;
+      copyFileSync(file, backup, constants.COPYFILE_EXCL);
+    }
+    writeFileSync(file, result.text);
+    process.stderr.write(`wrapped: ${result.wrapped.join(', ')}. The old file is in ${backup}.\nNext: create a policy with "vantgate init" if you have none, and check each server with "vantgate doctor -- <its command>".\n`);
+  }
 } else {
   await runProxy();
 }

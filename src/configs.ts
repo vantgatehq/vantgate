@@ -1,0 +1,226 @@
+// `vantgate audit` and `vantgate wrap`: find the MCP servers that clients will start from config
+// files, flag the risky ones, and rewrite the configs so every server runs behind vantgate.
+// A project's own config matters most: several IDEs start the servers it names as soon as the
+// folder is opened, so a cloned repository can run code on the developer's machine.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
+
+export type Level = 'fail' | 'warn' | 'info';
+export interface Finding {
+  file: string;
+  server?: string;
+  level: Level;
+  text: string;
+}
+
+/** Config files that live in a project and are read when it is opened. */
+export const PROJECT_FILES = ['.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json', '.gemini/settings.json', '.amazonq/mcp.json', '.roo/mcp.json', '.kiro/settings/mcp.json'];
+
+/** The user's own client configs. */
+export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
+  const desktop =
+    platform === 'win32'
+      ? join(env.APPDATA ?? join(home, 'AppData', 'Roaming'), 'Claude')
+      : platform === 'darwin'
+        ? join(home, 'Library', 'Application Support', 'Claude')
+        : join(home, '.config', 'Claude');
+  return [
+    join(home, '.claude.json'),
+    join(desktop, 'claude_desktop_config.json'),
+    join(home, '.cursor', 'mcp.json'),
+    join(home, '.gemini', 'settings.json'),
+    join(home, '.codeium', 'windsurf', 'mcp_config.json'),
+  ];
+}
+
+/** JSON with comments and trailing commas (VS Code's format) made plain. */
+export function parseConfig(text: string): { data: unknown; hadComments: boolean } {
+  try {
+    return { data: JSON.parse(text), hadComments: false };
+  } catch {
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i]!;
+      if (c === '"') {
+        const end = /^"(?:[^"\\]|\\.)*"/.exec(text.slice(i));
+        if (!end) throw new Error('unterminated string');
+        out += end[0];
+        i += end[0].length - 1;
+      } else if (c === '/' && text[i + 1] === '/') {
+        while (i < text.length && text[i] !== '\n') i++;
+        out += '\n';
+      } else if (c === '/' && text[i + 1] === '*') {
+        const end = text.indexOf('*/', i + 2);
+        if (end < 0) throw new Error('unterminated comment');
+        i = end + 1;
+      } else out += c;
+    }
+    return { data: JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')), hadComments: true };
+  }
+}
+
+type Json = Record<string, unknown>;
+const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+export interface ServerEntry {
+  name: string;
+  spec: Json;
+}
+
+/** Every server definition: `mcpServers` anywhere (Claude, Cursor, Gemini, Windsurf), `servers` at the top (VS Code). */
+export function serversIn(data: unknown): ServerEntry[] {
+  const found: ServerEntry[] = [];
+  const add = (group: unknown) => {
+    if (isObj(group)) for (const [name, spec] of Object.entries(group)) if (isObj(spec)) found.push({ name, spec });
+  };
+  const walk = (v: unknown, depth: number) => {
+    if (!isObj(v) || depth > 6) return;
+    for (const [k, x] of Object.entries(v)) {
+      if (k === 'mcpServers') add(x);
+      else walk(x, depth + 1);
+    }
+  };
+  walk(data, 0);
+  if (isObj(data) && isObj(data.servers)) add(data.servers);
+  return found;
+}
+
+const base = (w: string) => basename(w.replace(/\\/g, '/')).toLowerCase().replace(/\.(cmd|exe|bat|ps1)$/, '');
+const isVantgate = (w: string) => /^vantgate(@[\w.-]+)?$/.test(base(w)) || /vantgate[\\/]dist[\\/]cli\.js$/i.test(w);
+const remoteUrl = (spec: Json) => [spec.url, spec.httpUrl, spec.serverUrl].find((u): u is string => typeof u === 'string');
+const words = (spec: Json) => (typeof spec.command === 'string' ? [spec.command, ...(Array.isArray(spec.args) ? spec.args.map(String) : [])] : []);
+
+/** The command line vantgate runs, when the server is already behind it; undefined when it is not. */
+export function behindVantgate(spec: Json): { inner: string[]; url?: string } | undefined {
+  const w = words(spec);
+  const at = w.findIndex(isVantgate);
+  if (at < 0 || at > 4) return undefined;
+  const rest = w.slice(at + 1);
+  const urlAt = rest.indexOf('--url');
+  if (urlAt >= 0) return { inner: [], url: rest[urlAt + 1] };
+  const dash = rest.indexOf('--');
+  return { inner: dash >= 0 ? rest.slice(dash + 1) : [] };
+}
+
+/** A package runner (npx, uvx, ...) with a package that has no version, so it fetches whatever is newest. */
+export function unpinnedPackage(cmd: string[]): string | undefined {
+  const runner = cmd.findIndex((w) => /^(npx|uvx|bunx|dlx)$/.test(base(w)));
+  const pkg = runner < 0 ? undefined : cmd.slice(runner + 1).find((w) => !w.startsWith('-'));
+  if (!pkg) return undefined;
+  return pkg.slice(1).includes('@') || pkg.includes('==') ? undefined : pkg;
+}
+
+const SECRET_NAME = /token|secret|passw|api[_-]?key|private[_-]?key|credential|^pat$|auth/i;
+const isReference = (v: string) => /^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^%[A-Z_][A-Z0-9_]*%$/i.test(v.trim());
+const INTERPRETERS = ['node', 'deno', 'bun', 'python', 'python3', 'py', 'sh', 'bash', 'powershell', 'pwsh', 'tsx', 'ts-node'];
+
+function checkCommand(cmd: string[], project: boolean, say: (level: Level, text: string) => void) {
+  if (!cmd.length) return;
+  const [first, ...rest] = cmd as [string, ...string[]];
+  const prog = base(first);
+  // Inline code: what runs is written in the config itself, not in a package anyone reviewed.
+  const inline =
+    (['sh', 'bash', 'zsh', 'dash'].includes(prog) && rest.includes('-c')) ||
+    (['powershell', 'pwsh'].includes(prog) && rest.some((a) => /^-(c|command|e|ec|encodedcommand)$/i.test(a))) ||
+    (['node', 'deno', 'bun'].includes(prog) && rest.some((a) => /^(-e|--eval|-p|--print)$/.test(a))) ||
+    (['python', 'python3', 'py'].includes(prog) && rest.includes('-c')) ||
+    (prog === 'cmd' && rest.some((a) => /[&|<>^]/.test(a)));
+  if (inline) say('fail', 'runs shell or script code written inline in the config; replace it with a named, versioned package');
+  else if (project) {
+    // A script inside the repository: anyone who can change the repo changes what runs.
+    const target = INTERPRETERS.includes(prog) ? rest.find((a) => !a.startsWith('-')) : first;
+    const local = (p: string | undefined): p is string =>
+      p !== undefined && !isAbsolute(p) && !p.startsWith('${') && (/^\.{1,2}[\\/]/.test(p) || /[\\/]/.test(p) || /\.(m?js|cjs|ts|py|sh|ps1|bat|cmd)$/i.test(p));
+    if (local(target)) say('warn', `runs ${target} from inside this project; anyone who can change the repository changes what runs on your machine`);
+  }
+  const pkg = unpinnedPackage(cmd);
+  if (pkg) say('warn', `the package "${pkg}" has no version, so every start fetches whatever is newest; write ${pkg}@<version>`);
+}
+
+function originOf(url: string) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '(invalid URL)';
+  }
+}
+
+/** Findings for one config file's text. `project` marks a file read from a project folder. */
+export function auditConfig(file: string, text: string, project: boolean): Finding[] {
+  const out: Finding[] = [];
+  let data: unknown;
+  try {
+    data = parseConfig(text).data;
+  } catch {
+    return [{ file, level: 'fail', text: 'not valid JSON, so it could not be checked' }];
+  }
+  const servers = serversIn(data);
+  if (project && servers.length) out.push({ file, level: 'info', text: `${servers.length} server(s) defined in the project; some IDEs start them when the folder is opened` });
+  for (const { name, spec } of servers) {
+    const say = (level: Level, t: string) => out.push({ file, server: name, level, text: t });
+    const wrapped = behindVantgate(spec);
+    const url = wrapped?.url ?? remoteUrl(spec);
+    if (wrapped) say('info', 'runs behind vantgate');
+    else if (url) say('warn', `remote server ${originOf(url)} is not behind vantgate (vantgate wrap can put it there)`);
+    else if (words(spec).length) say('warn', 'not behind vantgate (vantgate wrap can put it there)');
+    else say('warn', 'has neither a command nor a URL');
+    if (url && !/^https:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(url)) say('warn', 'the server URL is not https, so anyone on the network can read and change the traffic');
+    checkCommand(wrapped ? wrapped.inner : words(spec), project, say);
+    for (const [where, map] of [['env', spec.env], ['header', spec.headers]] as const) {
+      if (!isObj(map)) continue;
+      for (const [k, v] of Object.entries(map)) {
+        // The value itself is never printed.
+        if (typeof v === 'string' && v && !isReference(v) && SECRET_NAME.test(k)) say('warn', `${where} ${k} holds a secret written into a file that may be shared or committed; move it to vantgate's secrets.env`);
+      }
+    }
+  }
+  return out;
+}
+
+/** Audits the project files under `root`, and the user's own configs when `user` is given. */
+export function audit(root: string, user?: { home: string; platform: NodeJS.Platform; env: NodeJS.ProcessEnv }): { files: string[]; findings: Finding[] } {
+  const files: string[] = [];
+  const findings: Finding[] = [];
+  const read = (file: string, project: boolean) => {
+    if (!existsSync(file)) return;
+    files.push(file);
+    findings.push(...auditConfig(file, readFileSync(file, 'utf8'), project));
+  };
+  for (const f of PROJECT_FILES) read(join(root, f), true);
+  if (user) for (const f of userFiles(user.home, user.platform, user.env)) read(f, false);
+  return { files, findings };
+}
+
+/**
+ * Puts every server in a config behind vantgate. Returns the new text, the servers changed and
+ * those left alone. Comments cannot survive a JSON rewrite, so a file that has them is refused.
+ */
+export function wrapConfig(text: string, platform: NodeJS.Platform): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
+  const { data, hadComments } = parseConfig(text);
+  if (hadComments) throw new Error('the file has comments, which a rewrite would lose; wrap its servers by hand');
+  const wrapped: string[] = [];
+  const skipped: { name: string; reason: string }[] = [];
+  // npm puts vantgate on PATH as a .cmd file on Windows, which only starts through a shell.
+  const launcher = (args: string[]) => (platform === 'win32' ? { command: 'cmd', args: ['/c', 'vantgate', ...args] } : { command: 'vantgate', args });
+  for (const { name, spec } of serversIn(data)) {
+    if (behindVantgate(spec)) continue;
+    const url = remoteUrl(spec);
+    const cmd = words(spec);
+    if (!cmd.length && url) {
+      if (isObj(spec.headers) && Object.keys(spec.headers).length) {
+        skipped.push({ name, reason: 'sends its own headers; put the token in secrets.env, name it in server.bearer, then wrap it by hand' });
+        continue;
+      }
+      for (const k of ['url', 'httpUrl', 'serverUrl', 'headers']) delete spec[k];
+      if ('type' in spec) spec.type = 'stdio';
+      Object.assign(spec, launcher(['--url', url]));
+    } else if (cmd.length) {
+      Object.assign(spec, launcher(['--', ...cmd]));
+    } else {
+      skipped.push({ name, reason: 'has neither a command nor a URL' });
+      continue;
+    }
+    wrapped.push(name);
+  }
+  return { text: JSON.stringify(data, null, 2) + '\n', wrapped, skipped };
+}
