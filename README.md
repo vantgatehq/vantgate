@@ -118,6 +118,19 @@ mcpwarden verify-log
 
 정책 파일과 상태 폴더가 프로젝트 폴더(mcpwarden을 실행한 폴더)나 서버 명령에 적은 폴더 안에 있으면 시작하지 않습니다. 서버가 그 파일을 고쳐서 검사를 끌 수 있기 때문입니다.
 
+## 버그 신고
+
+mcpwarden 자체가 오류를 내거나 죽으면, 그 내용이 상태 폴더의 로컬 버그 데이터베이스(`bugs.sqlite`)에 자동으로 기록됩니다. 같은 버그는 한 줄로 묶여 횟수가 올라갑니다. 기록되는 것은 오류 종류, 따옴표 안 글·경로·긴 토큰을 지운 메시지, mcpwarden 코드 안의 함수 이름과 줄 번호뿐입니다. 메시지 내용, 도구 인자, 정책, 환경 변수, 비밀값은 기록하지 않고, 어디로도 보내지 않습니다.
+
+```
+mcpwarden bugs          # 기록된 내부 오류 목록
+mcpwarden bug-report -- <서버 명령>   # 이슈에 붙여 넣을 진단 보고 (홈 폴더·사용자 이름 가림)
+```
+
+[이슈 양식](https://github.com/bider-web/mcpwarden/issues/new/choose)에 `bug-report` 출력을 붙여 주세요. 차단해야 할 것이 통과하는 보안 문제는 [비공개 신고](https://github.com/bider-web/mcpwarden/security/advisories/new)로 부탁드립니다.
+
+내부 오류가 나면 mcpwarden은 메시지를 통과시키지 않고 버리거나(그 메시지만), 예상하지 못한 오류라면 서버를 멈추고 종료합니다(막히는 쪽으로 실패).
+
 ## 개발
 
 저장소에서는 빌드 없이 `node src/cli.ts ...`로 바로 실행됩니다.

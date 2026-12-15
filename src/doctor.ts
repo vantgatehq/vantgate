@@ -15,12 +15,12 @@ const MARK: Record<Level, string> = { ok: '[ ok ]', warn: '[warn]', fail: '[FAIL
  * audit chain, and (when a server command is given) which of the server's tools would be
  * offered, hidden or blocked. Returns the exit code: 1 when anything failed.
  */
-export async function doctor(s: Setup): Promise<number> {
+export async function doctor(s: Setup, write: (line: string) => void = (l) => process.stdout.write(l + '\n')): Promise<number> {
   let failed = false;
-  // `doctor` is not the proxy, so its report goes to stdout.
+  // `doctor` is not the proxy, so its report goes to stdout (or to the bug report).
   const say = (level: Level, text: string) => {
     if (level === 'fail') failed = true;
-    process.stdout.write(`${MARK[level]} ${text}\n`);
+    write(`${MARK[level]} ${text}`);
   };
 
   const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];

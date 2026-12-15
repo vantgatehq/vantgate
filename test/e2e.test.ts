@@ -96,3 +96,19 @@ test('cli: init writes a starting policy once, and --version prints the version'
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   assert.equal((await run(['--version'])).out.trim(), version);
 });
+
+test('cli: bug-report includes the checks and audit entries but no secrets or argument patterns', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcpwarden-e2e-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: deny\nserver: { secrets: [TOKEN] }\ntools:\n  read_file: { args: { path: { pattern: "^/very/private/path/" } } }\n');
+  writeFileSync(join(dir, 'secrets.env'), 'TOKEN=super-secret-value-123\n');
+  writeFileSync(join(dir, 'audit.jsonl'), JSON.stringify({ ts: 't', event: 'call', tool: 'read_file', decision: 'block', prev: '0' }) + '\n');
+  const p = spawn(process.execPath, [CLI, 'bug-report', '--dir', dir], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  p.stdout.on('data', (d) => (out += d));
+  assert.equal((await once(p, 'close'))[0], 0);
+  assert.match(out, /### mcpwarden bug report/);
+  assert.match(out, /\[ ok \] policy loads without errors/);
+  assert.match(out, /read_file: allow, rules on path/);
+  assert.match(out, /"event":"call","tool":"read_file","decision":"block"/);
+  assert.doesNotMatch(out, /super-secret-value-123|very\/private|"prev"/);
+});

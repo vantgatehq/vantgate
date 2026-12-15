@@ -5,3 +5,4 @@ dist/
 *.log
 secrets.env
 *.tgz
+bugs.sqlite*

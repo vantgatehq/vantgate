@@ -1,0 +1,14 @@
+name: 기능 제안 / Feature request
+description: 지원했으면 하는 서버·클라이언트·정책 기능
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 어떤 문제를 풀고 싶나요?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 생각한 방법

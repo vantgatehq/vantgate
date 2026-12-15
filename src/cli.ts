@@ -5,9 +5,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { openAudit, verifyAudit } from './audit.ts';
+import { openBugStore, scrubMessage } from './bugs.ts';
 import { doctor } from './doctor.ts';
 import { createGate, type Out } from './gate.ts';
 import { protectPaths } from './paths.ts';
+import { bugReport } from './report.ts';
 import { openPins } from './pins.ts';
 import { loadPolicy } from './policy.ts';
 import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
@@ -15,6 +17,8 @@ import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from 
 const USAGE = `usage:
   mcpwarden [--policy <file>] [--dir <state dir>] -- <server command> [args...]
   mcpwarden init [--dir <state dir>]
+  mcpwarden bug-report [--dir <state dir>] [-- <server command> [args...]]
+  mcpwarden bugs [--dir <state dir>]
   mcpwarden doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   mcpwarden verify-log [--dir <state dir>]`;
 
@@ -34,7 +38,8 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
   process.stdout.write(USAGE + '\n');
   process.exit(argv.length === 0 ? 2 : 0);
 }
-const sub = ['doctor', 'verify-log', 'init'].includes(argv[0]!) ? argv.shift() : undefined;
+const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' } }, allowPositionals: true });
@@ -52,6 +57,20 @@ if (sub === 'init') {
     copyFileSync(join(pkgRoot, 'mcpwarden.example.yaml'), setup.policyFile);
     process.stdout.write(`created ${setup.policyFile}\nedit it, then check with: mcpwarden doctor -- <server command>\n`);
   }
+} else if (sub === 'bugs') {
+  // Read-only listing of what the proxy recorded about its own failures.
+  if (!existsSync(join(setup.dir, 'bugs.sqlite'))) process.stdout.write('no bugs recorded\n');
+  else {
+    const store = openBugStore(setup.dir, version);
+    const rows = store.list(50);
+    store.close();
+    if (!rows.length) process.stdout.write('no bugs recorded\n');
+    for (const b of rows)
+      process.stdout.write(`${b.fingerprint}  x${b.count}  v${b.version}  ${b.last_seen}  ${b.where_}  ${b.kind}: ${b.message}\n`);
+  }
+} else if (sub === 'bug-report') {
+  process.stdout.write(await bugReport(setup, version));
+  process.stderr.write('\nCopy the text above into a new issue: https://github.com/bider-web/mcpwarden/issues/new/choose\n');
 } else if (sub === 'doctor') {
   process.exitCode = await doctor(setup);
 } else if (sub === 'verify-log') {
@@ -63,10 +82,10 @@ if (sub === 'init') {
   );
   process.exitCode = check.ok ? 0 : 1;
 } else {
-  runProxy();
+  await runProxy();
 }
 
-function runProxy() {
+async function runProxy() {
   const { command, commandArgs } = setup;
   if (!command) fail('missing server command');
   const [problem] = locationProblems(setup);
@@ -95,6 +114,32 @@ function runProxy() {
     fail((e as Error).message);
   }
 
+  // mcpwarden's own failures go to the local bug database. Recording must never become a
+  // second failure, so every step of it is allowed to fail silently.
+  let bugs: ReturnType<typeof openBugStore> | undefined;
+  const recordBug = (e: unknown, where: string) => {
+    try {
+      bugs ??= openBugStore(setup.dir, version); // opened on the first bug only
+      bugs.record(e, { where });
+    } catch {
+      // the bug database itself is broken; the audit log still has the drop
+    }
+  };
+  // Fail closed on anything unexpected: record it, stop the server, and exit.
+  const crash = (where: string) => (e: unknown) => {
+    recordBug(e, where);
+    try {
+      audit({ event: 'crash', where, reason: scrubMessage(String((e as Error)?.message ?? e)) });
+    } catch {
+      // nothing more to do
+    }
+    console.error(`mcpwarden: internal error (${where}); recorded in ${setup.dir}. Run "mcpwarden bug-report" to report it.`);
+    child.kill();
+    process.exit(70);
+  };
+  process.on('uncaughtException', crash('uncaughtException'));
+  process.on('unhandledRejection', crash('unhandledRejection'));
+
   // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
   const child = spawn(command, commandArgs, { stdio: ['pipe', 'pipe', 'inherit'], env });
   child.on('error', (e) => {
@@ -111,7 +156,8 @@ function runProxy() {
     try {
       write(handle(line));
     } catch (e) {
-      audit({ event: 'drop', from, reason: `internal error: ${(e as Error).message}` });
+      audit({ event: 'drop', from, reason: `internal error: ${scrubMessage((e as Error).message)}` });
+      recordBug(e, `gate.from${from === 'client' ? 'Client' : 'Server'}`);
     }
   };
 

@@ -1,0 +1,51 @@
+name: 버그 신고 / Bug report
+description: mcpwarden이 멈추거나, 오류를 내거나, 설명과 다르게 동작할 때
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        먼저 아래 명령을 실행해 출력 전체를 "진단 보고"에 붙여 주세요. 정책의 정규식, 비밀값, 도구 인자, 홈 폴더 경로는 빠진 채로 나옵니다.
+        ```
+        mcpwarden bug-report -- <평소 쓰는 서버 명령>
+        ```
+        **차단해야 할 것이 통과했다면(보안 우회) 이 양식 대신 Security 탭의 비공개 신고를 써 주세요.**
+  - type: textarea
+    id: report
+    attributes:
+      label: 진단 보고 (mcpwarden bug-report 출력)
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 무슨 일이 있었나요?
+      description: 무엇을 했고, 무엇을 기대했고, 실제로 무엇이 일어났는지
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 방법
+      placeholder: |
+        1. claude mcp add ... 로 붙임
+        2. "..."라고 요청
+        3. 오류: ...
+  - type: dropdown
+    id: client
+    attributes:
+      label: MCP 클라이언트
+      options: [Claude Code, Claude Desktop, Cursor, VS Code, 기타]
+  - type: input
+    id: server
+    attributes:
+      label: 감싼 MCP 서버와 버전
+      placeholder: "@modelcontextprotocol/server-filesystem@1.2.3"
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 확인
+      options:
+        - label: 붙인 내용에 토큰·비밀번호·개인 경로가 없는지 확인했습니다.
+          required: true

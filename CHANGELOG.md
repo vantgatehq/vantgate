@@ -14,6 +14,7 @@
 - 정책·해시·로그를 프로젝트 밖 상태 폴더에 두고, 그 경로를 가리키는 요청 차단
 - 해시 체인 감사 로그와 `mcpwarden verify-log`
 - `mcpwarden init`, `mcpwarden doctor`
+- 내부 오류 자동 기록(로컬 `bugs.sqlite`, 개인 데이터 제외), `mcpwarden bugs`, `mcpwarden bug-report`, GitHub 이슈 양식
 - 공격 회귀 테스트 15종과 퍼저, 시연 스크립트
 
 알려진 한계는 ARCHITECTURE.md 6장에 있습니다.

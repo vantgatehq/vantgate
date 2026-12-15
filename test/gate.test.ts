@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { scan } from '../src/detect.ts';
 import { openAudit, verifyAudit } from '../src/audit.ts';
+import { openBugStore, scrubMessage, scrubStack } from '../src/bugs.ts';
 import { createGate, type GateOptions } from '../src/gate.ts';
 import { DuplicateKeyError, parseStrict } from '../src/json.ts';
 import { defaultStateDir, isInside, type PathEnv, protectPaths } from '../src/paths.ts';
@@ -353,4 +354,30 @@ test('policy: the shipped example and demo policies parse', () => {
     const p = parsePolicy(readFileSync(join(import.meta.dirname, '..', file), 'utf8'));
     assert.equal(p.default, 'deny', file);
   }
+});
+
+test('bugs: internal errors are grouped by fingerprint and stored without user data', async () => {
+  assert.equal(scrubMessage(`Unexpected token 'x', "{"token":"sk-live-abc"}" is not valid JSON`), 'Unexpected token "…", "…" is not valid JSON');
+  assert.equal(scrubMessage('cannot open C:\\Users\\me\\secret\\file.txt now'), 'cannot open <path> now');
+  assert.equal(scrubMessage('x'.repeat(50) + ' tail'), '… tail');
+  const stack = 'Error: boom\n    at decide (C:\\dev\\mcpwarden\\src\\policy.ts:120:11)\n    at Object.fromClient (file:///C:/dev/mcpwarden/src/gate.ts:99:5)\n    at node:internal/x:1:1';
+  assert.equal(scrubStack(stack), 'decide policy.ts:120\nObject.fromClient gate.ts:99');
+
+  const dir = mkdtempSync(join(tmpdir(), 'mcpwarden-'));
+  const store = openBugStore(dir, '0.1.0');
+  const boom = (n: number) => {
+    const e = new TypeError(`Cannot read properties of undefined (reading 'x') at position ${n}`);
+    e.stack = stack;
+    return e;
+  };
+  store.record(boom(1), { where: 'gate.fromClient' });
+  store.record(boom(2), { where: 'gate.fromClient' });
+  store.record(new RangeError('other'), { where: 'uncaughtException' });
+  const rows = store.list();
+  store.close();
+  assert.equal(rows.length, 2);
+  const grouped = rows.find((r) => r.where_ === 'gate.fromClient')!;
+  assert.equal(grouped.count, 2, 'the same bug twice is one row');
+  assert.equal(grouped.kind, 'TypeError');
+  assert.doesNotMatch(JSON.stringify(rows), /dev\\\\mcpwarden|C:\/dev/);
 });
