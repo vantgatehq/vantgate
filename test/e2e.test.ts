@@ -112,3 +112,21 @@ test('cli: bug-report includes the checks and audit entries but no secrets or ar
   assert.match(out, /"event":"call","tool":"read_file","decision":"block"/);
   assert.doesNotMatch(out, /super-secret-value-123|very\/private|"prev"/);
 });
+
+test('cli: doctor talks to servers of both protocol eras', async () => {
+  for (const modern of [true, false]) {
+    const dir = mkdtempSync(join(tmpdir(), 'mcpwarden-e2e-'));
+    // FAKE_MODERN reaches the server only because the policy lets it through.
+    writeFileSync(join(dir, 'policy.yaml'), 'default: deny\nserver: { env: [FAKE_MODERN] }\ntools:\n  echo: {}\n');
+    const p = spawn(process.execPath, [CLI, 'doctor', '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, FAKE_MODERN: modern ? '1' : '0' },
+    });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    await once(p, 'close');
+    assert.match(out, modern ? /server: fake 1\.0\.0, protocol 2026-07-28/ : /server: fake 0\.9\.0, protocol before 2026-07-28/);
+    assert.match(out, /tool echo: allowed/);
+    assert.match(out, /tool add: hidden/);
+  }
+});

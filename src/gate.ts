@@ -25,7 +25,12 @@ export interface Out {
   toClient?: string;
 }
 
-/** Requests a client may send. Anything else is answered "method not found" and never reaches the server. */
+/**
+ * Requests a client may send. Anything else is answered "method not found" and never reaches
+ * the server. Both protocol eras are accepted: 2025-11-25 and earlier (initialize, ping,
+ * logging/setLevel, resources/subscribe) and 2026-07-28 (server/discover, subscriptions/listen,
+ * and the tasks extension).
+ */
 export const CLIENT_REQUESTS = new Set([
   'initialize',
   'server/discover',
@@ -41,12 +46,25 @@ export const CLIENT_REQUESTS = new Set([
   'prompts/get',
   'completion/complete',
   'logging/setLevel',
+  'subscriptions/listen',
+  'tasks/get',
+  'tasks/update',
+  'tasks/cancel',
 ]);
+/** Requests the server may leave open as long as it likes: they are not timed out. */
+const LONG_LIVED = new Set(['initialize', 'subscriptions/listen']);
+/** Requests whose result may be "input_required" (2026-07-28 multi round-trip requests). */
+const MAY_ASK = new Set(['tools/call', 'prompts/get', 'resources/read', 'tasks/get']);
+/** Requests whose result carries content from outside: scanned, and they taint the session. */
+const CONTENT = new Set(['tools/call', 'resources/read', 'prompts/get', 'tasks/get']);
+const RESULT_TYPES = new Set(['complete', 'input_required', 'task']);
+const SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 const isNotification = (method: string) => method.startsWith('notifications/');
 
 const OWN_FILES = "a parameter refers to mcpwarden's own files";
 const TAINTED = 'this session has read untrusted content, so tools that can send data out are blocked until it restarts';
 const SERVER_CHANGED = "the server's name or version changed after it was first approved";
+const ASKS_FORBIDDEN = 'the server asked the client for something mcpwarden does not allow';
 const REDACTED = '[redacted by mcpwarden]';
 
 /**
@@ -60,6 +78,8 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
   const fromServerPending = new Set<Id>();
   const blockedTools = new Map<string, string>();
   const serverRequests = new Set([...BASE_SERVER_REQUESTS, ...policy.server.requests]);
+  // Task ids handed out by tools/call results, with the tool that started them.
+  const tasks = new Map<string, string>();
   let tainted = false;
   let serverChanged = false;
 
@@ -135,6 +155,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     }
 
     let tool: string | undefined;
+    if (method === 'tasks/get' && isObj(params) && typeof params.taskId === 'string') tool = tasks.get(params.taskId);
     if (method === 'tools/call') {
       const name = isObj(params) ? params.name : undefined;
       if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
@@ -219,15 +240,36 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     fromClientPending.delete(id as Id);
     const result = msg.result;
 
-    if ((request.method === 'initialize' || request.method === 'server/discover') && isObj(result) && 'serverInfo' in result) {
-      if (pins.checkServer(result.serverInfo) === 'changed') {
-        audit({ event: 'server', decision: policy.onToolChange, reason: 'server name or version changed' });
-        if (policy.onToolChange === 'block') {
-          serverChanged = true;
-          return { toClient: error(id, -32603, `Blocked: ${SERVER_CHANGED}.`) };
-        }
+    // The server's identity: initialize's serverInfo (2025-11-25), or the serverInfo that
+    // 2026-07-28 servers put in the _meta of server/discover and of any other result.
+    const info = isObj(result) ? (request.method === 'initialize' ? result.serverInfo : isObj(result._meta) ? result._meta[SERVER_INFO] : undefined) : undefined;
+    if (isObj(info) && pins.checkServer({ name: info.name, version: info.version }) === 'changed') {
+      audit({ event: 'server', decision: policy.onToolChange, reason: 'server name or version changed' });
+      if (policy.onToolChange === 'block') {
+        serverChanged = true;
+        return { toClient: request.method === 'tools/call' ? blocked(id, SERVER_CHANGED) : error(id, -32603, `Blocked: ${SERVER_CHANGED}.`) };
       }
-      return { toClient: send(msg) };
+    }
+
+    if (isObj(result) && 'resultType' in result) {
+      const type = result.resultType;
+      // An unknown result type must be treated as invalid, and only some requests may ask back.
+      if (typeof type !== 'string' || !RESULT_TYPES.has(type) || (type === 'input_required' && !MAY_ASK.has(request.method)) || (type === 'task' && request.method !== 'tools/call')) {
+        audit({ event: 'drop', from: 'server', method: request.method, reason: 'invalid resultType' });
+        return { toClient: error(id, -32603, 'Blocked: the server returned an invalid result type.') };
+      }
+      if (type === 'task' && typeof result.taskId === 'string') tasks.set(result.taskId, request.tool!);
+    }
+    // A request inside a result (2026-07-28): the server asks the client to sample, elicit or
+    // list roots before it answers. The same server-request allowlist applies as before.
+    const asks = isObj(result) ? result.inputRequests : undefined;
+    if (asks !== undefined) {
+      const methods = isObj(asks) ? Object.values(asks).map((a) => (isObj(a) ? a.method : undefined)) : [undefined];
+      const bad = methods.find((m) => typeof m !== 'string' || !serverRequests.has(m));
+      if (bad !== undefined || methods.some((m) => m === undefined)) {
+        audit({ event: 'server-request', method: typeof bad === 'string' ? bad : undefined, decision: 'block', reason: 'method not allowed' });
+        return { toClient: request.method === 'tools/call' ? blocked(id, ASKS_FORBIDDEN) : error(id, -32603, `Blocked: ${ASKS_FORBIDDEN}.`) };
+      }
     }
 
     if (request.method === 'tools/list' && isObj(result) && Array.isArray(result.tools)) {
@@ -244,9 +286,11 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       return { toClient: send(msg) };
     }
 
-    if (['tools/call', 'resources/read', 'prompts/get'].includes(request.method)) {
-      // Web pages, files and prompts all count as untrusted input once read.
-      if (request.method !== 'tools/call' || policy.tools.get(request.tool!)?.source) tainted = true;
+    if (CONTENT.has(request.method)) {
+      // Web pages, files and prompts all count as untrusted input once read. A task's result
+      // counts like its tool's; a task mcpwarden did not see start is treated as untrusted.
+      const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
+      if (!viaTool || policy.tools.get(request.tool!)?.source) tainted = true;
       const rules = scan(msg.result ?? msg.error, 'result');
       if (rules.length) {
         tainted = true;
@@ -263,7 +307,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     const out: Out[] = [];
     const limit = policy.limits.callTimeoutSeconds * 1000;
     for (const [id, request] of fromClientPending) {
-      if (request.method === 'initialize' || now() - request.at < limit) continue;
+      if (LONG_LIVED.has(request.method) || now() - request.at < limit) continue;
       fromClientPending.delete(id);
       audit({ event: 'timeout', method: request.method, tool: request.tool });
       const reason = `no answer within ${policy.limits.callTimeoutSeconds} seconds`;

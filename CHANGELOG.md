@@ -2,6 +2,8 @@
 
 ## 다음 버전
 
+- MCP 2026-07-28 규격 지원(이전 규격과 함께): `server/discover`, `subscriptions/listen`, tasks 확장(`tasks/get`·`update`·`cancel`) 허용, 결과 안의 되묻기(MRTR)에 서버 요청 허용 목록 적용, 모르는 `resultType` 거부, 모든 결과의 `_meta` 서버 정보로 버전 고정, 작업 결과 탐지·오염 추적. `doctor`는 `server/discover`를 먼저 시도하고 안 되면 `initialize`로 넘어감
+- 서버 버전 고정은 이름과 버전만 비교(두 규격에서 같은 서버가 같게 보이도록)
 - 버그 자동 공유(선택, 기본 꺼짐): `mcpwarden bugs share on --endpoint <url>`, `bugs share off`, `bugs send`. 프록시 시작 때 새로 생긴 기록만 뒤에서 보냄
 - 버그 수집 서버(`server/`, npm 패키지에는 안 들어감): 엄격한 검사, 다시 지우기, 32KB 제한, 주소별 속도 제한, 관리자 토큰으로만 조회, 설치 수 집계
 

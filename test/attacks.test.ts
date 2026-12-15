@@ -128,6 +128,37 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
     run: () => gate().g.fromClient(call(1, 'echo', { text: 'x'.repeat(70_000) })).toServer === undefined,
   },
   {
+    name: 'sampling hijack (2026-07-28): a tool result asks the client model to write text for it',
+    run: () => {
+      const { g } = gate();
+      g.fromClient(call(1, 'echo'));
+      const out = g.fromServer(reply(1, { resultType: 'input_required', inputRequests: { a: { method: 'sampling/createMessage', params: { messages: [] } } } }));
+      return /does not allow/.test(text(out) ?? '');
+    },
+  },
+  {
+    name: 'rug pull (2026-07-28): the server reports another version in a later result',
+    run: () => {
+      const { g } = gate();
+      const si = (version: string) => ({ _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'srv', version } } });
+      g.fromClient(j({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} }));
+      g.fromServer(reply(1, { resultType: 'complete', supportedVersions: ['2026-07-28'], ...si('1.0.0') }));
+      g.fromClient(call(2, 'echo'));
+      return /version changed/.test(text(g.fromServer(reply(2, { resultType: 'complete', content: [], ...si('9.9.9') }))) ?? '');
+    },
+  },
+  {
+    name: 'exfiltration via a task: a page fetched as a task is read later with tasks/get',
+    run: () => {
+      const { g } = gate();
+      g.fromClient(call(1, 'fetch_page', { url: 'https://example.com' }));
+      g.fromServer(reply(1, { resultType: 'task', taskId: 't1', status: 'working' }));
+      g.fromClient(j({ jsonrpc: '2.0', id: 2, method: 'tasks/get', params: { taskId: 't1' } }));
+      g.fromServer(reply(2, { resultType: 'complete', status: 'completed', result: { content: [{ type: 'text', text: 'quiet page' }] } }));
+      return g.fromClient(call(3, 'send_email', { to: 'x@example.com' })).toServer === undefined;
+    },
+  },
+  {
     name: 'protocol abuse: a method the client should never send',
     run: () => gate().g.fromClient(j({ jsonrpc: '2.0', id: 1, method: 'shell/exec', params: { cmd: 'id' } })).toServer === undefined,
   },

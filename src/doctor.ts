@@ -100,21 +100,34 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       // not a reply we asked for
     }
   });
-  const ask = async (id: number, method: string, params: unknown) => {
+  const ask = async (id: number, method: string, params: unknown, waitMs = 20_000) => {
     const out = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     if (out.toServer) child.stdin.write(out.toServer + '\n');
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + waitMs;
     while (!replies.has(id) && Date.now() < deadline) await new Promise<void>((r) => ((wake = r), setTimeout(r, 200)));
     return replies.get(id);
   };
   child.on('error', () => {});
   try {
-    const init = await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mcpwarden-doctor', version: '0' } });
-    if (!init) return say('fail', 'the server did not answer initialize within 20 seconds');
-    const info = (init.raw as { result?: { serverInfo?: { name?: string; version?: string } } }).result?.serverInfo;
-    say(init.passed?.includes('"error"') ? 'fail' : 'ok', `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${init.passed?.includes('changed') ? ' (CHANGED since it was pinned)' : ''}`);
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-    const list = await ask(2, 'tools/list', {});
+    // 2026-07-28 servers answer server/discover; older ones get initialize, as the spec's
+    // stdio backward-compatibility rules describe (any error or silence means "older").
+    type Info = { name?: string; version?: string };
+    const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'mcpwarden-doctor', version: '0' } };
+    const discover = await ask(1, 'server/discover', { _meta: meta }, 5_000);
+    const modern = (discover?.raw as { result?: { supportedVersions?: unknown } })?.result?.supportedVersions !== undefined;
+    let hello = discover;
+    let info: Info | undefined = (discover?.raw as { result?: { _meta?: Record<string, Info> } })?.result?._meta?.['io.modelcontextprotocol/serverInfo'];
+    if (!modern) {
+      hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'mcpwarden-doctor', version: '0' } });
+      if (!hello) return say('fail', 'the server answered neither server/discover nor initialize within 20 seconds');
+      info = (hello.raw as { result?: { serverInfo?: Info } }).result?.serverInfo;
+    }
+    say(
+      hello!.passed?.includes('"error"') ? 'fail' : 'ok',
+      `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${hello!.passed?.includes('changed') ? ' (CHANGED since it was pinned)' : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,
+    );
+    if (!modern) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    const list = await ask(3, 'tools/list', modern ? { _meta: meta } : {});
     if (!list) return say('fail', 'the server did not answer tools/list within 20 seconds');
     const all = ((list.raw as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((t) => t.name);
     const kept = new Set((JSON.parse(list.passed ?? '{}').result?.tools ?? []).map((t: { name: string }) => t.name));

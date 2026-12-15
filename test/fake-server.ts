@@ -11,11 +11,19 @@ const tools = [
   },
 ];
 
+// FAKE_MODERN=1 speaks the 2026-07-28 protocol (server/discover, no initialize); otherwise
+// it is an older server that answers anything it does not know with an empty result.
+const modern = process.env.FAKE_MODERN === '1';
+const meta = { _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'fake', version: '1.0.0' } } };
+
 createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
-  const reply = (result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
-  if (method === 'tools/list') reply({ tools });
+  const reply = (result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result: modern ? { resultType: 'complete', ...meta, ...(result as object) } : result }));
+  if (modern && method === 'server/discover') reply({ supportedVersions: ['2026-07-28'], capabilities: { tools: {} } });
+  else if (modern && method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: ['2026-07-28'] } } }));
+  else if (method === 'initialize') reply({ protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '0.9.0' } });
+  else if (method === 'tools/list') reply({ tools });
   else if (method === 'tools/call') reply({ content: [{ type: 'text', text: String(params.arguments?.text ?? 'ok') }] });
   else reply({});
 });
