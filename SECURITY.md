@@ -10,8 +10,7 @@
 
 mcpwarden을 우회하는 방법(차단해야 할 호출이 서버에 닿는 경우, 숨겨야 할 글이 모델에 닿는 경우, 비밀값이 새는 경우, 감사 로그를 들키지 않고 고칠 수 있는 경우)을 찾으셨다면 공개 이슈로 올리기 전에 비공개로 알려 주세요.
 
-<!-- TODO: 공개 저장소를 만든 뒤 GitHub의 "Report a vulnerability"(비공개 보안 신고)를 켜고 그 링크로 바꿀 것 -->
-신고 경로는 공개 저장소를 만들 때 여기에 적습니다.
+신고는 GitHub 비공개 보안 신고로 해 주세요: https://github.com/bider-web/mcpwarden/security/advisories/new
 
 신고에 담아 주시면 좋은 것:
 

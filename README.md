@@ -38,8 +38,6 @@ Node.js 22.18 이상이 필요합니다.
 npm install -g mcpwarden
 ```
 
-<!-- TODO: npm에 공개하기 전까지는 아래처럼 패키지 파일이나 저장소에서 설치 -->
-공개 전에는 저장소에서 `npm pack`으로 만든 파일을 설치합니다: `npm install -g ./mcpwarden-0.1.0.tgz`
 
 ## 사용
 
@@ -130,3 +128,7 @@ npm run test:dist  # 빌드한 dist/로 종단 테스트
 npm run typecheck
 npm pack           # 배포 파일 만들기 (dist/와 예시 정책만 들어감)
 ```
+
+## 라이선스
+
+MIT. 우회 방법을 찾으셨다면 [SECURITY.md](SECURITY.md)대로 비공개로 알려 주세요.

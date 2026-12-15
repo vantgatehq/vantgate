@@ -21,7 +21,7 @@ MCP 클라이언트와 MCP 서버(stdio) 사이에서 도구 호출을 통제하
 6. 의존성을 추가하기 전에 Node 표준 라이브러리로 되는지 먼저 확인한다. 현재 런타임 의존성은 `yaml` 하나다.
 7. 보안 동작을 바꾸면 `test/gate.test.ts`에 테스트를 함께 추가한다. 새 공격 유형을 막았으면 `test/attacks.test.ts`의 `ATTACKS`에도 한 줄 넣는다.
 8. 공격 재현은 `test/fake-server.ts`, `demo/server.ts` 같은 직접 만든 테스트 서버에만 한다. 남의 서버를 대상으로 하지 않는다.
-9. `.env`, 토큰, `secrets.env`, `.mcpwarden/` 폴더는 커밋하지 않는다. 정책·비밀값·로그는 상태 폴더(프로젝트 밖)에 둔다.
+9. 공개 저장소다(github.com/bider-web/mcpwarden, MIT). `.env`, 토큰, `secrets.env`, `.mcpwarden/` 폴더는 커밋하지 않는다. 정책·비밀값·로그는 상태 폴더(프로젝트 밖)에 둔다.
 10. 새 MCP 메서드를 통과시키려면 `gate.ts`의 `CLIENT_REQUESTS`나 `policy.ts`의 서버 요청 목록에 일부러 추가한다. 모르는 메서드는 막는 것이 기본이다.
 
 ## 코드 규칙
