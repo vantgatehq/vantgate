@@ -3,3 +3,4 @@ dist/
 .mcpwarden/
 .env
 *.log
+secrets.env

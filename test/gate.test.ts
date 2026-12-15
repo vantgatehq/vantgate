@@ -347,3 +347,10 @@ test('pins: a server whose name or version changes is refused', () => {
   warn.gate.fromClient(req(1, 'initialize', {}));
   assert.ok(JSON.parse(warn.gate.fromServer(result(1, { serverInfo: { name: 'files', version: '2.0.0' } })).toClient!).result);
 });
+
+test('policy: the shipped example and demo policies parse', () => {
+  for (const file of ['mcpwarden.example.yaml', 'demo/policy.yaml']) {
+    const p = parsePolicy(readFileSync(join(import.meta.dirname, '..', file), 'utf8'));
+    assert.equal(p.default, 'deny', file);
+  }
+});

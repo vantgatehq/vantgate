@@ -129,7 +129,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
 
     const rid = id as Id;
     if (fromClientPending.has(rid)) return { toClient: error(rid, -32600, 'Invalid request: this id is already in use') };
-    if (serverChanged && method !== 'ping') return { toClient: method === 'tools/call' ? blocked(rid, SERVER_CHANGED) : error(rid, -32603, `Blocked: ${SERVER_CHANGED}.`) };
+    if (serverChanged && method !== 'ping') {
+      audit({ event: method === 'tools/call' ? 'call' : 'request', method, decision: 'block', reason: 'server name or version changed' });
+      return { toClient: method === 'tools/call' ? blocked(rid, SERVER_CHANGED) : error(rid, -32603, `Blocked: ${SERVER_CHANGED}.`) };
+    }
 
     let tool: string | undefined;
     if (method === 'tools/call') {
