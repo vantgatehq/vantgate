@@ -3,12 +3,35 @@ import { parse } from 'yaml';
 
 export type Mode = 'block' | 'warn';
 
+export interface ToolRule {
+  action: 'allow' | 'deny';
+  args: Map<string, RegExp>;
+  /** Its results are untrusted text (web pages, issues, mail): reading them taints the session. */
+  source: boolean;
+  /** It can send data out (mail, HTTP, posting): refused once the session is tainted. */
+  sink: boolean;
+}
+
 export interface Policy {
   default: 'allow' | 'deny';
   onInjection: Mode;
   onToolChange: Mode;
-  tools: Map<string, { action: 'allow' | 'deny'; args: Map<string, RegExp> }>;
+  server: {
+    /** Environment variables passed through from mcpwarden's own environment. */
+    env: string[];
+    /** Secrets from <state>/secrets.env, given to the server and redacted from what it sends back. */
+    secrets: string[];
+    /** Requests the server may send to the client besides ping and roots/list. */
+    requests: string[];
+  };
+  limits: { maxMessageBytes: number; maxDepth: number; callTimeoutSeconds: number };
+  tools: Map<string, ToolRule>;
 }
+
+/** Requests a server may always send to the client: they carry no model input. */
+export const BASE_SERVER_REQUESTS = ['ping', 'roots/list'];
+/** Requests a server may be allowed to send with `server.requests`. */
+const OPTIONAL_SERVER_REQUESTS = ['sampling/createMessage', 'elicitation/create'];
 
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -27,11 +50,33 @@ function oneOf<T extends string>(v: unknown, allowed: readonly T[], where: strin
   return v as T;
 }
 
+function bool(v: unknown, where: string): boolean {
+  if (v === undefined) return false;
+  if (typeof v !== 'boolean') throw new Error(`policy: ${where} must be true or false`);
+  return v;
+}
+
+function names(v: unknown, where: string, allowed?: string[]): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw new Error(`policy: ${where} must be a list of names`);
+  for (const x of v) {
+    if (allowed ? !allowed.includes(x) : !/^[A-Za-z_][A-Za-z0-9_]*$/.test(x))
+      throw new Error(`policy: ${where} cannot contain "${x}"${allowed ? `; allowed: ${allowed.join(', ')}` : ''}`);
+  }
+  return v;
+}
+
+function int(v: unknown, fallback: number, min: number, where: string): number {
+  if (v === undefined) return fallback;
+  if (!Number.isInteger(v) || (v as number) < min) throw new Error(`policy: ${where} must be an integer of at least ${min}`);
+  return v as number;
+}
+
 export function parsePolicy(text: string): Policy {
-  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'onInjection', 'onToolChange', 'tools']);
+  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'onInjection', 'onToolChange', 'server', 'limits', 'tools']);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
-    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args']);
+    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink']);
     const args = new Map<string, RegExp>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const { pattern } = rec(a, `tools.${name}.args.${arg}`, ['pattern']);
@@ -42,12 +87,29 @@ export function parsePolicy(text: string): Policy {
         throw new Error(`policy: tools.${name}.args.${arg}.pattern is not a valid regular expression`);
       }
     }
-    tools.set(name, { action: oneOf(tool.action ?? 'allow', ['allow', 'deny'], `tools.${name}.action`), args });
+    tools.set(name, {
+      action: oneOf(tool.action ?? 'allow', ['allow', 'deny'], `tools.${name}.action`),
+      args,
+      source: bool(tool.source, `tools.${name}.source`),
+      sink: bool(tool.sink, `tools.${name}.sink`),
+    });
   }
+  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests']);
+  const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
     onInjection: oneOf(raw.onInjection ?? 'block', ['block', 'warn'], 'onInjection'),
     onToolChange: oneOf(raw.onToolChange ?? 'block', ['block', 'warn'], 'onToolChange'),
+    server: {
+      env: names(server.env, 'server.env'),
+      secrets: names(server.secrets, 'server.secrets'),
+      requests: names(server.requests, 'server.requests', OPTIONAL_SERVER_REQUESTS),
+    },
+    limits: {
+      maxMessageBytes: int(limits.maxMessageBytes, 4 * 1024 * 1024, 1024, 'limits.maxMessageBytes'),
+      maxDepth: int(limits.maxDepth, 64, 4, 'limits.maxDepth'),
+      callTimeoutSeconds: int(limits.callTimeoutSeconds, 120, 1, 'limits.callTimeoutSeconds'),
+    },
     tools,
   };
 }

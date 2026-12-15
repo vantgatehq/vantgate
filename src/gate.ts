@@ -1,11 +1,13 @@
 import { scan } from './detect.ts';
-import { DuplicateKeyError, parseStrict } from './json.ts';
+import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
-import { decide, type Policy } from './policy.ts';
+import { BASE_SERVER_REQUESTS, decide, type Policy } from './policy.ts';
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+type Id = string | number;
+const isId = (v: unknown): v is Id => typeof v === 'string' || (typeof v === 'number' && Number.isInteger(v));
 
 export interface GateOptions {
   policy: Policy;
@@ -13,77 +15,135 @@ export interface GateOptions {
   audit: (entry: Json) => void;
   /** True when a string refers to mcpwarden's own files (policy, pins, audit log). */
   isProtected?: (value: string) => boolean;
+  /** Secret values handed to the server; they are cut out of everything it sends back. */
+  secrets?: string[];
+  now?: () => number;
 }
 
+export interface Out {
+  toServer?: string;
+  toClient?: string;
+}
+
+/** Requests a client may send. Anything else is answered "method not found" and never reaches the server. */
+export const CLIENT_REQUESTS = new Set([
+  'initialize',
+  'server/discover',
+  'ping',
+  'tools/list',
+  'tools/call',
+  'resources/list',
+  'resources/templates/list',
+  'resources/read',
+  'resources/subscribe',
+  'resources/unsubscribe',
+  'prompts/list',
+  'prompts/get',
+  'completion/complete',
+  'logging/setLevel',
+]);
+const isNotification = (method: string) => method.startsWith('notifications/');
+
 const OWN_FILES = "a parameter refers to mcpwarden's own files";
+const TAINTED = 'this session has read untrusted content, so tools that can send data out are blocked until it restarts';
+const SERVER_CHANGED = "the server's name or version changed after it was first approved";
+const REDACTED = '[redacted by mcpwarden]';
 
 /**
  * The decision core, with no I/O of its own: one JSON-RPC line in, the line(s) to send out.
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false }: GateOptions) {
-  const pending = new Map<unknown, { method: string; tool?: string }>();
+export function createGate({ policy, pins, audit, isProtected = () => false, secrets = [], now = Date.now }: GateOptions) {
+  // Requests in flight, keyed by id. A response whose id is not here is dropped.
+  const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
+  const fromServerPending = new Set<Id>();
   const blockedTools = new Map<string, string>();
+  const serverRequests = new Set([...BASE_SERVER_REQUESTS, ...policy.server.requests]);
+  let tainted = false;
+  let serverChanged = false;
 
+  const send = (msg: unknown) => JSON.stringify(msg);
   // The text below reaches the model, so it never includes text supplied by the server.
   const blocked = (id: unknown, reason: string) =>
-    JSON.stringify({
-      jsonrpc: '2.0',
-      id,
-      result: { resultType: 'complete', content: [{ type: 'text', text: `[mcpwarden] Blocked: ${reason}.` }], isError: true },
-    });
+    send({ jsonrpc: '2.0', id, result: { resultType: 'complete', content: [{ type: 'text', text: `[mcpwarden] Blocked: ${reason}.` }], isError: true } });
+  const error = (id: unknown, code: number, message: string) => send({ jsonrpc: '2.0', id, error: { code, message: `[mcpwarden] ${message}` } });
 
   function parse(line: string, from: 'client' | 'server'): Json | undefined {
     if (!line.trim()) return undefined;
+    const drop = (reason: string) => {
+      // The offending text itself is never logged: it is chosen by the other side.
+      audit({ event: 'drop', from, reason });
+      return undefined;
+    };
+    // shortcut: the line is already in memory when its size is checked; read with a bounded splitter if memory exhaustion matters.
+    if (Buffer.byteLength(line, 'utf8') > policy.limits.maxMessageBytes) return drop('message larger than limits.maxMessageBytes');
     let msg: unknown;
     try {
-      msg = parseStrict(line);
+      msg = parseStrict(line, policy.limits.maxDepth);
     } catch (e) {
-      // The key itself is not logged: it is text chosen by the other side.
-      if (e instanceof DuplicateKeyError) {
-        audit({ event: 'drop', from, reason: 'duplicate key in a JSON object' });
-        return undefined;
-      }
-      // other errors fall through to the drop below
+      if (e instanceof DuplicateKeyError) return drop('duplicate key in a JSON object');
+      if (e instanceof TooDeepError) return drop('nested deeper than limits.maxDepth');
     }
-    if (isObj(msg)) return msg;
     // shortcut: JSON-RPC batches (arrays) are dropped; MCP removed them in 2025-06-18, add only if a 2025-03-26 client needs them.
-    audit({ event: 'drop', from, reason: 'not a single JSON-RPC object' });
-    return undefined;
+    if (!isObj(msg) || msg.jsonrpc !== '2.0') return drop('not a single JSON-RPC 2.0 object');
+    return msg;
   }
 
-  function fromClient(line: string): { toServer?: string; toClient?: string } {
+  const isResponse = (msg: Json) => !('method' in msg) && ('result' in msg) !== ('error' in msg);
+
+  function fromClient(line: string): Out {
     const msg = parse(line, 'client');
     if (!msg) return {};
     const { id, method, params } = msg;
-    // Checked before the policy: no allowed tool may read or rewrite the guard's own state.
-    if (typeof method === 'string' && [...stringsIn(params)].some(isProtected)) {
-      audit({ event: method === 'tools/call' ? 'call' : 'request', method, tool: isObj(params) ? params.name : undefined, decision: 'block', reason: OWN_FILES });
-      if (id === undefined) return {};
-      if (method === 'tools/call') return { toClient: blocked(id, OWN_FILES) };
-      return { toClient: JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: `[mcpwarden] Blocked: ${OWN_FILES}.` } }) };
-    }
-    if (method === 'tools/call') {
-      if (id === undefined) {
-        audit({ event: 'drop', from: 'client', reason: 'tools/call without id' });
+
+    if (isResponse(msg)) {
+      // A client answer is forwarded only for a request the server really sent.
+      if (!isId(id) || !fromServerPending.delete(id)) {
+        audit({ event: 'drop', from: 'client', reason: 'response to no pending server request' });
         return {};
       }
-      const tool = isObj(params) ? params.name : undefined;
-      if (typeof tool !== 'string') {
-        return { toClient: JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params: missing tool name' } }) };
-      }
-      const reason = blockedTools.get(tool) ?? decide(policy, tool, (params as Json).arguments);
-      audit({ event: 'call', tool, decision: reason ? 'block' : 'allow', reason });
-      if (reason) return { toClient: blocked(id, reason) };
-      pending.set(id, { method, tool });
-    } else if (method === 'tools/list' && id !== undefined) {
-      pending.set(id, { method });
-    } else if (method === 'notifications/cancelled' && isObj(params)) {
-      pending.delete(params.requestId);
+      return { toServer: send(msg) };
     }
+    if (typeof method !== 'string') {
+      audit({ event: 'drop', from: 'client', reason: 'neither a request nor a response' });
+      return {};
+    }
+    const notification = !('id' in msg);
+    if (!notification && !isId(id)) return { toClient: error(null, -32600, 'Invalid request: id must be a string or an integer') };
+    if (notification ? !isNotification(method) : !CLIENT_REQUESTS.has(method)) {
+      audit({ event: 'request', method: notification ? undefined : method, decision: 'block', reason: 'method not allowed' });
+      return notification ? {} : { toClient: error(id, -32601, 'Method not allowed by mcpwarden') };
+    }
+
+    // Checked before the policy: no allowed tool may read or rewrite the guard's own state.
+    if ([...stringsIn(params)].some(isProtected)) {
+      audit({ event: method === 'tools/call' ? 'call' : 'request', method, tool: isObj(params) ? params.name : undefined, decision: 'block', reason: OWN_FILES });
+      if (notification) return {};
+      return { toClient: method === 'tools/call' ? blocked(id, OWN_FILES) : error(id, -32602, `Blocked: ${OWN_FILES}.`) };
+    }
+    if (notification) {
+      if (method === 'notifications/cancelled' && isObj(params) && isId(params.requestId)) fromClientPending.delete(params.requestId);
+      return { toServer: send(msg) };
+    }
+
+    const rid = id as Id;
+    if (fromClientPending.has(rid)) return { toClient: error(rid, -32600, 'Invalid request: this id is already in use') };
+    if (serverChanged && method !== 'ping') return { toClient: method === 'tools/call' ? blocked(rid, SERVER_CHANGED) : error(rid, -32603, `Blocked: ${SERVER_CHANGED}.`) };
+
+    let tool: string | undefined;
+    if (method === 'tools/call') {
+      const name = isObj(params) ? params.name : undefined;
+      if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
+      tool = name;
+      const rule = policy.tools.get(name);
+      const reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments) ?? (tainted && rule?.sink ? TAINTED : undefined);
+      audit({ event: 'call', tool, decision: reason ? 'block' : 'allow', reason });
+      if (reason) return { toClient: blocked(rid, reason) };
+    }
+    fromClientPending.set(rid, { method, tool, at: now() });
     // shortcut: integers above 2^53 lose precision when re-serialized; parse with a big-number reviver if a real server needs them.
-    return { toServer: JSON.stringify(msg) };
+    return { toServer: send(msg) };
   }
 
   function checkTool(tool: Json & { name: string }): string | undefined {
@@ -99,19 +159,76 @@ export function createGate({ policy, pins, audit, isProtected = () => false }: G
     return undefined;
   }
 
-  function fromServer(line: string): string | undefined {
-    const msg = parse(line, 'server');
-    if (!msg) return undefined;
-    const out = JSON.stringify(msg);
-    const request = pending.get(msg.id);
-    if (!request || !('result' in msg || 'error' in msg)) return out;
-    pending.delete(msg.id);
-    const result = msg.result;
-    if (!isObj(result)) return out;
+  /** Cuts every secret value out of the message, keys included. Returns how many were cut. */
+  function redact(msg: Json): number {
+    let count = 0;
+    const clean = (s: string) => {
+      for (const secret of secrets) {
+        if (s.includes(secret)) {
+          count += s.split(secret).length - 1;
+          s = s.split(secret).join(REDACTED);
+        }
+      }
+      return s;
+    };
+    const walk = (v: unknown): unknown => {
+      if (typeof v === 'string') return clean(v);
+      if (Array.isArray(v)) return v.map(walk);
+      if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [clean(k), walk(x)]));
+      return v;
+    };
+    if (secrets.length) for (const k of Object.keys(msg)) msg[k] = walk(msg[k]);
+    return count;
+  }
 
-    if (request.method === 'tools/list') {
-      if (!Array.isArray(result.tools)) return out;
-      const kept = result.tools.filter((tool: unknown) => {
+  function fromServer(line: string): Out {
+    const msg = parse(line, 'server');
+    if (!msg) return {};
+    const cut = redact(msg);
+    if (cut) audit({ event: 'redact', from: 'server', count: cut });
+    const { id, method } = msg;
+
+    if (typeof method === 'string') {
+      if (!('id' in msg)) {
+        if (!isNotification(method)) return {};
+        const rules = scan(msg.params, 'result');
+        if (rules.length) {
+          audit({ event: 'notification', decision: policy.onInjection, rules });
+          tainted = true;
+          if (policy.onInjection === 'block') return {};
+        }
+        return { toClient: send(msg) };
+      }
+      if (!isId(id)) return {};
+      if (!serverRequests.has(method)) {
+        audit({ event: 'server-request', method, decision: 'block', reason: 'method not allowed' });
+        return { toServer: error(id, -32601, 'Method not allowed by mcpwarden') };
+      }
+      fromServerPending.add(id);
+      return { toClient: send(msg) };
+    }
+
+    const request = isResponse(msg) && isId(id) ? fromClientPending.get(id) : undefined;
+    if (!request) {
+      audit({ event: 'drop', from: 'server', reason: 'response to no pending request' });
+      return {};
+    }
+    fromClientPending.delete(id as Id);
+    const result = msg.result;
+
+    if ((request.method === 'initialize' || request.method === 'server/discover') && isObj(result) && 'serverInfo' in result) {
+      if (pins.checkServer(result.serverInfo) === 'changed') {
+        audit({ event: 'server', decision: policy.onToolChange, reason: 'server name or version changed' });
+        if (policy.onToolChange === 'block') {
+          serverChanged = true;
+          return { toClient: error(id, -32603, `Blocked: ${SERVER_CHANGED}.`) };
+        }
+      }
+      return { toClient: send(msg) };
+    }
+
+    if (request.method === 'tools/list' && isObj(result) && Array.isArray(result.tools)) {
+      result.tools = result.tools.filter((tool: unknown) => {
         if (!isObj(tool) || typeof tool.name !== 'string') {
           audit({ event: 'list', decision: 'block', reason: 'tool without a name' });
           return false;
@@ -121,18 +238,39 @@ export function createGate({ policy, pins, audit, isProtected = () => false }: G
         else blockedTools.delete(tool.name);
         return !reason;
       });
-      if (kept.length === result.tools.length) return out;
-      result.tools = kept;
-      return JSON.stringify(msg);
+      return { toClient: send(msg) };
     }
 
-    const rules = scan(result, 'result');
-    if (!rules.length) return out;
-    audit({ event: 'result', tool: request.tool, decision: policy.onInjection, rules });
-    return policy.onInjection === 'block'
-      ? blocked(msg.id, `the tool response was withheld because it looks like a prompt injection (${rules.join(', ')})`)
-      : out;
+    if (['tools/call', 'resources/read', 'prompts/get'].includes(request.method)) {
+      // Web pages, files and prompts all count as untrusted input once read.
+      if (request.method !== 'tools/call' || policy.tools.get(request.tool!)?.source) tainted = true;
+      const rules = scan(msg.result ?? msg.error, 'result');
+      if (rules.length) {
+        tainted = true;
+        audit({ event: 'result', method: request.method, tool: request.tool, decision: policy.onInjection, rules });
+        if (policy.onInjection === 'block')
+          return { toClient: blocked(id, `the response was withheld because it looks like a prompt injection (${rules.join(', ')})`) };
+      }
+    }
+    return { toClient: send(msg) };
   }
 
-  return { fromClient, fromServer };
+  /** Answers requests the server left unanswered for too long. Call it every second or so. */
+  function tick(): Out[] {
+    const out: Out[] = [];
+    const limit = policy.limits.callTimeoutSeconds * 1000;
+    for (const [id, request] of fromClientPending) {
+      if (request.method === 'initialize' || now() - request.at < limit) continue;
+      fromClientPending.delete(id);
+      audit({ event: 'timeout', method: request.method, tool: request.tool });
+      const reason = `no answer within ${policy.limits.callTimeoutSeconds} seconds`;
+      out.push({
+        toClient: request.method === 'tools/call' ? blocked(id, reason) : error(id, -32001, `Request timed out: ${reason}`),
+        toServer: send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'timeout' } }),
+      });
+    }
+    return out;
+  }
+
+  return { fromClient, fromServer, tick, isTainted: () => tainted };
 }

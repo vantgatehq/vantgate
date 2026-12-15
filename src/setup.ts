@@ -1,0 +1,107 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
+import type { Policy } from './policy.ts';
+
+/** Where everything lives for one proxied server. Shared by the proxy and `mcpwarden doctor`. */
+export interface Setup {
+  penv: PathEnv;
+  dir: string;
+  policyFile: string;
+  secretsFile: string;
+  auditFile: string;
+  pinsFile: string;
+  command: string | undefined;
+  commandArgs: string[];
+  /** The server command line, used to name its pins file. */
+  server: string;
+}
+
+export function resolveSetup(options: { policy?: string; dir?: string }, positionals: string[]): Setup {
+  const penv: PathEnv = { cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env };
+  const dir = resolve(options.dir ?? defaultStateDir(penv));
+  const server = positionals.join(' ');
+  const [command, ...commandArgs] = positionals;
+  return {
+    penv,
+    dir,
+    policyFile: resolve(options.policy ?? join(dir, 'policy.yaml')),
+    secretsFile: join(dir, 'secrets.env'),
+    auditFile: join(dir, 'audit.jsonl'),
+    pinsFile: join(dir, `pins-${createHash('sha256').update(server).digest('hex').slice(0, 12)}.json`),
+    command,
+    commandArgs,
+    server,
+  };
+}
+
+export const realPath = (p: string) => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
+
+/**
+ * The policy and the state must live where the server cannot reach: not in the project the
+ * client started us in, and not in any folder named on the server's command line.
+ */
+export function locationProblems(s: Setup): string[] {
+  const reachable = [
+    s.penv.cwd,
+    ...s.commandArgs.filter((a) => {
+      try {
+        return statSync(a).isDirectory();
+      } catch {
+        return false;
+      }
+    }),
+  ].map((d) => realPath(resolve(d)));
+  const problems: string[] = [];
+  for (const [what, path] of [['policy file', s.policyFile], ['state folder', s.dir]] as const) {
+    const where = reachable.find((d) => isInside(path, d, s.penv.platform) || isInside(realPath(path), d, s.penv.platform));
+    if (where !== undefined) problems.push(`the ${what} ${path} is inside ${where}, which the server can reach; move it outside (default: ${defaultStateDir(s.penv)})`);
+  }
+  return problems;
+}
+
+/** Reads NAME=value lines. Only the names the policy asks for are returned. */
+export function loadSecrets(file: string, names: string[]): Map<string, string> {
+  const secrets = new Map<string, string>();
+  if (!names.length) return secrets;
+  if (!existsSync(file)) throw new Error(`secrets: the policy lists server.secrets but ${file} does not exist`);
+  const all = new Map<string, string>();
+  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
+    if (m) all.set(m[1]!, m[2]!.trim().replace(/^(['"])(.*)\1$/, '$2'));
+  }
+  for (const name of names) {
+    const value = all.get(name);
+    if (value === undefined) throw new Error(`secrets: ${name} is missing from ${file}`);
+    // A short value would be cut out of ordinary text everywhere it happens to appear.
+    if (value.length < 8) throw new Error(`secrets: ${name} is shorter than 8 characters`);
+    secrets.set(name, value);
+  }
+  return secrets;
+}
+
+// What a server needs to start at all; everything else in mcpwarden's environment stays behind.
+const BASE_ENV: Record<string, string[]> = {
+  win32: ['SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
+    'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'USERNAME'],
+  other: ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TZ'],
+};
+
+/** The server's environment: a small base, the names the policy passes, and the brokered secrets. */
+export function childEnv(policy: Policy, secrets: Map<string, string>, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  const out: Record<string, string> = {};
+  for (const name of [...(BASE_ENV[platform] ?? BASE_ENV.other!), ...policy.server.env]) {
+    const value = env[name];
+    if (value !== undefined) out[name] = value;
+  }
+  for (const [name, value] of secrets) out[name] = value;
+  return out;
+}

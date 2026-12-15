@@ -41,8 +41,15 @@ test('cli: proxies a real child process over stdio', async () => {
   const audit = readFileSync(join(dir, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(
     audit.map((e) => `${e.event}:${e.tool}:${e.decision}`),
-    ['list:add:block', 'call:delete_all:block', 'call:echo:allow', 'call:echo:allow', 'result:echo:block'],
+    ['start:undefined:undefined', 'list:add:block', 'call:delete_all:block', 'call:echo:allow', 'call:echo:allow', 'result:echo:block'],
   );
+  assert.deepEqual(audit[0].env.includes('PATH') || audit[0].env.includes('Path'), true);
+
+  const verify = spawn(process.execPath, [join(root, 'src/cli.ts'), 'verify-log', '--dir', dir], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let report = '';
+  verify.stdout.on('data', (d) => (report += d));
+  assert.equal((await once(verify, 'close'))[0], 0);
+  assert.match(report, /6 lines and the hash chain is intact/);
 });
 
 test('cli: refuses to start without a policy file', async () => {

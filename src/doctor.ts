@@ -1,0 +1,132 @@
+import { spawn } from 'node:child_process';
+import { existsSync, statSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { verifyAudit } from './audit.ts';
+import { createGate } from './gate.ts';
+import { openPins } from './pins.ts';
+import { loadPolicy, type Policy } from './policy.ts';
+import { childEnv, loadSecrets, locationProblems, type Setup } from './setup.ts';
+
+type Level = 'ok' | 'warn' | 'fail' | 'info';
+const MARK: Record<Level, string> = { ok: '[ ok ]', warn: '[warn]', fail: '[FAIL]', info: '[info]' };
+
+/**
+ * Checks a setup without changing anything: where the files are, what the policy allows, the
+ * audit chain, and (when a server command is given) which of the server's tools would be
+ * offered, hidden or blocked. Returns the exit code: 1 when anything failed.
+ */
+export async function doctor(s: Setup): Promise<number> {
+  let failed = false;
+  // `doctor` is not the proxy, so its report goes to stdout.
+  const say = (level: Level, text: string) => {
+    if (level === 'fail') failed = true;
+    process.stdout.write(`${MARK[level]} ${text}\n`);
+  };
+
+  const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
+  say(major > 22 || (major === 22 && minor >= 18) ? 'ok' : 'fail', `Node.js ${process.versions.node} (22.18 or newer needed)`);
+  say('info', `state folder: ${s.dir}`);
+  say('info', `policy file:  ${s.policyFile}`);
+  const problems = locationProblems(s);
+  for (const p of problems) say('fail', p);
+  if (!problems.length) say('ok', 'policy and state are outside the project and outside the folders given to the server');
+
+  let policy: Policy | undefined;
+  try {
+    policy = loadPolicy(s.policyFile);
+    say('ok', 'policy loads without errors');
+  } catch (e) {
+    say('fail', (e as Error).message);
+  }
+
+  if (policy) {
+    say(policy.default === 'deny' ? 'ok' : 'warn', `default: ${policy.default}${policy.default === 'allow' ? ' (tools not in the policy are allowed)' : ''}`);
+    say(policy.onInjection === 'block' ? 'ok' : 'warn', `onInjection: ${policy.onInjection}`);
+    say(policy.onToolChange === 'block' ? 'ok' : 'warn', `onToolChange: ${policy.onToolChange} (tool definitions and server version)`);
+    const rules = [...policy.tools.entries()];
+    const sinks = rules.filter(([, r]) => r.sink && r.action === 'allow').map(([n]) => n);
+    const sources = rules.filter(([, r]) => r.source).map(([n]) => n);
+    if (sinks.length) say('info', `tools that send data out (blocked after untrusted input): ${sinks.join(', ')}`);
+    if (sinks.length && !sources.length) say('info', 'no tool is marked source: only resources/read, prompts/get and detected injections taint the session');
+    for (const r of policy.server.requests) say('warn', `the server may send ${r} to the client`);
+    try {
+      const secrets = loadSecrets(s.secretsFile, policy.server.secrets);
+      if (secrets.size) say('ok', `secrets brokered to the server: ${[...secrets.keys()].join(', ')}`);
+      if (secrets.size && process.platform !== 'win32' && (statSync(s.secretsFile).mode & 0o077) !== 0)
+        say('warn', `${s.secretsFile} can be read by other users; run chmod 600 on it`);
+    } catch (e) {
+      say('fail', (e as Error).message);
+    }
+  }
+
+  const log = verifyAudit(s.auditFile);
+  if (!existsSync(s.auditFile)) say('info', 'no audit log yet');
+  else say(log.ok ? 'ok' : 'fail', log.ok ? `audit log: ${log.lines} lines, hash chain intact` : `audit log broken at line ${log.brokenAt}: ${log.reason}`);
+
+  if (s.command) {
+    // A package runner fetches whatever version is newest today unless the version is written down.
+    const words = [s.command, ...s.commandArgs];
+    const runner = words.findIndex((w) => /^(npx|uvx|bunx|dlx)(\.cmd|\.exe)?$/i.test(w!));
+    const pkg = runner < 0 ? undefined : words.slice(runner + 1).find((w) => !w!.startsWith('-'));
+    if (pkg) {
+      const pinned = pkg.slice(1).includes('@') || pkg.includes('==');
+      say(pinned ? 'ok' : 'warn', pinned ? `server package version is pinned: ${pkg}` : `the server package "${pkg}" has no version; write it as ${pkg}@<version> so an update cannot slip in`);
+    }
+    if (policy) await probe(s, policy, say);
+  } else {
+    say('info', 'add "-- <server command>" to also check which tools the server would offer');
+  }
+  return failed ? 1 : 0;
+}
+
+async function probe(s: Setup, policy: Policy, say: (level: Level, text: string) => void) {
+  let env: Record<string, string>;
+  try {
+    env = childEnv(policy, loadSecrets(s.secretsFile, policy.server.secrets), process.env, process.platform);
+  } catch {
+    return; // already reported above
+  }
+  const gate = createGate({ policy, pins: openPins(s.pinsFile, s.server, { readOnly: true }), audit: () => {} });
+  const child = spawn(s.command!, s.commandArgs, { stdio: ['pipe', 'pipe', 'ignore'], env });
+  const lines = createInterface({ input: child.stdout });
+  const replies = new Map<number, { raw: unknown; passed?: string }>();
+  let wake: () => void = () => {};
+  lines.on('line', (line) => {
+    try {
+      const raw = JSON.parse(line);
+      replies.set(raw.id, { raw, passed: gate.fromServer(line).toClient });
+      wake();
+    } catch {
+      // not a reply we asked for
+    }
+  });
+  const ask = async (id: number, method: string, params: unknown) => {
+    const out = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+    if (out.toServer) child.stdin.write(out.toServer + '\n');
+    const deadline = Date.now() + 20_000;
+    while (!replies.has(id) && Date.now() < deadline) await new Promise<void>((r) => ((wake = r), setTimeout(r, 200)));
+    return replies.get(id);
+  };
+  child.on('error', () => {});
+  try {
+    const init = await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mcpwarden-doctor', version: '0' } });
+    if (!init) return say('fail', 'the server did not answer initialize within 20 seconds');
+    const info = (init.raw as { result?: { serverInfo?: { name?: string; version?: string } } }).result?.serverInfo;
+    say(init.passed?.includes('"error"') ? 'fail' : 'ok', `server: ${info?.name ?? '?'} ${info?.version ?? '?'}${init.passed?.includes('changed') ? ' (CHANGED since it was pinned)' : ''}`);
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    const list = await ask(2, 'tools/list', {});
+    if (!list) return say('fail', 'the server did not answer tools/list within 20 seconds');
+    const all = ((list.raw as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((t) => t.name);
+    const kept = new Set((JSON.parse(list.passed ?? '{}').result?.tools ?? []).map((t: { name: string }) => t.name));
+    for (const name of all) {
+      const rule = policy.tools.get(name);
+      if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection or changed since it was pinned)`);
+      else if (!rule) say(policy.default === 'allow' ? 'warn' : 'info', `tool ${name}: not in the policy, so ${policy.default === 'allow' ? 'allowed' : 'blocked'}`);
+      else if (rule.action === 'deny') say('info', `tool ${name}: denied by the policy`);
+      else
+        say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.sink ? ', sends data out' : ''}`);
+    }
+  } finally {
+    child.kill();
+  }
+}
