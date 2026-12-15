@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { openAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
+import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { doctor } from './doctor.ts';
 import { createGate, type Out } from './gate.ts';
 import { protectPaths } from './paths.ts';
@@ -19,6 +20,8 @@ const USAGE = `usage:
   mcpwarden init [--dir <state dir>]
   mcpwarden bug-report [--dir <state dir>] [-- <server command> [args...]]
   mcpwarden bugs [--dir <state dir>]
+  mcpwarden bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
+  mcpwarden bugs send [--dir <state dir>]
   mcpwarden doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   mcpwarden verify-log [--dir <state dir>]`;
 
@@ -42,7 +45,7 @@ const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), '
 const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -56,6 +59,30 @@ if (sub === 'init') {
   } else {
     copyFileSync(join(pkgRoot, 'mcpwarden.example.yaml'), setup.policyFile);
     process.stdout.write(`created ${setup.policyFile}\nedit it, then check with: mcpwarden doctor -- <server command>\n`);
+  }
+} else if (sub === 'bugs' && args.positionals[0] === 'share') {
+  const on = args.positionals[1];
+  if (on !== 'on' && on !== 'off') fail('bugs share takes "on" or "off"');
+  mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+  try {
+    const c = writeShareConfig(setup.dir, on === 'on', args.values.endpoint);
+    process.stdout.write(
+      c.enabled
+        ? `bug sharing is on: recorded bugs (scrubbed type, message, stack, versions, counts) go to ${c.endpoint}\nsee them first with: mcpwarden bugs\n`
+        : 'bug sharing is off\n',
+    );
+  } catch (e) {
+    fail((e as Error).message);
+  }
+} else if (sub === 'bugs' && args.positionals[0] === 'send') {
+  const config = readShareConfig(setup.dir);
+  if (!config?.enabled) fail('bug sharing is off; turn it on with: mcpwarden bugs share on --endpoint <url>');
+  if (!existsSync(join(setup.dir, 'bugs.sqlite'))) process.stdout.write('no bugs recorded\n');
+  else {
+    const store = openBugStore(setup.dir, version);
+    const n = await shareBugs(store, config);
+    store.close();
+    process.stdout.write(`sent ${n} bug record(s)\n`);
   }
 } else if (sub === 'bugs') {
   // Read-only listing of what the proxy recorded about its own failures.
@@ -171,6 +198,20 @@ async function runProxy() {
 
   const timer = setInterval(() => gate.tick().forEach(write), 1000);
   timer.unref();
+
+  // Opt-in bug sharing: once per start, in the background, only when there is something new.
+  // It never delays or fails the proxy; any error just leaves the bugs for the next start.
+  const share = readShareConfig(setup.dir);
+  if (share?.enabled && existsSync(join(setup.dir, 'bugs.sqlite'))) {
+    setTimeout(() => {
+      try {
+        bugs ??= openBugStore(setup.dir, version);
+        void shareBugs(bugs, share).catch(() => {});
+      } catch {
+        // the bug database is unreadable; nothing to share
+      }
+    }, 2000).unref();
+  }
 
   child.on('close', (code) => {
     // exitCode, not exit(): lets pending stdout writes flush before the process ends.

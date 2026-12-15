@@ -30,6 +30,8 @@ MCP 클라이언트
 │ setup.ts  경로·비밀값·서버 환경 준비     │
 │ doctor.ts 설정 점검 (mcpwarden doctor)   │
 │ audit.ts  해시 체인 감사 로그            │
+│ bugs.ts   내부 오류 기록 (bugs.sqlite)   │
+│ bugshare.ts 버그 공유 (켰을 때만)        │
 │   │                                      │
 │ gate.ts   판단 핵심 (입출력 없음)         │
 │   ├─ json.ts    중복 키·깊이 검사 파서    │
@@ -48,6 +50,8 @@ MCP 클라이언트
    ▼
 MCP 서버 (자식 프로세스)
 ```
+
+버그 수집 서버(`server/collector.ts`)는 별도 프로그램입니다. `bugs share on`을 켠 설치만 `POST /v1/bugs`로 지운 오류 기록을 보내고, 서버는 같은 검사(`validatePayload`)와 다시 지우기를 거쳐 버그별 횟수와 설치 수를 모읍니다. 조회(`GET /v1/bugs`)는 관리자 토큰이 있어야 합니다. 보내는 IP 주소는 속도 제한에만 쓰고 저장하지 않습니다.
 
 클라이언트 입장에서는 mcpwarden이 서버이고, 서버 입장에서는 mcpwarden이 클라이언트입니다. 양쪽 모두 코드를 고칠 필요가 없습니다.
 

@@ -33,6 +33,8 @@ export interface BugRow {
   first_seen: string;
   last_seen: string;
   count: number;
+  /** How much of `count` has already been shared with the collector. */
+  sent: number;
 }
 
 const SCHEMA = `
@@ -88,6 +90,9 @@ export function fingerprint(kind: string, where: string, stack: string, message:
 export interface BugStore {
   record(error: unknown, ctx: BugContext): void;
   list(limit?: number): BugRow[];
+  /** Rows with occurrences not yet shared. */
+  unsent(limit?: number): BugRow[];
+  markSent(rows: Pick<BugRow, 'fingerprint' | 'version' | 'count'>[]): void;
   close(): void;
 }
 
@@ -102,6 +107,9 @@ export function openBugStore(stateDir: string, version: string): BugStore {
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
   const db = new DatabaseSync(join(stateDir, 'bugs.sqlite'));
   db.exec(SCHEMA);
+  // Added after 0.1.0's first schema; older databases get the column on open.
+  const columns = db.prepare('PRAGMA table_info(bugs)').all() as { name: string }[];
+  if (!columns.some((c) => c.name === 'sent')) db.exec('ALTER TABLE bugs ADD COLUMN sent INTEGER NOT NULL DEFAULT 0');
   const upsert = db.prepare(`
     INSERT INTO bugs (fingerprint, version, kind, where_, method, message, stack, node, os, first_seen, last_seen)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -118,6 +126,13 @@ export function openBugStore(stateDir: string, version: string): BugStore {
     },
     list(limit = 20) {
       return db.prepare('SELECT * FROM bugs ORDER BY last_seen DESC LIMIT ?').all(limit) as unknown as BugRow[];
+    },
+    unsent(limit = 50) {
+      return db.prepare('SELECT * FROM bugs WHERE count > sent ORDER BY last_seen DESC LIMIT ?').all(limit) as unknown as BugRow[];
+    },
+    markSent(rows) {
+      const mark = db.prepare('UPDATE bugs SET sent = ? WHERE fingerprint = ? AND version = ?');
+      for (const r of rows) mark.run(r.count, r.fingerprint, r.version);
     },
     close: () => db.close(),
   };

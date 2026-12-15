@@ -120,12 +120,24 @@ mcpwarden verify-log
 
 ## 버그 신고
 
-mcpwarden 자체가 오류를 내거나 죽으면, 그 내용이 상태 폴더의 로컬 버그 데이터베이스(`bugs.sqlite`)에 자동으로 기록됩니다. 같은 버그는 한 줄로 묶여 횟수가 올라갑니다. 기록되는 것은 오류 종류, 따옴표 안 글·경로·긴 토큰을 지운 메시지, mcpwarden 코드 안의 함수 이름과 줄 번호뿐입니다. 메시지 내용, 도구 인자, 정책, 환경 변수, 비밀값은 기록하지 않고, 어디로도 보내지 않습니다.
+mcpwarden 자체가 오류를 내거나 죽으면, 그 내용이 상태 폴더의 로컬 버그 데이터베이스(`bugs.sqlite`)에 자동으로 기록됩니다. 같은 버그는 한 줄로 묶여 횟수가 올라갑니다. 기록되는 것은 오류 종류, 따옴표 안 글·경로·긴 토큰을 지운 메시지, mcpwarden 코드 안의 함수 이름과 줄 번호뿐입니다. 메시지 내용, 도구 인자, 정책, 환경 변수, 비밀값은 기록하지 않습니다. 직접 켜기 전에는 어디로도 보내지 않습니다.
 
 ```
 mcpwarden bugs          # 기록된 내부 오류 목록
 mcpwarden bug-report -- <서버 명령>   # 이슈에 붙여 넣을 진단 보고 (홈 폴더·사용자 이름 가림)
 ```
+
+### 버그 자동 공유 (선택, 기본은 꺼짐)
+
+켜 두면 기록된 내부 오류를 프로젝트의 버그 수집 서버로 보냅니다. 프록시를 시작할 때 한 번, 뒤에서 조용히 보내고, 실패해도 프록시에는 영향이 없습니다(다음 시작 때 다시 보냄).
+
+```
+mcpwarden bugs share on --endpoint https://<수집 서버 주소>
+mcpwarden bugs send     # 지금 바로 보내기
+mcpwarden bugs share off
+```
+
+보내는 것은 `mcpwarden bugs`에 보이는 줄 그대로입니다: 오류 종류, 지운 메시지, mcpwarden 코드의 함수와 줄 번호, mcpwarden·Node 버전, OS 이름, 횟수, 처음·마지막 시각, 그리고 몇 대의 설치에서 났는지 세기 위한 무작위 설치 ID(`bug-sharing.json`). 정책, 감사 로그, 경로, 환경 변수, 서버 명령은 보내지 않습니다. 수집 서버는 https만 받고(이 컴퓨터 안의 주소는 예외), 받은 내용을 다시 검사하고 지웁니다. 수집 서버 코드는 저장소의 `server/`에 있습니다.
 
 [이슈 양식](https://github.com/bider-web/mcpwarden/issues/new/choose)에 `bug-report` 출력을 붙여 주세요. 차단해야 할 것이 통과하는 보안 문제는 [비공개 신고](https://github.com/bider-web/mcpwarden/security/advisories/new)로 부탁드립니다.
 
@@ -139,6 +151,7 @@ mcpwarden bug-report -- <서버 명령>   # 이슈에 붙여 넣을 진단 보�
 npm test           # 단위·공격 회귀·퍼징·종단 테스트
 npm run test:dist  # 빌드한 dist/로 종단 테스트
 npm run typecheck
+ADMIN_TOKEN=<24자 이상> node server/main.ts --port 8787 --db collected.sqlite   # 버그 수집 서버
 npm pack           # 배포 파일 만들기 (dist/와 예시 정책만 들어감)
 ```
 
