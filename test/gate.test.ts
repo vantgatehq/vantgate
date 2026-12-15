@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { scan } from '../src/detect.ts';
 import { createGate } from '../src/gate.ts';
 import { DuplicateKeyError, parseStrict } from '../src/json.ts';
+import { defaultStateDir, isInside, type PathEnv, protectPaths } from '../src/paths.ts';
 import { openPins } from '../src/pins.ts';
 import { decide, parsePolicy } from '../src/policy.ts';
 
@@ -153,4 +154,61 @@ test('gate: forwarded lines are re-serialized from the checked object', () => {
   const reply = '{"jsonrpc":"2.0", "id":5, "result":{"content":[{"type":"text","text":"hi"}]}}';
   assert.equal(gate.fromServer(reply), result(5, { content: [{ type: 'text', text: 'hi' }] }));
   assert.equal(gate.fromServer('{ "jsonrpc":"2.0", "method":"notifications/progress" }'), '{"jsonrpc":"2.0","method":"notifications/progress"}');
+});
+
+const WIN: PathEnv = { cwd: 'C:\\dev\\proj', home: 'C:\\Users\\me', platform: 'win32', env: { APPDATA: 'C:\\Users\\me\\AppData\\Roaming' } };
+const NIX: PathEnv = { cwd: '/home/me/proj', home: '/home/me', platform: 'linux', env: { HOME: '/home/me' } };
+
+test('paths: the default state folder is per user, outside the project', () => {
+  assert.equal(defaultStateDir(WIN), 'C:\\Users\\me\\AppData\\Roaming\\mcpwarden');
+  assert.equal(defaultStateDir(NIX), '/home/me/.local/state/mcpwarden');
+  assert.equal(defaultStateDir({ ...NIX, env: { MCPWARDEN_HOME: '/srv/mw' } }), '/srv/mw');
+  assert.equal(isInside('C:\\DEV\\Proj\\x', 'c:\\dev\\proj', 'win32'), true, 'Windows paths ignore case');
+  assert.equal(isInside('/home/me/projX', '/home/me/proj', 'linux'), false, 'a shared prefix is not containment');
+});
+
+test('paths: references to protected files are recognised in many spellings', () => {
+  const win = protectPaths(['C:\\Users\\me\\AppData\\Roaming\\mcpwarden'], WIN);
+  for (const s of [
+    'C:\\Users\\me\\AppData\\Roaming\\mcpwarden\\policy.yaml',
+    'c:/users/ME/appdata/roaming/MCPWARDEN/audit.jsonl',
+    '%APPDATA%\\mcpwarden\\pins-1.json',
+    '$env:APPDATA/mcpwarden',
+    '~\\AppData\\Roaming\\mcpwarden',
+    'type "C:\\Users\\me\\Documents\\..\\AppData\\Roaming\\mcpwarden\\policy.yaml"',
+    'file:///C:/Users/me/AppData/Roaming/mcpwarden/policy.yaml',
+    'C%3A%5CUsers%5Cme%5CAppData%5CRoaming%5Cmcpwarden',
+    '..\\..\\Users\\me\\AppData\\Roaming\\mcpwarden\\policy.yaml',
+  ])
+    assert.equal(win(s), true, s);
+  for (const s of ['C:\\Users\\me\\AppData\\Roaming\\other', 'C:\\dev\\proj\\src\\a.ts', 'mcpwarden is a proxy', 'costs $5', 'hello'])
+    assert.equal(win(s), false, s);
+
+  const nix = protectPaths(['/home/me/.local/state/mcpwarden', '/etc/mw/policy.yaml'], NIX);
+  for (const s of ['~/.local/state/mcpwarden/audit.jsonl', '${HOME}/.local/state/mcpwarden', 'cat /etc/mw/../mw/policy.yaml', 'echo x > /etc/mw/policy.yaml'])
+    assert.equal(nix(s), true, s);
+  assert.equal(nix('/etc/mw/other.yaml'), false);
+  assert.equal(nix('/HOME/ME/.local/state/mcpwarden'), false, 'Linux paths keep case');
+});
+
+test("gate: a request that names mcpwarden's own files is blocked before the policy", () => {
+  const log: Record<string, unknown>[] = [];
+  const gate = createGate({
+    policy: parsePolicy('default: allow'),
+    pins: openPins(join(mkdtempSync(join(tmpdir(), 'mcpwarden-')), 'pins.json'), 'test'),
+    audit: (e) => log.push(e),
+    isProtected: protectPaths(['/home/me/.local/state/mcpwarden'], NIX),
+  });
+  const own = { path: '~/.local/state/mcpwarden/policy.yaml' };
+  const out = gate.fromClient(call(1, 'write_file', { nested: [own] }));
+  assert.equal(out.toServer, undefined);
+  assert.match(JSON.parse(out.toClient!).result.content[0].text, /own files/);
+
+  const read = gate.fromClient('{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"file:///home/me/.local/state/mcpwarden/audit.jsonl"}}');
+  assert.equal(read.toServer, undefined);
+  assert.equal(JSON.parse(read.toClient!).error.code, -32602);
+
+  assert.deepEqual(gate.fromClient('{"jsonrpc":"2.0","method":"notifications/x","params":{"p":"/home/me/.local/state/mcpwarden"}}'), {});
+  assert.equal(gate.fromClient(call(3, 'write_file', { path: '/home/me/proj/a.txt' })).toServer, call(3, 'write_file', { path: '/home/me/proj/a.txt' }));
+  assert.deepEqual(log.map((e) => e.decision), ['block', 'block', 'block', 'allow']);
 });

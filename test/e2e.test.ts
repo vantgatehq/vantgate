@@ -52,3 +52,22 @@ test('cli: refuses to start without a policy file', async () => {
   const [code] = await once(proxy, 'close');
   assert.equal(code, 2);
 });
+
+test('cli: refuses to start when its state would be inside the project or a server folder', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'mcpwarden-e2e-'));
+  const policy = join(outside, 'policy.yaml');
+  writeFileSync(policy, 'default: deny\n');
+  const run = async (args: string[]) => {
+    const proxy = spawn(process.execPath, [join(root, 'src/cli.ts'), ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    let err = '';
+    proxy.stderr.on('data', (d) => (err += d));
+    const [code] = await once(proxy, 'close');
+    return { code, err };
+  };
+  const inProject = await run(['--policy', policy, '--dir', join(root, '.mcpwarden'), '--', process.execPath, '-e', '']);
+  assert.equal(inProject.code, 2);
+  assert.match(inProject.err, /state folder .* is inside/);
+  const inServerRoot = await run(['--policy', policy, '--dir', join(outside, 'state'), '--', process.execPath, 'server.js', outside]);
+  assert.equal(inServerRoot.code, 2);
+  assert.match(inServerRoot.err, /policy file .* is inside/);
+});

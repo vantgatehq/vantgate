@@ -7,7 +7,7 @@ MCP 클라이언트와 MCP 서버(stdio) 사이에서 도구 호출을 통제하
 - `npm test`: 전체 테스트 (Node 내장 테스트 러너, 빌드 불필요)
 - `npm run typecheck`: 타입 검사
 - `npm run build`: `dist/`로 컴파일 (배포용)
-- 개발 중 실행: `node src/cli.ts --policy mcpwarden.yaml -- <서버 명령>`
+- 개발 중 실행: `node src/cli.ts --policy <프로젝트 밖 경로>/policy.yaml -- <서버 명령>` (정책·상태 폴더가 프로젝트 안이면 시작을 거부한다)
 
 ## 반드시 지킬 규칙
 

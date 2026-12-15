@@ -1,5 +1,6 @@
 import { scan } from './detect.ts';
 import { DuplicateKeyError, parseStrict } from './json.ts';
+import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
 import { decide, type Policy } from './policy.ts';
 
@@ -10,14 +11,18 @@ export interface GateOptions {
   policy: Policy;
   pins: Pins;
   audit: (entry: Json) => void;
+  /** True when a string refers to mcpwarden's own files (policy, pins, audit log). */
+  isProtected?: (value: string) => boolean;
 }
+
+const OWN_FILES = "a parameter refers to mcpwarden's own files";
 
 /**
  * The decision core, with no I/O of its own: one JSON-RPC line in, the line(s) to send out.
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false }: GateOptions) {
   const pending = new Map<unknown, { method: string; tool?: string }>();
   const blockedTools = new Map<string, string>();
 
@@ -52,6 +57,13 @@ export function createGate({ policy, pins, audit }: GateOptions) {
     const msg = parse(line, 'client');
     if (!msg) return {};
     const { id, method, params } = msg;
+    // Checked before the policy: no allowed tool may read or rewrite the guard's own state.
+    if (typeof method === 'string' && [...stringsIn(params)].some(isProtected)) {
+      audit({ event: method === 'tools/call' ? 'call' : 'request', method, tool: isObj(params) ? params.name : undefined, decision: 'block', reason: OWN_FILES });
+      if (id === undefined) return {};
+      if (method === 'tools/call') return { toClient: blocked(id, OWN_FILES) };
+      return { toClient: JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: `[mcpwarden] Blocked: ${OWN_FILES}.` } }) };
+    }
     if (method === 'tools/call') {
       if (id === undefined) {
         audit({ event: 'drop', from: 'client', reason: 'tools/call without id' });

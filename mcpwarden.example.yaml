@@ -1,4 +1,5 @@
-# mcpwarden 정책 예시. 이 파일을 mcpwarden.yaml로 복사해서 고쳐 쓰세요.
+# mcpwarden 정책 예시. 이 파일을 상태 폴더의 policy.yaml로 복사해서 고쳐 쓰세요.
+# (Windows: %APPDATA%\mcpwarden\policy.yaml, Linux: ~/.local/state/mcpwarden/policy.yaml)
 # 정책 파일이 없거나 오타가 있으면 프록시는 시작하지 않습니다.
 
 # 아래 tools에 없는 도구를 어떻게 할지: allow 또는 deny (기본값 deny)
@@ -9,7 +10,7 @@ default: deny
 onInjection: block
 
 # 처음 승인된 뒤 도구 정의가 바뀌었을 때: block 또는 warn (기본값 block)
-# 바뀐 정의를 받아들이려면 .mcpwarden/pins-*.json 파일을 지우세요.
+# 바뀐 정의를 받아들이려면 상태 폴더의 pins-*.json 파일을 지우세요.
 onToolChange: block
 
 tools:
