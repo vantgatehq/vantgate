@@ -1,6 +1,6 @@
 # Vantgate
 
-**Beta (0.1.0).** Vantgate is a security proxy for MCP servers that run over stdio. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
+**Beta (0.1.1).** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
 
 This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
 
@@ -30,6 +30,8 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 | Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session. |
 | Rug pulls | Tool definitions and the server's name and version are pinned the first time they are seen. A change is blocked until you approve it, and so is a tool the server adds after the list was approved, until you name it in the policy. |
 | Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked. |
+| Personal data in results | Email addresses, phone numbers, card numbers and Korean resident registration numbers in server output can be masked before the model sees them (`redact`). |
+| Risky actions | A tool marked `confirm` runs only after the user approves that exact call in the client. The model cannot answer for the user, and an approval cannot be reused for other arguments. |
 | Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling or elicitation the policy doesn't permit (whether sent directly or as an input request inside a result) and unknown result types are rejected. Every message that passes is re-serialized from the parsed form. |
 | Tampering with Vantgate itself | The policy, pins and logs live outside the project folder, and any request that names those paths is blocked. Vantgate refuses to start if the server could reach them. |
 | Resource exhaustion | Message size and nesting depth are capped, calls that never get an answer time out, and `perMinute` caps how often a tool can be called. |
@@ -37,7 +39,7 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 
 ## Tested against real servers
 
-Before this release Vantgate was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of Vantgate's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
+Before this release Vantgate was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of Vantgate's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. For 0.1.1, `server-everything` was also run as a remote server over Streamable HTTP: rate limits, personal data masking and user confirmation (yes, no, and a yes reused for other arguments) behaved the same as over stdio. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
 
 ## Genuine releases
 
@@ -101,12 +103,13 @@ npm install -g vantgate
    ```yaml
    default: deny
    onInjection: block
+   redact: [email, phone, card, kr-rrn]   # personal data masked in everything the server returns
    tools:
      read_note:
        args:
          name: { pattern: "^[a-z0-9-]+$" }
      fetch_page: { source: true }   # untrusted input: taints the session
-     send_email: { sink: true, perMinute: 10 }   # sends data out: blocked once tainted, at most 10 calls a minute
+     send_email: { sink: true, perMinute: 10, confirm: true }   # sends data out: blocked once tainted, at most 10 a minute, the user approves each call
      run_query: { action: deny }
    ```
 
@@ -138,6 +141,25 @@ npm install -g vantgate
    On Windows, commands installed by npm (`vantgate`, `npx`) are `.cmd` files and won't start without a shell. Prefix both with `cmd /c`: `claude mcp add files -- cmd /c vantgate -- cmd /c npx -y ...`. In a configuration file that is `"command": "cmd"`, `"args": ["/c", "vantgate", "--", "cmd", "/c", "npx", ...]`.
 
    Pin the server package to a version. Without one, `npx` fetches whatever is newest on every start, and `doctor` warns about it.
+
+4. For a remote server, give its URL with `--url` instead of a command. Vantgate still talks to your client over stdio and sends each message to the server over Streamable HTTP (2026-07-28, or the 2025-11-25 binding with sessions). Only `https` is accepted, except for `localhost`.
+
+   ```
+   vantgate doctor --url https://mcp.example.com/mcp
+   claude mcp add remote -- vantgate --url https://mcp.example.com/mcp
+   ```
+
+   If the server needs a token, keep it in `secrets.env` and name it in the policy; it is sent as `Authorization: Bearer <token>` and is never put in the URL:
+
+   ```yaml
+   server:
+     secrets: [REMOTE_TOKEN]
+     bearer: REMOTE_TOKEN
+   ```
+
+### Asking the user before a call
+
+`confirm: true` on a tool makes Vantgate ask the user before each call, through the client's own form prompt (elicitation). The question shows the tool and its arguments. On a no, the call is blocked; on a yes, it goes ahead unchanged. The yes is tied to those exact arguments with a key that only Vantgate holds, so the model can't approve its own call. A client that can't show prompts gets a refusal instead.
 
 ## Secrets
 

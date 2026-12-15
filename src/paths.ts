@@ -60,7 +60,12 @@ export function protectPaths(paths: string[], penv: PathEnv): (value: string) =>
     for (const f of [...forms]) forms.add(expand(f, penv));
     for (const form of forms) {
       const flat = fold(slashes(form), penv.platform);
-      for (const n of needles) if (flat.includes(n)) return true;
+      // The name must end where the match ends: "/state" is in "/state/x" but not in "/state-old/x".
+      for (const n of needles) {
+        for (let i = flat.indexOf(n); i >= 0; i = flat.indexOf(n, i + 1)) {
+          if (!/[\p{L}\p{N}_.~-]/u.test(flat[i + n.length] ?? '')) return true;
+        }
+      }
       // Each word on its own, resolved, so "/a/b/../c" and relative paths are caught too.
       for (let token of form.split(/[\s"'`=,;|&<>()]+/)) {
         token = token.replace(/^file:\/\/(localhost)?/i, '');

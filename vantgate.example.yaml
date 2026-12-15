@@ -14,6 +14,10 @@ onInjection: block
 # 처음 승인된 목록 뒤에 새로 생긴 도구도 여기에 따라 막힙니다. 정책에 이름을 적으면 허용됩니다.
 onToolChange: block
 
+# 서버가 돌려주는 글에서 가릴 개인정보 종류: email, phone, card(카드번호, Luhn 검사 통과만), kr-rrn(주민등록번호)
+# 비워 두면 가리지 않습니다.
+redact: [email, phone, card, kr-rrn]
+
 server:
   # 서버에 그대로 넘길 환경 변수. PATH 같은 기본 변수는 따로 적지 않아도 넘어갑니다.
   env: []
@@ -22,6 +26,8 @@ server:
   # 서버가 클라이언트에 보낼 수 있는 요청. ping과 roots/list는 늘 허용됩니다.
   # sampling/createMessage(서버가 모델에게 글을 쓰게 함), elicitation/create(사용자에게 입력 요청)는 여기에 적어야 허용됩니다.
   requests: []
+  # 원격 서버(--url)에 보낼 토큰: secrets에 적은 이름 하나. Authorization: Bearer <값> 헤더로 보냅니다.
+  # bearer: REMOTE_TOKEN
 
 limits:
   maxMessageBytes: 4194304   # 이보다 큰 메시지는 버림 (기본 4 MiB)
@@ -48,6 +54,9 @@ tools:
     sink: true
     # 1분 동안 부를 수 있는 최대 횟수 (없으면 제한 없음)
     perMinute: 10
+    # 부를 때마다 사용자에게 인자를 보여 주고 허락을 받음(클라이언트의 elicitation 사용).
+    # 거절하면 차단, 사용자에게 물을 수 없는 클라이언트면 차단.
+    confirm: true
 
   # 항상 차단. 도구 목록에서도 빠져 모델에게 보이지 않습니다.
   delete_file: { action: deny }

@@ -1,17 +1,40 @@
 {
   "name": "vantgate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Beta: security proxy for MCP stdio servers: tool allowlists, injection filtering, taint tracking, credential brokering and a tamper-evident audit log",
-  "keywords": ["mcp", "model-context-protocol", "security", "proxy", "prompt-injection", "ai-agents", "claude"],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "security",
+    "proxy",
+    "prompt-injection",
+    "ai-agents",
+    "claude"
+  ],
   "license": "MIT",
   "author": "bider-web",
-  "repository": { "type": "git", "url": "git+https://github.com/bider-web/vantgate.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bider-web/vantgate.git"
+  },
   "homepage": "https://github.com/bider-web/vantgate#readme",
-  "bugs": { "url": "https://github.com/bider-web/vantgate/issues" },
+  "bugs": {
+    "url": "https://github.com/bider-web/vantgate/issues"
+  },
   "type": "module",
-  "bin": { "vantgate": "dist/cli.js" },
-  "files": ["dist", "presets", "vantgate.example.yaml", "CHANGELOG.md", "SECURITY.md"],
-  "engines": { "node": ">=22.18" },
+  "bin": {
+    "vantgate": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "presets",
+    "vantgate.example.yaml",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",
     "test:dist": "npm run build && node test/dist-smoke.ts",

@@ -1,7 +1,12 @@
 # 변경 기록
 
-## 다음 버전
+## 0.1.1 (베타, 2026-12-15)
 
+- 원격 MCP 서버 지원: `vantgate --url <https 주소>`. Streamable HTTP 2026-07-28(Mcp-Method·Mcp-Name 헤더, JSON과 SSE 응답)과 2025-11-25(Mcp-Session-Id, 끝낼 때 DELETE) 모두. http는 localhost만, 주소에 계정 정보 금지, 토큰은 `server.bearer`로. `doctor --url`도 지원
+- 응답 속 개인정보 가리기 `redact: [email, phone, card, kr-rrn]`
+- 사용자 확인 `tools.<이름>.confirm`: 부를 때마다 클라이언트의 elicitation으로 허락을 받음. 허락은 그 인자에만 유효(HMAC), 모델이 꾸민 허락은 통하지 않음
+- 고침: 보호 경로를 글자 단위로 비교해 이름만 비슷한 옆 폴더(`vantgate-old` 등)까지 막던 문제
+- 고침: 정책으로 숨긴 도구를 `tools/list` 때마다 감사 로그에 남기던 것을 세션마다 한 번으로
 - 정책이 어떤 인자로도 허용하지 않는 도구는 `tools/list`에서도 뺌(모델이 시도조차 하지 않도록). 부르면 여전히 차단
 - 도구별 호출 횟수 제한 `perMinute`(최근 60초 기준)
 - 처음 승인된 도구 목록 뒤에 서버가 새로 추가한 도구는 정책에 이름을 적기 전까지 숨기고 차단(`onToolChange: warn`이면 기록만)

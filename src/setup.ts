@@ -15,14 +15,16 @@ export interface Setup {
   pinsFile: string;
   command: string | undefined;
   commandArgs: string[];
-  /** The server command line, used to name its pins file. */
+  /** The server command line, or its URL for a remote server; names its pins file. */
   server: string;
+  /** A remote MCP server (Streamable HTTP) instead of a command. */
+  url: string | undefined;
 }
 
-export function resolveSetup(options: { policy?: string; dir?: string }, positionals: string[]): Setup {
+export function resolveSetup(options: { policy?: string; dir?: string; url?: string }, positionals: string[]): Setup {
   const penv: PathEnv = { cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env };
   const dir = resolve(options.dir ?? defaultStateDir(penv));
-  const server = positionals.join(' ');
+  const server = options.url ?? positionals.join(' ');
   const [command, ...commandArgs] = positionals;
   return {
     penv,
@@ -34,6 +36,7 @@ export function resolveSetup(options: { policy?: string; dir?: string }, positio
     command,
     commandArgs,
     server,
+    url: options.url,
   };
 }
 

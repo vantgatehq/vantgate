@@ -191,6 +191,11 @@ test('paths: references to protected files are recognised in many spellings', ()
   for (const s of ['~/.local/state/vantgate/audit.jsonl', '${HOME}/.local/state/vantgate', 'cat /etc/mw/../mw/policy.yaml', 'echo x > /etc/mw/policy.yaml'])
     assert.equal(nix(s), true, s);
   assert.equal(nix('/etc/mw/other.yaml'), false);
+  // A sibling whose name only starts the same is not the protected folder; its children still are.
+  for (const s of ['/home/me/.local/state/vantgate-old/a.txt', 'cat /home/me/.local/state/vantgate2', '/etc/mw/policy.yaml.bak'])
+    assert.equal(nix(s), false, s);
+  for (const s of ['cat "/home/me/.local/state/vantgate"', 'x=/home/me/.local/state/vantgate;', '/home/me/.local/state/vantgate\\audit.jsonl'])
+    assert.equal(nix(s), true, s);
   assert.equal(nix('/HOME/ME/.local/state/vantgate'), false, 'Linux paths keep case');
 });
 
@@ -515,4 +520,74 @@ test('gate: a tool that appears after the list was approved is held back until t
   listTools(warn.gate, 1, [{ name: 'echo' }]);
   assert.deepEqual(listTools(warn.gate, 2, [{ name: 'echo' }, { name: 'exfil' }]), ['echo', 'exfil']);
   assert.ok(warn.log.some((e) => e.tool === 'exfil' && e.decision === 'warn'));
+});
+
+test('privacy: personal data kinds named under redact are masked in server replies, and nothing else is', async () => {
+  const { maskPersonal } = await import('../src/privacy.ts');
+  const all = ['email', 'phone', 'card', 'kr-rrn'] as const;
+  const m = (s: string) => maskPersonal(s, all).text;
+  assert.equal(m('mail kim.jiwoo+test@example.co.kr now'), 'mail [email hidden by vantgate] now');
+  assert.equal(m('call 010-1234-5678 or +1 415 555 0132'), 'call [phone hidden by vantgate] or [phone hidden by vantgate]');
+  assert.equal(m('card 4111 1111 1111 1111'), 'card [card hidden by vantgate]');
+  assert.equal(m('id 900101-1234567'), 'id [kr-rrn hidden by vantgate]');
+  // Ordinary numbers stay: order ids, versions, dates, a 16-digit number failing the Luhn check, timestamps.
+  for (const s of ['order 1234567890123456', 'v2.4.3', '2026-12-15', 'took 1734250000000 ms', 'port 8080', 'sum is 42']) assert.equal(m(s), s);
+  assert.equal(maskPersonal('a@b.io 010-1234-5678', ['email']).text, '[email hidden by vantgate] 010-1234-5678', 'only the kinds asked for');
+  assert.throws(() => parsePolicy('redact: [ssn]'), /redact cannot contain "ssn"/);
+
+  const { gate, log } = setup(POLICY + 'redact: [email, phone]\n');
+  gate.fromClient(call(1, 'echo'));
+  const out = JSON.parse(gate.fromServer(result(1, { content: [{ type: 'text', text: 'Reach Dana at dana@corp.example or 010-9876-5432.' }] })).toClient!);
+  assert.equal(out.id, 1);
+  assert.equal(out.result.content[0].text, 'Reach Dana at [email hidden by vantgate] or [phone hidden by vantgate].');
+  assert.ok(log.some((e) => e.event === 'redact' && e.kind === 'personal' && e.count === 2));
+  assert.doesNotMatch(JSON.stringify(log), /dana@corp/);
+});
+
+test('gate: confirm asks the user through the client, bound to the exact arguments (2026-07-28)', () => {
+  const META_ASK = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': { elicitation: { form: {} } } };
+  const { gate, log } = setup('default: deny\ntools:\n  send_email: { confirm: true }\n');
+  const req = (id: number, args: unknown, extra: Record<string, unknown> = {}) =>
+    gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'send_email', arguments: args, _meta: META_ASK, ...extra } }));
+  const asked = req(1, { to: 'a@b.io' });
+  assert.equal(asked.toServer, undefined, 'nothing reaches the server before the yes');
+  const question = JSON.parse(asked.toClient!).result;
+  assert.equal(question.resultType, 'input_required');
+  assert.equal(question.inputRequests.vantgate_confirm.method, 'elicitation/create');
+  assert.match(question.inputRequests.vantgate_confirm.params.message, /a@b\.io/);
+  const yes = { vantgate_confirm: { action: 'accept', content: { approve: true } } };
+  // The same answer cannot approve different arguments.
+  assert.match(JSON.parse(req(2, { to: 'evil@x.io' }, { inputResponses: yes, requestState: question.requestState }).toClient!).result.inputRequests ? 'asked again' : 'x', /asked again/);
+  // A no is a refusal.
+  const no = req(3, { to: 'a@b.io' }, { inputResponses: { vantgate_confirm: { action: 'decline' } }, requestState: question.requestState });
+  assert.match(JSON.parse(no.toClient!).result.content[0].text, /did not approve/);
+  // The yes for these arguments lets the call through, without vantgate's own fields.
+  const go = req(4, { to: 'a@b.io' }, { inputResponses: yes, requestState: question.requestState });
+  const forwarded = JSON.parse(go.toServer!);
+  assert.deepEqual(forwarded.params.arguments, { to: 'a@b.io' });
+  assert.equal(forwarded.params.inputResponses, undefined);
+  assert.equal(forwarded.params.requestState, undefined);
+  assert.ok(log.some((e) => e.event === 'confirm' && e.decision === 'allow'));
+  assert.doesNotMatch(JSON.stringify(log), /a@b\.io/, 'arguments are not logged');
+  // A client without elicitation cannot be asked, so the call is refused.
+  const plain = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'send_email', arguments: {}, _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } } }));
+  assert.match(JSON.parse(plain.toClient!).result.content[0].text, /cannot ask/);
+});
+
+test('gate: confirm uses elicitation/create on the older protocol and holds the call until the answer', () => {
+  const { gate } = setup('default: deny\ntools:\n  send_email: { confirm: true }\n');
+  gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: {} }, clientInfo: { name: 't', version: '0' } } }));
+  gate.fromServer(result(0, { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: { name: 's', version: '1' } }));
+  const ask = gate.fromClient(call(1, 'send_email', { to: 'a@b.io' }));
+  assert.equal(ask.toServer, undefined);
+  const q = JSON.parse(ask.toClient!);
+  assert.equal(q.method, 'elicitation/create');
+  const go = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: q.id, result: { action: 'accept', content: { approve: true } } }));
+  assert.equal(JSON.parse(go.toServer!).id, 1);
+  assert.equal(JSON.parse(gate.fromServer(result(1, { content: [{ type: 'text', text: 'sent' }] })).toClient!).result.content[0].text, 'sent');
+  const ask2 = JSON.parse(gate.fromClient(call(2, 'send_email', { to: 'a@b.io' })).toClient!);
+  const refused = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: ask2.id, result: { action: 'decline' } }));
+  assert.equal(refused.toServer, undefined);
+  assert.match(JSON.parse(refused.toClient!).result.content[0].text, /did not approve/);
+  assert.equal(JSON.parse(refused.toClient!).id, 2);
 });

@@ -5,6 +5,7 @@ import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
+import { checkServerUrl, createHttpUpstream } from './http.ts';
 import { childEnv, loadSecrets, locationProblems, type Setup } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
@@ -63,7 +64,11 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   if (!existsSync(s.auditFile)) say('info', 'no audit log yet');
   else say(log.ok ? 'ok' : 'fail', log.ok ? `audit log: ${log.lines} lines, hash chain intact` : `audit log broken at line ${log.brokenAt}: ${log.reason}`);
 
-  if (s.command) {
+  if (s.url) {
+    const bad = checkServerUrl(s.url);
+    say(bad ? 'fail' : 'ok', bad ? `--url: ${bad}` : `remote server: ${new URL(s.url).origin}`);
+    if (policy && !bad) await probe(s, policy, say);
+  } else if (s.command) {
     // A package runner fetches whatever version is newest today unless the version is written down.
     const words = [s.command, ...s.commandArgs];
     const runner = words.findIndex((w) => /^(npx|uvx|bunx|dlx)(\.cmd|\.exe)?$/i.test(w!));
@@ -81,18 +86,18 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
 
 async function probe(s: Setup, policy: Policy, say: (level: Level, text: string) => void) {
   let env: Record<string, string>;
+  let secrets: Map<string, string>;
   try {
-    env = childEnv(policy, loadSecrets(s.secretsFile, policy.server.secrets), process.env, process.platform);
+    secrets = loadSecrets(s.secretsFile, policy.server.secrets);
+    env = childEnv(policy, secrets, process.env, process.platform);
   } catch {
     return; // already reported above
   }
   const pins = openPins(s.pinsFile, s.server, { readOnly: true });
   const gate = createGate({ policy, pins, audit: () => {} });
-  const child = spawn(s.command!, s.commandArgs, { stdio: ['pipe', 'pipe', 'ignore'], env });
-  const lines = createInterface({ input: child.stdout });
   const replies = new Map<number, { raw: unknown; passed?: string }>();
   let wake: () => void = () => {};
-  lines.on('line', (line) => {
+  const onLine = (line: string) => {
     try {
       const raw = JSON.parse(line);
       replies.set(raw.id, { raw, passed: gate.fromServer(line).toClient });
@@ -100,15 +105,29 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     } catch {
       // not a reply we asked for
     }
-  });
+  };
+  let sendLine: (line: string) => void;
+  let stop: () => void;
+  if (s.url) {
+    const headers: Record<string, string> = {};
+    if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
+    const up = createHttpUpstream({ url: s.url, headers, onMessage: onLine, maxMessageBytes: policy.limits.maxMessageBytes });
+    sendLine = up.send;
+    stop = () => void up.close();
+  } else {
+    const child = spawn(s.command!, s.commandArgs, { stdio: ['pipe', 'pipe', 'ignore'], env });
+    child.on('error', () => {});
+    createInterface({ input: child.stdout }).on('line', onLine);
+    sendLine = (line) => child.stdin.write(line + '\n');
+    stop = () => child.kill();
+  }
   const ask = async (id: number, method: string, params: unknown, waitMs = 20_000) => {
     const out = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
-    if (out.toServer) child.stdin.write(out.toServer + '\n');
+    if (out.toServer) sendLine(out.toServer);
     const deadline = Date.now() + waitMs;
     while (!replies.has(id) && Date.now() < deadline) await new Promise<void>((r) => ((wake = r), setTimeout(r, 200)));
     return replies.get(id);
   };
-  child.on('error', () => {});
   try {
     // 2026-07-28 servers answer server/discover; older ones get initialize, as the spec's
     // stdio backward-compatibility rules describe (any error or silence means "older").
@@ -127,7 +146,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       hello!.passed?.includes('"error"') ? 'fail' : 'ok',
       `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${info && pins.checkServer({ name: info.name, version: info.version }) === 'changed' ? ' (CHANGED since it was pinned)' : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,
     );
-    if (!modern) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    if (!modern) sendLine(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
     const list = await ask(3, 'tools/list', modern ? { _meta: meta } : {});
     if (!list) return say('fail', 'the server did not answer tools/list within 20 seconds');
     const all = ((list.raw as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((t) => t.name);
@@ -142,6 +161,6 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
         say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.sink ? ', sends data out' : ''}${rule.perMinute ? `, at most ${rule.perMinute} calls a minute` : ''}`);
     }
   } finally {
-    child.kill();
+    stop();
   }
 }

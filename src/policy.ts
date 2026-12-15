@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
+import { PERSONAL_KINDS, type PersonalKind } from './privacy.ts';
 
 export type Mode = 'block' | 'warn';
 
@@ -12,12 +13,16 @@ export interface ToolRule {
   sink: boolean;
   /** At most this many calls in any 60 seconds; 0 means no limit. */
   perMinute: number;
+  /** Every call needs the user's yes, asked through the client (elicitation), bound to the exact arguments. */
+  confirm: boolean;
 }
 
 export interface Policy {
   default: 'allow' | 'deny';
   onInjection: Mode;
   onToolChange: Mode;
+  /** Kinds of personal data masked in everything the server sends back. */
+  redact: PersonalKind[];
   server: {
     /** Environment variables passed through from vantgate's own environment. */
     env: string[];
@@ -25,6 +30,8 @@ export interface Policy {
     secrets: string[];
     /** Requests the server may send to the client besides ping and roots/list. */
     requests: string[];
+    /** For a remote server: the secret sent as `Authorization: Bearer <value>`. Must also be in `secrets`. */
+    bearer: string | undefined;
   };
   limits: { maxMessageBytes: number; maxDepth: number; callTimeoutSeconds: number };
   tools: Map<string, ToolRule>;
@@ -74,11 +81,17 @@ function int(v: unknown, fallback: number, min: number, where: string): number {
   return v as number;
 }
 
+function bearer(v: unknown, secrets: string[]): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !secrets.includes(v)) throw new Error('policy: server.bearer must name one of server.secrets (so it is also masked in replies)');
+  return v;
+}
+
 export function parsePolicy(text: string): Policy {
-  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'onInjection', 'onToolChange', 'server', 'limits', 'tools']);
+  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'onInjection', 'onToolChange', 'redact', 'server', 'limits', 'tools']);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
-    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'perMinute']);
+    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'perMinute', 'confirm']);
     const args = new Map<string, RegExp>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const { pattern } = rec(a, `tools.${name}.args.${arg}`, ['pattern']);
@@ -95,18 +108,21 @@ export function parsePolicy(text: string): Policy {
       source: bool(tool.source, `tools.${name}.source`),
       sink: bool(tool.sink, `tools.${name}.sink`),
       perMinute: int(tool.perMinute, 0, 1, `tools.${name}.perMinute`),
+      confirm: bool(tool.confirm, `tools.${name}.confirm`),
     });
   }
-  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests']);
+  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer']);
   const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
     onInjection: oneOf(raw.onInjection ?? 'block', ['block', 'warn'], 'onInjection'),
+    redact: names(raw.redact, 'redact', [...PERSONAL_KINDS]) as PersonalKind[],
     onToolChange: oneOf(raw.onToolChange ?? 'block', ['block', 'warn'], 'onToolChange'),
     server: {
       env: names(server.env, 'server.env'),
       secrets: names(server.secrets, 'server.secrets'),
       requests: names(server.requests, 'server.requests', OPTIONAL_SERVER_REQUESTS),
+      bearer: bearer(server.bearer, names(server.secrets, 'server.secrets')),
     },
     limits: {
       maxMessageBytes: int(limits.maxMessageBytes, 4 * 1024 * 1024, 1024, 'limits.maxMessageBytes'),

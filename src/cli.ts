@@ -9,6 +9,7 @@ import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { doctor } from './doctor.ts';
 import { createGate, type Out } from './gate.ts';
+import { checkServerUrl, createHttpUpstream } from './http.ts';
 import { protectPaths } from './paths.ts';
 import { bugReport } from './report.ts';
 import { openPins } from './pins.ts';
@@ -17,6 +18,7 @@ import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from 
 
 const USAGE = `usage:
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
+  vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
   vantgate init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
   vantgate bug-report [--dir <state dir>] [-- <server command> [args...]]
   vantgate bugs [--dir <state dir>]
@@ -45,7 +47,7 @@ const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), '
 const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -117,18 +119,23 @@ if (sub === 'init') {
 }
 
 async function runProxy() {
-  const { command, commandArgs } = setup;
-  if (!command) fail('missing server command');
+  const { command, commandArgs, url } = setup;
+  if (!command && !url) fail('missing server command or --url');
+  if (command && url) fail('give either a server command or --url, not both');
+  const badUrl = url && checkServerUrl(url);
+  if (badUrl) fail(`--url: ${badUrl}`);
   const [problem] = locationProblems(setup);
   if (problem) fail(problem);
 
   let gate: ReturnType<typeof createGate>;
   let audit: ReturnType<typeof openAudit>;
   let env: Record<string, string>;
+  let policy: ReturnType<typeof loadPolicy>;
+  let secrets: Map<string, string>;
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
-    const policy = loadPolicy(setup.policyFile);
-    const secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
+    policy = loadPolicy(setup.policyFile);
+    secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
     mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
     audit = openAudit(setup.auditFile);
     const own = [setup.dir, setup.policyFile];
@@ -165,21 +172,16 @@ async function runProxy() {
       // nothing more to do
     }
     console.error(`vantgate: internal error (${where}); recorded in ${setup.dir}. Run "vantgate bug-report" to report it.`);
-    child.kill();
+    stopServer();
     process.exit(70);
   };
   process.on('uncaughtException', crash('uncaughtException'));
   process.on('unhandledRejection', crash('unhandledRejection'));
 
-  // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
-  const child = spawn(command, commandArgs, { stdio: ['pipe', 'pipe', 'inherit'], env });
-  child.on('error', (e) => {
-    console.error(`vantgate: cannot start the server: ${e.message}`);
-    process.exit(1);
-  });
-
+  let toServer: (line: string) => void = () => {};
+  let stopServer: () => void = () => {};
   const write = (out: Out) => {
-    if (out.toServer !== undefined) child.stdin.write(out.toServer + '\n');
+    if (out.toServer !== undefined) toServer(out.toServer);
     if (out.toClient !== undefined) process.stdout.write(out.toClient + '\n');
   };
   // A message that makes the gate throw is dropped, never forwarded unchecked.
@@ -192,16 +194,44 @@ async function runProxy() {
     }
   };
 
-  // shortcut: write() back-pressure is ignored; add drain handling if large tool results make memory grow.
   const client = createInterface({ input: process.stdin });
-  client.on('line', guarded('client', gate.fromClient));
-  client.on('close', () => child.stdin.end());
-  // The client closing stdin while the server is already gone is a normal shutdown, not a crash.
-  child.stdin.on('error', () => {});
-  createInterface({ input: child.stdout }).on('line', guarded('server', gate.fromServer));
-
   const timer = setInterval(() => gate.tick().forEach(write), 1000);
   timer.unref();
+  const finish = (code: number) => {
+    // exitCode, not exit(): lets pending stdout writes flush before the process ends.
+    process.exitCode = code;
+    clearInterval(timer);
+    client.close();
+    process.stdin.destroy();
+  };
+
+  if (url) {
+    const headers: Record<string, string> = {};
+    if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
+    const upstream = createHttpUpstream({ url, headers, onMessage: guarded('server', gate.fromServer), maxMessageBytes: policy.limits.maxMessageBytes });
+    toServer = upstream.send;
+    stopServer = () => void upstream.close();
+    client.on('line', guarded('client', gate.fromClient));
+    client.on('close', () => void upstream.close().then(() => finish(0)));
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void upstream.close().then(() => finish(0)));
+  } else {
+    // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
+    const child = spawn(command!, commandArgs, { stdio: ['pipe', 'pipe', 'inherit'], env });
+    child.on('error', (e) => {
+      console.error(`vantgate: cannot start the server: ${e.message}`);
+      process.exit(1);
+    });
+    // shortcut: write() back-pressure is ignored; add drain handling if large tool results make memory grow.
+    toServer = (line) => child.stdin.write(line + '\n');
+    stopServer = () => child.kill();
+    client.on('line', guarded('client', gate.fromClient));
+    client.on('close', () => child.stdin.end());
+    // The client closing stdin while the server is already gone is a normal shutdown, not a crash.
+    child.stdin.on('error', () => {});
+    createInterface({ input: child.stdout }).on('line', guarded('server', gate.fromServer));
+    child.on('close', (code) => finish(code ?? 1));
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
+  }
 
   // Opt-in bug sharing: once per start, in the background, only when there is something new.
   // It never delays or fails the proxy; any error just leaves the bugs for the next start.
@@ -217,12 +247,4 @@ async function runProxy() {
     }, 2000).unref();
   }
 
-  child.on('close', (code) => {
-    // exitCode, not exit(): lets pending stdout writes flush before the process ends.
-    process.exitCode = code ?? 1;
-    clearInterval(timer);
-    client.close();
-    process.stdin.destroy();
-  });
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
 }

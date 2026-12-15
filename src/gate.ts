@@ -1,7 +1,9 @@
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { scan } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
+import { maskPersonal } from './privacy.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy } from './policy.ts';
 
 type Json = Record<string, unknown>;
@@ -66,6 +68,10 @@ const TAINTED = 'this session has read untrusted content, so tools that can send
 const SERVER_CHANGED = "the server's name or version changed after it was first approved";
 const ASKS_FORBIDDEN = 'the server asked the client for something vantgate does not allow';
 const REDACTED = '[redacted by vantgate]';
+const CONFIRM_KEY = 'vantgate_confirm';
+const NOT_APPROVED = 'the user did not approve this call';
+const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
+const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
 
 /**
  * The decision core, with no I/O of its own: one JSON-RPC line in, the line(s) to send out.
@@ -82,11 +88,19 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
   // A tool that first shows up after the first tools/list (or after an earlier session pinned the
   // list) is held back until the policy names it: servers can add tools at any time.
   let listSeen = false;
+  const hiddenLogged = new Set<string>();
   const serverRequests = new Set([...BASE_SERVER_REQUESTS, ...policy.server.requests]);
   // Task ids handed out by tools/call results, with the tool that started them.
   const tasks = new Map<string, string>();
   let tainted = false;
   let serverChanged = false;
+  // Confirmation (tools.<name>.confirm). The yes is bound to the exact call: requestState is an HMAC of
+  // the tool name and arguments under a key that never leaves this process.
+  const confirmKey = randomBytes(32);
+  let legacyCanAsk = false; // from initialize: the client declared elicitation
+  const asking = new Map<string, { rid: Id; forward: string; tool: string }>(); // legacy: our elicitation id -> held call
+  const approved = new Map<string, number>(); // call fingerprint -> until, for the server's own follow-up rounds
+  let askSeq = 0;
 
   const send = (msg: unknown) => JSON.stringify(msg);
   // The text below reaches the model, so it never includes text supplied by the server.
@@ -123,6 +137,16 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     const { id, method, params } = msg;
 
     if (isResponse(msg)) {
+      // The user's answer to a confirmation vantgate asked for (2025-11-25 and earlier).
+      if (typeof id === 'string' && asking.has(id)) {
+        const held = asking.get(id)!;
+        asking.delete(id);
+        const yes = isObj(msg.result) && msg.result.action === 'accept' && isObj(msg.result.content) && msg.result.content.approve === true;
+        audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
+        if (!yes) return { toClient: blocked(held.rid, NOT_APPROVED) };
+        fromClientPending.set(held.rid, { method: 'tools/call', tool: held.tool, at: now() });
+        return { toServer: held.forward };
+      }
       // A client answer is forwarded only for a request the server really sent.
       if (!isId(id) || !fromServerPending.delete(id)) {
         audit({ event: 'drop', from: 'client', reason: 'response to no pending server request' });
@@ -153,6 +177,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     }
 
     const rid = id as Id;
+    if (method === 'initialize' && isObj(params) && isObj(params.capabilities)) legacyCanAsk = isObj(params.capabilities.elicitation);
     if (fromClientPending.has(rid)) return { toClient: error(rid, -32600, 'Invalid request: this id is already in use') };
     if (serverChanged && method !== 'ping') {
       audit({ event: method === 'tools/call' ? 'call' : 'request', method, decision: 'block', reason: 'server name or version changed' });
@@ -167,6 +192,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       tool = name;
       const rule = policy.tools.get(name);
       let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments) ?? (tainted && rule?.sink ? TAINTED : undefined);
+      if (!reason && rule?.confirm) {
+        const asked = confirm(rid, name, msg);
+        if (asked) return asked;
+      }
       if (!reason && rule?.perMinute) {
         const t = now();
         const recent = (calls.get(name) ?? []).filter((x) => t - x < 60_000);
@@ -180,6 +209,54 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     fromClientPending.set(rid, { method, tool, at: now() });
     // shortcut: integers above 2^53 lose precision when re-serialized; parse with a big-number reviver if a real server needs them.
     return { toServer: send(msg) };
+  }
+
+  /**
+   * For a tool that needs the user's yes. Returns what to send instead of the call (a question or a
+   * refusal), or undefined when the call may go on (msg may have lost vantgate's own answer fields).
+   */
+  function confirm(rid: Id, name: string, msg: Json): Out | undefined {
+    const params = msg.params as Json;
+    const fp = createHash('sha256').update(JSON.stringify([name, params.arguments ?? {}])).digest('hex');
+    const state = `vantgate:${createHmac('sha256', confirmKey).update(fp).digest('hex')}`;
+    const t = now();
+    for (const [k, until] of approved) if (until < t) approved.delete(k);
+    const responses = isObj(params.inputResponses) ? params.inputResponses : undefined;
+    // 2026-07-28: the retry carries our answer and our requestState.
+    if (params.requestState === state && responses && CONFIRM_KEY in responses) {
+      const answer = responses[CONFIRM_KEY];
+      const yes = isObj(answer) && answer.action === 'accept' && isObj(answer.content) && answer.content.approve === true;
+      audit({ event: 'confirm', tool: name, decision: yes ? 'allow' : 'block' });
+      if (!yes) return { toClient: blocked(rid, NOT_APPROVED) };
+      approved.set(fp, t + 10 * 60_000);
+      // The server never sees vantgate's own round.
+      delete responses[CONFIRM_KEY];
+      if (!Object.keys(responses).length) delete params.inputResponses;
+      delete params.requestState;
+      return undefined;
+    }
+    // A later round of the server's own questions for a call the user already approved.
+    if (approved.has(fp) && (responses || params.requestState !== undefined)) return undefined;
+    const meta = isObj(params._meta) ? params._meta : {};
+    const modern = typeof meta[PROTOCOL_KEY] === 'string';
+    const caps = isObj(meta[CLIENT_CAPS_KEY]) ? meta[CLIENT_CAPS_KEY] : {};
+    const question = {
+      mode: 'form',
+      message: `vantgate: allow the tool "${name}" to run with these arguments?\n${JSON.stringify(params.arguments ?? {}, null, 2).slice(0, 800)}`,
+      requestedSchema: { type: 'object', properties: { approve: { type: 'boolean', title: 'Allow this call' } }, required: ['approve'] },
+    };
+    if (modern && isObj(caps.elicitation)) {
+      audit({ event: 'confirm', tool: name, decision: 'ask' });
+      return { toClient: send({ jsonrpc: '2.0', id: rid, result: { resultType: 'input_required', inputRequests: { [CONFIRM_KEY]: { method: 'elicitation/create', params: question } }, requestState: state } }) };
+    }
+    if (!modern && legacyCanAsk) {
+      const askId = `vantgate-confirm-${++askSeq}`;
+      asking.set(askId, { rid, forward: send(msg), tool: name });
+      audit({ event: 'confirm', tool: name, decision: 'ask' });
+      return { toClient: send({ jsonrpc: '2.0', id: askId, method: 'elicitation/create', params: question }) };
+    }
+    audit({ event: 'confirm', tool: name, decision: 'block', reason: 'client cannot ask the user' });
+    return { toClient: blocked(rid, 'this tool needs the user\'s confirmation, but the client cannot ask for it (no elicitation support)') };
   }
 
   function checkTool(tool: Json & { name: string }): string | undefined {
@@ -223,11 +300,31 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     return count;
   }
 
+  /** Masks the personal data kinds the policy names, in values only (keys and ids stay). */
+  function maskPersonalData(msg: Json): number {
+    if (!policy.redact.length) return 0;
+    let count = 0;
+    const walk = (v: unknown): unknown => {
+      if (typeof v === 'string') {
+        const r = maskPersonal(v, policy.redact);
+        count += r.count;
+        return r.text;
+      }
+      if (Array.isArray(v)) return v.map(walk);
+      if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+      return v;
+    };
+    for (const k of ['result', 'params', 'error']) if (k in msg) msg[k] = walk(msg[k]);
+    return count;
+  }
+
   function fromServer(line: string): Out {
     const msg = parse(line, 'server');
     if (!msg) return {};
     const cut = redact(msg);
     if (cut) audit({ event: 'redact', from: 'server', count: cut });
+    const masked = maskPersonalData(msg);
+    if (masked) audit({ event: 'redact', from: 'server', kind: 'personal', count: masked });
     const { id, method } = msg;
 
     if (typeof method === 'string') {
@@ -297,8 +394,9 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
           return false;
         }
         if (deniedOutright(policy, tool.name)) {
-          // Never callable, so the model is not shown it at all.
-          audit({ event: 'list', tool: tool.name, decision: 'block', reason: 'denied by the policy' });
+          // Never callable, so the model is not shown it at all. Logged once per session: it follows from the policy alone.
+          if (!hiddenLogged.has(tool.name)) audit({ event: 'list', tool: tool.name, decision: 'block', reason: 'denied by the policy' });
+          hiddenLogged.add(tool.name);
           return false;
         }
         const reason = checkTool(tool as Json & { name: string });
