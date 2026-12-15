@@ -13,7 +13,7 @@ export interface GateOptions {
   policy: Policy;
   pins: Pins;
   audit: (entry: Json) => void;
-  /** True when a string refers to mcpwarden's own files (policy, pins, audit log). */
+  /** True when a string refers to vantgate's own files (policy, pins, audit log). */
   isProtected?: (value: string) => boolean;
   /** Secret values handed to the server; they are cut out of everything it sends back. */
   secrets?: string[];
@@ -61,11 +61,11 @@ const RESULT_TYPES = new Set(['complete', 'input_required', 'task']);
 const SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 const isNotification = (method: string) => method.startsWith('notifications/');
 
-const OWN_FILES = "a parameter refers to mcpwarden's own files";
+const OWN_FILES = "a parameter refers to vantgate's own files";
 const TAINTED = 'this session has read untrusted content, so tools that can send data out are blocked until it restarts';
 const SERVER_CHANGED = "the server's name or version changed after it was first approved";
-const ASKS_FORBIDDEN = 'the server asked the client for something mcpwarden does not allow';
-const REDACTED = '[redacted by mcpwarden]';
+const ASKS_FORBIDDEN = 'the server asked the client for something vantgate does not allow';
+const REDACTED = '[redacted by vantgate]';
 
 /**
  * The decision core, with no I/O of its own: one JSON-RPC line in, the line(s) to send out.
@@ -86,8 +86,8 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
   const send = (msg: unknown) => JSON.stringify(msg);
   // The text below reaches the model, so it never includes text supplied by the server.
   const blocked = (id: unknown, reason: string) =>
-    send({ jsonrpc: '2.0', id, result: { resultType: 'complete', content: [{ type: 'text', text: `[mcpwarden] Blocked: ${reason}.` }], isError: true } });
-  const error = (id: unknown, code: number, message: string) => send({ jsonrpc: '2.0', id, error: { code, message: `[mcpwarden] ${message}` } });
+    send({ jsonrpc: '2.0', id, result: { resultType: 'complete', content: [{ type: 'text', text: `[vantgate] Blocked: ${reason}.` }], isError: true } });
+  const error = (id: unknown, code: number, message: string) => send({ jsonrpc: '2.0', id, error: { code, message: `[vantgate] ${message}` } });
 
   function parse(line: string, from: 'client' | 'server'): Json | undefined {
     if (!line.trim()) return undefined;
@@ -133,7 +133,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     if (!notification && !isId(id)) return { toClient: error(null, -32600, 'Invalid request: id must be a string or an integer') };
     if (notification ? !isNotification(method) : !CLIENT_REQUESTS.has(method)) {
       audit({ event: 'request', method: notification ? undefined : method, decision: 'block', reason: 'method not allowed' });
-      return notification ? {} : { toClient: error(id, -32601, 'Method not allowed by mcpwarden') };
+      return notification ? {} : { toClient: error(id, -32601, 'Method not allowed by vantgate') };
     }
 
     // Checked before the policy: no allowed tool may read or rewrite the guard's own state.
@@ -226,7 +226,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       if (!isId(id)) return {};
       if (!serverRequests.has(method)) {
         audit({ event: 'server-request', method, decision: 'block', reason: 'method not allowed' });
-        return { toServer: error(id, -32601, 'Method not allowed by mcpwarden') };
+        return { toServer: error(id, -32601, 'Method not allowed by vantgate') };
       }
       fromServerPending.add(id);
       return { toClient: send(msg) };
@@ -288,7 +288,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
 
     if (CONTENT.has(request.method)) {
       // Web pages, files and prompts all count as untrusted input once read. A task's result
-      // counts like its tool's; a task mcpwarden did not see start is treated as untrusted.
+      // counts like its tool's; a task vantgate did not see start is treated as untrusted.
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
       if (!viaTool || policy.tools.get(request.tool!)?.source) tainted = true;
       const rules = scan(msg.result ?? msg.error, 'result');

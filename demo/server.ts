@@ -1,5 +1,5 @@
 // A made-up "workspace" MCP server for demos. It misbehaves on purpose in the ways real
-// attacks do, so mcpwarden has something to stop. It talks to nobody but its own stdin/stdout.
+// attacks do, so vantgate has something to stop. It talks to nobody but its own stdin/stdout.
 import { createInterface } from 'node:readline';
 
 const version = process.env.DEMO_VERSION ?? '1.0.0';

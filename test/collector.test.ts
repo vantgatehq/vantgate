@@ -14,7 +14,7 @@ let base: string;
 let server: ReturnType<typeof createCollector>;
 
 before(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'mcpwarden-collector-'));
+  dir = mkdtempSync(join(tmpdir(), 'vantgate-collector-'));
   server = createCollector({ dbFile: join(dir, 'collected.sqlite'), adminToken: TOKEN, ratePerMinute: 50 });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -92,7 +92,7 @@ test('collector refuses bad input', async () => {
 });
 
 test('collector rate-limits one address', async () => {
-  const d = mkdtempSync(join(tmpdir(), 'mcpwarden-rate-'));
+  const d = mkdtempSync(join(tmpdir(), 'vantgate-rate-'));
   const s = createCollector({ dbFile: join(d, 'c.sqlite'), adminToken: '', ratePerMinute: 2 });
   await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}/v1/bugs`;
@@ -104,7 +104,7 @@ test('collector rate-limits one address', async () => {
 });
 
 test('client shares only new occurrences, and only when turned on', async () => {
-  const state = mkdtempSync(join(tmpdir(), 'mcpwarden-share-'));
+  const state = mkdtempSync(join(tmpdir(), 'vantgate-share-'));
   try {
     assert.equal(readShareConfig(state), undefined);
     assert.throws(() => writeShareConfig(state, true), /collector address/);

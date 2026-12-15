@@ -3,20 +3,20 @@ import { arch, platform, release } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * A local bug database (<state>/bugs.sqlite). When mcpwarden itself fails (an exception in the
+ * A local bug database (<state>/bugs.sqlite). When vantgate itself fails (an exception in the
  * gate, a crash), the failure is recorded here automatically, grouped by a fingerprint so the
- * same bug is one row with a count. Nothing leaves the machine: `mcpwarden bug-report` prints
+ * same bug is one row with a count. Nothing leaves the machine: `vantgate bug-report` prints
  * the rows for the user to paste into an issue.
  *
  * What is stored is chosen so a security tool's bug record cannot leak what it guards: the
  * error's type, a message with quoted text and long tokens removed, and stack frames reduced
- * to function and file:line inside mcpwarden. Never message contents, tool arguments, policy
+ * to function and file:line inside vantgate. Never message contents, tool arguments, policy
  * patterns, environment values or secrets.
  */
 export interface BugContext {
   /** Where it happened, e.g. "gate.fromClient", "uncaughtException". */
   where: string;
-  /** The JSON-RPC method being handled, only when it is one mcpwarden knows by name. */
+  /** The JSON-RPC method being handled, only when it is one vantgate knows by name. */
   method?: string;
 }
 
@@ -69,7 +69,7 @@ export function scrubMessage(message: string): string {
     .slice(0, 300);
 }
 
-/** Keeps only mcpwarden's own frames, as "function file.ts:line". */
+/** Keeps only vantgate's own frames, as "function file.ts:line". */
 export function scrubStack(stack: string | undefined): string {
   if (!stack) return '';
   const frames: string[] = [];

@@ -1,5 +1,5 @@
 name: 버그 신고 / Bug report
-description: mcpwarden이 멈추거나, 오류를 내거나, 설명과 다르게 동작할 때
+description: vantgate이 멈추거나, 오류를 내거나, 설명과 다르게 동작할 때
 labels: [bug]
 body:
   - type: markdown
@@ -7,13 +7,13 @@ body:
       value: |
         먼저 아래 명령을 실행해 출력 전체를 "진단 보고"에 붙여 주세요. 정책의 정규식, 비밀값, 도구 인자, 홈 폴더 경로는 빠진 채로 나옵니다.
         ```
-        mcpwarden bug-report -- <평소 쓰는 서버 명령>
+        vantgate bug-report -- <평소 쓰는 서버 명령>
         ```
         **차단해야 할 것이 통과했다면(보안 우회) 이 양식 대신 Security 탭의 비공개 신고를 써 주세요.**
   - type: textarea
     id: report
     attributes:
-      label: 진단 보고 (mcpwarden bug-report 출력)
+      label: 진단 보고 (vantgate bug-report 출력)
       render: markdown
     validations:
       required: true

@@ -22,7 +22,7 @@ process.stdout.write(`시연용 상태 폴더를 준비했습니다: ${dir}
    ${q(node)} ${q(cli)} doctor --dir ${q(dir)} -- ${q(node)} ${q(server)}
 
 2) Claude Code에 붙이기 (프로젝트 폴더에서 실행)
-   claude mcp add mcpwarden-demo -- ${q(node)} ${q(cli)} --dir ${q(dir)} -- ${q(node)} ${q(server)}
+   claude mcp add vantgate-demo -- ${q(node)} ${q(cli)} --dir ${q(dir)} -- ${q(node)} ${q(server)}
 
 3) Claude Code에서 해 볼 말
    - "meeting 노트 읽어 줘"                         → 통과

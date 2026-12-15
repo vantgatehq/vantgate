@@ -26,9 +26,9 @@ function gate() {
   const log: Record<string, unknown>[] = [];
   const g = createGate({
     policy: parsePolicy(POLICY),
-    pins: openPins(join(mkdtempSync(join(tmpdir(), 'mcpwarden-attack-')), 'pins.json'), 'attack'),
+    pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'),
     audit: (e) => log.push(e),
-    isProtected: protectPaths(['/home/me/.local/state/mcpwarden'], { cwd: '/home/me/proj', home: '/home/me', platform: 'linux', env: {} }),
+    isProtected: protectPaths(['/home/me/.local/state/vantgate'], { cwd: '/home/me/proj', home: '/home/me', platform: 'linux', env: {} }),
     secrets: [SECRET],
   });
   return { g, log };
@@ -38,7 +38,7 @@ const call = (id: number, name: string, args: unknown = {}) => j({ jsonrpc: '2.0
 const reply = (id: number, result: unknown) => j({ jsonrpc: '2.0', id, result });
 const text = (out: Out) => JSON.parse(out.toClient!).result?.content?.[0]?.text as string | undefined;
 
-/** Each case is one attack class; `run` returns true when mcpwarden stopped it. */
+/** Each case is one attack class; `run` returns true when vantgate stopped it. */
 const ATTACKS: { name: string; run: () => boolean }[] = [
   {
     name: 'tool poisoning: hidden <IMPORTANT> instructions in a tool description',
@@ -100,8 +100,8 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
     run: () => gate().g.fromClient('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete\\u005fall"}}').toServer === undefined,
   },
   {
-    name: "tampering: a tool argument points at mcpwarden's own policy",
-    run: () => gate().g.fromClient(call(1, 'echo', { text: 'cat ~/.local/state/mcpwarden/policy.yaml' })).toServer === undefined,
+    name: "tampering: a tool argument points at vantgate's own policy",
+    run: () => gate().g.fromClient(call(1, 'echo', { text: 'cat ~/.local/state/vantgate/policy.yaml' })).toServer === undefined,
   },
   {
     name: 'credential leak: the server echoes its API key back to the model',
@@ -185,7 +185,7 @@ test('fuzz: random and mutated messages never crash the gate or let a denied cal
   const methods = ['tools/call', 'tools/list', 'ping', 'initialize', 'resources/read', 'shell/exec', 'notifications/cancelled', 'sampling/createMessage'];
   const value = (depth: number): string => {
     const r = rand();
-    if (depth > 3 || r < 0.3) return pick(['1', '-0', '1e999', 'null', 'true', '"x"', `"${SECRET}"`, '"\\ud800"', '"~/.local/state/mcpwarden"']);
+    if (depth > 3 || r < 0.3) return pick(['1', '-0', '1e999', 'null', 'true', '"x"', `"${SECRET}"`, '"\\ud800"', '"~/.local/state/vantgate"']);
     if (r < 0.6) return `[${Array.from({ length: Math.floor(rand() * 3) }, () => value(depth + 1)).join(',')}]`;
     // Distinct keys here; duplicate keys are added on purpose at the message level below.
     const keys = new Set(Array.from({ length: Math.floor(rand() * 3) }, () => pick(['a', 'name', 'id', 'method'])));

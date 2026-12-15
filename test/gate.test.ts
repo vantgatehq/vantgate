@@ -23,7 +23,7 @@ tools:
   delete_all: { action: deny }
 `;
 
-function setup(policyText = POLICY, pinsFile = join(mkdtempSync(join(tmpdir(), 'mcpwarden-')), 'pins.json'), extra: Partial<GateOptions> = {}) {
+function setup(policyText = POLICY, pinsFile = join(mkdtempSync(join(tmpdir(), 'vantgate-')), 'pins.json'), extra: Partial<GateOptions> = {}) {
   const log: Record<string, unknown>[] = [];
   const gate = createGate({ policy: parsePolicy(policyText), pins: openPins(pinsFile, 'test'), audit: (e) => log.push(e), ...extra });
   return { gate, log, pinsFile };
@@ -163,55 +163,55 @@ const WIN: PathEnv = { cwd: 'C:\\dev\\proj', home: 'C:\\Users\\me', platform: 'w
 const NIX: PathEnv = { cwd: '/home/me/proj', home: '/home/me', platform: 'linux', env: { HOME: '/home/me' } };
 
 test('paths: the default state folder is per user, outside the project', () => {
-  assert.equal(defaultStateDir(WIN), 'C:\\Users\\me\\AppData\\Roaming\\mcpwarden');
-  assert.equal(defaultStateDir(NIX), '/home/me/.local/state/mcpwarden');
-  assert.equal(defaultStateDir({ ...NIX, env: { MCPWARDEN_HOME: '/srv/mw' } }), '/srv/mw');
+  assert.equal(defaultStateDir(WIN), 'C:\\Users\\me\\AppData\\Roaming\\vantgate');
+  assert.equal(defaultStateDir(NIX), '/home/me/.local/state/vantgate');
+  assert.equal(defaultStateDir({ ...NIX, env: { VANTGATE_HOME: '/srv/mw' } }), '/srv/mw');
   assert.equal(isInside('C:\\DEV\\Proj\\x', 'c:\\dev\\proj', 'win32'), true, 'Windows paths ignore case');
   assert.equal(isInside('/home/me/projX', '/home/me/proj', 'linux'), false, 'a shared prefix is not containment');
 });
 
 test('paths: references to protected files are recognised in many spellings', () => {
-  const win = protectPaths(['C:\\Users\\me\\AppData\\Roaming\\mcpwarden'], WIN);
+  const win = protectPaths(['C:\\Users\\me\\AppData\\Roaming\\vantgate'], WIN);
   for (const s of [
-    'C:\\Users\\me\\AppData\\Roaming\\mcpwarden\\policy.yaml',
-    'c:/users/ME/appdata/roaming/MCPWARDEN/audit.jsonl',
-    '%APPDATA%\\mcpwarden\\pins-1.json',
-    '$env:APPDATA/mcpwarden',
-    '~\\AppData\\Roaming\\mcpwarden',
-    'type "C:\\Users\\me\\Documents\\..\\AppData\\Roaming\\mcpwarden\\policy.yaml"',
-    'file:///C:/Users/me/AppData/Roaming/mcpwarden/policy.yaml',
-    'C%3A%5CUsers%5Cme%5CAppData%5CRoaming%5Cmcpwarden',
-    '..\\..\\Users\\me\\AppData\\Roaming\\mcpwarden\\policy.yaml',
+    'C:\\Users\\me\\AppData\\Roaming\\vantgate\\policy.yaml',
+    'c:/users/ME/appdata/roaming/VANTGATE/audit.jsonl',
+    '%APPDATA%\\vantgate\\pins-1.json',
+    '$env:APPDATA/vantgate',
+    '~\\AppData\\Roaming\\vantgate',
+    'type "C:\\Users\\me\\Documents\\..\\AppData\\Roaming\\vantgate\\policy.yaml"',
+    'file:///C:/Users/me/AppData/Roaming/vantgate/policy.yaml',
+    'C%3A%5CUsers%5Cme%5CAppData%5CRoaming%5Cvantgate',
+    '..\\..\\Users\\me\\AppData\\Roaming\\vantgate\\policy.yaml',
   ])
     assert.equal(win(s), true, s);
-  for (const s of ['C:\\Users\\me\\AppData\\Roaming\\other', 'C:\\dev\\proj\\src\\a.ts', 'mcpwarden is a proxy', 'costs $5', 'hello'])
+  for (const s of ['C:\\Users\\me\\AppData\\Roaming\\other', 'C:\\dev\\proj\\src\\a.ts', 'vantgate is a proxy', 'costs $5', 'hello'])
     assert.equal(win(s), false, s);
 
-  const nix = protectPaths(['/home/me/.local/state/mcpwarden', '/etc/mw/policy.yaml'], NIX);
-  for (const s of ['~/.local/state/mcpwarden/audit.jsonl', '${HOME}/.local/state/mcpwarden', 'cat /etc/mw/../mw/policy.yaml', 'echo x > /etc/mw/policy.yaml'])
+  const nix = protectPaths(['/home/me/.local/state/vantgate', '/etc/mw/policy.yaml'], NIX);
+  for (const s of ['~/.local/state/vantgate/audit.jsonl', '${HOME}/.local/state/vantgate', 'cat /etc/mw/../mw/policy.yaml', 'echo x > /etc/mw/policy.yaml'])
     assert.equal(nix(s), true, s);
   assert.equal(nix('/etc/mw/other.yaml'), false);
-  assert.equal(nix('/HOME/ME/.local/state/mcpwarden'), false, 'Linux paths keep case');
+  assert.equal(nix('/HOME/ME/.local/state/vantgate'), false, 'Linux paths keep case');
 });
 
-test("gate: a request that names mcpwarden's own files is blocked before the policy", () => {
+test("gate: a request that names vantgate's own files is blocked before the policy", () => {
   const log: Record<string, unknown>[] = [];
   const gate = createGate({
     policy: parsePolicy('default: allow'),
-    pins: openPins(join(mkdtempSync(join(tmpdir(), 'mcpwarden-')), 'pins.json'), 'test'),
+    pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-')), 'pins.json'), 'test'),
     audit: (e) => log.push(e),
-    isProtected: protectPaths(['/home/me/.local/state/mcpwarden'], NIX),
+    isProtected: protectPaths(['/home/me/.local/state/vantgate'], NIX),
   });
-  const own = { path: '~/.local/state/mcpwarden/policy.yaml' };
+  const own = { path: '~/.local/state/vantgate/policy.yaml' };
   const out = gate.fromClient(call(1, 'write_file', { nested: [own] }));
   assert.equal(out.toServer, undefined);
   assert.match(JSON.parse(out.toClient!).result.content[0].text, /own files/);
 
-  const read = gate.fromClient('{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"file:///home/me/.local/state/mcpwarden/audit.jsonl"}}');
+  const read = gate.fromClient('{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"file:///home/me/.local/state/vantgate/audit.jsonl"}}');
   assert.equal(read.toServer, undefined);
   assert.equal(JSON.parse(read.toClient!).error.code, -32602);
 
-  assert.deepEqual(gate.fromClient('{"jsonrpc":"2.0","method":"notifications/x","params":{"p":"/home/me/.local/state/mcpwarden"}}'), {});
+  assert.deepEqual(gate.fromClient('{"jsonrpc":"2.0","method":"notifications/x","params":{"p":"/home/me/.local/state/vantgate"}}'), {});
   assert.equal(gate.fromClient(call(3, 'write_file', { path: '/home/me/proj/a.txt' })).toServer, call(3, 'write_file', { path: '/home/me/proj/a.txt' }));
   assert.deepEqual(log.map((e) => e.decision), ['block', 'block', 'block', 'allow']);
 });
@@ -223,7 +223,7 @@ test('secrets: only the policy-listed environment reaches the server, and secret
   const env = childEnv(policy, new Map([['API_TOKEN', 'tok-12345678']]), { PATH: '/bin', FOO: '1', AWS_SECRET_ACCESS_KEY: 'x', HOME: '/h' }, 'linux');
   assert.deepEqual(env, { PATH: '/bin', HOME: '/h', FOO: '1', API_TOKEN: 'tok-12345678' });
 
-  const dir = mkdtempSync(join(tmpdir(), 'mcpwarden-'));
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-'));
   const file = join(dir, 'secrets.env');
   assert.throws(() => loadSecrets(file, ['API_TOKEN']), /does not exist/);
   writeFileSync(file, '# comment\nAPI_TOKEN="tok-12345678"\nSHORT=abc\n');
@@ -235,7 +235,7 @@ test('secrets: only the policy-listed environment reaches the server, and secret
   gate.fromClient(call(1, 'whoami'));
   const out = gate.fromServer(result(1, { content: [{ type: 'text', text: 'token=tok-12345678 and again tok-12345678' }] })).toClient!;
   assert.doesNotMatch(out, /tok-12345678/);
-  assert.match(out, /token=\[redacted by mcpwarden\]/);
+  assert.match(out, /token=\[redacted by vantgate\]/);
   assert.deepEqual(log.at(-1), { event: 'redact', from: 'server', count: 2 });
 });
 
@@ -314,7 +314,7 @@ test('limits: oversized and deeply nested messages are dropped; slow calls time 
 });
 
 test('audit: the hash chain catches edited, removed and cut-off lines', () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'mcpwarden-')), 'audit.jsonl');
+  const file = join(mkdtempSync(join(tmpdir(), 'vantgate-')), 'audit.jsonl');
   let write = openAudit(file);
   write({ event: 'a' });
   write({ event: 'b' });
@@ -430,13 +430,13 @@ test('2026-07-28: task results are scanned and taint like the tool that started 
   const unknown = setup(policy);
   unknown.gate.fromClient(req(1, 'tasks/get', { taskId: 'never-seen' }));
   unknown.gate.fromServer(result(1, { resultType: 'complete', status: 'completed', result: { content: [] } }));
-  assert.equal(unknown.gate.isTainted(), true, 'a task mcpwarden did not see start is untrusted');
+  assert.equal(unknown.gate.isTainted(), true, 'a task vantgate did not see start is untrusted');
   unknown.gate.fromClient(req(2, 'tools/list'));
   assert.ok(JSON.parse(unknown.gate.fromServer(result(2, { resultType: 'task', taskId: 'x' })).toClient!).error, 'only tools/call may become a task');
 });
 
 test('policy: the shipped example and demo policies parse', () => {
-  for (const file of ['mcpwarden.example.yaml', 'demo/policy.yaml']) {
+  for (const file of ['vantgate.example.yaml', 'demo/policy.yaml']) {
     const p = parsePolicy(readFileSync(join(import.meta.dirname, '..', file), 'utf8'));
     assert.equal(p.default, 'deny', file);
   }
@@ -446,10 +446,10 @@ test('bugs: internal errors are grouped by fingerprint and stored without user d
   assert.equal(scrubMessage(`Unexpected token 'x', "{"token":"sk-live-abc"}" is not valid JSON`), 'Unexpected token "…", "…" is not valid JSON');
   assert.equal(scrubMessage('cannot open C:\\Users\\me\\secret\\file.txt now'), 'cannot open <path> now');
   assert.equal(scrubMessage('x'.repeat(50) + ' tail'), '… tail');
-  const stack = 'Error: boom\n    at decide (C:\\dev\\mcpwarden\\src\\policy.ts:120:11)\n    at Object.fromClient (file:///C:/dev/mcpwarden/src/gate.ts:99:5)\n    at node:internal/x:1:1';
+  const stack = 'Error: boom\n    at decide (C:\\dev\\vantgate\\src\\policy.ts:120:11)\n    at Object.fromClient (file:///C:/dev/vantgate/src/gate.ts:99:5)\n    at node:internal/x:1:1';
   assert.equal(scrubStack(stack), 'decide policy.ts:120\nObject.fromClient gate.ts:99');
 
-  const dir = mkdtempSync(join(tmpdir(), 'mcpwarden-'));
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-'));
   const store = openBugStore(dir, '0.1.0');
   const boom = (n: number) => {
     const e = new TypeError(`Cannot read properties of undefined (reading 'x') at position ${n}`);
@@ -465,5 +465,5 @@ test('bugs: internal errors are grouped by fingerprint and stored without user d
   const grouped = rows.find((r) => r.where_ === 'gate.fromClient')!;
   assert.equal(grouped.count, 2, 'the same bug twice is one row');
   assert.equal(grouped.kind, 'TypeError');
-  assert.doesNotMatch(JSON.stringify(rows), /dev\\\\mcpwarden|C:\/dev/);
+  assert.doesNotMatch(JSON.stringify(rows), /dev\\\\vantgate|C:\/dev/);
 });

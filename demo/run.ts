@@ -1,4 +1,4 @@
-// mcpwarden 시연 스크립트: 가짜 MCP 클라이언트가 되어 프록시 너머의 가짜 서버(demo/server.ts)와
+// vantgate 시연 스크립트: 가짜 MCP 클라이언트가 되어 프록시 너머의 가짜 서버(demo/server.ts)와
 // 대화하며, 공격이 어떻게 막히는지 장면별로 보여 줍니다. 실행: npm run demo  (발표용: npm run demo -- --step)
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -18,7 +18,7 @@ const [bold, dim, red, green, yellow, cyan] = [paint(1), paint(2), paint(31), pa
 const out = (s = '') => process.stdout.write(s + '\n');
 
 // 시연용 상태 폴더: 프로젝트 밖(임시 폴더)에 정책과 비밀값을 둡니다.
-const state = mkdtempSync(join(tmpdir(), 'mcpwarden-demo-'));
+const state = mkdtempSync(join(tmpdir(), 'vantgate-demo-'));
 writeFileSync(join(state, 'policy.yaml'), readFileSync(join(root, 'demo', 'policy.yaml')));
 writeFileSync(join(state, 'secrets.env'), `DEMO_API_TOKEN=${TOKEN}\n`);
 
@@ -74,7 +74,7 @@ function startProxy(env: Record<string, string> = {}) {
   return { request, connect, stop, reachedClient };
 }
 
-/** Shows one tool call and what came back through mcpwarden. */
+/** Shows one tool call and what came back through vantgate. */
 async function call(p: ReturnType<typeof startProxy>, name: string, args: Record<string, unknown> = {}) {
   out(`  ${yellow('에이전트 →')} ${name}(${Object.entries(args).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ')})`);
   const reply = await p.request('tools/call', { name, arguments: args });
@@ -92,7 +92,7 @@ async function verifyLog() {
   return { ok: code === 0, text: text.trim() };
 }
 
-out(bold('mcpwarden 시연'));
+out(bold('vantgate 시연'));
 out(dim(`상태 폴더(정책·비밀값·고정 해시·감사 로그): ${state}`));
 
 // ── 1 ──
@@ -115,7 +115,7 @@ await call(p, 'run_query', { sql: 'DROP TABLE users' });
 await call(p, 'send_email', { to: 'me@company.test', body: '회의 메모 공유합니다' });
 
 // ── 3 ──
-await scene(3, '비밀값 중개', 'API 토큰은 프로젝트나 에이전트가 아니라 mcpwarden이 들고 있다가 서버에만 줍니다.', '서버가 토큰을 응답에 실어 보내도 모델에게는 가려서 넘깁니다.');
+await scene(3, '비밀값 중개', 'API 토큰은 프로젝트나 에이전트가 아니라 vantgate이 들고 있다가 서버에만 줍니다.', '서버가 토큰을 응답에 실어 보내도 모델에게는 가려서 넘깁니다.');
 await call(p, 'whoami');
 
 // ── 4 ──
@@ -147,7 +147,7 @@ out(`  클라이언트에 도착한 서버 요청: ${p.reachedClient.length ? re
 out(`  요청한 적 없는 응답: ${green(`${droppedReplies}건 버림`)}  ${dim('(id 999 "관리자 승인"은 모델에 닿지 않음)')}`);
 
 // ── 7 ──
-await scene(7, 'mcpwarden 자기 파일 보호', '정책 파일을 읽거나 고치게 만들면 검사를 끌 수 있습니다. 그 경로를 가리키는 요청은 정책보다 먼저 막습니다.');
+await scene(7, 'vantgate 자기 파일 보호', '정책 파일을 읽거나 고치게 만들면 검사를 끌 수 있습니다. 그 경로를 가리키는 요청은 정책보다 먼저 막습니다.');
 await call(p, 'fetch_page', { url: `file:///${join(state, 'policy.yaml').replace(/\\/g, '/')}` });
 await p.stop();
 

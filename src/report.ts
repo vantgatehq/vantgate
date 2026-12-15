@@ -15,9 +15,9 @@ export async function bugReport(s: Setup, version: string, lastEntries = 30): Pr
   const lines: string[] = [];
   const add = (l = '') => lines.push(l);
 
-  add('### mcpwarden bug report');
+  add('### vantgate bug report');
   add();
-  add(`- mcpwarden: ${version}`);
+  add(`- vantgate: ${version}`);
   add(`- Node.js: ${process.versions.node}`);
   add(`- OS: ${process.platform} ${release()} (${arch()})`);
   add(`- server command: \`${s.server || '(not given)'}\``);

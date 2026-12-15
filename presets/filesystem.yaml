@@ -1,5 +1,5 @@
 # Preset for @modelcontextprotocol/server-filesystem.
-# Verified by the mcpwarden maintainers against version 2.4.3 (2026-12-15).
+# Verified by the vantgate maintainers against version 2.4.3 (2026-12-15).
 # Read-only by default: change a write tool to `action: allow` if the agent should edit files.
 default: deny
 onInjection: block

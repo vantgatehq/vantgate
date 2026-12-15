@@ -1,7 +1,7 @@
 import { posix, win32 } from 'node:path';
 
 /**
- * mcpwarden's own files (policy, pins, audit log) must not be reachable through the tools it
+ * vantgate's own files (policy, pins, audit log) must not be reachable through the tools it
  * guards: a server that can rewrite the policy or the pins can switch the guard off. These
  * helpers decide, without touching the disk, whether a tool argument refers to such a path.
  */
@@ -85,10 +85,10 @@ export function* stringsIn(v: unknown): Generator<string> {
     }
 }
 
-/** Where mcpwarden keeps its state by default: a per-user folder, never the project. */
+/** Where vantgate keeps its state by default: a per-user folder, never the project. */
 export function defaultStateDir({ home, platform, env }: PathEnv): string {
-  if (env.MCPWARDEN_HOME) return env.MCPWARDEN_HOME;
-  if (platform === 'win32') return win32.join(env.APPDATA ?? win32.join(home, 'AppData', 'Roaming'), 'mcpwarden');
-  if (platform === 'darwin') return posix.join(home, 'Library', 'Application Support', 'mcpwarden');
-  return posix.join(env.XDG_STATE_HOME ?? posix.join(home, '.local', 'state'), 'mcpwarden');
+  if (env.VANTGATE_HOME) return env.VANTGATE_HOME;
+  if (platform === 'win32') return win32.join(env.APPDATA ?? win32.join(home, 'AppData', 'Roaming'), 'vantgate');
+  if (platform === 'darwin') return posix.join(home, 'Library', 'Application Support', 'vantgate');
+  return posix.join(env.XDG_STATE_HOME ?? posix.join(home, '.local', 'state'), 'vantgate');
 }

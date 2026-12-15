@@ -1,10 +1,10 @@
-# mcpwarden
+# Vantgate
 
-**Beta (0.1.0).** mcpwarden is a security proxy for MCP servers that run over stdio. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. mcpwarden filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
+**Beta (0.1.0).** Vantgate is a security proxy for MCP servers that run over stdio. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
 
 This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
 
-mcpwarden speaks both protocol eras: servers that start with `initialize` (2025-11-25 and earlier) and servers that implement the 2026-07-28 specification (`server/discover`, per-request `_meta`, input requests inside results, `subscriptions/listen` and the tasks extension).
+Vantgate speaks both protocol eras: servers that start with `initialize` (2025-11-25 and earlier) and servers that implement the 2026-07-28 specification (`server/discover`, per-request `_meta`, input requests inside results, `subscriptions/listen` and the tasks extension).
 
 [한국어 README](README.ko.md)
 
@@ -18,11 +18,11 @@ An MCP server runs with your user's permissions and its output goes straight int
 - A server you approved quietly changes its tools or its version after you approved it ("rug pull").
 - API keys from your shell environment leak to a server that has no business seeing them.
 
-mcpwarden closes these holes at the protocol level, for any stdio server, without trusting the server to behave.
+Vantgate closes these holes at the protocol level, for any stdio server, without trusting the server to behave.
 
 ## What it blocks
 
-| Threat | What mcpwarden does |
+| Threat | What Vantgate does |
 |---|---|
 | Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. Everything else is denied by default. |
 | Tool poisoning | Tools whose descriptions contain hidden instructions (`<IMPORTANT>` blocks, invisible Unicode, credential paths and similar) are removed from the tool list, and calls to them are blocked. |
@@ -31,31 +31,31 @@ mcpwarden closes these holes at the protocol level, for any stdio server, withou
 | Rug pulls | Tool definitions and the server's name and version are pinned the first time they are seen. A change is blocked until you approve it. |
 | Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked. |
 | Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling or elicitation the policy doesn't permit (whether sent directly or as an input request inside a result) and unknown result types are rejected. Every message that passes is re-serialized from the parsed form. |
-| Tampering with mcpwarden itself | The policy, pins and logs live outside the project folder, and any request that names those paths is blocked. mcpwarden refuses to start if the server could reach them. |
+| Tampering with Vantgate itself | The policy, pins and logs live outside the project folder, and any request that names those paths is blocked. Vantgate refuses to start if the server could reach them. |
 | Resource exhaustion | Message size and nesting depth are capped, and calls that never get an answer time out. |
 | Log tampering | The audit log is a hash chain, so editing or deleting a line is detected. |
 
 ## Tested against real servers
 
-Before this release mcpwarden was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of mcpwarden's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
+Before this release Vantgate was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of Vantgate's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
 
 ## Genuine releases
 
-mcpwarden is MIT-licensed, so copies and look-alikes are allowed and some already exist. Releases of this project are published to npm as `mcpwarden` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records which repository and commit a package was built from. To check the package you installed:
+Vantgate is MIT-licensed, so copies and look-alikes are allowed and some already exist. Releases of this project are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records which repository and commit a package was built from. To check the package you installed:
 
 ```
 npm audit signatures
 ```
 
-The provenance line on the npm package page should point to `github.com/bider-web/mcpwarden`. Report security problems with look-alike packages to the [security advisories page](https://github.com/bider-web/mcpwarden/security/advisories/new).
+The provenance line on the npm package page should point to `github.com/bider-web/vantgate`. Report security problems with look-alike packages to the [security advisories page](https://github.com/bider-web/vantgate/security/advisories/new).
 
 ## Try the demo
 
 You need Node.js 22.18 or newer.
 
 ```
-git clone https://github.com/bider-web/mcpwarden
-cd mcpwarden
+git clone https://github.com/bider-web/vantgate
+cd vantgate
 npm install
 npm run demo
 ```
@@ -67,7 +67,7 @@ The demo runs a fake business server (`demo/server.ts`) and walks through ten at
 You need Node.js 22.18 or newer.
 
 ```
-npm install -g mcpwarden
+npm install -g vantgate
 ```
 
 ## Usage
@@ -75,7 +75,7 @@ npm install -g mcpwarden
 1. Create a policy file in the state folder. The state folder belongs to your user and sits outside any project.
 
    ```
-   mcpwarden init
+   vantgate init
    ```
 
    Open the generated `policy.yaml` and adjust it to the tools of the servers you use.
@@ -83,18 +83,18 @@ npm install -g mcpwarden
    For some official servers there are ready-made presets that the maintainers have tested against a real server. Each preset names the server version it was checked with:
 
    ```
-   mcpwarden init --preset filesystem            # read-only; writes denied until you allow them
-   mcpwarden init --preset memory                # deleting from the graph denied
-   mcpwarden init --preset sequential-thinking
+   vantgate init --preset filesystem            # read-only; writes denied until you allow them
+   vantgate init --preset memory                # deleting from the graph denied
+   vantgate init --preset sequential-thinking
    ```
 
    | OS | Default state folder |
    |---|---|
-   | Windows | `%APPDATA%\mcpwarden` |
-   | macOS | `~/Library/Application Support/mcpwarden` |
-   | Linux | `$XDG_STATE_HOME/mcpwarden` (or `~/.local/state/mcpwarden`) |
+   | Windows | `%APPDATA%\vantgate` |
+   | macOS | `~/Library/Application Support/vantgate` |
+   | Linux | `$XDG_STATE_HOME/vantgate` (or `~/.local/state/vantgate`) |
 
-   You can move the state folder with the `MCPWARDEN_HOME` environment variable or `--dir`. The policy defaults to `<state folder>/policy.yaml`; use `--policy` to point elsewhere. The full policy syntax, with comments, is in [mcpwarden.example.yaml](mcpwarden.example.yaml).
+   You can move the state folder with the `VANTGATE_HOME` environment variable or `--dir`. The policy defaults to `<state folder>/policy.yaml`; use `--policy` to point elsewhere. The full policy syntax, with comments, is in [vantgate.example.yaml](vantgate.example.yaml).
 
    A small policy looks like this:
 
@@ -113,13 +113,13 @@ npm install -g mcpwarden
 2. Check your setup. Given a server command, `doctor` starts the server briefly and shows which tools would be allowed, blocked or hidden. It writes nothing.
 
    ```
-   mcpwarden doctor -- npx -y @modelcontextprotocol/server-filesystem@<version> /home/me/project
+   vantgate doctor -- npx -y @modelcontextprotocol/server-filesystem@<version> /home/me/project
    ```
 
-3. Put `mcpwarden --` in front of the command you already use to start the server. With Claude Code:
+3. Put `vantgate --` in front of the command you already use to start the server. With Claude Code:
 
    ```
-   claude mcp add files -- mcpwarden -- npx -y @modelcontextprotocol/server-filesystem@<version> /home/me/project
+   claude mcp add files -- vantgate -- npx -y @modelcontextprotocol/server-filesystem@<version> /home/me/project
    ```
 
    Or in a configuration file:
@@ -128,14 +128,14 @@ npm install -g mcpwarden
    {
      "mcpServers": {
        "files": {
-         "command": "mcpwarden",
+         "command": "vantgate",
          "args": ["--", "npx", "-y", "@modelcontextprotocol/server-filesystem@<version>", "/home/me/project"]
        }
      }
    }
    ```
 
-   On Windows, commands installed by npm (`mcpwarden`, `npx`) are `.cmd` files and won't start without a shell. Prefix both with `cmd /c`: `claude mcp add files -- cmd /c mcpwarden -- cmd /c npx -y ...`. In a configuration file that is `"command": "cmd"`, `"args": ["/c", "mcpwarden", "--", "cmd", "/c", "npx", ...]`.
+   On Windows, commands installed by npm (`vantgate`, `npx`) are `.cmd` files and won't start without a shell. Prefix both with `cmd /c`: `claude mcp add files -- cmd /c vantgate -- cmd /c npx -y ...`. In a configuration file that is `"command": "cmd"`, `"args": ["/c", "vantgate", "--", "cmd", "/c", "npx", ...]`.
 
    Pin the server package to a version. Without one, `npx` fetches whatever is newest on every start, and `doctor` warns about it.
 
@@ -155,7 +155,7 @@ server:
   env: [GITHUB_API_URL]     # other environment variables to pass through as they are
 ```
 
-The server receives only the basic variables it needs to run (such as `PATH`) plus the ones you list. Anything else in the shell that started mcpwarden, such as cloud credentials, stays behind.
+The server receives only the basic variables it needs to run (such as `PATH`) plus the ones you list. Anything else in the shell that started Vantgate, such as cloud credentials, stays behind.
 
 ## Files in the state folder
 
@@ -166,18 +166,18 @@ The server receives only the basic variables it needs to run (such as `PATH`) pl
 To check that the log hasn't been altered:
 
 ```
-mcpwarden verify-log
+vantgate verify-log
 ```
 
-mcpwarden won't start if the policy file or the state folder is inside the project folder (where mcpwarden was started) or inside a folder named in the server command, because the server could then edit them and switch the checks off.
+Vantgate won't start if the policy file or the state folder is inside the project folder (where Vantgate was started) or inside a folder named in the server command, because the server could then edit them and switch the checks off.
 
 ## Reporting bugs
 
-When mcpwarden itself hits an internal error, the error is recorded in a local bug database (`bugs.sqlite`) in the state folder. Repeats of the same bug are counted on one row. Only the error type, a scrubbed message (quoted text, paths and long tokens removed), and function names with line numbers inside mcpwarden's own code are stored. Message contents, tool arguments, the policy, environment variables and secrets are never stored, and nothing is sent anywhere unless you turn sharing on.
+When Vantgate itself hits an internal error, the error is recorded in a local bug database (`bugs.sqlite`) in the state folder. Repeats of the same bug are counted on one row. Only the error type, a scrubbed message (quoted text, paths and long tokens removed), and function names with line numbers inside Vantgate's own code are stored. Message contents, tool arguments, the policy, environment variables and secrets are never stored, and nothing is sent anywhere unless you turn sharing on.
 
 ```
-mcpwarden bugs                          # list recorded internal errors
-mcpwarden bug-report -- <server command>   # diagnostic report to paste into an issue (home folder and user name masked)
+vantgate bugs                          # list recorded internal errors
+vantgate bug-report -- <server command>   # diagnostic report to paste into an issue (home folder and user name masked)
 ```
 
 ### Optional bug sharing (off by default)
@@ -185,16 +185,16 @@ mcpwarden bug-report -- <server command>   # diagnostic report to paste into an 
 If you turn it on, recorded internal errors are sent to the project's bug collector. This happens once in the background when the proxy starts; a failure never affects the proxy, and unsent records are retried on the next start.
 
 ```
-mcpwarden bugs share on --endpoint https://<collector address>
-mcpwarden bugs send     # send now
-mcpwarden bugs share off
+vantgate bugs share on --endpoint https://<collector address>
+vantgate bugs send     # send now
+vantgate bugs share off
 ```
 
-What is sent is exactly what `mcpwarden bugs` shows: the error type, the scrubbed message, function names and line numbers in mcpwarden's code, the mcpwarden and Node versions, the OS name, the count, first and last seen times, and a random install ID (stored in `bug-sharing.json`) used to count how many installs hit the same bug. The policy, audit log, paths, environment variables and server commands are never sent. The collector accepts only https (local addresses excepted) and checks and scrubs everything it receives again. Its code is in `server/` in this repository.
+What is sent is exactly what `vantgate bugs` shows: the error type, the scrubbed message, function names and line numbers in Vantgate's code, the Vantgate and Node versions, the OS name, the count, first and last seen times, and a random install ID (stored in `bug-sharing.json`) used to count how many installs hit the same bug. The policy, audit log, paths, environment variables and server commands are never sent. The collector accepts only https (local addresses excepted) and checks and scrubs everything it receives again. Its code is in `server/` in this repository.
 
-Please file bugs through the [issue forms](https://github.com/bider-web/mcpwarden/issues/new/choose) with the `bug-report` output attached. If something that should be blocked gets through, please report it [privately](https://github.com/bider-web/mcpwarden/security/advisories/new) instead.
+Please file bugs through the [issue forms](https://github.com/bider-web/vantgate/issues/new/choose) with the `bug-report` output attached. If something that should be blocked gets through, please report it [privately](https://github.com/bider-web/vantgate/security/advisories/new) instead.
 
-mcpwarden fails closed. On an internal error it drops the message in question, and on an unexpected error it stops the server and exits.
+Vantgate fails closed. On an internal error it drops the message in question, and on an unexpected error it stops the server and exits.
 
 ## Development
 
@@ -210,4 +210,4 @@ npm pack           # build the package (only dist/ and the example policy are in
 
 ## License
 
-MIT. If you find a way around mcpwarden, please report it privately as described in [SECURITY.md](SECURITY.md).
+MIT. If you find a way around Vantgate, please report it privately as described in [SECURITY.md](SECURITY.md).

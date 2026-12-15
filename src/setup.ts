@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
 
-/** Where everything lives for one proxied server. Shared by the proxy and `mcpwarden doctor`. */
+/** Where everything lives for one proxied server. Shared by the proxy and `vantgate doctor`. */
 export interface Setup {
   penv: PathEnv;
   dir: string;
@@ -88,7 +88,7 @@ export function loadSecrets(file: string, names: string[]): Map<string, string> 
   return secrets;
 }
 
-// What a server needs to start at all; everything else in mcpwarden's environment stays behind.
+// What a server needs to start at all; everything else in vantgate's environment stays behind.
 const BASE_ENV: Record<string, string[]> = {
   win32: ['SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
     'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'USERNAME'],

@@ -1,5 +1,5 @@
 name: 잘못된 차단 / False positive
-description: 정상적인 도구나 응답을 mcpwarden이 막았을 때
+description: 정상적인 도구나 응답을 vantgate이 막았을 때
 labels: [false-positive]
 body:
   - type: markdown
@@ -35,6 +35,6 @@ body:
   - type: input
     id: version
     attributes:
-      label: mcpwarden 버전 (mcpwarden --version)
+      label: vantgate 버전 (vantgate --version)
     validations:
       required: true

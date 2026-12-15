@@ -17,7 +17,7 @@ export interface Policy {
   onInjection: Mode;
   onToolChange: Mode;
   server: {
-    /** Environment variables passed through from mcpwarden's own environment. */
+    /** Environment variables passed through from vantgate's own environment. */
     env: string[];
     /** Secrets from <state>/secrets.env, given to the server and redacted from what it sends back. */
     secrets: string[];

@@ -16,7 +16,7 @@ export function openAudit(file: string): (entry: Record<string, unknown>) => voi
   if (existsSync(file)) {
     const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
     count = lines.length;
-    // shortcut: a log broken before this run is continued, not repaired; `mcpwarden verify-log` reports it.
+    // shortcut: a log broken before this run is continued, not repaired; `vantgate verify-log` reports it.
     if (count) prev = sha(lines.at(-1)!);
   }
   return (entry) => {

@@ -1,4 +1,4 @@
-# mcpwarden
+# Vantgate
 
 [English README](README.md)
 
@@ -10,7 +10,7 @@ MCP 규격은 2025-11-25 이전 방식(`initialize`로 시작)과 2026-07-28 방
 
 ## 막는 것
 
-| 공격 | mcpwarden이 하는 일 |
+| 공격 | vantgate이 하는 일 |
 |---|---|
 | 과도한 권한 | 정책에 적힌 도구만, 적힌 인자 조건(정규식)으로만 호출 허용. 기본은 전부 차단 |
 | 도구 오염 | 설명에 숨은 지시문(`<IMPORTANT>`, 숨김 유니코드, 자격 증명 경로 등)이 있는 도구를 목록에서 빼고 호출도 차단 |
@@ -39,7 +39,7 @@ npm run demo
 Node.js 22.18 이상이 필요합니다.
 
 ```
-npm install -g mcpwarden
+npm install -g vantgate
 ```
 
 
@@ -48,31 +48,31 @@ npm install -g mcpwarden
 1. 상태 폴더에 정책 파일을 만듭니다. 상태 폴더는 사용자별 폴더이고 프로젝트 밖에 있습니다.
 
    ```
-   mcpwarden init
+   vantgate init
    ```
 
    만들어진 `policy.yaml`을 열어 쓰는 서버의 도구에 맞게 고칩니다.
 
-   공식 서버 일부는 실제 서버로 검증한 프리셋이 있습니다(검증한 서버 버전이 파일에 적혀 있음): `mcpwarden init --preset filesystem`, `memory`, `sequential-thinking`.
+   공식 서버 일부는 실제 서버로 검증한 프리셋이 있습니다(검증한 서버 버전이 파일에 적혀 있음): `vantgate init --preset filesystem`, `memory`, `sequential-thinking`.
 
    | OS | 기본 상태 폴더 |
    |---|---|
-   | Windows | `%APPDATA%\mcpwarden` |
-   | macOS | `~/Library/Application Support/mcpwarden` |
-   | Linux | `$XDG_STATE_HOME/mcpwarden` (없으면 `~/.local/state/mcpwarden`) |
+   | Windows | `%APPDATA%\vantgate` |
+   | macOS | `~/Library/Application Support/vantgate` |
+   | Linux | `$XDG_STATE_HOME/vantgate` (없으면 `~/.local/state/vantgate`) |
 
-   상태 폴더는 환경 변수 `MCPWARDEN_HOME`이나 `--dir`로 바꿀 수 있습니다. 정책 파일의 기본 위치는 `<상태 폴더>/policy.yaml`이고 `--policy`로 바꿀 수 있습니다. 정책 문법은 [mcpwarden.example.yaml](mcpwarden.example.yaml)에 주석과 함께 있습니다.
+   상태 폴더는 환경 변수 `VANTGATE_HOME`이나 `--dir`로 바꿀 수 있습니다. 정책 파일의 기본 위치는 `<상태 폴더>/policy.yaml`이고 `--policy`로 바꿀 수 있습니다. 정책 문법은 [vantgate.example.yaml](vantgate.example.yaml)에 주석과 함께 있습니다.
 
 2. 점검합니다. 서버 명령까지 주면 서버를 잠깐 띄워 어떤 도구가 허용·차단·숨김 되는지 보여 줍니다. 아무것도 기록하지 않습니다.
 
    ```
-   mcpwarden doctor -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
+   vantgate doctor -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
    ```
 
-3. 원래 쓰던 서버 실행 명령 앞에 mcpwarden을 붙입니다. `--` 뒤가 원래 명령입니다. Claude Code라면:
+3. 원래 쓰던 서버 실행 명령 앞에 vantgate을 붙입니다. `--` 뒤가 원래 명령입니다. Claude Code라면:
 
    ```
-   claude mcp add files -- mcpwarden -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
+   claude mcp add files -- vantgate -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project
    ```
 
    설정 파일로 적는다면:
@@ -81,14 +81,14 @@ npm install -g mcpwarden
    {
      "mcpServers": {
        "files": {
-         "command": "mcpwarden",
+         "command": "vantgate",
          "args": ["--", "npx", "-y", "@modelcontextprotocol/server-filesystem@<버전>", "/home/me/project"]
        }
      }
    }
    ```
 
-   Windows에서는 npm으로 설치한 명령(`mcpwarden`, `npx`)이 `.cmd` 파일이라 셸 없이 바로 실행되지 않습니다. 둘 다 `cmd /c`를 앞에 붙이세요: `claude mcp add files -- cmd /c mcpwarden -- cmd /c npx -y ...`. 설정 파일이라면 `"command": "cmd"`, `"args": ["/c", "mcpwarden", "--", "cmd", "/c", "npx", ...]`입니다.
+   Windows에서는 npm으로 설치한 명령(`vantgate`, `npx`)이 `.cmd` 파일이라 셸 없이 바로 실행되지 않습니다. 둘 다 `cmd /c`를 앞에 붙이세요: `claude mcp add files -- cmd /c vantgate -- cmd /c npx -y ...`. 설정 파일이라면 `"command": "cmd"`, `"args": ["/c", "vantgate", "--", "cmd", "/c", "npx", ...]`입니다.
 
    서버 패키지에는 버전을 붙이세요. 붙이지 않으면 실행할 때마다 최신 버전을 받아 옵니다(`doctor`가 경고합니다).
 
@@ -108,7 +108,7 @@ server:
   env: [GITHUB_API_URL]     # 그대로 넘길 다른 환경 변수
 ```
 
-서버는 실행에 꼭 필요한 기본 환경 변수(PATH 등)와 여기에 적은 것만 받습니다. 클라우드 키처럼 mcpwarden을 띄운 셸에 있던 다른 값은 넘어가지 않습니다.
+서버는 실행에 꼭 필요한 기본 환경 변수(PATH 등)와 여기에 적은 것만 받습니다. 클라우드 키처럼 vantgate을 띄운 셸에 있던 다른 값은 넘어가지 않습니다.
 
 ## 상태 폴더에 생기는 파일
 
@@ -119,18 +119,18 @@ server:
 로그가 고쳐지지 않았는지 확인:
 
 ```
-mcpwarden verify-log
+vantgate verify-log
 ```
 
-정책 파일과 상태 폴더가 프로젝트 폴더(mcpwarden을 실행한 폴더)나 서버 명령에 적은 폴더 안에 있으면 시작하지 않습니다. 서버가 그 파일을 고쳐서 검사를 끌 수 있기 때문입니다.
+정책 파일과 상태 폴더가 프로젝트 폴더(vantgate을 실행한 폴더)나 서버 명령에 적은 폴더 안에 있으면 시작하지 않습니다. 서버가 그 파일을 고쳐서 검사를 끌 수 있기 때문입니다.
 
 ## 버그 신고
 
-mcpwarden 자체가 오류를 내거나 죽으면, 그 내용이 상태 폴더의 로컬 버그 데이터베이스(`bugs.sqlite`)에 자동으로 기록됩니다. 같은 버그는 한 줄로 묶여 횟수가 올라갑니다. 기록되는 것은 오류 종류, 따옴표 안 글·경로·긴 토큰을 지운 메시지, mcpwarden 코드 안의 함수 이름과 줄 번호뿐입니다. 메시지 내용, 도구 인자, 정책, 환경 변수, 비밀값은 기록하지 않습니다. 직접 켜기 전에는 어디로도 보내지 않습니다.
+Vantgate 자체가 오류를 내거나 죽으면, 그 내용이 상태 폴더의 로컬 버그 데이터베이스(`bugs.sqlite`)에 자동으로 기록됩니다. 같은 버그는 한 줄로 묶여 횟수가 올라갑니다. 기록되는 것은 오류 종류, 따옴표 안 글·경로·긴 토큰을 지운 메시지, Vantgate 코드 안의 함수 이름과 줄 번호뿐입니다. 메시지 내용, 도구 인자, 정책, 환경 변수, 비밀값은 기록하지 않습니다. 직접 켜기 전에는 어디로도 보내지 않습니다.
 
 ```
-mcpwarden bugs          # 기록된 내부 오류 목록
-mcpwarden bug-report -- <서버 명령>   # 이슈에 붙여 넣을 진단 보고 (홈 폴더·사용자 이름 가림)
+vantgate bugs          # 기록된 내부 오류 목록
+vantgate bug-report -- <서버 명령>   # 이슈에 붙여 넣을 진단 보고 (홈 폴더·사용자 이름 가림)
 ```
 
 ### 버그 자동 공유 (선택, 기본은 꺼짐)
@@ -138,16 +138,16 @@ mcpwarden bug-report -- <서버 명령>   # 이슈에 붙여 넣을 진단 보�
 켜 두면 기록된 내부 오류를 프로젝트의 버그 수집 서버로 보냅니다. 프록시를 시작할 때 한 번, 뒤에서 조용히 보내고, 실패해도 프록시에는 영향이 없습니다(다음 시작 때 다시 보냄).
 
 ```
-mcpwarden bugs share on --endpoint https://<수집 서버 주소>
-mcpwarden bugs send     # 지금 바로 보내기
-mcpwarden bugs share off
+vantgate bugs share on --endpoint https://<수집 서버 주소>
+vantgate bugs send     # 지금 바로 보내기
+vantgate bugs share off
 ```
 
-보내는 것은 `mcpwarden bugs`에 보이는 줄 그대로입니다: 오류 종류, 지운 메시지, mcpwarden 코드의 함수와 줄 번호, mcpwarden·Node 버전, OS 이름, 횟수, 처음·마지막 시각, 그리고 몇 대의 설치에서 났는지 세기 위한 무작위 설치 ID(`bug-sharing.json`). 정책, 감사 로그, 경로, 환경 변수, 서버 명령은 보내지 않습니다. 수집 서버는 https만 받고(이 컴퓨터 안의 주소는 예외), 받은 내용을 다시 검사하고 지웁니다. 수집 서버 코드는 저장소의 `server/`에 있습니다.
+보내는 것은 `vantgate bugs`에 보이는 줄 그대로입니다: 오류 종류, 지운 메시지, Vantgate 코드의 함수와 줄 번호, Vantgate·Node 버전, OS 이름, 횟수, 처음·마지막 시각, 그리고 몇 대의 설치에서 났는지 세기 위한 무작위 설치 ID(`bug-sharing.json`). 정책, 감사 로그, 경로, 환경 변수, 서버 명령은 보내지 않습니다. 수집 서버는 https만 받고(이 컴퓨터 안의 주소는 예외), 받은 내용을 다시 검사하고 지웁니다. 수집 서버 코드는 저장소의 `server/`에 있습니다.
 
-[이슈 양식](https://github.com/bider-web/mcpwarden/issues/new/choose)에 `bug-report` 출력을 붙여 주세요. 차단해야 할 것이 통과하는 보안 문제는 [비공개 신고](https://github.com/bider-web/mcpwarden/security/advisories/new)로 부탁드립니다.
+[이슈 양식](https://github.com/bider-web/vantgate/issues/new/choose)에 `bug-report` 출력을 붙여 주세요. 차단해야 할 것이 통과하는 보안 문제는 [비공개 신고](https://github.com/bider-web/vantgate/security/advisories/new)로 부탁드립니다.
 
-내부 오류가 나면 mcpwarden은 메시지를 통과시키지 않고 버리거나(그 메시지만), 예상하지 못한 오류라면 서버를 멈추고 종료합니다(막히는 쪽으로 실패).
+내부 오류가 나면 vantgate은 메시지를 통과시키지 않고 버리거나(그 메시지만), 예상하지 못한 오류라면 서버를 멈추고 종료합니다(막히는 쪽으로 실패).
 
 ## 개발
 

@@ -2,7 +2,8 @@
 
 ## 다음 버전
 
-- `mcpwarden init --preset <이름>`: 실제 서버로 검증한 정책 프리셋(filesystem, memory, sequential-thinking). 각 프리셋에 검증한 서버 버전을 적어 둠
+- 이름을 mcpwarden에서 Vantgate로 변경(npm 패키지 `vantgate`, 명령 `vantgate`, 상태 폴더 `vantgate`, 환경 변수 `VANTGATE_HOME`). npm이 기존 패키지 `mcp-warden`과 비슷하다며 옛 이름을 거절함
+- `vantgate init --preset <이름>`: 실제 서버로 검증한 정책 프리셋(filesystem, memory, sequential-thinking). 각 프리셋에 검증한 서버 버전을 적어 둠
 - 릴리스 워크플로(`release.yml`): `v*` 태그를 올리면 npm provenance를 붙여 배포. 진짜 배포본인지 `npm audit signatures`로 확인 가능
 
 ## 0.1.0 (베타, 2026-12-15)
@@ -11,7 +12,7 @@
 
 - MCP 2026-07-28 규격 지원(이전 규격과 함께): `server/discover`, `subscriptions/listen`, tasks 확장(`tasks/get`·`update`·`cancel`) 허용, 결과 안의 되묻기(MRTR)에 서버 요청 허용 목록 적용, 모르는 `resultType` 거부, 모든 결과의 `_meta` 서버 정보로 버전 고정, 작업 결과 탐지·오염 추적. `doctor`는 `server/discover`를 먼저 시도하고 안 되면 `initialize`로 넘어감
 - 서버 버전 고정은 이름과 버전만 비교(두 규격에서 같은 서버가 같게 보이도록)
-- 버그 자동 공유(선택, 기본 꺼짐): `mcpwarden bugs share on --endpoint <url>`, `bugs share off`, `bugs send`. 프록시 시작 때 새로 생긴 기록만 뒤에서 보냄
+- 버그 자동 공유(선택, 기본 꺼짐): `vantgate bugs share on --endpoint <url>`, `bugs share off`, `bugs send`. 프록시 시작 때 새로 생긴 기록만 뒤에서 보냄
 - 버그 수집 서버(`server/`, npm 패키지에는 안 들어감): 엄격한 검사, 다시 지우기, 32KB 제한, 주소별 속도 제한, 관리자 토큰으로만 조회, 설치 수 집계
 
 ### 0.1.0에 처음 들어간 기능
@@ -26,9 +27,9 @@
 - 엄격한 JSON 파싱(중복 키·깊이 거부)과 재직렬화 전달, 메서드 허용 목록, 응답 id 대조, 서버발 sampling 기본 거부
 - 메시지 크기·깊이·응답 시간 제한
 - 정책·해시·로그를 프로젝트 밖 상태 폴더에 두고, 그 경로를 가리키는 요청 차단
-- 해시 체인 감사 로그와 `mcpwarden verify-log`
-- `mcpwarden init`, `mcpwarden doctor`
-- 내부 오류 자동 기록(로컬 `bugs.sqlite`, 개인 데이터 제외), `mcpwarden bugs`, `mcpwarden bug-report`, GitHub 이슈 양식
+- 해시 체인 감사 로그와 `vantgate verify-log`
+- `vantgate init`, `vantgate doctor`
+- 내부 오류 자동 기록(로컬 `bugs.sqlite`, 개인 데이터 제외), `vantgate bugs`, `vantgate bug-report`, GitHub 이슈 양식
 - 공격 회귀 테스트 15종과 퍼저, 시연 스크립트
 
 알려진 한계는 ARCHITECTURE.md 6장에 있습니다.

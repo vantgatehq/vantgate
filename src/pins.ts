@@ -21,7 +21,7 @@ const hash = (v: unknown) => createHash('sha256').update(canonical(v)).digest('h
 /**
  * Trust on first use: the first definition seen for a tool, and the first server name and
  * version, are pinned; any later difference is reported as 'changed'. To accept a change,
- * delete the pins file. With `readOnly` nothing is written (used by `mcpwarden doctor`).
+ * delete the pins file. With `readOnly` nothing is written (used by `vantgate doctor`).
  */
 export function openPins(file: string, server: string, { readOnly = false } = {}): Pins {
   const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};

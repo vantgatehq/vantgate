@@ -16,18 +16,18 @@ import { loadPolicy } from './policy.ts';
 import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
 
 const USAGE = `usage:
-  mcpwarden [--policy <file>] [--dir <state dir>] -- <server command> [args...]
-  mcpwarden init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
-  mcpwarden bug-report [--dir <state dir>] [-- <server command> [args...]]
-  mcpwarden bugs [--dir <state dir>]
-  mcpwarden bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
-  mcpwarden bugs send [--dir <state dir>]
-  mcpwarden doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
-  mcpwarden verify-log [--dir <state dir>]`;
+  vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
+  vantgate init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
+  vantgate bug-report [--dir <state dir>] [-- <server command> [args...]]
+  vantgate bugs [--dir <state dir>]
+  vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
+  vantgate bugs send [--dir <state dir>]
+  vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
+  vantgate verify-log [--dir <state dir>]`;
 
 function fail(message: string): never {
   // stdout carries protocol messages only; everything for humans goes to stderr.
-  console.error(`mcpwarden: ${message}\n${USAGE}`);
+  console.error(`vantgate: ${message}\n${USAGE}`);
   process.exit(2);
 }
 
@@ -61,8 +61,8 @@ if (sub === 'init') {
     const preset = args.values.preset;
     const presets = readdirSync(join(pkgRoot, 'presets')).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5));
     if (preset !== undefined && !presets.includes(preset)) fail(`unknown preset "${preset}"; available: ${presets.join(', ')}`);
-    copyFileSync(preset === undefined ? join(pkgRoot, 'mcpwarden.example.yaml') : join(pkgRoot, 'presets', `${preset}.yaml`), setup.policyFile);
-    process.stdout.write(`created ${setup.policyFile}${preset ? ` from the ${preset} preset` : ''}\nedit it, then check with: mcpwarden doctor -- <server command>\n`);
+    copyFileSync(preset === undefined ? join(pkgRoot, 'vantgate.example.yaml') : join(pkgRoot, 'presets', `${preset}.yaml`), setup.policyFile);
+    process.stdout.write(`created ${setup.policyFile}${preset ? ` from the ${preset} preset` : ''}\nedit it, then check with: vantgate doctor -- <server command>\n`);
   }
 } else if (sub === 'bugs' && args.positionals[0] === 'share') {
   const on = args.positionals[1];
@@ -72,7 +72,7 @@ if (sub === 'init') {
     const c = writeShareConfig(setup.dir, on === 'on', args.values.endpoint);
     process.stdout.write(
       c.enabled
-        ? `bug sharing is on: recorded bugs (scrubbed type, message, stack, versions, counts) go to ${c.endpoint}\nsee them first with: mcpwarden bugs\n`
+        ? `bug sharing is on: recorded bugs (scrubbed type, message, stack, versions, counts) go to ${c.endpoint}\nsee them first with: vantgate bugs\n`
         : 'bug sharing is off\n',
     );
   } catch (e) {
@@ -80,7 +80,7 @@ if (sub === 'init') {
   }
 } else if (sub === 'bugs' && args.positionals[0] === 'send') {
   const config = readShareConfig(setup.dir);
-  if (!config?.enabled) fail('bug sharing is off; turn it on with: mcpwarden bugs share on --endpoint <url>');
+  if (!config?.enabled) fail('bug sharing is off; turn it on with: vantgate bugs share on --endpoint <url>');
   if (!existsSync(join(setup.dir, 'bugs.sqlite'))) process.stdout.write('no bugs recorded\n');
   else {
     const store = openBugStore(setup.dir, version);
@@ -101,7 +101,7 @@ if (sub === 'init') {
   }
 } else if (sub === 'bug-report') {
   process.stdout.write(await bugReport(setup, version));
-  process.stderr.write('\nCopy the text above into a new issue: https://github.com/bider-web/mcpwarden/issues/new/choose\n');
+  process.stderr.write('\nCopy the text above into a new issue: https://github.com/bider-web/vantgate/issues/new/choose\n');
 } else if (sub === 'doctor') {
   process.exitCode = await doctor(setup);
 } else if (sub === 'verify-log') {
@@ -145,7 +145,7 @@ async function runProxy() {
     fail((e as Error).message);
   }
 
-  // mcpwarden's own failures go to the local bug database. Recording must never become a
+  // vantgate's own failures go to the local bug database. Recording must never become a
   // second failure, so every step of it is allowed to fail silently.
   let bugs: ReturnType<typeof openBugStore> | undefined;
   const recordBug = (e: unknown, where: string) => {
@@ -164,7 +164,7 @@ async function runProxy() {
     } catch {
       // nothing more to do
     }
-    console.error(`mcpwarden: internal error (${where}); recorded in ${setup.dir}. Run "mcpwarden bug-report" to report it.`);
+    console.error(`vantgate: internal error (${where}); recorded in ${setup.dir}. Run "vantgate bug-report" to report it.`);
     child.kill();
     process.exit(70);
   };
@@ -174,7 +174,7 @@ async function runProxy() {
   // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
   const child = spawn(command, commandArgs, { stdio: ['pipe', 'pipe', 'inherit'], env });
   child.on('error', (e) => {
-    console.error(`mcpwarden: cannot start the server: ${e.message}`);
+    console.error(`vantgate: cannot start the server: ${e.message}`);
     process.exit(1);
   });
 

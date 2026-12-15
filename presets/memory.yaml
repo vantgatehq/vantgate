@@ -1,5 +1,5 @@
 # Preset for @modelcontextprotocol/server-memory.
-# Verified by the mcpwarden maintainers against version 2.2.3 (2026-12-15).
+# Verified by the vantgate maintainers against version 2.2.3 (2026-12-15).
 # Deleting from the knowledge graph is denied; change to `action: allow` if you need it.
 default: deny
 onInjection: block

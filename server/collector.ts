@@ -5,7 +5,7 @@ import { MAX_PAYLOAD_BYTES, validatePayload } from '../src/bugshare.ts';
 import { parseStrict } from '../src/json.ts';
 
 /**
- * The bug collector: receives what installs with `mcpwarden bugs share on` send, and keeps one
+ * The bug collector: receives what installs with `vantgate bugs share on` send, and keeps one
  * row per bug (fingerprint + version) with a total count and the number of installs that hit it.
  *
  * It trusts nothing it receives. Payloads are checked field by field, the message and stack are

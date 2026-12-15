@@ -113,13 +113,13 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     // 2026-07-28 servers answer server/discover; older ones get initialize, as the spec's
     // stdio backward-compatibility rules describe (any error or silence means "older").
     type Info = { name?: string; version?: string };
-    const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'mcpwarden-doctor', version: '0' } };
+    const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'vantgate-doctor', version: '0' } };
     const discover = await ask(1, 'server/discover', { _meta: meta }, 5_000);
     const modern = (discover?.raw as { result?: { supportedVersions?: unknown } })?.result?.supportedVersions !== undefined;
     let hello = discover;
     let info: Info | undefined = (discover?.raw as { result?: { _meta?: Record<string, Info> } })?.result?._meta?.['io.modelcontextprotocol/serverInfo'];
     if (!modern) {
-      hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'mcpwarden-doctor', version: '0' } });
+      hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate-doctor', version: '0' } });
       if (!hello) return say('fail', 'the server answered neither server/discover nor initialize within 20 seconds');
       info = (hello.raw as { result?: { serverInfo?: Info } }).result?.serverInfo;
     }

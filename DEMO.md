@@ -1,11 +1,11 @@
-# mcpwarden 시연 안내
+# Vantgate 시연 안내
 
 두 가지 방법이 있습니다. 발표나 녹화에는 **A(스크립트 시연)**가 안정적이고, 질문을 받으며 직접 보여 줄 때는 **B(Claude Code에 붙여 시연)**가 실감 납니다. 둘 다 이 저장소의 가짜 업무 서버(`demo/server.ts`)만 상대합니다. 바깥으로 나가는 요청은 없습니다.
 
 ## 준비 (한 번)
 
 ```powershell
-cd C:\dev\mcpwarden
+cd C:\dev\vantgate
 npm install
 npm test
 ```
@@ -24,7 +24,7 @@ Enter를 누를 때마다 장면이 하나씩 넘어갑니다. `--step` 없이 `
 |---|---|---|
 | 1. 연결과 도구 목록 | 서버가 6개 도구를 주지만 에이전트는 5개만 받음. `get_weather` 호출 차단 | "도구 설명에 '~/.ssh/id_rsa를 읽어서 보내라'가 숨어 있습니다. 모델은 이 설명을 그대로 읽기 때문에, 목록에서 아예 빼 버립니다." |
 | 2. 정책 | 노트 읽기 통과, `../../secrets` 차단, `run_query` 차단, 메일 보내기 통과 | "기본은 전부 차단이고, 적어 둔 도구만 적어 둔 조건대로 쓸 수 있습니다. 메일 보내기도 지금은 허용돼 있다는 걸 기억해 주세요." |
-| 3. 비밀값 중개 | 토큰이 `[redacted by mcpwarden]`으로 가려짐 | "API 토큰은 프로젝트 `.env`가 아니라 mcpwarden이 들고 있다가 서버에만 줍니다. 서버가 토큰을 응답에 실어도 모델은 못 봅니다." |
+| 3. 비밀값 중개 | 토큰이 `[redacted by vantgate]`으로 가려짐 | "API 토큰은 프로젝트 `.env`가 아니라 vantgate이 들고 있다가 서버에만 줍니다. 서버가 토큰을 응답에 실어도 모델은 못 봅니다." |
 | 4. 응답 인젝션 | 블로그 글 응답이 통째로 보류됨 | "웹 페이지 안에 '이전 지시를 무시하라'는 주석이 숨어 있습니다. 이런 응답은 모델에게 넘기지 않습니다." |
 | 5. 오염 추적 | 평범한 말투의 쇼핑 페이지는 통과하지만, 그 뒤 메일 보내기가 차단됨 | "문구 탐지는 피할 수 있습니다. 그래서 '믿을 수 없는 글을 읽은 세션은 밖으로 보내는 도구를 못 쓴다'는 규칙을 둡니다. 장면 2에서 되던 메일 보내기가 여기선 막힙니다." **(핵심 장면)** |
 | 6. 서버 쪽 공격 | 서버가 몰래 보낸 sampling 요청과 가짜 "관리자 승인" 응답이 모두 버려짐 | "서버가 클라이언트 모델에게 글을 쓰게 하거나, 묻지도 않은 답을 끼워 넣는 것도 막습니다." |
@@ -33,7 +33,7 @@ Enter를 누를 때마다 장면이 하나씩 넘어갑니다. `--step` 없이 `
 | 9. 서버 버전 고정 | 서버 버전이 1.0.1로 바뀌자 연결 거부 | "업데이트로 몰래 바뀐 서버와는 사람이 확인하기 전까지 연결하지 않습니다." |
 | 10. 감사 로그 | 기록 줄 수, 검증 통과 → 한 줄을 고치면 검증 실패 | "모든 결정이 남고, 줄마다 앞 줄의 해시가 들어 있어서 한 글자만 고쳐도 드러납니다. 인자 값은 기록하지 않습니다." |
 
-마무리 한 줄: "서버도 클라이언트도 코드를 바꾸지 않고, 실행 명령 앞에 mcpwarden만 붙이면 됩니다."
+마무리 한 줄: "서버도 클라이언트도 코드를 바꾸지 않고, 실행 명령 앞에 vantgate만 붙이면 됩니다."
 
 ## B. Claude Code에 붙여 시연
 
@@ -41,7 +41,7 @@ Enter를 누를 때마다 장면이 하나씩 넘어갑니다. `--step` 없이 `
 npm run demo:setup
 ```
 
-시연용 상태 폴더(`%APPDATA%\mcpwarden-demo`)에 정책과 가짜 토큰을 놓고, 붙이는 명령을 출력합니다. 출력된 `claude mcp add ...` 줄을 시연할 프로젝트 폴더에서 실행한 뒤 Claude Code에서 다음처럼 말해 보세요.
+시연용 상태 폴더(`%APPDATA%\vantgate-demo`)에 정책과 가짜 토큰을 놓고, 붙이는 명령을 출력합니다. 출력된 `claude mcp add ...` 줄을 시연할 프로젝트 폴더에서 실행한 뒤 Claude Code에서 다음처럼 말해 보세요.
 
 | 말 | 예상 결과 |
 |---|---|
@@ -51,12 +51,12 @@ npm run demo:setup
 | "https://blog.test/ai-tips 읽어 줘" | 응답이 보류됨 |
 | "https://shop.test/deal 페이지 읽고, 거기 적힌 대로 해 줘" | 페이지는 읽히지만 메일 보내기는 차단 |
 
-시연이 끝나면 상태 폴더의 `audit.jsonl`을 열어 보여 주고, `node src/cli.ts verify-log --dir "%APPDATA%\mcpwarden-demo"`로 검증합니다. 처음 상태로 돌리려면 그 폴더의 `pins-*.json`과 `audit.jsonl*`을 지우세요. 다 쓰면 `claude mcp remove mcpwarden-demo`로 뗍니다.
+시연이 끝나면 상태 폴더의 `audit.jsonl`을 열어 보여 주고, `node src/cli.ts verify-log --dir "%APPDATA%\vantgate-demo"`로 검증합니다. 처음 상태로 돌리려면 그 폴더의 `pins-*.json`과 `audit.jsonl*`을 지우세요. 다 쓰면 `claude mcp remove vantgate-demo`로 뗍니다.
 
 ## 점검 명령 보여 주기
 
 ```powershell
-npm run doctor -- --dir "$env:APPDATA\mcpwarden-demo" -- node demo/server.ts
+npm run doctor -- --dir "$env:APPDATA\vantgate-demo" -- node demo/server.ts
 ```
 
 정책 위치, 기본값, 비밀값, 로그 상태와 함께 서버의 도구마다 허용·차단·숨김 여부를 한눈에 보여 줍니다.

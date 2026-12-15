@@ -5,8 +5,8 @@ import type { BugRow, BugStore } from './bugs.ts';
 
 /**
  * Sharing recorded bugs with the project's collector (server/collector.ts). Off until the
- * user turns it on with `mcpwarden bugs share on`. What is sent is exactly the bug rows that
- * `mcpwarden bugs` shows, already scrubbed when recorded, plus a random install id so the
+ * user turns it on with `vantgate bugs share on`. What is sent is exactly the bug rows that
+ * `vantgate bugs` shows, already scrubbed when recorded, plus a random install id so the
  * collector can count how many installs hit a bug. Nothing else: no policy, no audit log, no
  * paths, no environment, no server command.
  */
@@ -105,7 +105,7 @@ export function writeShareConfig(stateDir: string, enabled: boolean, endpoint?: 
   const old = readShareConfig(stateDir);
   const config: ShareConfig = { enabled, endpoint: endpoint ?? old?.endpoint ?? '', install: old?.install ?? randomUUID() };
   if (enabled) {
-    if (!config.endpoint) throw new Error('give the collector address: mcpwarden bugs share on --endpoint https://...');
+    if (!config.endpoint) throw new Error('give the collector address: vantgate bugs share on --endpoint https://...');
     const bad = checkEndpoint(config.endpoint);
     if (bad) throw new Error(`endpoint: ${bad}`);
   }
