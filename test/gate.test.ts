@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { scan } from '../src/detect.ts';
 import { createGate } from '../src/gate.ts';
+import { DuplicateKeyError, parseStrict } from '../src/json.ts';
 import { openPins } from '../src/pins.ts';
 import { decide, parsePolicy } from '../src/policy.ts';
 
@@ -67,7 +68,7 @@ test('gate: a denied call is answered locally and never reaches the server', () 
   assert.equal(log[0]!.decision, 'block');
 });
 
-test('gate: unrelated and allowed messages pass through byte for byte', () => {
+test('gate: unrelated and allowed messages pass through unchanged in content', () => {
   const { gate } = setup();
   const discover = '{"jsonrpc":"2.0","id":"a","method":"server/discover"}';
   assert.equal(gate.fromClient(discover).toServer, discover);
@@ -122,4 +123,34 @@ test('gate: an injected tool response is withheld, or passed with a log entry in
   warn.gate.fromClient(call(1, 'echo'));
   assert.equal(warn.gate.fromServer(result(1, poisoned)), result(1, poisoned));
   assert.equal(warn.log.at(-1)!.decision, 'warn');
+});
+
+test('json: duplicate keys are rejected at any depth, escaped or not', () => {
+  assert.deepEqual(parseStrict('{"a":1,"b":[{"a":2},{"a":3}],"c":{"a":{}}}'), { a: 1, b: [{ a: 2 }, { a: 3 }], c: { a: {} } });
+  assert.deepEqual(parseStrict('["a","a",{"a":"a"}]'), ['a', 'a', { a: 'a' }], 'equal strings outside key position are fine');
+  assert.deepEqual(parseStrict('{"k":"x\\"y","k2":"z\\\\","k3":"}"}'), { k: 'x"y', k2: 'z\\', k3: '}' }, 'escapes and brackets inside strings');
+  assert.throws(() => parseStrict('{"a":1,"a":2}'), DuplicateKeyError);
+  assert.throws(() => parseStrict('{"p":{"name":"x","name":"y"}}'), DuplicateKeyError);
+  assert.throws(() => parseStrict('{"name":1,"\\u006eame":2}'), DuplicateKeyError);
+  assert.throws(() => parseStrict('{"a":[{}],"a":0}'), DuplicateKeyError);
+  assert.throws(() => parseStrict('{"a":'), SyntaxError);
+});
+
+test('gate: a message with a duplicate key is dropped in both directions', () => {
+  const { gate, log } = setup();
+  // Would read as "ping" here but as a call to a denied tool by a first-key-wins server.
+  assert.deepEqual(gate.fromClient('{"jsonrpc":"2.0","id":1,"method":"tools/call","method":"ping","params":{"name":"delete_all"}}'), {});
+  assert.deepEqual(gate.fromClient('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_all","name":"echo"}}'), {});
+  gate.fromClient(call(3, 'echo'));
+  assert.equal(gate.fromServer('{"jsonrpc":"2.0","id":3,"result":{"content":[]},"result":{"content":[]}}'), undefined);
+  assert.deepEqual(log.filter((e) => e.event === 'drop').map((e) => e.reason), Array(3).fill('duplicate key in a JSON object'));
+});
+
+test('gate: forwarded lines are re-serialized from the checked object', () => {
+  const { gate } = setup();
+  const spaced = '{ "jsonrpc" : "2.0", "id" : 5, "method" : "tools/call", "params" : { "name" : "echo", "arguments" : { "text" : "\\u0068i" } } }';
+  assert.equal(gate.fromClient(spaced).toServer, call(5, 'echo', { text: 'hi' }));
+  const reply = '{"jsonrpc":"2.0", "id":5, "result":{"content":[{"type":"text","text":"hi"}]}}';
+  assert.equal(gate.fromServer(reply), result(5, { content: [{ type: 'text', text: 'hi' }] }));
+  assert.equal(gate.fromServer('{ "jsonrpc":"2.0", "method":"notifications/progress" }'), '{"jsonrpc":"2.0","method":"notifications/progress"}');
 });

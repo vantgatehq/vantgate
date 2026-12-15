@@ -1,4 +1,5 @@
 import { scan } from './detect.ts';
+import { DuplicateKeyError, parseStrict } from './json.ts';
 import type { Pins } from './pins.ts';
 import { decide, type Policy } from './policy.ts';
 
@@ -13,7 +14,8 @@ export interface GateOptions {
 
 /**
  * The decision core, with no I/O of its own: one JSON-RPC line in, the line(s) to send out.
- * Lines that are not touched are forwarded byte for byte.
+ * Every forwarded line is re-serialized from the object that was checked, so the other side
+ * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
 export function createGate({ policy, pins, audit }: GateOptions) {
   const pending = new Map<unknown, { method: string; tool?: string }>();
@@ -31,9 +33,14 @@ export function createGate({ policy, pins, audit }: GateOptions) {
     if (!line.trim()) return undefined;
     let msg: unknown;
     try {
-      msg = JSON.parse(line);
-    } catch {
-      // falls through to the drop below
+      msg = parseStrict(line);
+    } catch (e) {
+      // The key itself is not logged: it is text chosen by the other side.
+      if (e instanceof DuplicateKeyError) {
+        audit({ event: 'drop', from, reason: 'duplicate key in a JSON object' });
+        return undefined;
+      }
+      // other errors fall through to the drop below
     }
     if (isObj(msg)) return msg;
     // shortcut: JSON-RPC batches (arrays) are dropped; MCP removed them in 2025-06-18, add only if a 2025-03-26 client needs them.
@@ -63,7 +70,8 @@ export function createGate({ policy, pins, audit }: GateOptions) {
     } else if (method === 'notifications/cancelled' && isObj(params)) {
       pending.delete(params.requestId);
     }
-    return { toServer: line };
+    // shortcut: integers above 2^53 lose precision when re-serialized; parse with a big-number reviver if a real server needs them.
+    return { toServer: JSON.stringify(msg) };
   }
 
   function checkTool(tool: Json & { name: string }): string | undefined {
@@ -82,14 +90,15 @@ export function createGate({ policy, pins, audit }: GateOptions) {
   function fromServer(line: string): string | undefined {
     const msg = parse(line, 'server');
     if (!msg) return undefined;
+    const out = JSON.stringify(msg);
     const request = pending.get(msg.id);
-    if (!request || !('result' in msg || 'error' in msg)) return line;
+    if (!request || !('result' in msg || 'error' in msg)) return out;
     pending.delete(msg.id);
     const result = msg.result;
-    if (!isObj(result)) return line;
+    if (!isObj(result)) return out;
 
     if (request.method === 'tools/list') {
-      if (!Array.isArray(result.tools)) return line;
+      if (!Array.isArray(result.tools)) return out;
       const kept = result.tools.filter((tool: unknown) => {
         if (!isObj(tool) || typeof tool.name !== 'string') {
           audit({ event: 'list', decision: 'block', reason: 'tool without a name' });
@@ -100,17 +109,17 @@ export function createGate({ policy, pins, audit }: GateOptions) {
         else blockedTools.delete(tool.name);
         return !reason;
       });
-      if (kept.length === result.tools.length) return line;
+      if (kept.length === result.tools.length) return out;
       result.tools = kept;
       return JSON.stringify(msg);
     }
 
     const rules = scan(result, 'result');
-    if (!rules.length) return line;
+    if (!rules.length) return out;
     audit({ event: 'result', tool: request.tool, decision: policy.onInjection, rules });
     return policy.onInjection === 'block'
       ? blocked(msg.id, `the tool response was withheld because it looks like a prompt injection (${rules.join(', ')})`)
-      : line;
+      : out;
   }
 
   return { fromClient, fromServer };
