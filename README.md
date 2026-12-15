@@ -24,7 +24,7 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 
 | Threat | What Vantgate does |
 |---|---|
-| Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. Everything else is denied by default and left out of the tool list, so the model never sees it. |
+| Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. A path with `.` or `..` segments must match both as written and as resolved, so `/srv/data/../../etc/passwd` does not pass a `^/srv/data/` pattern. Everything else is denied by default and left out of the tool list, so the model never sees it. |
 | Tool poisoning | Tools whose descriptions contain hidden instructions (`<IMPORTANT>` blocks, invisible Unicode, credential paths and similar) are removed from the tool list, and calls to them are blocked. |
 | Prompt injection in results | Tool, resource and prompt results that look like injected instructions are withheld from the model. |
 | Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session. |
@@ -36,7 +36,7 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 | Risky actions | A tool marked `confirm` runs only after the user approves that exact call in the client. The model cannot answer for the user, and an approval cannot be reused for other arguments. |
 | Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling or elicitation the policy doesn't permit (whether sent directly or as an input request inside a result) and unknown result types are rejected. Every message that passes is re-serialized from the parsed form. |
 | Tampering with Vantgate itself | The policy, pins and logs live outside the project folder, and any request that names those paths is blocked. Vantgate refuses to start if the server could reach them. |
-| Resource exhaustion | Message size and nesting depth are capped, calls that never get an answer time out, and `perMinute` caps how often a tool can be called. |
+| Resource exhaustion | Message size and nesting depth are capped (an oversized message is dropped while it is still arriving, not after it is buffered), calls that never get an answer time out, and `perMinute` caps how often a tool can be called. |
 | Log tampering | The audit log is a hash chain, so editing or deleting a line is detected. |
 
 ## Tested against real servers

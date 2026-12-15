@@ -183,3 +183,25 @@ test('http: a redirect is refused, not followed', async () => {
   await once(proxy, 'close');
   server.close();
 });
+
+test('http: an oversized line from the client or an oversized response body is dropped without being buffered whole', async () => {
+  const big = 'x'.repeat(5000);
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    const msg = JSON.parse(body);
+    if (msg.method === 'tools/list') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [], pad: big } }));
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { proxy, request, dir } = await proxyTo(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, POLICY + 'limits:\n  maxMessageBytes: 2000\n');
+  for (let i = 0; i < 50; i++) proxy.stdin.write('{"jsonrpc":"2.0","pad":"' + 'y'.repeat(1000)); // 50 kB, no newline yet
+  proxy.stdin.write('"}\n');
+  assert.deepEqual((await request(1, 'ping', { _meta: META })).result, {}, 'the next message still gets through');
+  assert.match((await request(2, 'tools/list', { _meta: META })).error.message, /larger than the message limit/);
+  proxy.stdin.end();
+  await once(proxy, 'close');
+  server.close();
+  assert.match(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), /"from":"client".*larger than limits.maxMessageBytes/);
+});

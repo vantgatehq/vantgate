@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { unpinnedPackage } from './configs.ts';
+import { LineReader } from './lines.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream } from './http.ts';
 import { childEnv, loadSecrets, locationProblems, type Setup } from './setup.ts';
 
@@ -113,7 +113,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   } else {
     const child = spawn(s.command!, s.commandArgs, { stdio: ['pipe', 'pipe', 'ignore'], env });
     child.on('error', () => {});
-    createInterface({ input: child.stdout }).on('line', onLine);
+    new LineReader(child.stdout, policy.limits.maxMessageBytes, () => {}).on('line', onLine);
     sendLine = (line) => child.stdin.write(line + '\n');
     stop = () => child.kill();
   }

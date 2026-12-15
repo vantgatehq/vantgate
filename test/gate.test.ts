@@ -619,3 +619,34 @@ test('privacy: credentials in known formats are masked by default, ordinary text
   assert.deepEqual(parsePolicy('default: deny').redact, ['credentials']);
   assert.deepEqual(parsePolicy('redact: []').redact, []);
 });
+
+test('policy: argument patterns must also match the path as the server resolves it', async () => {
+  const { decide, resolvedPath } = await import('../src/policy.ts');
+  const p = parsePolicy('default: deny\ntools:\n  read_file:\n    args:\n      path: { pattern: "^(/srv/data/|C:\\\\\\\\data\\\\\\\\)" }\n');
+  assert.equal(decide(p, 'read_file', { path: '/srv/data/notes.txt' }), undefined);
+  for (const path of ['/srv/data/../../etc/passwd', '/srv/data/./../secret', 'C:\\data\\..\\Windows\\win.ini', 'C:\\data\\sub\\..\\..\\x'])
+    assert.match(decide(p, 'read_file', { path })!, /does not match/, path);
+  assert.equal(decide(p, 'read_file', { path: '/srv/data/a/../b.txt' }), undefined, 'a path that stays inside is fine');
+  assert.equal(resolvedPath('file..name/v1.2..3'), 'file..name/v1.2..3', 'dots inside names are not segments');
+  assert.equal(resolvedPath('/a/b/../c'), '/a/c');
+});
+
+test('lines: an oversized line is dropped while it arrives, and the next line still gets through', async () => {
+  const { PassThrough } = await import('node:stream');
+  const { LineReader } = await import('../src/lines.ts');
+  const input = new PassThrough();
+  const got: string[] = [];
+  let tooLong = 0;
+  const r = new LineReader(input, 10, () => tooLong++);
+  r.on('line', (l) => got.push(l));
+  input.write('first\r\nsec');
+  input.write('ond\n');
+  for (let i = 0; i < 1000; i++) input.write('xxxxxxxxxx'); // 10 kB with no newline
+  input.write('xx\nafter\n');
+  input.write(Buffer.from('한글', 'utf8').subarray(0, 2));
+  input.write(Buffer.concat([Buffer.from('한글', 'utf8').subarray(2), Buffer.from('\nlast')]));
+  input.end();
+  await new Promise<void>((res) => r.on('close', () => res()));
+  assert.deepEqual(got, ['first', 'second', 'after', '한글', 'last']);
+  assert.equal(tooLong, 1);
+});

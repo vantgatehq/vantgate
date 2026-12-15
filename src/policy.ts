@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { posix, win32 } from 'node:path';
 import { parse } from 'yaml';
 import { PERSONAL_KINDS, type PersonalKind } from './privacy.ts';
 
@@ -146,14 +147,22 @@ export function deniedOutright(policy: Policy, tool: string): boolean {
 export const loadPolicy = (file: string): Policy => parsePolicy(readFileSync(file, 'utf8'));
 
 /** Returns the reason a call is denied, or undefined when it is allowed. */
+/**
+ * A value with "." or ".." path segments, as the server will resolve it. The pattern must match
+ * both forms: "/srv/data/../../etc/passwd" passes "^/srv/data/" as written, but not as resolved.
+ */
+export function resolvedPath(v: string): string {
+  if (!/(^|[\\/])\.{1,2}([\\/]|$)/.test(v)) return v;
+  return (v.includes('\\') ? win32 : posix).normalize(v);
+}
+
 export function decide(policy: Policy, tool: string, args: unknown): string | undefined {
   const rule = policy.tools.get(tool);
   if (!rule) return policy.default === 'allow' ? undefined : 'this tool is not listed in the policy';
   if (rule.action === 'deny') return 'this tool is denied by the policy';
   for (const [key, re] of rule.args) {
     const value = isRec(args) ? args[key] : undefined;
-    // shortcut: the pattern tests the raw string, so "../" is not normalised; add path-aware rules when file tools are the main use.
-    if (typeof value !== 'string' || !re.test(value)) return `argument "${key}" does not match the policy`;
+    if (typeof value !== 'string' || !re.test(value) || !re.test(resolvedPath(value))) return `argument "${key}" does not match the policy`;
   }
   return undefined;
 }

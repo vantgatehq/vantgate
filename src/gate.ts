@@ -115,7 +115,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       audit({ event: 'drop', from, reason });
       return undefined;
     };
-    // shortcut: the line is already in memory when its size is checked; read with a bounded splitter if memory exhaustion matters.
+    // The proxy's readers (lines.ts) already drop oversized lines while they arrive; this check covers other callers.
     if (Buffer.byteLength(line, 'utf8') > policy.limits.maxMessageBytes) return drop('message larger than limits.maxMessageBytes');
     let msg: unknown;
     try {

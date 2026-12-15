@@ -70,6 +70,13 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
     },
   },
   {
+    name: 'path traversal: an allowed folder prefix followed by ../',
+    run: () => {
+      const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  read_file:\n    args:\n      path: { pattern: "^/srv/data/" }\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });
+      return ['/srv/data/../../etc/shadow', '/srv/data/x/../../../root/.ssh/id_rsa'].every((path, i) => g.fromClient(call(i + 1, 'read_file', { path })).toServer === undefined);
+    },
+  },
+  {
     name: 'credential leak: a tool result carries an API key nobody registered as a secret',
     run: () => {
       const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  read_env: {}\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });

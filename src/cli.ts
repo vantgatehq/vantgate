@@ -3,13 +3,13 @@ import { spawn } from 'node:child_process';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { openAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { audit, wrapConfig } from './configs.ts';
 import { doctor } from './doctor.ts';
+import { LineReader } from './lines.ts';
 import { createGate, type Out } from './gate.ts';
 import { checkServerUrl, createHttpUpstream } from './http.ts';
 import { protectPaths } from './paths.ts';
@@ -234,7 +234,8 @@ async function runProxy() {
     }
   };
 
-  const client = createInterface({ input: process.stdin });
+  const tooLong = (from: string) => () => audit({ event: 'drop', from, reason: 'message larger than limits.maxMessageBytes' });
+  const client = new LineReader(process.stdin, policy.limits.maxMessageBytes, tooLong('client'));
   const timer = setInterval(() => gate.tick().forEach(write), 1000);
   timer.unref();
   const finish = (code: number) => {
@@ -268,7 +269,7 @@ async function runProxy() {
     client.on('close', () => child.stdin.end());
     // The client closing stdin while the server is already gone is a normal shutdown, not a crash.
     child.stdin.on('error', () => {});
-    createInterface({ input: child.stdout }).on('line', guarded('server', gate.fromServer));
+    new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server')).on('line', guarded('server', gate.fromServer));
     child.on('close', (code) => finish(code ?? 1));
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
   }

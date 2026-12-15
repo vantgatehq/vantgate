@@ -92,6 +92,21 @@ export function checkServerUrl(url: string): string | undefined {
   return undefined;
 }
 
+/** The body as text, or undefined once it passes `max` bytes (the rest is never read). */
+async function readLimited(body: ReadableStream<Uint8Array>, max: number): Promise<string | undefined> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > max) {
+      await body.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 /** Splits an SSE byte stream into the data of each event. */
 async function* sseEvents(body: ReadableStream<Uint8Array>, max: number): AsyncGenerator<string> {
   const decoder = new TextDecoder();
@@ -99,7 +114,7 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number): AsyncG
   let data: string[] = [];
   for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
     buf += decoder.decode(chunk, { stream: true });
-    if (buf.length > max * 2) throw new Error('an SSE event is larger than the message limit');
+    if (buf.length + data.reduce((n, d) => n + d.length, 0) > max) throw new Error('an SSE event is larger than the message limit');
     let i: number;
     while ((i = buf.search(/\r\n|\r|\n/)) >= 0) {
       const line = buf.slice(0, i);
@@ -159,8 +174,8 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
         for await (const event of sseEvents(res.body, maxMessageBytes)) onMessage(event);
         return;
       }
-      const text = await res.text();
-      if (text.length > maxMessageBytes) return errorFor(id, 'the server response is larger than the message limit');
+      const text = res.body ? await readLimited(res.body, maxMessageBytes) : '';
+      if (text === undefined) return errorFor(id, 'the server response is larger than the message limit');
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);
