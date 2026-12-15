@@ -14,9 +14,10 @@ onInjection: block
 # 처음 승인된 목록 뒤에 새로 생긴 도구도 여기에 따라 막힙니다. 정책에 이름을 적으면 허용됩니다.
 onToolChange: block
 
-# 서버가 돌려주는 글에서 가릴 개인정보 종류: email, phone, card(카드번호, Luhn 검사 통과만), kr-rrn(주민등록번호)
-# 비워 두면 가리지 않습니다.
-redact: [email, phone, card, kr-rrn]
+# 서버가 돌려주는 글에서 가릴 것: credentials(형식이 알려진 API 키·토큰·개인 키·URL 속 비밀번호),
+# email, phone, card(카드번호, Luhn 검사 통과만), kr-rrn(주민등록번호)
+# 적지 않으면 [credentials]만 켜집니다. []로 두면 아무것도 가리지 않습니다.
+redact: [credentials, email, phone, card, kr-rrn]
 
 server:
   # 서버에 그대로 넘길 환경 변수. PATH 같은 기본 변수는 따로 적지 않아도 넘어갑니다.
@@ -28,6 +29,8 @@ server:
   requests: []
   # 원격 서버(--url)에 보낼 토큰: secrets에 적은 이름 하나. Authorization: Bearer <값> 헤더로 보냅니다.
   # bearer: REMOTE_TOKEN
+  # 원격 서버 주소가 사설망(10.x, 192.168.x 등)을 가리켜도 되는지 (기본 false). 클라우드 메타데이터 주소는 항상 거부합니다.
+  # allowPrivateNetwork: false
 
 limits:
   maxMessageBytes: 4194304   # 이보다 큰 메시지는 버림 (기본 4 MiB)

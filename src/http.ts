@@ -4,6 +4,9 @@
 // the gate like a line from a child process. Speaks the 2026-07-28 binding (no session, Mcp-Method
 // and Mcp-Name headers) and the 2025-11-25 one (Mcp-Session-Id from initialize).
 
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { BlockList, isIP } from 'node:net';
+
 export interface HttpUpstream {
   /** Sends one message that the gate let through. */
   send(line: string): void;
@@ -20,6 +23,49 @@ export interface HttpOptions {
   /** Largest single message or SSE event accepted, in bytes. */
   maxMessageBytes: number;
   fetch?: typeof fetch;
+  /** Let the server resolve to a private network address (policy server.allowPrivateNetwork). */
+  allowPrivateNetwork?: boolean;
+  lookup?: Lookup;
+}
+
+type Lookup = (host: string) => Promise<{ address: string; family: number }[]>;
+const systemLookup: Lookup = (host) => dnsLookup(host, { all: true, verbatim: true });
+
+const range = (list: [string, number][]) => {
+  const b = new BlockList();
+  for (const [net, bits] of list) b.addSubnet(net, bits, isIP(net) === 6 ? 'ipv6' : 'ipv4');
+  return b;
+};
+// Cloud metadata endpoints hand out the machine's credentials: never a valid MCP server.
+const METADATA = range([['169.254.0.0', 16], ['100.100.100.200', 32], ['fd00:ec2::254', 128], ['fe80::', 10]]);
+const LOOPBACK = range([['127.0.0.0', 8], ['::1', 128]]);
+const PRIVATE = range([['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['100.64.0.0', 10], ['fc00::', 7]]);
+const NOWHERE = range([['0.0.0.0', 8], ['224.0.0.0', 4], ['240.0.0.0', 4], ['::', 128], ['ff00::', 8]]);
+
+/**
+ * Where the URL's host really points. A remote URL must not reach this machine, the local network
+ * or a cloud metadata service unless that is what the user wrote (localhost) or allowed (private).
+ */
+export async function addressProblem(url: string, allowPrivate: boolean, lookup: Lookup = systemLookup): Promise<string | undefined> {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const explicitLocal = host === 'localhost' || host === '::1' || /^127\./.test(host);
+  let addrs: { address: string; family: number }[];
+  try {
+    addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host);
+  } catch {
+    return `cannot resolve ${host}`;
+  }
+  if (!addrs.length) return `cannot resolve ${host}`;
+  for (let { address, family } of addrs) {
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+    if (mapped) [address, family] = [mapped[1]!, 4];
+    const type = family === 6 ? 'ipv6' : 'ipv4';
+    if (METADATA.check(address, type)) return `${host} points to ${address}, a link-local or cloud metadata address`;
+    if (NOWHERE.check(address, type)) return `${host} points to ${address}, which is not a server address`;
+    if (LOOPBACK.check(address, type) && !explicitLocal) return `${host} points to this machine (${address}); write localhost if that is intended`;
+    if (PRIVATE.check(address, type) && !allowPrivate) return `${host} points to the private network address ${address}; set server.allowPrivateNetwork: true in the policy if that is intended`;
+  }
+  return undefined;
 }
 
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
@@ -70,7 +116,7 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number): AsyncG
   if (data.length) yield data.join('\n');
 }
 
-export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageBytes, fetch: doFetch = fetch }: HttpOptions): HttpUpstream {
+export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageBytes, fetch: doFetch = fetch, allowPrivateNetwork = false, lookup = systemLookup }: HttpOptions): HttpUpstream {
   let session: string | undefined; // 2025-11-25 only
   let legacyVersion: string | undefined; // protocol version agreed by initialize
   const open = new Map<unknown, AbortController>();
@@ -100,6 +146,10 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
     const abort = new AbortController();
     if (id !== undefined) open.set(id, abort);
     try {
+      // Checked on every request, so a host whose DNS answer changes later is caught too.
+      // shortcut: fetch resolves the name again after this check (a rebinding window of milliseconds); pin the address with a custom dispatcher if that matters.
+      const bad = await addressProblem(url, allowPrivateNetwork, lookup);
+      if (bad) return errorFor(id, `blocked: ${bad}`);
       const res = await doFetch(url, { method: 'POST', headers: h, body: line, redirect: 'error', signal: abort.signal });
       const sid = res.headers.get('mcp-session-id');
       if (method === 'initialize' && sid) session = sid;

@@ -32,6 +32,8 @@ export interface Policy {
     requests: string[];
     /** For a remote server: the secret sent as `Authorization: Bearer <value>`. Must also be in `secrets`. */
     bearer: string | undefined;
+    /** A remote server may resolve to a private network address (10/8, 192.168/16, ...). Cloud metadata addresses stay blocked. */
+    allowPrivateNetwork: boolean;
   };
   limits: { maxMessageBytes: number; maxDepth: number; callTimeoutSeconds: number };
   tools: Map<string, ToolRule>;
@@ -111,18 +113,20 @@ export function parsePolicy(text: string): Policy {
       confirm: bool(tool.confirm, `tools.${name}.confirm`),
     });
   }
-  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer']);
+  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork']);
   const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
     onInjection: oneOf(raw.onInjection ?? 'block', ['block', 'warn'], 'onInjection'),
-    redact: names(raw.redact, 'redact', [...PERSONAL_KINDS]) as PersonalKind[],
+    // Credentials in known formats are masked unless the policy sets `redact` itself.
+    redact: (raw.redact === undefined ? ['credentials'] : names(raw.redact, 'redact', [...PERSONAL_KINDS])) as PersonalKind[],
     onToolChange: oneOf(raw.onToolChange ?? 'block', ['block', 'warn'], 'onToolChange'),
     server: {
       env: names(server.env, 'server.env'),
       secrets: names(server.secrets, 'server.secrets'),
       requests: names(server.requests, 'server.requests', OPTIONAL_SERVER_REQUESTS),
       bearer: bearer(server.bearer, names(server.secrets, 'server.secrets')),
+      allowPrivateNetwork: bool(server.allowPrivateNetwork, 'server.allowPrivateNetwork'),
     },
     limits: {
       maxMessageBytes: int(limits.maxMessageBytes, 4 * 1024 * 1024, 1024, 'limits.maxMessageBytes'),

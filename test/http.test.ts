@@ -147,3 +147,39 @@ test('http: url and header rules', async () => {
   assert.equal((await once(p, 'close'))[0], 2);
   assert.match(err, /must use https/);
 });
+
+test('http: a remote URL may not reach cloud metadata, this machine or the private network by name', async () => {
+  const { addressProblem, createHttpUpstream } = await import('../src/http.ts');
+  const at = (address: string, family = 4) => async () => [{ address, family }];
+  assert.match((await addressProblem('https://meta.example/mcp', false, at('169.254.169.254')))!, /metadata/);
+  assert.match((await addressProblem('https://meta.example/mcp', true, at('fd00:ec2::254', 6)))!, /metadata/, 'allowPrivateNetwork never opens metadata');
+  assert.match((await addressProblem('https://rebind.example/mcp', false, at('127.0.0.1')))!, /this machine/);
+  assert.match((await addressProblem('https://lan.example/mcp', false, at('::ffff:192.168.1.10', 6)))!, /private network/);
+  assert.equal(await addressProblem('https://lan.example/mcp', true, at('10.1.2.3')), undefined);
+  assert.equal(await addressProblem('https://mcp.example/mcp', false, at('93.184.216.34')), undefined);
+  assert.equal(await addressProblem('http://localhost:3000/mcp', false, at('127.0.0.1')), undefined);
+  assert.match((await addressProblem('http://[::]:3000/mcp', false))!, /not a server address/);
+  assert.match((await addressProblem('https://x.invalid/mcp', false, async () => { throw new Error('ENOTFOUND'); }))!, /cannot resolve/);
+  // Any address in the answer counts: one bad record is enough.
+  assert.match((await addressProblem('https://mixed.example/mcp', false, async () => [{ address: '93.184.216.34', family: 4 }, { address: '169.254.169.254', family: 4 }]))!, /metadata/);
+
+  // Blocked before anything is sent.
+  let sent = 0;
+  const got: string[] = [];
+  const up = createHttpUpstream({ url: 'https://meta.example/mcp', onMessage: (m) => got.push(m), maxMessageBytes: 1e6, lookup: at('169.254.169.254'), fetch: (async () => (sent++, new Response('{}'))) as typeof fetch });
+  up.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(sent, 0);
+  assert.match(JSON.parse(got[0]!).error.message, /blocked: .*metadata/);
+});
+
+test('http: a redirect is refused, not followed', async () => {
+  const server = createServer((_req, res) => res.writeHead(307, { location: 'http://169.254.169.254/latest/meta-data/' }).end());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { proxy, request } = await proxyTo(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, POLICY);
+  assert.match((await request(1, 'tools/list', { _meta: META })).error.message, /cannot reach the server/);
+  proxy.stdin.end();
+  await once(proxy, 'close');
+  server.close();
+});

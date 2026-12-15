@@ -248,7 +248,7 @@ async function runProxy() {
   if (url) {
     const headers: Record<string, string> = {};
     if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
-    const upstream = createHttpUpstream({ url, headers, onMessage: guarded('server', gate.fromServer), maxMessageBytes: policy.limits.maxMessageBytes });
+    const upstream = createHttpUpstream({ url, headers, onMessage: guarded('server', gate.fromServer), maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
     toServer = upstream.send;
     stopServer = () => void upstream.close();
     client.on('line', guarded('client', gate.fromClient));

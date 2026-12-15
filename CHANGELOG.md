@@ -1,5 +1,12 @@
 # 변경 기록
 
+## 0.1.2 (베타)
+
+- `vantgate audit [--user] [<프로젝트 폴더>]`: 프로젝트와 내 클라이언트의 MCP 설정 파일 점검(Vantgate 밖 서버, 설정 속 셸 코드, 저장소 안 스크립트, 버전 없는 패키지, http 주소, 파일에 적힌 비밀값). 비밀값은 출력하지 않음
+- `vantgate wrap <설정 파일> [--write]`: 모든 서버를 Vantgate 뒤로. 기본은 미리 보기, `--write`면 원본을 백업하고 저장
+- `redact`에 `credentials` 추가, 기본으로 켜짐: 형식이 알려진 API 키·토큰·JWT·개인 키·URL 속 비밀번호를 응답에서 가림
+- 원격 서버 주소의 SSRF 방어: 요청마다 DNS로 확인해 메타데이터·링크 로컬 주소, `localhost`로 적지 않은 이 PC 주소, 사설망 주소(`server.allowPrivateNetwork`로 허용 가능)를 거부. `doctor --url`도 같은 검사
+
 ## 0.1.1 (베타, 2026-12-15)
 
 - 원격 MCP 서버 지원: `vantgate --url <https 주소>`. Streamable HTTP 2026-07-28(Mcp-Method·Mcp-Name 헤더, JSON과 SSE 응답)과 2025-11-25(Mcp-Session-Id, 끝낼 때 DELETE) 모두. http는 localhost만, 주소에 계정 정보 금지, 토큰은 `server.bearer`로. `doctor --url`도 지원

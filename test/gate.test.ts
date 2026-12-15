@@ -591,3 +591,31 @@ test('gate: confirm uses elicitation/create on the older protocol and holds the 
   assert.match(JSON.parse(refused.toClient!).result.content[0].text, /did not approve/);
   assert.equal(JSON.parse(refused.toClient!).id, 2);
 });
+
+test('privacy: credentials in known formats are masked by default, ordinary text is not', async () => {
+  const { maskPersonal } = await import('../src/privacy.ts');
+  const m = (s: string) => maskPersonal(s, ['credentials']).text;
+  const H = '[credentials hidden by vantgate]';
+  const keys = [
+    'AKIAIOSFODNN7EXAMPLE',
+    'ghp_' + 'a'.repeat(36),
+    'github_pat_' + 'B'.repeat(70),
+    'glpat-' + 'c'.repeat(20),
+    'xoxb-1234567890-abcdefghij',
+    'sk_live_' + 'd'.repeat(24),
+    'sk-ant-api03-' + 'e'.repeat(40),
+    'sk-proj-' + 'f'.repeat(40),
+    'AIza' + 'g'.repeat(35),
+    'npm_' + 'h'.repeat(36),
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+  ];
+  for (const k of keys) assert.equal(m(`key: ${k} end`), `key: ${H} end`, k);
+  assert.equal(m('-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\nafter'), `${H}\nafter`);
+  assert.equal(m('Authorization: Bearer abcdefghijklmnop1234'), `Authorization: Bearer ${H}`);
+  assert.equal(m('postgres://admin:hunter2pw@db.internal:5432/app'), `postgres://admin:${H}@db.internal:5432/app`);
+  assert.equal(m('aws_secret_access_key = ' + 'w'.repeat(40)), `aws_secret_access_key = ${H}`);
+  for (const s of ['akiaiosfodnn7example', 'task-1234567890abcdef', 'sk-short', 'https://example.com/path', 'commit 4b825dc642cb6eb9a060e54bf8d69288fbee4904', 'mail a@b.io'])
+    assert.equal(m(s), s, s);
+  assert.deepEqual(parsePolicy('default: deny').redact, ['credentials']);
+  assert.deepEqual(parsePolicy('redact: []').redact, []);
+});

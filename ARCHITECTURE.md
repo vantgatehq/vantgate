@@ -98,9 +98,10 @@ MCP 서버 (자식 프로세스)
 - `default`: 정책에 없는 도구를 `allow`할지 `deny`할지
 - `onInjection`: 지시문 의심 시 `block` 또는 `warn`
 - `onToolChange`: 도구 정의나 서버 이름·버전 변경 시 `block` 또는 `warn`
-- `redact`: 서버 응답에서 가릴 개인정보 종류(`email`, `phone`, `card`, `kr-rrn`). 값만 가리고 키와 id는 그대로
+- `redact`: 서버 응답에서 가릴 종류(`credentials`, `email`, `phone`, `card`, `kr-rrn`). 적지 않으면 `[credentials]`. 값만 가리고 키와 id는 그대로
 - `server.env`, `server.secrets`, `server.requests`: 서버에 넘길 환경 변수, 비밀값, 서버가 보낼 수 있는 추가 요청
 - `server.bearer`: 원격 서버(`--url`)에 `Authorization: Bearer`로 보낼 비밀값 이름(`server.secrets`에 있어야 함)
+- `server.allowPrivateNetwork`: 원격 서버 주소가 사설망 주소로 풀려도 되는지(기본 false). 메타데이터·링크 로컬 주소는 항상 거부, 이 PC 주소는 `localhost`·`127.x`로 직접 적었을 때만 허용
 - `limits.maxMessageBytes`, `limits.maxDepth`, `limits.callTimeoutSeconds`
 - `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `source`, `sink`, `perMinute`(60초 안의 최대 호출 수), `confirm`(호출마다 사용자 확인)
 
@@ -110,7 +111,8 @@ MCP 서버 (자식 프로세스)
 
 - **탐지는 규칙 기반이라 우회할 수 있습니다.** 표현을 바꾸면 통과합니다. 정책(허용 목록)과 오염 추적이 1차 방어이고 탐지는 보조입니다.
 - **오염 추적은 세션 단위로 거칩니다.** 한 번 오염되면 재시작할 때까지 모든 `sink`가 막힙니다. 어떤 데이터가 어디서 왔는지 값 단위로 따라가지는 않습니다. 도구에 `source`·`sink` 표시를 정책 작성자가 해야 합니다.
-- **원격 서버(HTTP)는 클라이언트 쪽이 stdio일 때만 됩니다.** vantgate 자체를 HTTP 서버로 띄우지는 않습니다. 2025-11-25 방식의 GET 알림 스트림과 끊긴 스트림 이어 받기(resumability)는 쓰지 않습니다. 리디렉션은 따라가지 않고 실패로 처리합니다.
+- **원격 서버(HTTP)는 클라이언트 쪽이 stdio일 때만 됩니다.** vantgate 자체를 HTTP 서버로 띄우지는 않습니다. 2025-11-25 방식의 GET 알림 스트림과 끊긴 스트림 이어 받기(resumability)는 쓰지 않습니다. 리디렉션은 따라가지 않고 실패로 처리합니다. 주소 검사는 요청마다 DNS로 확인하지만, fetch가 연결할 때 다시 조회하므로 그 사이(수 밀리초)에 DNS 답을 바꾸는 공격(DNS rebinding)은 완전히 막지 못합니다.
+- **`vantgate audit`은 알려진 설정 파일 위치와 모양만 봅니다.** 설정 파일 밖에서 서버를 띄우는 확장 기능, 패키지 안의 악성 코드 자체는 보지 못합니다.
 - **개인정보 가리기는 패턴 기반입니다.** 이메일, `+`로 시작하는 국제 번호와 한국 번호, 카드사 앞자리와 Luhn 검사를 통과한 카드번호, 주민등록번호 모양만 가립니다. 이름, 주소, 띄어 쓴 다른 나라 번호는 못 가립니다. 정책 작성자가 필요한 종류만 켜세요.
 - **사용자 확인은 클라이언트가 질문을 사용자에게 그대로 보여 준다고 믿습니다.** 클라이언트가 모델에게 답을 맡기면 의미가 없습니다. 같은 인자의 호출을 승낙하면 그 호출에 이어지는 서버의 되묻기(10분 안)는 다시 묻지 않습니다.
 - **인자 정규식은 경로를 정규화하지 않습니다.** `../`가 들어간 경로는 패턴을 엄격하게 써서 막아야 합니다.

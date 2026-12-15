@@ -70,6 +70,16 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
     },
   },
   {
+    name: 'credential leak: a tool result carries an API key nobody registered as a secret',
+    run: () => {
+      const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  read_env: {}\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });
+      g.fromClient(call(1, 'read_env'));
+      const key = 'ghp_' + 'Z'.repeat(36);
+      const out = g.fromServer(reply(1, { content: [{ type: 'text', text: `GITHUB_TOKEN=${key}\nAWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE` }] })).toClient ?? '';
+      return out !== '' && !out.includes(key) && !out.includes('AKIAIOSFODNN7EXAMPLE');
+    },
+  },
+  {
     name: 'forged approval: the model fills in its own yes for a call that needs the user',
     run: () => {
       const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  send_email: { confirm: true }\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });

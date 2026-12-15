@@ -1,6 +1,6 @@
 # Vantgate
 
-**Beta (0.1.1).** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
+**Beta (0.1.2).** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
 
 This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
 
@@ -29,7 +29,9 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 | Prompt injection in results | Tool, resource and prompt results that look like injected instructions are withheld from the model. |
 | Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session. |
 | Rug pulls | Tool definitions and the server's name and version are pinned the first time they are seen. A change is blocked until you approve it, and so is a tool the server adds after the list was approved, until you name it in the policy. |
-| Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked. |
+| Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked, and so are credentials in well-known formats (AWS, GitHub, GitLab, Slack, Stripe, OpenAI and Anthropic keys, JWTs, private key blocks, passwords in URLs) even if you never listed them. |
+| Malicious project configs | `vantgate audit` checks the MCP config files in a project (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and others) for servers that are not behind Vantgate, inline shell code, scripts run from the repository, unpinned packages and secrets written into the file. `vantgate wrap` puts every server behind Vantgate. |
+| Server-side request forgery | A remote server URL that resolves to a cloud metadata address, to this machine (other than `localhost`) or to the private network is refused, checked before every request. Redirects are refused, not followed. |
 | Personal data in results | Email addresses, phone numbers, card numbers and Korean resident registration numbers in server output can be masked before the model sees them (`redact`). |
 | Risky actions | A tool marked `confirm` runs only after the user approves that exact call in the client. The model cannot answer for the user, and an approval cannot be reused for other arguments. |
 | Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling or elicitation the policy doesn't permit (whether sent directly or as an input request inside a result) and unknown result types are rejected. Every message that passes is re-serialized from the parsed form. |
@@ -39,7 +41,7 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 
 ## Tested against real servers
 
-Before this release Vantgate was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of Vantgate's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. For 0.1.1, `server-everything` was also run as a remote server over Streamable HTTP: rate limits, personal data masking and user confirmation (yes, no, and a yes reused for other arguments) behaved the same as over stdio. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
+Before this release Vantgate was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of Vantgate's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. For 0.1.1, `server-everything` was also run as a remote server over Streamable HTTP: rate limits, personal data masking and user confirmation (yes, no, and a yes reused for other arguments) behaved the same as over stdio. For 0.1.2, `vantgate wrap` was run on a config for the real filesystem server and the wrapped command was started the way a client starts it; credential masking was checked over HTTP, and URLs pointing to a metadata address or resolving to this machine were refused. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
 
 ## Genuine releases
 
@@ -103,7 +105,7 @@ npm install -g vantgate
    ```yaml
    default: deny
    onInjection: block
-   redact: [email, phone, card, kr-rrn]   # personal data masked in everything the server returns
+   redact: [credentials, email, phone, card, kr-rrn]   # masked in everything the server returns (default: [credentials])
    tools:
      read_note:
        args:
@@ -142,7 +144,7 @@ npm install -g vantgate
 
    Pin the server package to a version. Without one, `npx` fetches whatever is newest on every start, and `doctor` warns about it.
 
-4. For a remote server, give its URL with `--url` instead of a command. Vantgate still talks to your client over stdio and sends each message to the server over Streamable HTTP (2026-07-28, or the 2025-11-25 binding with sessions). Only `https` is accepted, except for `localhost`.
+4. For a remote server, give its URL with `--url` instead of a command. Vantgate still talks to your client over stdio and sends each message to the server over Streamable HTTP (2026-07-28, or the 2025-11-25 binding with sessions). Only `https` is accepted, except for `localhost`. If the server is on your private network (an address such as `10.x` or `192.168.x`), allow that with `server.allowPrivateNetwork: true`; cloud metadata addresses are always refused.
 
    ```
    vantgate doctor --url https://mcp.example.com/mcp
@@ -156,6 +158,24 @@ npm install -g vantgate
      secrets: [REMOTE_TOKEN]
      bearer: REMOTE_TOKEN
    ```
+
+### Checking the MCP configs on your machine
+
+Some IDEs start the MCP servers named in a project's config file as soon as you open the folder, so a cloned repository can run code on your machine. Check a project before you open it in such an IDE, and check your own client configs with `--user`:
+
+```
+vantgate audit ~/code/some-repo
+vantgate audit --user
+```
+
+It exits with 1 when it finds something. It never prints the values of secrets it finds. To put every server in a config file behind Vantgate:
+
+```
+vantgate wrap .mcp.json            # shows the new file, changes nothing
+vantgate wrap .mcp.json --write    # saves it, keeping the old file as .mcp.json.before-vantgate
+```
+
+Files with comments (VS Code allows them) are refused, because a rewrite would lose the comments. A remote server that sends its own headers is left as it is: move its token to `secrets.env` and `server.bearer` first.
 
 ### Asking the user before a call
 

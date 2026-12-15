@@ -6,7 +6,7 @@ import { createGate } from './gate.ts';
 import { openPins } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { unpinnedPackage } from './configs.ts';
-import { checkServerUrl, createHttpUpstream } from './http.ts';
+import { addressProblem, checkServerUrl, createHttpUpstream } from './http.ts';
 import { childEnv, loadSecrets, locationProblems, type Setup } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
@@ -66,7 +66,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   else say(log.ok ? 'ok' : 'fail', log.ok ? `audit log: ${log.lines} lines, hash chain intact` : `audit log broken at line ${log.brokenAt}: ${log.reason}`);
 
   if (s.url) {
-    const bad = checkServerUrl(s.url);
+    const bad = checkServerUrl(s.url) ?? (await addressProblem(s.url, policy?.server.allowPrivateNetwork ?? false));
     say(bad ? 'fail' : 'ok', bad ? `--url: ${bad}` : `remote server: ${new URL(s.url).origin}`);
     if (policy && !bad) await probe(s, policy, say);
   } else if (s.command) {
@@ -107,7 +107,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   if (s.url) {
     const headers: Record<string, string> = {};
     if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
-    const up = createHttpUpstream({ url: s.url, headers, onMessage: onLine, maxMessageBytes: policy.limits.maxMessageBytes });
+    const up = createHttpUpstream({ url: s.url, headers, onMessage: onLine, maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
     sendLine = up.send;
     stop = () => void up.close();
   } else {
