@@ -11,6 +11,7 @@ onInjection: block
 
 # 처음 승인된 뒤 도구 정의나 서버 이름·버전이 바뀌었을 때: block 또는 warn (기본값 block)
 # 바뀐 정의를 받아들이려면 상태 폴더의 pins-*.json 파일을 지우세요.
+# 처음 승인된 목록 뒤에 새로 생긴 도구도 여기에 따라 막힙니다. 정책에 이름을 적으면 허용됩니다.
 onToolChange: block
 
 server:
@@ -45,6 +46,8 @@ tools:
   # 밖으로 데이터를 보내는 도구. 오염된 세션에서는 차단됩니다.
   send_email:
     sink: true
+    # 1분 동안 부를 수 있는 최대 횟수 (없으면 제한 없음)
+    perMinute: 10
 
-  # 항상 차단
+  # 항상 차단. 도구 목록에서도 빠져 모델에게 보이지 않습니다.
   delete_file: { action: deny }

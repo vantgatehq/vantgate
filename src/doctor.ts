@@ -134,11 +134,12 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     const kept = new Set((JSON.parse(list.passed ?? '{}').result?.tools ?? []).map((t: { name: string }) => t.name));
     for (const name of all) {
       const rule = policy.tools.get(name);
-      if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection or changed since it was pinned)`);
-      else if (!rule) say(policy.default === 'allow' ? 'warn' : 'info', `tool ${name}: not in the policy, so ${policy.default === 'allow' ? 'allowed' : 'blocked'}`);
-      else if (rule.action === 'deny') say('info', `tool ${name}: denied by the policy`);
+      if (!rule && policy.default === 'deny') say('info', `tool ${name}: not in the policy, so blocked and hidden`);
+      else if (rule?.action === 'deny') say('info', `tool ${name}: denied by the policy, so hidden`);
+      else if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection, changed since it was pinned, or appeared after the list was approved)`);
+      else if (!rule) say('warn', `tool ${name}: not in the policy, so allowed`);
       else
-        say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.sink ? ', sends data out' : ''}`);
+        say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.sink ? ', sends data out' : ''}${rule.perMinute ? `, at most ${rule.perMinute} calls a minute` : ''}`);
     }
   } finally {
     child.kill();

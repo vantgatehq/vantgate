@@ -10,6 +10,8 @@ export interface ToolRule {
   source: boolean;
   /** It can send data out (mail, HTTP, posting): refused once the session is tainted. */
   sink: boolean;
+  /** At most this many calls in any 60 seconds; 0 means no limit. */
+  perMinute: number;
 }
 
 export interface Policy {
@@ -76,7 +78,7 @@ export function parsePolicy(text: string): Policy {
   const raw = rec(parse(text) ?? {}, 'top level', ['default', 'onInjection', 'onToolChange', 'server', 'limits', 'tools']);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
-    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink']);
+    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'perMinute']);
     const args = new Map<string, RegExp>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const { pattern } = rec(a, `tools.${name}.args.${arg}`, ['pattern']);
@@ -92,6 +94,7 @@ export function parsePolicy(text: string): Policy {
       args,
       source: bool(tool.source, `tools.${name}.source`),
       sink: bool(tool.sink, `tools.${name}.sink`),
+      perMinute: int(tool.perMinute, 0, 1, `tools.${name}.perMinute`),
     });
   }
   const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests']);
@@ -112,6 +115,12 @@ export function parsePolicy(text: string): Policy {
     },
     tools,
   };
+}
+
+/** Whether the policy can never allow this tool, whatever its arguments. Such tools are left out of tools/list. */
+export function deniedOutright(policy: Policy, tool: string): boolean {
+  const rule = policy.tools.get(tool);
+  return rule ? rule.action === 'deny' : policy.default === 'deny';
 }
 
 export const loadPolicy = (file: string): Policy => parsePolicy(readFileSync(file, 'utf8'));

@@ -65,7 +65,7 @@ MCP 서버 (자식 프로세스)
 | 클라이언트 → 서버 | `notifications/`로 시작하지 않는 알림 | 버림 |
 | 클라이언트 → 서버 | 인자에 Vantgate 자체 파일 경로가 있는 요청 | 정책보다 먼저 차단 |
 | 클라이언트 → 서버 | 이미 쓰는 id, 문자열·정수가 아닌 id | 오류로 응답 |
-| 클라이언트 → 서버 | `tools/call` | 숨긴 도구 → 정책 → 오염 상태의 `sink` 순서로 검사. 차단이면 `isError: true` 결과로 직접 응답 |
+| 클라이언트 → 서버 | `tools/call` | 숨긴 도구 → 정책 → 오염 상태의 `sink` → `perMinute`(최근 60초 호출 수) 순서로 검사. 차단이면 `isError: true` 결과로 직접 응답 |
 | 클라이언트 → 서버 | 서버 요청에 대한 응답 | 서버가 실제로 보낸 요청 id일 때만 전달 |
 | 서버 → 클라이언트 | 모든 메시지 | 먼저 비밀값을 가림 |
 | 서버 → 클라이언트 | 요청하지 않은 id의 응답 | 버림 |
@@ -73,7 +73,7 @@ MCP 서버 (자식 프로세스)
 | 서버 → 클라이언트 | `resultType`이 있는 결과 | `complete`·`input_required`·`task`만 받음. `input_required`는 `tools/call`·`resources/read`·`prompts/get`·`tasks/get`에만, `task`는 `tools/call`에만 |
 | 서버 → 클라이언트 | 결과 안의 되묻기(`inputRequests`, 2026-07-28) | 안에 든 메서드마다 서버 요청과 같은 허용 목록 적용. 하나라도 안 되면 결과 전체를 차단 |
 | 서버 → 클라이언트 | `tasks/get` 응답 | 도구 응답처럼 탐지. 그 작업을 시작한 도구가 `source`이거나, 시작을 못 본 작업이면 세션 오염 |
-| 서버 → 클라이언트 | `tools/list` 응답 | 도구마다 지시문 탐지와 해시 확인. 문제 도구는 목록에서 빼고 이후 호출도 차단 |
+| 서버 → 클라이언트 | `tools/list` 응답 | 정책이 어떤 인자로도 허용하지 않는 도구(`deny`, 기본 `deny`에서 정책에 없는 도구)는 목록에서 뺌. 나머지는 도구마다 지시문 탐지와 해시 확인. 처음 승인된 목록(마지막 페이지까지) 뒤에 새로 생긴 도구는 정책에 이름이 없으면 `onToolChange`에 따라 막음. 문제 도구는 목록에서 빼고 이후 호출도 차단 |
 | 서버 → 클라이언트 | `tools/call`·`resources/read`·`prompts/get` 응답 | 모든 문자열을 탐지. 의심되면 차단 안내문으로 교체. `source` 도구·리소스·프롬프트·탐지된 응답은 세션을 오염시킴 |
 | 서버 → 클라이언트 | `ping`, `roots/list` 외의 서버 요청 | 정책 `server.requests`에 없으면 서버에 오류로 응답하고 클라이언트에 보내지 않음 |
 | 서버 → 클라이언트 | 알림 | 지시문이 보이면 버림 |
@@ -100,7 +100,7 @@ MCP 서버 (자식 프로세스)
 - `onToolChange`: 도구 정의나 서버 이름·버전 변경 시 `block` 또는 `warn`
 - `server.env`, `server.secrets`, `server.requests`: 서버에 넘길 환경 변수, 비밀값, 서버가 보낼 수 있는 추가 요청
 - `limits.maxMessageBytes`, `limits.maxDepth`, `limits.callTimeoutSeconds`
-- `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `source`, `sink`
+- `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `source`, `sink`, `perMinute`(60초 안의 최대 호출 수)
 
 ## 6. 지금 버전의 한계
 

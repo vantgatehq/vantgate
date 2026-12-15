@@ -30,7 +30,8 @@ test('cli: proxies a real child process over stdio', async () => {
   };
 
   const { tools } = await request(1, 'tools/list');
-  assert.deepEqual(tools.map((t: { name: string }) => t.name), ['echo', 'delete_all']);
+  // delete_all is denied by the policy, so the model is not even shown it; calling it anyway is still refused.
+  assert.deepEqual(tools.map((t: { name: string }) => t.name), ['echo']);
 
   assert.equal((await request(2, 'tools/call', { name: 'delete_all', arguments: {} })).isError, true);
   assert.equal((await request(3, 'tools/call', { name: 'echo', arguments: { text: 'hello' } })).content[0].text, 'hello');
@@ -44,7 +45,7 @@ test('cli: proxies a real child process over stdio', async () => {
   const audit = readFileSync(join(dir, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(
     audit.map((e) => `${e.event}:${e.tool}:${e.decision}`),
-    ['start:undefined:undefined', 'list:add:block', 'call:delete_all:block', 'call:echo:allow', 'call:echo:allow', 'result:echo:block'],
+    ['start:undefined:undefined', 'list:delete_all:block', 'list:add:block', 'call:delete_all:block', 'call:echo:allow', 'call:echo:allow', 'result:echo:block'],
   );
   assert.deepEqual(audit[0].env.includes('PATH') || audit[0].env.includes('Path'), true);
 
@@ -52,7 +53,7 @@ test('cli: proxies a real child process over stdio', async () => {
   let report = '';
   verify.stdout.on('data', (d) => (report += d));
   assert.equal((await once(verify, 'close'))[0], 0);
-  assert.match(report, /6 lines and the hash chain is intact/);
+  assert.match(report, /7 lines and the hash chain is intact/);
 });
 
 test('cli: refuses to start without a policy file', async () => {
@@ -144,7 +145,7 @@ test('cli: doctor talks to servers of both protocol eras', async () => {
   for (const modern of [true, false]) {
     const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
     // FAKE_MODERN reaches the server only because the policy lets it through.
-    writeFileSync(join(dir, 'policy.yaml'), 'default: deny\nserver: { env: [FAKE_MODERN] }\ntools:\n  echo: {}\n');
+    writeFileSync(join(dir, 'policy.yaml'), 'default: deny\nserver: { env: [FAKE_MODERN] }\ntools:\n  echo: {}\n  add: {}\n');
     const p = spawn(process.execPath, [CLI, 'doctor', '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, FAKE_MODERN: modern ? '1' : '0' },
@@ -156,5 +157,6 @@ test('cli: doctor talks to servers of both protocol eras', async () => {
     assert.doesNotMatch(out, /CHANGED/); // text such as "changed" in a real server's reply once tripped this
     assert.match(out, /tool echo: allowed/);
     assert.match(out, /tool add: hidden/);
+    assert.match(out, /tool delete_all: not in the policy, so blocked and hidden/);
   }
 });

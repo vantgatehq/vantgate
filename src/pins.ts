@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
-export type PinState = 'new' | 'same' | 'changed';
+export type PinState = 'new' | 'added' | 'same' | 'changed';
 
 export interface Pins {
   /** A tool definition, pinned on first sight. */
-  check(tool: { name: string }): PinState;
+  /**
+   * A tool definition, pinned on first sight. With `acceptNew` false an unknown tool is reported
+   * as 'added' and not pinned, so it stays out until it is approved.
+   */
+  check(tool: { name: string }, acceptNew?: boolean): PinState;
+  /** How many tools were pinned when the pins file was opened. */
+  readonly startSize: number;
   /** The server's name and version from initialize (or server/discover), pinned on first sight. */
   checkServer(info: unknown): PinState;
 }
@@ -32,10 +38,12 @@ export function openPins(file: string, server: string, { readOnly = false } = {}
     if (!readOnly) writeFileSync(file, JSON.stringify({ server, serverInfo, tools: [...pinned] }, null, 2));
   };
   return {
-    check(tool) {
+    startSize: pinned.size,
+    check(tool, acceptNew = true) {
       const h = hash(tool);
       const known = pinned.get(tool.name);
       if (known === undefined) {
+        if (!acceptNew) return 'added';
         pinned.set(tool.name, h);
         save();
         return 'new';

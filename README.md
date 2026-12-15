@@ -24,15 +24,15 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 
 | Threat | What Vantgate does |
 |---|---|
-| Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. Everything else is denied by default. |
+| Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. Everything else is denied by default and left out of the tool list, so the model never sees it. |
 | Tool poisoning | Tools whose descriptions contain hidden instructions (`<IMPORTANT>` blocks, invisible Unicode, credential paths and similar) are removed from the tool list, and calls to them are blocked. |
 | Prompt injection in results | Tool, resource and prompt results that look like injected instructions are withheld from the model. |
 | Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session. |
-| Rug pulls | Tool definitions and the server's name and version are pinned the first time they are seen. A change is blocked until you approve it. |
+| Rug pulls | Tool definitions and the server's name and version are pinned the first time they are seen. A change is blocked until you approve it, and so is a tool the server adds after the list was approved, until you name it in the policy. |
 | Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked. |
 | Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling or elicitation the policy doesn't permit (whether sent directly or as an input request inside a result) and unknown result types are rejected. Every message that passes is re-serialized from the parsed form. |
 | Tampering with Vantgate itself | The policy, pins and logs live outside the project folder, and any request that names those paths is blocked. Vantgate refuses to start if the server could reach them. |
-| Resource exhaustion | Message size and nesting depth are capped, and calls that never get an answer time out. |
+| Resource exhaustion | Message size and nesting depth are capped, calls that never get an answer time out, and `perMinute` caps how often a tool can be called. |
 | Log tampering | The audit log is a hash chain, so editing or deleting a line is detected. |
 
 ## Tested against real servers
@@ -106,7 +106,7 @@ npm install -g vantgate
        args:
          name: { pattern: "^[a-z0-9-]+$" }
      fetch_page: { source: true }   # untrusted input: taints the session
-     send_email: { sink: true }     # sends data out: blocked once tainted
+     send_email: { sink: true, perMinute: 10 }   # sends data out: blocked once tainted, at most 10 calls a minute
      run_query: { action: deny }
    ```
 

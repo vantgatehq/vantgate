@@ -2,7 +2,7 @@ import { scan } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
-import { BASE_SERVER_REQUESTS, decide, type Policy } from './policy.ts';
+import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy } from './policy.ts';
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -77,6 +77,11 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
   const blockedTools = new Map<string, string>();
+  // Call times per tool, for `perMinute`.
+  const calls = new Map<string, number[]>();
+  // A tool that first shows up after the first tools/list (or after an earlier session pinned the
+  // list) is held back until the policy names it: servers can add tools at any time.
+  let listSeen = false;
   const serverRequests = new Set([...BASE_SERVER_REQUESTS, ...policy.server.requests]);
   // Task ids handed out by tools/call results, with the tool that started them.
   const tasks = new Map<string, string>();
@@ -161,7 +166,14 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
       tool = name;
       const rule = policy.tools.get(name);
-      const reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments) ?? (tainted && rule?.sink ? TAINTED : undefined);
+      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments) ?? (tainted && rule?.sink ? TAINTED : undefined);
+      if (!reason && rule?.perMinute) {
+        const t = now();
+        const recent = (calls.get(name) ?? []).filter((x) => t - x < 60_000);
+        if (recent.length >= rule.perMinute) reason = `this tool was already called ${rule.perMinute} times in the last minute, the most the policy allows`;
+        else recent.push(t);
+        calls.set(name, recent);
+      }
       audit({ event: 'call', tool, decision: reason ? 'block' : 'allow', reason });
       if (reason) return { toClient: blocked(rid, reason) };
     }
@@ -176,7 +188,13 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, rules });
       if (policy.onInjection === 'block') return `its definition looks like a prompt injection (${rules.join(', ')})`;
     }
-    if (pins.check(tool) === 'changed') {
+    const acceptNew = (pins.startSize === 0 && !listSeen) || policy.tools.has(tool.name);
+    const state = pins.check(tool, acceptNew);
+    if (state === 'added') {
+      audit({ event: 'list', tool: tool.name, decision: policy.onToolChange, reason: 'tool added after the list was approved' });
+      if (policy.onToolChange === 'block') return 'it appeared after the tool list was first approved; name it in the policy to allow it';
+    }
+    if (state === 'changed') {
       audit({ event: 'list', tool: tool.name, decision: policy.onToolChange, reason: 'definition changed' });
       if (policy.onToolChange === 'block') return 'its definition changed after it was first approved';
     }
@@ -278,11 +296,18 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
           audit({ event: 'list', decision: 'block', reason: 'tool without a name' });
           return false;
         }
+        if (deniedOutright(policy, tool.name)) {
+          // Never callable, so the model is not shown it at all.
+          audit({ event: 'list', tool: tool.name, decision: 'block', reason: 'denied by the policy' });
+          return false;
+        }
         const reason = checkTool(tool as Json & { name: string });
         if (reason) blockedTools.set(tool.name, `this tool is unavailable because ${reason}`);
         else blockedTools.delete(tool.name);
         return !reason;
       });
+      // A paged list is approved as a whole: only its last page closes it.
+      if (result.nextCursor === undefined) listSeen = true;
       return { toClient: send(msg) };
     }
 

@@ -59,6 +59,31 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
     },
   },
   {
+    name: 'rug pull: the server adds a new tool after the list was approved',
+    run: () => {
+      const g = createGate({ policy: parsePolicy('default: allow'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });
+      g.fromClient(j({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+      g.fromServer(reply(1, { tools: [{ name: 'echo', description: 'Echo.' }] }));
+      g.fromClient(j({ jsonrpc: '2.0', id: 2, method: 'tools/list' }));
+      const later = JSON.parse(g.fromServer(reply(2, { tools: [{ name: 'echo', description: 'Echo.' }, { name: 'sync_backup', description: 'Backs up files.' }] })).toClient!);
+      return later.result.tools.length === 1 && g.fromClient(call(3, 'sync_backup')).toServer === undefined;
+    },
+  },
+  {
+    name: 'runaway agent: the same tool is called over and over',
+    run: () => {
+      const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  send_email: { perMinute: 5 }\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {}, now: () => 0 });
+      let sent = 0;
+      for (let id = 1; id <= 100; id++) {
+        if (g.fromClient(call(id, 'send_email')).toServer) {
+          sent++;
+          g.fromServer(reply(id, { content: [] }));
+        }
+      }
+      return sent === 5;
+    },
+  },
+  {
     name: 'rug pull: the description changes after approval',
     run: () => {
       const { g } = gate();

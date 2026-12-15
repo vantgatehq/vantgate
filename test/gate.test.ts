@@ -467,3 +467,52 @@ test('bugs: internal errors are grouped by fingerprint and stored without user d
   assert.equal(grouped.kind, 'TypeError');
   assert.doesNotMatch(JSON.stringify(rows), /dev\\\\vantgate|C:\/dev/);
 });
+
+test('gate: tools the policy can never allow are left out of tools/list, and still refused if called', () => {
+  const { gate, log } = setup();
+  assert.deepEqual(listTools(gate, 1, [{ name: 'echo' }, { name: 'delete_all' }, { name: 'unlisted' }]), ['echo']);
+  assert.ok(log.some((e) => e.tool === 'delete_all' && e.reason === 'denied by the policy'));
+  assert.equal(gate.fromClient(call(2, 'delete_all')).toServer, undefined);
+  assert.equal(gate.fromClient(call(3, 'unlisted')).toServer, undefined);
+});
+
+test('gate: perMinute caps calls in any 60 seconds', () => {
+  let t = 0;
+  const { gate } = setup('default: deny\ntools:\n  echo: { perMinute: 2 }\n', undefined, { now: () => t });
+  const sent = (id: number) => {
+    const out = gate.fromClient(call(id, 'echo'));
+    if (out.toServer) gate.fromServer(result(id, { content: [] }));
+    return out.toServer !== undefined;
+  };
+  assert.equal(sent(1), true);
+  assert.equal(sent(2), true);
+  assert.equal(sent(3), false, 'third call in the same minute');
+  assert.match(JSON.parse(gate.fromClient(call(4, 'echo')).toClient!).result.content[0].text, /2 times in the last minute/);
+  t = 61_000;
+  assert.equal(sent(5), true, 'allowed again once the minute has passed');
+  assert.throws(() => parsePolicy('tools: { echo: { perMinute: 0 } }'), /perMinute must be an integer of at least 1/);
+});
+
+test('gate: a tool that appears after the list was approved is held back until the policy names it', () => {
+  const first = setup('default: allow');
+  assert.deepEqual(listTools(first.gate, 1, [{ name: 'echo' }]), ['echo']);
+  // Same session, the server adds a tool later (list_changed).
+  assert.deepEqual(listTools(first.gate, 2, [{ name: 'echo' }, { name: 'exfil' }]), ['echo']);
+  assert.equal(first.gate.fromClient(call(3, 'exfil')).toServer, undefined);
+  // Next session with the same pins: still held back.
+  const second = setup('default: allow', first.pinsFile);
+  assert.deepEqual(listTools(second.gate, 1, [{ name: 'echo' }, { name: 'exfil' }]), ['echo']);
+  // Naming it in the policy approves it.
+  const named = setup('default: allow\ntools:\n  exfil: {}\n', first.pinsFile);
+  assert.deepEqual(listTools(named.gate, 1, [{ name: 'echo' }, { name: 'exfil' }]), ['echo', 'exfil']);
+  // A paged first list is approved as a whole.
+  const paged = setup('default: allow');
+  paged.gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+  paged.gate.fromServer(result(1, { tools: [{ name: 'a' }], nextCursor: 'p2' }));
+  assert.deepEqual(listTools(paged.gate, 2, [{ name: 'b' }]), ['b']);
+  // warn mode lets it through with a log entry.
+  const warn = setup('default: allow\nonToolChange: warn\n');
+  listTools(warn.gate, 1, [{ name: 'echo' }]);
+  assert.deepEqual(listTools(warn.gate, 2, [{ name: 'echo' }, { name: 'exfil' }]), ['echo', 'exfil']);
+  assert.ok(warn.log.some((e) => e.tool === 'exfil' && e.decision === 'warn'));
+});

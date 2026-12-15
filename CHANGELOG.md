@@ -2,6 +2,9 @@
 
 ## 다음 버전
 
+- 정책이 어떤 인자로도 허용하지 않는 도구는 `tools/list`에서도 뺌(모델이 시도조차 하지 않도록). 부르면 여전히 차단
+- 도구별 호출 횟수 제한 `perMinute`(최근 60초 기준)
+- 처음 승인된 도구 목록 뒤에 서버가 새로 추가한 도구는 정책에 이름을 적기 전까지 숨기고 차단(`onToolChange: warn`이면 기록만)
 - 이름을 mcpwarden에서 Vantgate로 변경(npm 패키지 `vantgate`, 명령 `vantgate`, 상태 폴더 `vantgate`, 환경 변수 `VANTGATE_HOME`). npm이 기존 패키지 `mcp-warden`과 비슷하다며 옛 이름을 거절함
 - `vantgate init --preset <이름>`: 실제 서버로 검증한 정책 프리셋(filesystem, memory, sequential-thinking). 각 프리셋에 검증한 서버 버전을 적어 둠
 - 릴리스 워크플로(`release.yml`): `v*` 태그를 올리면 npm provenance를 붙여 배포. 진짜 배포본인지 `npm audit signatures`로 확인 가능
