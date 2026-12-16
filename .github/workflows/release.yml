@@ -24,4 +24,10 @@ jobs:
       - run: npm run test:dist
       - name: Tag matches package version
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      - run: npm publish --provenance --access public
+      - name: Publish unless this version is already on npm
+        run: |
+          if npm view "vantgate@$(node -p "require('./package.json').version")" version >/dev/null 2>&1; then
+            echo "Already on npm; nothing to publish."
+          else
+            npm publish --provenance --access public
+          fi

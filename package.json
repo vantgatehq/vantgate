@@ -1,7 +1,7 @@
 {
   "name": "vantgate",
-  "version": "0.1.2",
-  "description": "Beta: security proxy for MCP stdio servers: tool allowlists, injection filtering, taint tracking, credential brokering and a tamper-evident audit log",
+  "version": "0.1.3",
+  "description": "Beta: security proxy for local (stdio) and remote (HTTP) MCP servers: tool allowlists, prompt injection filtering, taint tracking, credential masking, SSRF and path traversal blocking, MCP config audit and a tamper-evident audit log",
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -9,7 +9,11 @@
     "proxy",
     "prompt-injection",
     "ai-agents",
-    "claude"
+    "claude",
+    "mcp-security",
+    "mcp-proxy",
+    "ssrf",
+    "audit-log"
   ],
   "license": "MIT",
   "author": "bider-web",
@@ -41,6 +45,7 @@
     "demo": "node demo/run.ts",
     "demo:setup": "node demo/setup.ts",
     "doctor": "node src/cli.ts doctor",
+    "stats": "node scripts/stats.mjs",
     "typecheck": "tsc",
     "build": "tsc -p tsconfig.build.json",
     "prepack": "npm run build"

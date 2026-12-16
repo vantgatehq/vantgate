@@ -1,12 +1,14 @@
 # Vantgate
 
-**Beta (0.1.2).** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
+**Beta (0.1.3).** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
 
 This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
 
 Vantgate speaks both protocol eras: servers that start with `initialize` (2025-11-25 and earlier) and servers that implement the 2026-07-28 specification (`server/discover`, per-request `_meta`, input requests inside results, `subscriptions/listen` and the tasks extension).
 
 [한국어 README](README.ko.md)
+
+**New in 0.1.2:** `vantgate audit` and `vantgate wrap` for the MCP config files in your projects, masking of well-known credential formats by default, path traversal (`../`) blocking, SSRF blocking for remote servers, and size limits enforced while a message is still arriving. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Why you might want it
 

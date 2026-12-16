@@ -1,52 +1,59 @@
-# 변경 기록
+# Changelog
 
-## 0.1.2 (베타)
+## 0.1.3 (beta)
 
-- `vantgate audit [--user] [<프로젝트 폴더>]`: 프로젝트와 내 클라이언트의 MCP 설정 파일 점검(Vantgate 밖 서버, 설정 속 셸 코드, 저장소 안 스크립트, 버전 없는 패키지, http 주소, 파일에 적힌 비밀값). 비밀값은 출력하지 않음
-- `vantgate wrap <설정 파일> [--write]`: 모든 서버를 Vantgate 뒤로. 기본은 미리 보기, `--write`면 원본을 백업하고 저장
-- `redact`에 `credentials` 추가, 기본으로 켜짐: 형식이 알려진 API 키·토큰·JWT·개인 키·URL 속 비밀번호를 응답에서 가림
-- 경로 정리 후 정책 검사: 인자에 `.`·`..` 경로 조각이 있으면 정리한 경로도 패턴을 통과해야 함(`../`로 허용 폴더를 빠져나가는 것을 막음)
-- 메시지 크기를 읽는 도중에 검사: stdio 줄과 HTTP 응답 본문이 `limits.maxMessageBytes`를 넘으면 다 받기 전에 버림(줄바꿈 없는 거대한 입력으로 메모리를 채우는 공격 방지)
-- 원격 서버 주소의 SSRF 방어: 요청마다 DNS로 확인해 메타데이터·링크 로컬 주소, `localhost`로 적지 않은 이 PC 주소, 사설망 주소(`server.allowPrivateNetwork`로 허용 가능)를 거부. `doctor --url`도 같은 검사
+Documentation only; the code is the same as 0.1.2.
 
-## 0.1.1 (베타, 2026-12-15)
+- The npm description now covers remote HTTP servers and the 0.1.2 features.
+- The changelog is now in English.
+- `npm run stats` (repository only, not in the package) prints npm downloads and GitHub stars, views and clones, and can keep a history with `--save`.
+- The release workflow skips publishing when the version is already on npm.
 
-- 원격 MCP 서버 지원: `vantgate --url <https 주소>`. Streamable HTTP 2026-07-28(Mcp-Method·Mcp-Name 헤더, JSON과 SSE 응답)과 2025-11-25(Mcp-Session-Id, 끝낼 때 DELETE) 모두. http는 localhost만, 주소에 계정 정보 금지, 토큰은 `server.bearer`로. `doctor --url`도 지원
-- 응답 속 개인정보 가리기 `redact: [email, phone, card, kr-rrn]`
-- 사용자 확인 `tools.<이름>.confirm`: 부를 때마다 클라이언트의 elicitation으로 허락을 받음. 허락은 그 인자에만 유효(HMAC), 모델이 꾸민 허락은 통하지 않음
-- 고침: 보호 경로를 글자 단위로 비교해 이름만 비슷한 옆 폴더(`vantgate-old` 등)까지 막던 문제
-- 고침: 정책으로 숨긴 도구를 `tools/list` 때마다 감사 로그에 남기던 것을 세션마다 한 번으로
-- 정책이 어떤 인자로도 허용하지 않는 도구는 `tools/list`에서도 뺌(모델이 시도조차 하지 않도록). 부르면 여전히 차단
-- 도구별 호출 횟수 제한 `perMinute`(최근 60초 기준)
-- 처음 승인된 도구 목록 뒤에 서버가 새로 추가한 도구는 정책에 이름을 적기 전까지 숨기고 차단(`onToolChange: warn`이면 기록만)
-- 이름을 mcpwarden에서 Vantgate로 변경(npm 패키지 `vantgate`, 명령 `vantgate`, 상태 폴더 `vantgate`, 환경 변수 `VANTGATE_HOME`). npm이 기존 패키지 `mcp-warden`과 비슷하다며 옛 이름을 거절함
-- `vantgate init --preset <이름>`: 실제 서버로 검증한 정책 프리셋(filesystem, memory, sequential-thinking). 각 프리셋에 검증한 서버 버전을 적어 둠
-- 릴리스 워크플로(`release.yml`): `v*` 태그를 올리면 npm provenance를 붙여 배포. 진짜 배포본인지 `npm audit signatures`로 확인 가능
+## 0.1.2 (beta, 2026-12-16)
 
-## 0.1.0 (베타, 2026-12-15)
+- `vantgate audit [--user] [<project folder>]` checks the MCP config files of a project (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and others) and, with `--user`, your own client configs. It reports servers not behind Vantgate, shell code written into the config, scripts run from the repository, unpinned packages, plain-http URLs and secrets written into the file. Secret values are never printed. Exits with 1 when it finds something.
+- `vantgate wrap <config file> [--write]` puts every server in a config file behind Vantgate. Without `--write` it only shows the new file; with it, the old file is kept as `<file>.before-vantgate`.
+- `redact` gains `credentials`, on by default: AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google and npm keys, JWTs, private key blocks, bearer tokens and passwords in URLs are masked in server output even if you never registered them. `redact: []` turns masking off.
+- Paths are checked after resolving `.` and `..`: an argument with such segments must match its pattern both as written and as resolved, so `../` cannot leave an allowed folder.
+- Message size is checked while a message is still arriving. A stdio line or HTTP response body over `limits.maxMessageBytes` is dropped before it is buffered whole, so input with no newline cannot fill memory.
+- Remote server URLs are resolved before every request. Cloud metadata and link-local addresses are always refused, this machine only when written as `localhost` or `127.x`, and private networks only with `server.allowPrivateNetwork: true`. `doctor --url` runs the same check.
 
-베타 공개 버전입니다. 정식 출시는 1.0.0입니다. 공식 MCP 서버 4종(filesystem, memory, everything, sequential-thinking)에 붙여 검증했습니다.
+## 0.1.1 (beta, 2026-12-15)
 
-- MCP 2026-07-28 규격 지원(이전 규격과 함께): `server/discover`, `subscriptions/listen`, tasks 확장(`tasks/get`·`update`·`cancel`) 허용, 결과 안의 되묻기(MRTR)에 서버 요청 허용 목록 적용, 모르는 `resultType` 거부, 모든 결과의 `_meta` 서버 정보로 버전 고정, 작업 결과 탐지·오염 추적. `doctor`는 `server/discover`를 먼저 시도하고 안 되면 `initialize`로 넘어감
-- 서버 버전 고정은 이름과 버전만 비교(두 규격에서 같은 서버가 같게 보이도록)
-- 버그 자동 공유(선택, 기본 꺼짐): `vantgate bugs share on --endpoint <url>`, `bugs share off`, `bugs send`. 프록시 시작 때 새로 생긴 기록만 뒤에서 보냄
-- 버그 수집 서버(`server/`, npm 패키지에는 안 들어감): 엄격한 검사, 다시 지우기, 32KB 제한, 주소별 속도 제한, 관리자 토큰으로만 조회, 설치 수 집계
+- Remote MCP servers: `vantgate --url <https URL>`, over Streamable HTTP 2026-07-28 (Mcp-Method and Mcp-Name headers, JSON and SSE responses) and 2025-11-25 (Mcp-Session-Id, DELETE on close). Plain http only for localhost, no credentials in the URL, tokens through `server.bearer`. `doctor --url` too.
+- Personal data masking: `redact: [email, phone, card, kr-rrn]`.
+- User confirmation: `tools.<name>.confirm` asks the user before each call through the client's elicitation prompt. A yes is tied to those exact arguments (HMAC), so the model cannot approve its own call.
+- Fixed: protected paths were compared as plain text, which also blocked sibling folders with a similar name (such as `vantgate-old`).
+- Fixed: tools hidden by the policy were logged on every `tools/list`; now once per session.
+- Tools the policy never allows are left out of `tools/list`, so the model does not try them. Calling one is still blocked.
+- `perMinute` limits how often a tool can be called (over the last 60 seconds).
+- Tools a server adds after its first approved tool list are hidden and blocked until the policy names them (`onToolChange: warn` only logs them).
+- Renamed from mcpwarden to Vantgate (npm package `vantgate`, command `vantgate`, state folder `vantgate`, environment variable `VANTGATE_HOME`). npm refused the old name as too close to the existing `mcp-warden`.
+- `vantgate init --preset <name>`: policy presets tested against real servers (filesystem, memory, sequential-thinking), each noting the server version it was tested with.
+- Release workflow (`release.yml`): pushing a `v*` tag publishes to npm with provenance, which `npm audit signatures` can check.
 
-### 0.1.0에 처음 들어간 기능
+## 0.1.0 (beta, 2026-12-15)
 
-처음으로 실제 MCP 클라이언트에 붙여 쓸 수 있는 버전입니다.
+First public beta. Version 1.0.0 will be the first stable release. Tested against four official MCP servers (filesystem, memory, everything, sequential-thinking).
 
-- 정책: 도구별 허용·차단, 인자 정규식, 기본 차단(`default: deny`)
-- 도구 설명과 도구·리소스·프롬프트 응답의 숨은 지시문 탐지(규칙 기반)
-- 오염 추적: 믿을 수 없는 입력(`source`)을 읽은 세션에서 외부 전송 도구(`sink`) 차단
-- 도구 정의와 서버 이름·버전 고정(처음 본 값을 신뢰)
-- 비밀값 중개(`secrets.env`)와 서버 응답에서 비밀값 가리기, 서버 환경 변수 허용 목록
-- 엄격한 JSON 파싱(중복 키·깊이 거부)과 재직렬화 전달, 메서드 허용 목록, 응답 id 대조, 서버발 sampling 기본 거부
-- 메시지 크기·깊이·응답 시간 제한
-- 정책·해시·로그를 프로젝트 밖 상태 폴더에 두고, 그 경로를 가리키는 요청 차단
-- 해시 체인 감사 로그와 `vantgate verify-log`
-- `vantgate init`, `vantgate doctor`
-- 내부 오류 자동 기록(로컬 `bugs.sqlite`, 개인 데이터 제외), `vantgate bugs`, `vantgate bug-report`, GitHub 이슈 양식
-- 공격 회귀 테스트 15종과 퍼저, 시연 스크립트
+- MCP 2026-07-28 support alongside earlier versions: `server/discover`, `subscriptions/listen`, the tasks extension (`tasks/get`, `update`, `cancel`), the server request allowlist applied to input requests inside results, unknown `resultType` refused, server info in every result's `_meta` pinned, taint tracking for task results. `doctor` tries `server/discover` first and falls back to `initialize`.
+- Server pinning compares only name and version, so the same server looks the same under both protocol versions.
+- Optional bug sharing, off by default: `vantgate bugs share on --endpoint <url>`, `bugs share off`, `bugs send`. New records are sent in the background when the proxy starts.
+- Bug collector server (`server/`, not in the npm package): strict validation, deletion on request, 32 KB limit, per-address rate limit, admin-token-only queries, install counting.
 
-알려진 한계는 ARCHITECTURE.md 6장에 있습니다.
+### Features in 0.1.0
+
+- Policy: allow or deny per tool, argument patterns, deny by default (`default: deny`).
+- Detection of hidden instructions in tool descriptions and in tool, resource and prompt results (rule-based).
+- Taint tracking: once a session reads untrusted input (`source`), tools that send data out (`sink`) are blocked.
+- Pinning of tool definitions and server name and version (trust on first use).
+- Secret brokering (`secrets.env`), secret masking in server output, and an allowlist of environment variables for the server.
+- Strict JSON parsing (duplicate keys and depth refused) and re-serialized forwarding, a method allowlist, response id matching, and server-initiated sampling refused by default.
+- Limits on message size, depth and response time.
+- Policy, hashes and logs kept in a state folder outside the project, with requests for that path blocked.
+- Hash-chained audit log and `vantgate verify-log`.
+- `vantgate init` and `vantgate doctor`.
+- Automatic internal error records (local `bugs.sqlite`, no personal data), `vantgate bugs`, `vantgate bug-report`, and a GitHub issue form.
+- 15 attack regression tests, a fuzzer and a demo script.
+
+Known limits are in section 6 of ARCHITECTURE.md.
