@@ -25,6 +25,8 @@ export interface GateOptions {
 export interface Out {
   toServer?: string;
   toClient?: string;
+  /** A call to a tool with `backup: true`: the caller copies the files it names before sending toServer. */
+  backup?: { id: unknown; tool: string; args: unknown };
 }
 
 /**
@@ -89,6 +91,8 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
   // list) is held back until the policy names it: servers can add tools at any time.
   let listSeen = false;
   const hiddenLogged = new Set<string>();
+  let toolsLogged = '';
+  const learning = () => policy.learnUntil !== undefined && now() < policy.learnUntil;
   const serverRequests = new Set([...BASE_SERVER_REQUESTS, ...policy.server.requests]);
   // Task ids handed out by tools/call results, with the tool that started them.
   const tasks = new Map<string, string>();
@@ -131,7 +135,17 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
 
   const isResponse = (msg: Json) => !('method' in msg) && ('result' in msg) !== ('error' in msg);
 
+  // Any call that reaches the server, however it got approved, is checked here for `backup`.
   function fromClient(line: string): Out {
+    const out = fromClientChecked(line);
+    if (out.toServer === undefined) return out;
+    const m = JSON.parse(out.toServer) as Json;
+    const name = m.method === 'tools/call' && isObj(m.params) ? m.params.name : undefined;
+    if (typeof name === 'string' && policy.tools.get(name)?.backup) out.backup = { id: m.id, tool: name, args: (m.params as Json).arguments };
+    return out;
+  }
+
+  function fromClientChecked(line: string): Out {
     const msg = parse(line, 'client');
     if (!msg) return {};
     const { id, method, params } = msg;
@@ -191,7 +205,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
       tool = name;
       const rule = policy.tools.get(name);
-      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments) ?? (tainted && rule?.sink ? TAINTED : undefined);
+      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning()) ?? (tainted && rule?.sink ? TAINTED : undefined);
       if (!reason && rule?.confirm) {
         const asked = confirm(rid, name, msg);
         if (asked) return asked;
@@ -203,7 +217,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
         else recent.push(t);
         calls.set(name, recent);
       }
-      audit({ event: 'call', tool, decision: reason ? 'block' : 'allow', reason });
+      audit({ event: 'call', tool, decision: reason ? 'block' : 'allow', reason, learning: !reason && !rule && policy.default === 'deny' ? true : undefined });
       if (reason) return { toClient: blocked(rid, reason) };
     }
     fromClientPending.set(rid, { method, tool, at: now() });
@@ -388,12 +402,16 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     }
 
     if (request.method === 'tools/list' && isObj(result) && Array.isArray(result.tools)) {
+      // Every tool the server offers, for `vantgate learn`; names only, logged when the set changes.
+      const names = result.tools.flatMap((t: unknown) => (isObj(t) && typeof t.name === 'string' ? [t.name] : [])).sort();
+      if (JSON.stringify(names) !== toolsLogged) audit({ event: 'tools', names });
+      toolsLogged = JSON.stringify(names);
       result.tools = result.tools.filter((tool: unknown) => {
         if (!isObj(tool) || typeof tool.name !== 'string') {
           audit({ event: 'list', decision: 'block', reason: 'tool without a name' });
           return false;
         }
-        if (deniedOutright(policy, tool.name)) {
+        if (deniedOutright(policy, tool.name, learning())) {
           // Never callable, so the model is not shown it at all. Logged once per session: it follows from the policy alone.
           if (!hiddenLogged.has(tool.name)) audit({ event: 'list', tool: tool.name, decision: 'block', reason: 'denied by the policy' });
           hiddenLogged.add(tool.name);

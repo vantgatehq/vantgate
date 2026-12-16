@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { listSessions, openChanges, pathsIn, planRollback, rollback } from '../src/changes.ts';
+import { createGate } from '../src/gate.ts';
+import { ruleFor, setLearning, suggest } from '../src/learn.ts';
+import { openPins } from '../src/pins.ts';
+import { parsePolicy } from '../src/policy.ts';
+
+const tmp = () => mkdtempSync(join(tmpdir(), 'vantgate-learn-'));
+const call = (id: number, name: string, args = {}) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+
+function gate(policyText: string, now: () => number) {
+  const log: Record<string, unknown>[] = [];
+  const g = createGate({ policy: parsePolicy(policyText), pins: openPins(join(tmp(), 'pins.json'), 't'), audit: (e) => log.push({ ts: new Date(now()).toISOString(), ...e }), now });
+  return { g, log };
+}
+
+test('learning mode: unlisted tools are allowed and logged until learnUntil, then denied again', () => {
+  let t = Date.parse('2026-12-16T00:00:00Z');
+  const text = setLearning('default: deny\ntools:\n  read_file: {}\n', new Date('2026-12-23T00:00:00Z'));
+  assert.match(text, /learnUntil: 2026-12-23T00:00:00.000Z/);
+  const { g, log } = gate(text, () => t);
+  assert.ok(g.fromClient(call(1, 'send_email')).toServer, 'allowed while learning');
+  assert.equal(log.at(-1)!.learning, true);
+  t = Date.parse('2026-12-24T00:00:00Z');
+  assert.equal(g.fromClient(call(2, 'send_email')).toServer, undefined, 'blocked once learning has ended');
+  assert.throws(() => parsePolicy('learnUntil: next week\n'), /learnUntil must be a date/);
+  assert.equal(parsePolicy(setLearning(text, undefined)).learnUntil, undefined);
+});
+
+test('learn: suggestions come from the tools really used, with kinds guessed from their names', () => {
+  const at = (ts: string, e: object) => JSON.stringify({ ts, ...e });
+  const log = [
+    at('2026-12-01T00:00:00Z', { event: 'call', tool: 'old_tool', decision: 'allow' }), // before the window
+    at('2026-12-16T00:00:00Z', { event: 'tools', names: ['delete_file', 'fetch_page', 'list_directory', 'never_called', 'read_file', 'send_message', 'write_file'] }),
+    at('2026-12-16T00:01:00Z', { event: 'call', tool: 'fetch_page', decision: 'allow', learning: true }),
+    at('2026-12-16T00:02:00Z', { event: 'call', tool: 'send_message', decision: 'allow', learning: true }),
+    at('2026-12-16T00:03:00Z', { event: 'call', tool: 'delete_file', decision: 'allow', learning: true }),
+    at('2026-12-16T00:04:00Z', { event: 'call', tool: 'write_file', decision: 'allow', learning: true }),
+    at('2026-12-16T00:05:00Z', { event: 'call', tool: 'list_directory', decision: 'allow', learning: true }),
+    at('2026-12-16T00:06:00Z', { event: 'result', tool: 'list_directory', decision: 'block', rules: ['fake-role-tag'] }),
+    'not json',
+  ].join('\n');
+  const policy = '# mine\ndefault: deny\nlearnUntil: 2026-12-23T00:00:00Z\ntools:\n  read_file: {}\n';
+  const s = suggest(log, policy, Date.parse('2026-12-10T00:00:00Z'));
+  const p = parsePolicy(s.text);
+  assert.equal(p.learnUntil, undefined, 'learning mode ends when the suggestion is applied');
+  assert.match(s.text, /# mine/);
+  assert.equal(p.tools.get('fetch_page')!.source, true);
+  assert.equal(p.tools.get('send_message')!.sink, true);
+  assert.equal(p.tools.get('delete_file')!.confirm, true);
+  assert.equal(p.tools.get('write_file')!.backup, true);
+  assert.equal(p.tools.get('list_directory')!.source, true, 'flagged results make it a source');
+  assert.equal(p.tools.has('old_tool'), false);
+  assert.deepEqual(s.unused, ['read_file']);
+  assert.deepEqual(s.neverUsed, ['never_called']);
+  assert.deepEqual(ruleFor('get_weather', false).rule, { source: true });
+});
+
+test('changes: a backup tool call is marked, its files are copied, and rollback restores them', () => {
+  const dir = tmp();
+  const work = join(dir, 'work');
+  mkdirSync(work);
+  writeFileSync(join(work, 'a.txt'), 'original');
+  const state = join(dir, 'state');
+  const { g } = gate('default: deny\ntools:\n  write_file: { backup: true }\n  read_file: {}\n', Date.now);
+  const out = g.fromClient(call(7, 'write_file', { path: 'a.txt', content: 'x' }));
+  assert.deepEqual(out.backup, { id: 7, tool: 'write_file', args: { path: 'a.txt', content: 'x' } });
+  assert.equal(g.fromClient(call(8, 'read_file', { path: 'a.txt' })).backup, undefined);
+  assert.deepEqual(pathsIn({ source: 'a', destination: 'b', paths: ['c', 1], content: 'd' }), ['a', 'b', 'c']);
+
+  const c = openChanges(state, 'test-server', work);
+  assert.equal(c.backup('write_file', { path: 'a.txt' }), 1);
+  assert.equal(c.backup('write_file', { path: 'a.txt' }), 0, 'the first copy in a session is the one kept');
+  c.backup('move_file', { source: 'a.txt', destination: 'moved/b.txt' });
+  c.backup('create_directory', { path: 'newdir' });
+  // What the AI then does:
+  writeFileSync(join(work, 'a.txt'), 'changed');
+  mkdirSync(join(work, 'moved'));
+  writeFileSync(join(work, 'moved', 'b.txt'), 'new');
+  mkdirSync(join(work, 'newdir'));
+
+  const [m] = listSessions(state);
+  assert.equal(m!.entries.length, 3);
+  assert.deepEqual(planRollback(state, m!).map((s) => s.action), ['restore', 'delete', 'remove-folder']);
+  assert.equal(readFileSync(join(work, 'a.txt'), 'utf8'), 'changed', 'planning changes nothing');
+  rollback(state, m!);
+  assert.equal(readFileSync(join(work, 'a.txt'), 'utf8'), 'original');
+  assert.equal(existsSync(join(work, 'moved', 'b.txt')), false);
+  assert.equal(existsSync(join(work, 'newdir')), false);
+  assert.ok(listSessions(state)[0]!.rolledBack);
+  assert.deepEqual(planRollback(state, listSessions(state)[0]!).map((s) => s.action), ['skip', 'skip', 'skip']);
+});

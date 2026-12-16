@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -11,6 +11,8 @@ import { audit, wrapConfig } from './configs.ts';
 import { doctor } from './doctor.ts';
 import { LineReader } from './lines.ts';
 import { startUi } from './ui.ts';
+import { setLearning, suggest } from './learn.ts';
+import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
 import { createGate, type Out } from './gate.ts';
 import { checkServerUrl, createHttpUpstream } from './http.ts';
 import { protectPaths } from './paths.ts';
@@ -31,6 +33,10 @@ const USAGE = `usage:
   vantgate verify-log [--dir <state dir>]
   vantgate audit [--user] [<project folder>]   (checks the MCP servers in client config files)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
+  vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
+  vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)
+  vantgate learn --start [--days <n>] | --stop   (learning mode: unlisted tools are allowed and logged for n days, 7 by default)
+  vantgate learn [--days <n>] [--write]          (suggests policy entries from the tools used in the last n days)
   vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)`;
 
 function fail(message: string): never {
@@ -50,10 +56,10 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
   process.exit(argv.length === 0 ? 2 : 0);
 }
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -156,6 +162,62 @@ if (sub === 'init') {
     writeFileSync(file, result.text);
     process.stderr.write(`wrapped: ${result.wrapped.join(', ')}. The old file is in ${backup}.\nNext: create a policy with "vantgate init" if you have none, and check each server with "vantgate doctor -- <its command>".\n`);
   }
+} else if (sub === 'changes' || sub === 'rollback') {
+  const sessions = listSessions(setup.dir);
+  const wanted = args.positionals[0];
+  const m = wanted ? sessions.find((s) => s.session === wanted || s.session.startsWith(wanted)) : sessions[0];
+  if (sub === 'changes' && !wanted) {
+    if (!sessions.length) process.stdout.write('No file changes recorded. Give a tool `backup: true` in the policy to record them.\n');
+    for (const s of sessions) process.stdout.write(`${s.session}  ${s.entries.length} file(s)  ${s.server}${s.rolledBack ? `  (rolled back ${s.rolledBack})` : ''}\n`);
+  } else if (!m) fail(wanted ? `no recorded session "${wanted}"; run "vantgate changes" to list them` : 'no file changes recorded');
+  else if (sub === 'changes') {
+    for (const e of m.entries) process.stdout.write(`${e.at}  ${e.tool}  ${e.path}  (before: ${e.before})\n`);
+  } else {
+    if (m.rolledBack) process.stderr.write(`note: this session was already rolled back at ${m.rolledBack}\n`);
+    const steps = args.values.write ? rollback(setup.dir, m) : planRollback(setup.dir, m);
+    for (const s of steps) process.stdout.write(`${s.action.padEnd(13)} ${s.path}  (${s.why})\n`);
+    process.stderr.write(args.values.write ? `Rolled back session ${m.session}.\n` : `Nothing was changed. Add --write to roll back session ${m.session}.\n`);
+    if (args.values.write) openAudit(setup.auditFile)({ event: 'rollback', session: m.session, files: steps.filter((s) => s.action !== 'skip').length });
+  }
+} else if (sub === 'learn') {
+  const days = args.values.days === undefined ? 7 : Number(args.values.days);
+  if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');
+  if (!existsSync(setup.policyFile)) fail(`no policy file at ${setup.policyFile}; run "vantgate init" first`);
+  const text = readFileSync(setup.policyFile, 'utf8');
+  const save = (next: string, event: Record<string, unknown>) => {
+    const tmp = `${setup.policyFile}.${process.pid}.tmp`;
+    writeFileSync(tmp, next, { mode: 0o600 });
+    renameSync(tmp, setup.policyFile);
+    openAudit(setup.auditFile)({ event: 'policy-change', via: 'learn', ...event });
+  };
+  try {
+    if (args.values.start) {
+      const until = new Date(Date.now() + days * 864e5);
+      save(setLearning(text, until), { learning: 'start', until: until.toISOString() });
+      process.stdout.write(`Learning mode is on until ${until.toISOString()}.\nTools your policy does not list are now allowed and logged; every other protection stays on.\nRestart your MCP client, use it as usual, then run "vantgate learn" to see the suggested policy.\n`);
+    } else if (args.values.stop) {
+      save(setLearning(text, undefined), { learning: 'stop' });
+      process.stdout.write('Learning mode is off. Tools your policy does not list are blocked again.\n');
+    } else {
+      const audit = existsSync(setup.auditFile) ? readFileSync(setup.auditFile, 'utf8') : '';
+      const s = suggest(audit, text, Date.now() - days * 864e5);
+      const out = (line = '') => process.stderr.write(line + '\n');
+      out(`Tools used in the last ${days} days: ${s.uses.length ? s.uses.map((u) => `${u.name} (${u.calls}${u.blocked ? `, ${u.blocked} blocked` : ''})`).join(', ') : 'none'}`);
+      for (const a of s.added) out(`  add ${a.name}: ${Object.keys(a.rule).length ? Object.keys(a.rule).join(', ') : 'allowed'}${a.why.length ? ` (${a.why.join('; ')})` : ''}`);
+      if (s.unused.length) out(`In the policy but not used: ${s.unused.join(', ')}. Consider removing them.`);
+      if (s.neverUsed.length) out(`Offered by the server, never used, not in the policy (stay blocked): ${s.neverUsed.join(', ')}`);
+      if (!args.values.write) {
+        process.stdout.write(s.text);
+        out(`\nNothing was changed. Review the policy above, then add --write to save it${text.includes('learnUntil') ? ' and end learning mode' : ''}.`);
+      } else {
+        copyFileSync(setup.policyFile, `${setup.policyFile}.before-learn`);
+        save(s.text, { learning: 'apply', added: s.added.map((a) => a.name) });
+        out(`Saved ${setup.policyFile} (the old one is ${setup.policyFile}.before-learn). Learning mode is off. Restart your MCP client to apply.`);
+      }
+    }
+  } catch (e) {
+    fail((e as Error).message);
+  }
 } else if (sub === 'ui') {
   const port = args.values.port === undefined ? 0 : Number(args.values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port must be a port number');
@@ -227,7 +289,21 @@ async function runProxy() {
 
   let toServer: (line: string) => void = () => {};
   let stopServer: () => void = () => {};
+  // Paths of a remote server are on another machine, so only local servers get file backups.
+  const changes = url ? undefined : openChanges(setup.dir, setup.server);
   const write = (out: Out) => {
+    if (out.backup) {
+      try {
+        const n = url ? 0 : changes!.backup(out.backup.tool, out.backup.args);
+        if (n) audit({ event: 'backup', tool: out.backup.tool, files: n, session: changes!.session });
+        if (url) audit({ event: 'backup', tool: out.backup.tool, skipped: 'remote server' });
+      } catch (e) {
+        // Fail closed: a call the user asked to protect is not sent without its backup.
+        audit({ event: 'backup', tool: out.backup.tool, decision: 'block', reason: scrubMessage((e as Error).message) });
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: out.backup.id, result: { resultType: 'complete', content: [{ type: 'text', text: '[vantgate] Blocked: the files this tool would change could not be backed up.' }], isError: true } }) + '\n');
+        return;
+      }
+    }
     if (out.toServer !== undefined) toServer(out.toServer);
     if (out.toClient !== undefined) process.stdout.write(out.toClient + '\n');
   };

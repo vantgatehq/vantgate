@@ -1,0 +1,103 @@
+// Learning mode: while `learnUntil` is in the future, tools the policy does not list are allowed
+// and logged. `vantgate learn` then reads the audit log and suggests policy entries for the tools
+// that were really used. Only tool names are in the log, so the suggestions come from names.
+
+import { isMap, parseDocument, type Document } from 'yaml';
+import { parsePolicy } from './policy.ts';
+
+// shortcut: kinds are guessed from tool names; a tool named "sync" that uploads data is missed. Review the suggestion before saving it.
+const SINK = /(send|post|publish|upload|e?mail|message|notify|webhook|http|request|push|comment|tweet|share|create_issue|create_pull)/i;
+const SOURCE = /(fetch|browse|scrape|crawl|search|web|url|download|read|issue|inbox|page|get_)/i;
+const DANGER = /(delete|remove|drop|destroy|exec|shell|command|kill|truncate|terminate|purge|wipe|format)/i;
+const WRITE = /(write|edit|append|create|move|copy|rename|save|update|patch)/i;
+
+export interface ToolUse {
+  name: string;
+  calls: number;
+  blocked: number;
+  /** Results that set off the injection rules. */
+  flagged: number;
+}
+
+export interface Suggestion {
+  /** The policy with the suggested entries added and learning mode switched off. */
+  text: string;
+  added: { name: string; rule: Record<string, boolean>; why: string[] }[];
+  /** Tools in the policy that the server offered but nobody called in the period. */
+  unused: string[];
+  /** Tools the server offered that were never called and are not in the policy (they stay denied). */
+  neverUsed: string[];
+  uses: ToolUse[];
+}
+
+export function readUses(auditText: string, since: number): { uses: ToolUse[]; offered: Set<string> } {
+  const uses = new Map<string, ToolUse>();
+  const offered = new Set<string>();
+  for (const line of auditText.split('\n')) {
+    if (!line) continue;
+    let e: Record<string, unknown>;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof e.ts !== 'string' || Date.parse(e.ts) < since) continue;
+    if (e.event === 'tools' && Array.isArray(e.names)) for (const n of e.names) if (typeof n === 'string') offered.add(n);
+    if (e.event === 'list' && typeof e.tool === 'string') offered.add(e.tool);
+    if ((e.event === 'call' || e.event === 'result') && typeof e.tool === 'string') {
+      const u = uses.get(e.tool) ?? { name: e.tool, calls: 0, blocked: 0, flagged: 0 };
+      if (e.event === 'call' && e.decision === 'allow') u.calls++;
+      else if (e.event === 'call') u.blocked++;
+      else u.flagged++;
+      uses.set(e.tool, u);
+    }
+  }
+  return { uses: [...uses.values()].sort((a, b) => b.calls - a.calls), offered };
+}
+
+export function ruleFor(name: string, flagged: boolean): { rule: Record<string, boolean>; why: string[] } {
+  const rule: Record<string, boolean> = {};
+  const why: string[] = [];
+  if (SINK.test(name)) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
+  if (SOURCE.test(name) || flagged) (rule.source = true), why.push(flagged ? 'its results set off the injection rules (source)' : 'its name suggests it reads outside content (source)');
+  if (DANGER.test(name)) (rule.confirm = true), why.push('its name suggests it deletes or runs things, so it asks you first (confirm)');
+  else if (WRITE.test(name)) (rule.backup = true), why.push('its name suggests it changes files, so they are backed up first (backup)');
+  return { rule, why };
+}
+
+export function suggest(auditText: string, policyText: string, since: number): Suggestion {
+  const policy = parsePolicy(policyText);
+  const { uses, offered } = readUses(auditText, since);
+  const doc = parseDocument(policyText);
+  if (!isMap(doc.contents)) doc.contents = doc.createNode({}) as never;
+  const added: Suggestion['added'] = [];
+  for (const u of uses) {
+    if (policy.tools.has(u.name) || u.calls + u.blocked === 0) continue;
+    const { rule, why } = ruleFor(u.name, u.flagged > 0);
+    if (!isMap(doc.get('tools'))) doc.set('tools', doc.createNode({}));
+    doc.setIn(['tools', u.name], doc.createNode(rule, { flow: true }));
+    added.push({ name: u.name, rule, why });
+  }
+  doc.delete('learnUntil');
+  const text = doc.toString();
+  parsePolicy(text); // never hand back something the proxy would refuse to start with
+  const called = new Set(uses.filter((u) => u.calls + u.blocked > 0).map((u) => u.name));
+  return {
+    text,
+    added,
+    unused: [...policy.tools.keys()].filter((t) => offered.has(t) && !called.has(t) && policy.tools.get(t)!.action === 'allow'),
+    neverUsed: [...offered].filter((t) => !called.has(t) && !policy.tools.has(t)).sort(),
+    uses,
+  };
+}
+
+/** The policy text with learning mode on until `until`, or off when `until` is undefined. */
+export function setLearning(policyText: string, until: Date | undefined): string {
+  const doc: Document = parseDocument(policyText);
+  if (!isMap(doc.contents)) doc.contents = doc.createNode({}) as never;
+  if (until) doc.set('learnUntil', until.toISOString());
+  else doc.delete('learnUntil');
+  const text = doc.toString();
+  parsePolicy(text);
+  return text;
+}

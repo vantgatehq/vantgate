@@ -16,10 +16,17 @@ export interface ToolRule {
   perMinute: number;
   /** Every call needs the user's yes, asked through the client (elicitation), bound to the exact arguments. */
   confirm: boolean;
+  /** Files named in its arguments are copied before the call, so `vantgate rollback` can put them back. */
+  backup: boolean;
 }
 
 export interface Policy {
   default: 'allow' | 'deny';
+  /**
+   * Learning mode: until this time (ms since epoch), tools the policy does not list are allowed
+   * and logged, so `vantgate learn` can suggest rules from real use. Afterwards they are denied again.
+   */
+  learnUntil: number | undefined;
   onInjection: Mode;
   onToolChange: Mode;
   /** Kinds of personal data masked in everything the server sends back. */
@@ -84,6 +91,13 @@ function int(v: unknown, fallback: number, min: number, where: string): number {
   return v as number;
 }
 
+function learnUntil(v: unknown): number | undefined {
+  if (v === undefined) return undefined;
+  const t = typeof v === 'string' || v instanceof Date ? new Date(v).getTime() : NaN;
+  if (Number.isNaN(t)) throw new Error('policy: learnUntil must be a date and time, such as 2026-12-23T09:00:00Z');
+  return t;
+}
+
 function bearer(v: unknown, secrets: string[]): string | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'string' || !secrets.includes(v)) throw new Error('policy: server.bearer must name one of server.secrets (so it is also masked in replies)');
@@ -91,10 +105,10 @@ function bearer(v: unknown, secrets: string[]): string | undefined {
 }
 
 export function parsePolicy(text: string): Policy {
-  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'onInjection', 'onToolChange', 'redact', 'server', 'limits', 'tools']);
+  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'redact', 'server', 'limits', 'tools']);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
-    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'perMinute', 'confirm']);
+    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'perMinute', 'confirm', 'backup']);
     const args = new Map<string, RegExp>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const { pattern } = rec(a, `tools.${name}.args.${arg}`, ['pattern']);
@@ -112,12 +126,14 @@ export function parsePolicy(text: string): Policy {
       sink: bool(tool.sink, `tools.${name}.sink`),
       perMinute: int(tool.perMinute, 0, 1, `tools.${name}.perMinute`),
       confirm: bool(tool.confirm, `tools.${name}.confirm`),
+      backup: bool(tool.backup, `tools.${name}.backup`),
     });
   }
   const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork']);
   const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
+    learnUntil: learnUntil(raw.learnUntil),
     onInjection: oneOf(raw.onInjection ?? 'block', ['block', 'warn'], 'onInjection'),
     // Credentials in known formats are masked unless the policy sets `redact` itself.
     redact: (raw.redact === undefined ? ['credentials'] : names(raw.redact, 'redact', [...PERSONAL_KINDS])) as PersonalKind[],
@@ -139,9 +155,9 @@ export function parsePolicy(text: string): Policy {
 }
 
 /** Whether the policy can never allow this tool, whatever its arguments. Such tools are left out of tools/list. */
-export function deniedOutright(policy: Policy, tool: string): boolean {
+export function deniedOutright(policy: Policy, tool: string, learning = false): boolean {
   const rule = policy.tools.get(tool);
-  return rule ? rule.action === 'deny' : policy.default === 'deny';
+  return rule ? rule.action === 'deny' : policy.default === 'deny' && !learning;
 }
 
 export const loadPolicy = (file: string): Policy => parsePolicy(readFileSync(file, 'utf8'));
@@ -156,9 +172,9 @@ export function resolvedPath(v: string): string {
   return (v.includes('\\') ? win32 : posix).normalize(v);
 }
 
-export function decide(policy: Policy, tool: string, args: unknown): string | undefined {
+export function decide(policy: Policy, tool: string, args: unknown, learning = false): string | undefined {
   const rule = policy.tools.get(tool);
-  if (!rule) return policy.default === 'allow' ? undefined : 'this tool is not listed in the policy';
+  if (!rule) return policy.default === 'allow' || learning ? undefined : 'this tool is not listed in the policy';
   if (rule.action === 'deny') return 'this tool is denied by the policy';
   for (const [key, re] of rule.args) {
     const value = isRec(args) ? args[key] : undefined;
