@@ -33,7 +33,9 @@
     "dist",
     "presets",
     "vantgate.example.yaml",
+    "examples",
     "CHANGELOG.md",
+    "VERIFICATION.md",
     "SECURITY.md"
   ],
   "engines": {

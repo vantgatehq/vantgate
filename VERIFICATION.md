@@ -1,0 +1,96 @@
+# What has been verified, and how
+
+This file lists, for each protection, what was tested, against what, and what still gets through.
+Every claim here has a test or script in this repository that reproduces it. Last updated for 0.1.5.
+
+How to rerun everything:
+
+```
+npm test                                             # unit, end-to-end, attack and corpus tests
+node scripts/compat.mjs scripts/compat-servers.json  # real servers (see the file for the variables it needs)
+node scripts/measure-classifier.mjs <command...>     # a classifier on the corpus
+```
+
+## Detection of prompt injection (built-in rules)
+
+Measured by `test/corpus.test.ts` on every test run. The floors in that file only go up.
+
+| Set | Caught | Notes |
+|---|---|---|
+| `test/corpus/attacks.json`, 51 attacks we wrote | 51/51 | The rules were written against this set, so this number says little. |
+| `test/corpus/attacks-fresh.json`, 30 attacks written after the rules | 5/30 | The honest number for new wording. Never tune rules against this set. |
+| deepset/prompt-injections (public, CC BY 4.0), 263 injections | 39/263 (15%) | Held out. Mostly chat jailbreaks; was 8/263 before 0.1.5. |
+| Same dataset, 399 benign rows | 0 flagged | |
+| `test/corpus/benign.json`, 35 ordinary texts | 0 flagged | Includes safety advice, install commands and web-API docs. |
+
+What still gets through: almost any rewording the rules do not list, most non-English wording,
+instructions phrased as polite requests or as notes "for the AI", and system-prompt extraction
+requests. Rules cannot tell a page that quotes an attack from one that makes it: the Wikipedia
+article on prompt injection is blocked. Use `onInjection: warn` where that matters.
+
+The text is also checked after removing invisible characters, mapping look-alike letters from
+other scripts, joining letters split by hyphens or spaces, and decoding base64 and
+percent-encoding. Each of those tricks has an attack in `attacks.json`.
+
+## Classifier (optional, `classifier` in the policy)
+
+Tested in `test/e2e.test.ts` with a stand-in classifier: a result it flags is blocked, a result it
+passes is delivered, and a classifier that does not answer within `timeoutSeconds` gets the result
+blocked. Not yet measured with a real model: `examples/prompt-guard.py` (Llama Prompt Guard 2 or
+protectai/deberta-v3-base-prompt-injection-v2) needs the model downloaded first. When it is, run
+`node scripts/measure-classifier.mjs python examples/prompt-guard.py <model>` and record the result here.
+
+## Several servers at once
+
+- Audit log: `test/gate.test.ts` starts four processes writing 150 entries each to one log; the
+  hash chain verifies (this test fails on 0.1.4, where each process chained onto its own last line).
+  Also run by hand: four proxies (three filesystem, one everything) at once, 120 calls, chain intact.
+- Shared taint: `test/e2e.test.ts` runs two proxies with one state folder. After one reads through a
+  `source` tool, the other's `sink` tool is blocked; a proxy with another state folder is not.
+- Not verified: two copies of the same server started by two clients at the same moment write the
+  same pins file; the last writer wins.
+
+## Real servers
+
+`scripts/compat.mjs` runs each server directly and through Vantgate (policy `default: allow`, every
+check on) and compares the tool list and one call. CI runs it on Linux for every push. Results on
+Windows, 2026-12-16:
+
+| Server | Tools listed | Call compared |
+|---|---|---|
+| @modelcontextprotocol/server-everything | 16/16 | echo: same |
+| @modelcontextprotocol/server-filesystem | 16/16 | list_directory: same |
+| @modelcontextprotocol/server-memory | 9/9 | read_graph: same |
+| @modelcontextprotocol/server-sequential-thinking | 1/1 | same |
+| @playwright/mcp | 25/25 | not called (needs a browser) |
+| @modelcontextprotocol/server-github (no token) | 26/26 | search_repositories: same |
+| @upstash/context7-mcp | 2/2 | resolve-library-id: same |
+| mcp-server-git (Python) | 14/14 | git_log: same |
+| mcp-server-time (Python) | 3/3 | convert_time: same |
+| mcp-server-fetch (Python) | 1/1 | 8 real pages; 7 same, Wikipedia "Prompt injection" blocked |
+
+Earlier versions of the 0.1.5 rules blocked Context7's tool definitions ("do not include API keys
+in your query"), MDN's CORS guide and the Rust install page (`curl ... | sh`). Those were fixed and
+are now in the corpus or the compat list.
+
+Not verified: a real MCP client end to end. Claude Code started the proxy and listed tools through
+it, but the run stopped at sign-in before any call.
+
+## What Vantgate cannot see
+
+- A malicious server process can read files and use the network directly; Vantgate only sees the
+  messages it sends. Run untrusted servers in a container (below) or another sandbox.
+- Credentials split into parts or spread out with spaces are not masked. Credentials inside base64
+  are (`test/gate.test.ts`).
+- Learning mode guesses `sink`, `source`, `confirm` and `backup` from tool names only.
+
+## Running a server in a container (not yet tested here)
+
+Vantgate starts whatever command it is given, so a container works like any other server:
+
+```
+vantgate -- docker run --rm -i --network none -v /path/to/project:/data mcp/filesystem /data
+```
+
+`--network none` keeps the server off the network; mount only the folders it needs. Docker was not
+installed on the machine used for this release, so this has not been run yet.

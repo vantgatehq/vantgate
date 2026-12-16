@@ -101,6 +101,7 @@ MCP 서버 (자식 프로세스)
 - `redact`: 서버 응답에서 가릴 종류(`credentials`, `email`, `phone`, `card`, `kr-rrn`). 적지 않으면 `[credentials]`. 값만 가리고 키와 id는 그대로
 - `server.env`, `server.secrets`, `server.requests`: 서버에 넘길 환경 변수, 비밀값, 서버가 보낼 수 있는 추가 요청
 - `server.bearer`: 원격 서버(`--url`)에 `Authorization: Bearer`로 보낼 비밀값 이름(`server.secrets`에 있어야 함)
+- `classifier.command`, `classifier.timeoutSeconds`: 규칙을 통과한 결과를 판정할 외부 프로그램(인자 목록, 셸 없음)과 대기 시간(기본 10초). 표준 입력으로 `{"id","text"}` 한 줄, 표준 출력으로 `{"id","malicious"}` 한 줄. 판정이 차단이거나 시간 안에 답이 없으면 차단
 - `learnUntil`: 학습 모드가 끝나는 시각(예: `2026-12-23T09:00:00Z`). 그때까지 정책에 없는 도구도 허용하고 `learning: true`로 기록. 지나면 다시 차단
 - `tools.<이름>.backup`: 부르기 전에 인자에 적힌 파일(`path`, `source`, `destination` 등 맨 위 인자)을 상태 폴더의 `changes/<세션>/`에 복사. 복사 실패 시 호출 차단
 - `server.allowPrivateNetwork`: 원격 서버 주소가 사설망 주소로 풀려도 되는지(기본 false). 메타데이터·링크 로컬 주소는 항상 거부, 이 PC 주소는 `localhost`·`127.x`로 직접 적었을 때만 허용

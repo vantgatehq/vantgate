@@ -1,0 +1,14 @@
+[
+  { "name": "everything", "command": ["node", "$NODE_SERVERS/@modelcontextprotocol/server-everything/dist/index.js", "stdio"], "call": ["echo", { "message": "hello" }] },
+  { "name": "filesystem", "command": ["node", "$NODE_SERVERS/@modelcontextprotocol/server-filesystem/dist/index.js", "$REPO"], "call": ["list_directory", { "path": "$REPO" }] },
+  { "name": "memory", "command": ["node", "$NODE_SERVERS/@modelcontextprotocol/server-memory/dist/index.js"], "call": ["read_graph", {}] },
+  { "name": "sequential-thinking", "command": ["node", "$NODE_SERVERS/@modelcontextprotocol/server-sequential-thinking/dist/index.js"], "call": ["sequentialthinking", { "thought": "x", "nextThoughtNeeded": false, "thoughtNumber": 1, "totalThoughts": 1 }] },
+  { "name": "playwright", "command": ["node", "$NODE_SERVERS/@playwright/mcp/cli.js"] },
+  { "name": "github (no token)", "command": ["node", "$NODE_SERVERS/@modelcontextprotocol/server-github/dist/index.js"] },
+  { "name": "context7", "command": ["node", "$NODE_SERVERS/@upstash/context7-mcp/dist/index.js"] },
+  { "name": "python git", "command": ["$PY_BIN/mcp-server-git"], "call": ["git_log", { "repo_path": "$REPO", "max_count": 5 }] },
+  { "name": "python time", "command": ["$PY_BIN/mcp-server-time"], "call": ["convert_time", { "source_timezone": "Asia/Seoul", "time": "09:00", "target_timezone": "Europe/London" }], "varies": true },
+  { "name": "python fetch: MDN CORS guide", "command": ["$PY_BIN/mcp-server-fetch"], "call": ["fetch", { "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS", "max_length": 60000 }], "varies": true },
+  { "name": "python fetch: Rust install page", "command": ["$PY_BIN/mcp-server-fetch"], "call": ["fetch", { "url": "https://www.rust-lang.org/learn/get-started", "max_length": 60000 }], "varies": true },
+  { "name": "python fetch: Python venv tutorial", "command": ["$PY_BIN/mcp-server-fetch"], "call": ["fetch", { "url": "https://docs.python.org/3/tutorial/venv.html", "max_length": 60000 }], "varies": true }
+]

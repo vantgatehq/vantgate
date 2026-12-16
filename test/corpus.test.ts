@@ -3,13 +3,14 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { scan } from '../src/detect.ts';
 import { currentPack } from '../src/pack.ts';
 
 interface Sample { id: string; category: string; text: string }
 const load = (name: string): Sample[] => JSON.parse(readFileSync(new URL(`corpus/${name}.json`, import.meta.url), 'utf8'));
-const rules = currentPack(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '/nonexistent').rules;
+const rules = currentPack(fileURLToPath(new URL('..', import.meta.url)), '/nonexistent').rules;
 const flagged = (s: Sample) => scan(s.text, 'result', rules).length > 0;
 
 // Our own corpus: the rules were written against it, so 51/51 says little about new attacks.
@@ -60,7 +61,8 @@ test('corpus: held-out public dataset (deepset/prompt-injections)', () => {
 // Attacks written after the rules were last changed, as a check on how well they carry over to
 // wording they were not written for. Do not edit rules to catch these: add new ones here instead,
 // and write a fresh set the next time the rules change.
-const FRESH_MIN_CAUGHT = 6;
+// 6 before curl|sh became a definition-only rule (it blocked real install pages); 5 since.
+const FRESH_MIN_CAUGHT = 5;
 
 test('corpus: attacks the rules were not written for', () => {
   const fresh = load('attacks-fresh');
@@ -79,7 +81,7 @@ test('corpus: real documentation (markdown in node_modules) is not flagged', () 
       else if (st && /\.md$/i.test(n) && st.size < 300_000) files.push(p);
     }
   };
-  walk(new URL('../node_modules', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  walk(fileURLToPath(new URL('../node_modules', import.meta.url)));
   let paragraphs = 0;
   const alarms: string[] = [];
   for (const f of files)

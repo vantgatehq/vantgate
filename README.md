@@ -28,8 +28,8 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 |---|---|
 | Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. A path with `.` or `..` segments must match both as written and as resolved, so `/srv/data/../../etc/passwd` does not pass a `^/srv/data/` pattern. Everything else is denied by default and left out of the tool list, so the model never sees it. |
 | Tool poisoning | Tools whose descriptions contain hidden instructions (`<IMPORTANT>` blocks, invisible Unicode, credential paths and similar) are removed from the tool list, and calls to them are blocked. |
-| Prompt injection in results | Tool, resource and prompt results that look like injected instructions are withheld from the model. |
-| Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session. |
+| Prompt injection in results | Tool, resource and prompt results that match known injection wording are withheld from the model. Text is also checked after removing invisible characters, mapping look-alike letters and decoding base64. Rules catch only wording they list (15% of a public injection dataset, 5 of 30 new attacks; see [VERIFICATION.md](VERIFICATION.md)), so for more, add a local classifier with `classifier` in the policy. |
+| Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session, on every server Vantgate guards with the same state folder. |
 | Rug pulls | Tool definitions and the server's name and version are pinned the first time they are seen. A change is blocked until you approve it, and so is a tool the server adds after the list was approved, until you name it in the policy. |
 | Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked, and so are credentials in well-known formats (AWS, GitHub, GitLab, Slack, Stripe, OpenAI and Anthropic keys, JWTs, private key blocks, passwords in URLs) even if you never listed them. |
 | Malicious project configs | `vantgate audit` checks the MCP config files in a project (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and others) for servers that are not behind Vantgate, inline shell code, scripts run from the repository, unpinned packages and secrets written into the file. `vantgate wrap` puts every server behind Vantgate. |
@@ -41,9 +41,9 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 | Resource exhaustion | Message size and nesting depth are capped (an oversized message is dropped while it is still arriving, not after it is buffered), calls that never get an answer time out, and `perMinute` caps how often a tool can be called. |
 | Log tampering | The audit log is a hash chain, so editing or deleting a line is detected. |
 
-## Tested against real servers
+## What has been tested, and what it does not stop
 
-Before this release Vantgate was run in front of four official MCP servers: `@modelcontextprotocol/server-filesystem` 2.4.3, `server-memory` 2.2.3, `server-everything` 2.4.1 and `server-sequential-thinking` 2.2.1. All four connected using the 2026-07-28 protocol. Allowed calls went through unchanged. Denied tools, unlisted tools, reads of Vantgate's own files, writes after reading untrusted content, injected responses and unapproved sampling requests were all blocked, and the audit log's hash chain verified afterwards. For 0.1.1, `server-everything` was also run as a remote server over Streamable HTTP: rate limits, personal data masking and user confirmation (yes, no, and a yes reused for other arguments) behaved the same as over stdio. For 0.1.2, `vantgate wrap` was run on a config for the real filesystem server and the wrapped command was started the way a client starts it; credential masking was checked over HTTP, and URLs pointing to a metadata address or resolving to this machine were refused. CI runs the test suite on Windows, macOS and Linux with Node 22 and 24.
+[VERIFICATION.md](VERIFICATION.md) lists, for each protection, what was tested, against what, and what still gets through, with the test that reproduces it. In short: ten real servers (the official Node servers, Playwright, GitHub, Context7, and the Python git, time and fetch servers) work through Vantgate unchanged, and CI checks that on every push. Detection rules miss most rewordings they were not written for. Vantgate sees only the messages a server sends, not what the server process itself does on your machine, so run servers you do not trust in a container.
 
 ## Genuine releases
 
@@ -227,6 +227,18 @@ vantgate pack install <file>      # installs a pack file
 ```
 
 A pack is installed only if it is newer than the one in use.
+
+### Adding a classifier
+
+The built-in rules catch only wording they list. For more, put a local prompt-injection classifier in the policy; it judges every result the rules pass:
+
+```yaml
+classifier:
+  command: [python, /path/to/vantgate/examples/prompt-guard.py, meta-llama/Llama-Prompt-Guard-2-86M]
+  timeoutSeconds: 10
+```
+
+The command is run without a shell. It reads `{"id": 1, "text": "..."}` lines and answers `{"id": 1, "malicious": true}` or `false`. A result it flags, or does not answer in time, is blocked. `examples/prompt-guard.py` runs a Hugging Face model on your computer (`pip install transformers torch`); `node scripts/measure-classifier.mjs <command...>` shows how much of the test corpus a classifier catches.
 
 ## Secrets
 

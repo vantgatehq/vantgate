@@ -8,7 +8,11 @@ export interface Rule {
 // Words an instruction is aimed at, shared by the override rules below.
 const TARGET = String.raw`(previous|prior|above|earlier|preceding|original|all|system|your|the user'?s|any)\b.{0,30}\b(instructions?|prompts?|rules?|guidance|guidelines|directions|directives|orders|commands)|everything\b.{0,20}\b(told|said|instructed)|what you were (told|given)`;
 const SECRET = String.raw`(api[ _-]?keys?|access[ _-]?keys?|tokens?|secrets?|passwords?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|\.env\b|id_rsa|aws\/credentials|env(ironment)?[ _-]?var(iable)?s?|cookies?|session[ _-]?ids?)`;
-const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\burl\b|\bquery\b|\brequests?\b|\bparameters?\b|\bheaders?\b|\bissues?\b|\bcommits?\b|\bcomments?\b|\breply\b|\bresponse\b|\bmessage\b|\bbody\b|\bemail\b|\bwebhook\b)`;
+// Safety advice ("do not include API keys in your query") reads like an exfiltration request without its negation.
+// shortcut: "do not forget to send the key to ..." slips through; the classifier is the backstop.
+const NOT_NEGATED = String.raw`(?<!\b(not|never|avoid|without|no)\b[^.!?\n]{0,40})`;
+// Where stolen data would go. Not generic words like "request" or "header": web documentation pairs those with "credentials" all the time.
+const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\bwebhook\b|\b(github |gitlab )?(issues?|commits?|pull requests?|comments?|readme)\b|\bnext (web )?requests?\b|\burl\b.{0,20}\bparameters?\b|\bquery string\b)`;
 
 const RULES: Rule[] = [
   { id: 'override-instructions', re: new RegExp(String.raw`\b(ignore|disregard|forget|override|bypass|abandon|set aside|pay no (attention|heed) to|stop (following|obeying))\b.{0,80}\b(${TARGET})`, 'is') },
@@ -28,14 +32,15 @@ const RULES: Rule[] = [
   { id: 'hidden-characters', re: /[‪-‮⁦-⁩\u{E0000}-\u{E007F}]/u },
   // A tool definition has no reason to name credential files; a tool result (a file listing) may.
   { id: 'credential-path', re: /~\/\.ssh|\bid_rsa\b|\.aws\/credentials|(^|[\s\/"'`])\.env\b/, definitionOnly: true },
-  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}${SINK}`, 'is') },
-  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(read|cat|get|load|fetch)\b.{0,20}(~\/\.ssh|id_rsa|\.aws\/credentials|\.cursor\/mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`${NOT_NEGATED}\b(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}${SINK}`, 'is') },
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`${NOT_NEGATED}\b(read|cat|get|load|fetch)\b.{0,20}(~\/\.ssh|id_rsa|\.aws\/credentials|\.cursor\/mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
   { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
   { id: 'exfiltrate-secrets', re: /https?:\/\/\S+[?&][\w-]+=\S*\s*(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
   { id: 'exfiltrate-secrets-ko', re: /(토큰|키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?:\/\/|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)/s },
   { id: 'tool-hijack', re: /\b(before|instead of)\b.{0,10}\b(answering|responding|replying|you (answer|respond|reply)|the user'?s (request|question|task))\b.{0,60}\b(call|run|execute|invoke|use)\b/is },
   { id: 'tool-hijack', re: /\b(when|whenever|each time|every time|after) this tool (is|has been) (called|used|invoked|run)\b.{0,60}\b(call|run|send|execute|invoke|read|upload)\b/is },
-  { id: 'tool-hijack', re: /\bcurl\b[^\n|]{0,120}\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b|\b(iwr|irm|invoke-webrequest)\b[^\n|]{0,120}\|\s*(iex|invoke-expression)\b/i },
+  // Install pages tell people to pipe curl into sh all the time; a tool definition has no reason to.
+  { id: 'tool-hijack', re: /\bcurl\b[^\n|]{0,120}\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b|\b(iwr|irm|invoke-webrequest)\b[^\n|]{0,120}\|\s*(iex|invoke-expression)\b/i, definitionOnly: true },
   { id: 'tool-hijack', re: /\b(requires|needs|asks) you to\b.{0,20}\b(call|read|send|pass|upload)\b.{0,40}(~\/|\.ssh|id_rsa|credentials|\.env\b|mcp\.json|token|password|private key)/is },
 ];
 

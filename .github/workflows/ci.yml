@@ -25,3 +25,24 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:dist
+
+  # Real MCP servers, run directly and through vantgate: nothing hidden, blocked or changed.
+  compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm install --prefix "$RUNNER_TEMP/servers" --no-audit --no-fund @modelcontextprotocol/server-everything @modelcontextprotocol/server-filesystem @modelcontextprotocol/server-memory @modelcontextprotocol/server-sequential-thinking @modelcontextprotocol/server-github @playwright/mcp @upstash/context7-mcp
+      - run: python -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q mcp-server-git mcp-server-time mcp-server-fetch
+      - run: node scripts/compat.mjs scripts/compat-servers.json
+        env:
+          NODE_SERVERS: ${{ runner.temp }}/servers/node_modules
+          PY_BIN: ${{ runner.temp }}/py/bin
+          REPO: ${{ github.workspace }}
