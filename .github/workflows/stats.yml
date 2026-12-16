@@ -1,6 +1,6 @@
 # Once a week, appends a row of npm and GitHub numbers to stats.csv on the `stats` branch, so the
 # history is kept off any one computer and past GitHub's 14-day traffic window. A Google Sheet can
-# show it live with =IMPORTDATA("https://raw.githubusercontent.com/bider-web/vantgate/stats/stats.csv").
+# show it live with =IMPORTDATA("https://raw.githubusercontent.com/vantgatehq/vantgate/stats/stats.csv").
 # Views, clones and referrers need a token with read access to this repository's Administration
 # (fine-grained) stored as the STATS_TOKEN secret; without it those columns stay empty.
 name: stats

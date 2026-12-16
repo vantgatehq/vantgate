@@ -178,7 +178,7 @@ vantgate bugs share off
 
 보내는 것은 `vantgate bugs`에 보이는 줄 그대로입니다: 오류 종류, 지운 메시지, Vantgate 코드의 함수와 줄 번호, Vantgate·Node 버전, OS 이름, 횟수, 처음·마지막 시각, 그리고 몇 대의 설치에서 났는지 세기 위한 무작위 설치 ID(`bug-sharing.json`). 정책, 감사 로그, 경로, 환경 변수, 서버 명령은 보내지 않습니다. 수집 서버는 https만 받고(이 컴퓨터 안의 주소는 예외), 받은 내용을 다시 검사하고 지웁니다. 수집 서버 코드는 저장소의 `server/`에 있습니다.
 
-[이슈 양식](https://github.com/bider-web/vantgate/issues/new/choose)에 `bug-report` 출력을 붙여 주세요. 차단해야 할 것이 통과하는 보안 문제는 [비공개 신고](https://github.com/bider-web/vantgate/security/advisories/new)로 부탁드립니다.
+[이슈 양식](https://github.com/vantgatehq/vantgate/issues/new/choose)에 `bug-report` 출력을 붙여 주세요. 차단해야 할 것이 통과하는 보안 문제는 [비공개 신고](https://github.com/vantgatehq/vantgate/security/advisories/new)로 부탁드립니다.
 
 내부 오류가 나면 vantgate은 메시지를 통과시키지 않고 버리거나(그 메시지만), 예상하지 못한 오류라면 서버를 멈추고 종료합니다(막히는 쪽으로 실패).
 

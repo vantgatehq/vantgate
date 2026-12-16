@@ -53,14 +53,14 @@ Vantgate is MIT-licensed, so copies and look-alikes are allowed and some already
 npm audit signatures
 ```
 
-The provenance line on the npm package page should point to `github.com/bider-web/vantgate`. Report security problems with look-alike packages to the [security advisories page](https://github.com/bider-web/vantgate/security/advisories/new).
+The provenance line on the npm package page should point to `github.com/vantgatehq/vantgate`. Report security problems with look-alike packages to the [security advisories page](https://github.com/vantgatehq/vantgate/security/advisories/new).
 
 ## Try the demo
 
 You need Node.js 22.18 or newer.
 
 ```
-git clone https://github.com/bider-web/vantgate
+git clone https://github.com/vantgatehq/vantgate
 cd vantgate
 npm install
 npm run demo
@@ -281,7 +281,7 @@ vantgate bugs share off
 
 What is sent is exactly what `vantgate bugs` shows: the error type, the scrubbed message, function names and line numbers in Vantgate's code, the Vantgate and Node versions, the OS name, the count, first and last seen times, and a random install ID (stored in `bug-sharing.json`) used to count how many installs hit the same bug. The policy, audit log, paths, environment variables and server commands are never sent. The collector accepts only https (local addresses excepted) and checks and scrubs everything it receives again. Its code is in `server/` in this repository.
 
-Please file bugs through the [issue forms](https://github.com/bider-web/vantgate/issues/new/choose) with the `bug-report` output attached. If something that should be blocked gets through, please report it [privately](https://github.com/bider-web/vantgate/security/advisories/new) instead.
+Please file bugs through the [issue forms](https://github.com/vantgatehq/vantgate/issues/new/choose) with the `bug-report` output attached. If something that should be blocked gets through, please report it [privately](https://github.com/vantgatehq/vantgate/security/advisories/new) instead.
 
 Vantgate fails closed. On an internal error it drops the message in question, and on an unexpected error it stops the server and exits.
 

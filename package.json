@@ -19,11 +19,11 @@
   "author": "bider-web",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bider-web/vantgate.git"
+    "url": "git+https://github.com/vantgatehq/vantgate.git"
   },
-  "homepage": "https://github.com/bider-web/vantgate#readme",
+  "homepage": "https://github.com/vantgatehq/vantgate#readme",
   "bugs": {
-    "url": "https://github.com/bider-web/vantgate/issues"
+    "url": "https://github.com/vantgatehq/vantgate/issues"
   },
   "type": "module",
   "bin": {

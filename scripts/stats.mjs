@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync } from 'node:fs';
 
 const PKG = 'vantgate';
-const REPO = 'bider-web/vantgate';
+const REPO = 'vantgatehq/vantgate';
 
 const npm = async (path) => {
   const res = await fetch(`https://api.npmjs.org/downloads/${path}/${PKG}`);

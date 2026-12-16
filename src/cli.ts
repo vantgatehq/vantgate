@@ -49,7 +49,7 @@ function fail(message: string): never {
 
 const pkgRoot = join(import.meta.dirname, '..');
 // The latest signed pack, attached to every GitHub release.
-const PACK_URL = 'https://github.com/bider-web/vantgate/releases/latest/download/vantgate-pack.json';
+const PACK_URL = 'https://github.com/vantgatehq/vantgate/releases/latest/download/vantgate-pack.json';
 const argv = process.argv.slice(2);
 if (argv[0] === '--version' || argv[0] === '-v') {
   process.stdout.write(JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version + '\n');
@@ -126,7 +126,7 @@ if (sub === 'init') {
   }
 } else if (sub === 'bug-report') {
   process.stdout.write(await bugReport(setup, version));
-  process.stderr.write('\nCopy the text above into a new issue: https://github.com/bider-web/vantgate/issues/new/choose\n');
+  process.stderr.write('\nCopy the text above into a new issue: https://github.com/vantgatehq/vantgate/issues/new/choose\n');
 } else if (sub === 'doctor') {
   process.exitCode = await doctor(setup);
 } else if (sub === 'verify-log') {
