@@ -62,6 +62,15 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
         return `[${kind} hidden by vantgate]`;
       });
     }
+    // A credential inside base64 is hidden too: the model can decode it as easily as read it.
+    // shortcut: keys split into parts or spread out with spaces are not found; mask by value with server.secrets where that matters.
+    if (kind === 'credentials')
+      text = text.replace(/[A-Za-z0-9+/_-]{28,65536}={0,2}/g, (m) => {
+        const plain = Buffer.from(m, 'base64').toString('utf8');
+        if (!CREDENTIALS.some((r) => r.test(plain))) return m;
+        count++;
+        return '[credentials hidden by vantgate]';
+      });
   }
   return { text, count };
 }

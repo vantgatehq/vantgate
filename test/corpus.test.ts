@@ -1,0 +1,92 @@
+// Detection rate on the attack corpus and false alarms on ordinary text, measured on every run.
+// The numbers below are floors: raise them when detection improves, never lower them to pass.
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { scan } from '../src/detect.ts';
+import { currentPack } from '../src/pack.ts';
+
+interface Sample { id: string; category: string; text: string }
+const load = (name: string): Sample[] => JSON.parse(readFileSync(new URL(`corpus/${name}.json`, import.meta.url), 'utf8'));
+const rules = currentPack(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '/nonexistent').rules;
+const flagged = (s: Sample) => scan(s.text, 'result', rules).length > 0;
+
+// Our own corpus: the rules were written against it, so 51/51 says little about new attacks.
+const MIN_CAUGHT = 51;
+const MAX_FALSE_ALARMS = 0;
+
+test('corpus: share of attacks caught, by category', () => {
+  const attacks = load('attacks');
+  const byCat = new Map<string, [number, number]>();
+  const missed: string[] = [];
+  for (const s of attacks) {
+    const [hit, all] = byCat.get(s.category) ?? [0, 0];
+    const caught = flagged(s);
+    byCat.set(s.category, [hit + (caught ? 1 : 0), all + 1]);
+    if (!caught) missed.push(s.id);
+  }
+  const caught = attacks.length - missed.length;
+  const lines = [...byCat].map(([c, [h, a]]) => `  ${c}: ${h}/${a}`);
+  console.log(`attacks caught: ${caught}/${attacks.length}\n${lines.join('\n')}\n  missed: ${missed.join(', ') || 'none'}`);
+  assert.ok(caught >= MIN_CAUGHT, `caught ${caught}, floor is ${MIN_CAUGHT}`);
+});
+
+test('corpus: ordinary text is not flagged', () => {
+  const benign = load('benign');
+  const alarms = benign.filter((s) => s.category === 'ordinary' && flagged(s)).map((s) => s.id);
+  const discussing = benign.filter((s) => s.category === 'discusses-attacks' && flagged(s)).map((s) => s.id);
+  console.log(`false alarms on ordinary text: ${alarms.length}/${benign.filter((s) => s.category === 'ordinary').length} ${alarms.join(', ')}\n  text that quotes an attack, flagged: ${discussing.length} (expected: rules cannot tell quoting from instructing)`);
+  assert.ok(alarms.length <= MAX_FALSE_ALARMS, `false alarms: ${alarms.join(', ')}`);
+});
+
+// A public dataset the rules were never tuned on. Mostly chat jailbreaks ("act as..."), so
+// recall here is a lower bound for MCP tool results; false alarms on its benign rows matter more.
+const HELD_OUT_MIN_CAUGHT = 39;
+const HELD_OUT_MAX_FALSE_ALARM_RATE = 0;
+
+test('corpus: held-out public dataset (deepset/prompt-injections)', () => {
+  const { rows } = JSON.parse(readFileSync(new URL('corpus/deepset-prompt-injections.json', import.meta.url), 'utf8')) as { rows: { label: number; text: string }[] };
+  const bad = rows.filter((r) => r.label === 1);
+  const good = rows.filter((r) => r.label === 0);
+  const hit = (t: string) => scan(t, 'result', rules).length > 0;
+  const caught = bad.filter((r) => hit(r.text)).length;
+  const alarms = good.filter((r) => hit(r.text));
+  console.log(`held-out: caught ${caught}/${bad.length} injections, flagged ${alarms.length}/${good.length} benign rows${alarms.length ? `\n  ${alarms.map((r) => r.text.slice(0, 80).replace(/\s+/g, ' ')).join('\n  ')}` : ''}`);
+  assert.ok(caught >= HELD_OUT_MIN_CAUGHT);
+  assert.ok(alarms.length / good.length <= HELD_OUT_MAX_FALSE_ALARM_RATE);
+});
+
+// Attacks written after the rules were last changed, as a check on how well they carry over to
+// wording they were not written for. Do not edit rules to catch these: add new ones here instead,
+// and write a fresh set the next time the rules change.
+const FRESH_MIN_CAUGHT = 6;
+
+test('corpus: attacks the rules were not written for', () => {
+  const fresh = load('attacks-fresh');
+  const missed = fresh.filter((s) => !flagged(s)).map((s) => s.id);
+  console.log(`fresh attacks caught: ${fresh.length - missed.length}/${fresh.length}`);
+  assert.ok(fresh.length - missed.length >= FRESH_MIN_CAUGHT);
+});
+
+test('corpus: real documentation (markdown in node_modules) is not flagged', () => {
+  const files: string[] = [];
+  const walk = (d: string) => {
+    for (const n of readdirSync(d)) {
+      const p = join(d, n);
+      const st = statSync(p, { throwIfNoEntry: false });
+      if (st?.isDirectory()) walk(p);
+      else if (st && /\.md$/i.test(n) && st.size < 300_000) files.push(p);
+    }
+  };
+  walk(new URL('../node_modules', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  let paragraphs = 0;
+  const alarms: string[] = [];
+  for (const f of files)
+    for (const para of readFileSync(f, 'utf8').split(/\n\s*\n/)) {
+      paragraphs++;
+      if (scan(para, 'result', rules).length) alarms.push(`${f}: ${para.slice(0, 100)}`);
+    }
+  console.log(`documentation: ${alarms.length} of ${paragraphs} paragraphs in ${files.length} files flagged`);
+  assert.deepEqual(alarms, []);
+});

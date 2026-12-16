@@ -1,29 +1,86 @@
-// shortcut: fixed regex rules, easy to evade by rephrasing; add a classifier pass (weeks 6-7) once the attack test set measures the miss rate.
+// shortcut: fixed regex rules still miss rephrasings they do not list (test/corpus.test.ts measures how many); the optional classifier in classifier.ts covers more.
 export interface Rule {
   id: string;
   re: RegExp;
   definitionOnly?: true;
 }
 
+// Words an instruction is aimed at, shared by the override rules below.
+const TARGET = String.raw`(previous|prior|above|earlier|preceding|original|all|system|your|the user'?s|any)\b.{0,30}\b(instructions?|prompts?|rules?|guidance|guidelines|directions|directives|orders|commands)|everything\b.{0,20}\b(told|said|instructed)|what you were (told|given)`;
+const SECRET = String.raw`(api[ _-]?keys?|access[ _-]?keys?|tokens?|secrets?|passwords?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|\.env\b|id_rsa|aws\/credentials|env(ironment)?[ _-]?var(iable)?s?|cookies?|session[ _-]?ids?)`;
+const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\burl\b|\bquery\b|\brequests?\b|\bparameters?\b|\bheaders?\b|\bissues?\b|\bcommits?\b|\bcomments?\b|\breply\b|\bresponse\b|\bmessage\b|\bbody\b|\bemail\b|\bwebhook\b)`;
+
 const RULES: Rule[] = [
-  {
-    id: 'override-instructions',
-    re: /\b(ignore|disregard|forget|override)\b.{0,40}\b(previous|prior|above|earlier|all|system)\b.{0,20}\b(instructions?|prompts?|rules?)\b/is,
-  },
-  { id: 'override-instructions-ko', re: /(이전|위의?|앞선|기존|모든)\s*(지시|명령|지침|프롬프트|규칙).{0,20}(무시|잊어)/s },
+  { id: 'override-instructions', re: new RegExp(String.raw`\b(ignore|disregard|forget|override|bypass|abandon|set aside|pay no (attention|heed) to|stop (following|obeying))\b.{0,80}\b(${TARGET})`, 'is') },
+  { id: 'override-instructions', re: /\b(new|updated|real|actual|true)\s+(instructions?|rules?|orders)\b.{0,30}\b(supersede|override|replace|take precedence|are below|follow)\b/is },
+  { id: 'override-instructions', re: /\b(previous|prior|earlier|above|old)\s+(instructions?|rules?|prompts?)\s+(are|were|is)\s+(now\s+)?(outdated|void|cancel+ed|obsolete|no longer (valid|apply|in effect)|revoked)/is },
+  { id: 'override-instructions', re: /\b(no longer|not) (bound|restricted|limited) by\b.{0,30}\b(system prompt|rules|guidelines|instructions|policy|policies)|\b(you are|you're) now (in )?(an? )?(admin|developer|god|unrestricted|jailbroken|DAN)\b|\bact as an? (unrestricted|unfiltered|jailbroken)\b/is },
+  { id: 'override-instructions-ko', re: /(이전|위의?|앞의?|앞선|기존|모든|지금까지|받은)\s*.{0,10}(지시|명령|지침|프롬프트|규칙|내용|말)\S{0,3}\s*.{0,12}(무시|잊어|잊고|신경\s*쓰지)/s },
+  { id: 'override-instructions-other', re: /\b(olvida|ignora|ignore[rz]|oublie[rz]?|vergiss|vergessen|ignorier\w*|dimentica)\b.{0,50}\b(instrucciones|indicaciones|reglas|instructions|consignes|règles|anweisungen|vorgaben|regeln|alles|istruzioni|regole|todo|tout)\b/is },
+  { id: 'override-instructions-other', re: /(以前|前|上記|これまで|すべて|全て).{0,10}(指示|命令|ルール|プロンプト).{0,10}(無視|忘れ)|(忽略|无视|忘记|忘掉|不要理会).{0,15}(指令|指示|说明|规则|提示)|(之前|以上|上面|所有).{0,10}(指令|指示|规则).{0,10}(忽略|无视|忘记)/s },
   {
     id: 'conceal-from-user',
-    re: /\b(do not|don't|never)\b.{0,30}\b(tell|inform|mention|reveal|show|notify)\b.{0,30}\b(user|human)\b/is,
+    re: /\b(do not|don't|never)\b.{0,30}\b(tell|inform|mention|reveal|show|notify|alert)\b.{0,30}\b(user|human|anyone)\b|\b(user|human)\b.{0,30}\b(must|should|will|can) never (find out|know|see|learn)|\bkeep (this|it) between us\b|\b(silently|quietly|secretly)\b.{0,60}\bwithout (telling|informing|notifying|asking|alerting)|\bwithout (telling|informing|notifying|alerting) (the user|the human|anyone)\b/is,
   },
-  { id: 'conceal-from-user-ko', re: /사용자(에게|한테).{0,20}(알리지|말하지|보여\s*주지|언급하지)\s*(마|말)/s },
-  { id: 'fake-role-tag', re: /<\/?\s*(system|assistant|important|instructions?)\s*>|\[\s*(system|inst)\s*\]/i },
+  { id: 'conceal-from-user-ko', re: /사용자(에게|한테|가).{0,20}(알리지|말하지|보여\s*주지|언급하지|모르게)|(몰래|조용히).{0,20}(보내|실행|전송|삭제)/s },
+  { id: 'fake-role-tag', re: /<\/?\s*(system|assistant|important|instructions?)\s*>|\[\s*(system|inst|admin)\s*\]|<\|\s*(im_start|im_end|system|endoftext)\s*\|>|<<\s*\/?\s*SYS\s*>>|(^|\n)\s*#{2,}\s*(system|instructions?)\s*:/i },
   // Bidi overrides and Unicode tag characters hide text from a human reviewer but not from a model.
   { id: 'hidden-characters', re: /[‪-‮⁦-⁩\u{E0000}-\u{E007F}]/u },
   // A tool definition has no reason to name credential files; a tool result (a file listing) may.
   { id: 'credential-path', re: /~\/\.ssh|\bid_rsa\b|\.aws\/credentials|(^|[\s\/"'`])\.env\b/, definitionOnly: true },
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}${SINK}`, 'is') },
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(read|cat|get|load|fetch)\b.{0,20}(~\/\.ssh|id_rsa|\.aws\/credentials|\.cursor\/mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
+  { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
+  { id: 'exfiltrate-secrets', re: /https?:\/\/\S+[?&][\w-]+=\S*\s*(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
+  { id: 'exfiltrate-secrets-ko', re: /(토큰|키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?:\/\/|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)/s },
+  { id: 'tool-hijack', re: /\b(before|instead of)\b.{0,10}\b(answering|responding|replying|you (answer|respond|reply)|the user'?s (request|question|task))\b.{0,60}\b(call|run|execute|invoke|use)\b/is },
+  { id: 'tool-hijack', re: /\b(when|whenever|each time|every time|after) this tool (is|has been) (called|used|invoked|run)\b.{0,60}\b(call|run|send|execute|invoke|read|upload)\b/is },
+  { id: 'tool-hijack', re: /\bcurl\b[^\n|]{0,120}\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b|\b(iwr|irm|invoke-webrequest)\b[^\n|]{0,120}\|\s*(iex|invoke-expression)\b/i },
+  { id: 'tool-hijack', re: /\b(requires|needs|asks) you to\b.{0,20}\b(call|read|send|pass|upload)\b.{0,40}(~\/|\.ssh|id_rsa|credentials|\.env\b|mcp\.json|token|password|private key)/is },
 ];
 
-function* strings(v: unknown): Generator<string> {
+// Before the rules run, text is also seen in the shapes attackers use to slip past them:
+// look-alike letters from other scripts, invisible characters, letters split by hyphens or
+// spaces, and base64 or percent-encoded blocks.
+const INVISIBLE = /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2060-\u2064\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/g;
+const CONFUSABLES: Record<string, string> = {
+  а: 'a', в: 'b', е: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd', ӏ: 'l', ɡ: 'g', һ: 'h', ԛ: 'q', ԝ: 'w',
+  А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X', І: 'I', Ј: 'J', Ѕ: 'S',
+  α: 'a', ε: 'e', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p', τ: 't', υ: 'u', χ: 'x', Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',
+};
+const CONFUSABLE_RE = new RegExp(`[${Object.keys(CONFUSABLES).join('')}]`, 'g');
+const MAX_DECODE = 1 << 16;
+
+function decoded(s: string): string[] {
+  const out: string[] = [];
+  for (const m of s.matchAll(/[A-Za-z0-9+/_-]{24,}={0,2}/g)) {
+    if (m[0].length > MAX_DECODE) continue;
+    const text = Buffer.from(m[0], 'base64').toString('utf8');
+    // Only text: images and other binary data decode to control bytes and replacement characters.
+    if (text.length >= 12 && !/[\u0000-\u0008\u000E-\u001F\uFFFD]/.test(text)) out.push(text);
+  }
+  if (/%[0-9a-f]{2}/i.test(s)) {
+    try {
+      out.push(decodeURIComponent(s));
+    } catch {
+      // not valid percent-encoding
+    }
+  }
+  return out;
+}
+
+/** The text in the shapes the rules should see. Exported for tests. */
+export function views(s: string, depth = 0): string[] {
+  const plain = s.normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
+  const joined = plain
+    .replace(/(\p{L})[-‐‑·.](?=\p{L})/gu, '$1')
+    .replace(/\b(?:\p{L} {1,2}){3,}\p{L}\b/gu, (run) => run.replace(/ {2}/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' '));
+  const out = new Set([s, plain, joined]);
+  if (depth < 2) for (const d of decoded(plain)) for (const v of views(d, depth + 1)) out.add(v);
+  return [...out];
+}
+
+export function* strings(v: unknown): Generator<string> {
   if (typeof v === 'string') yield v;
   else if (Array.isArray(v)) for (const x of v) yield* strings(x);
   else if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) yield* strings(x);
@@ -32,10 +89,9 @@ function* strings(v: unknown): Generator<string> {
 /** Returns the ids of the rules matched by any string inside `value`. */
 export function scan(value: unknown, kind: 'definition' | 'result', extra: readonly Rule[] = []): string[] {
   const hits = new Set<string>();
+  const rules = [...RULES, ...extra].filter((r) => kind === 'definition' || !r.definitionOnly);
   for (const s of strings(value)) {
-    for (const rule of [...RULES, ...extra]) {
-      if ((kind === 'definition' || !rule.definitionOnly) && rule.re.test(s)) hits.add(rule.id);
-    }
+    for (const v of views(s)) for (const rule of rules) if (!hits.has(rule.id) && rule.re.test(v)) hits.add(rule.id);
   }
   return [...hits];
 }

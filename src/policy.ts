@@ -44,6 +44,8 @@ export interface Policy {
     allowPrivateNetwork: boolean;
   };
   limits: { maxMessageBytes: number; maxDepth: number; callTimeoutSeconds: number };
+  /** An outside program that judges tool results after the built-in rules pass them (see classifier.ts). */
+  classifier: { command: string[]; timeoutSeconds: number } | undefined;
   tools: Map<string, ToolRule>;
 }
 
@@ -105,7 +107,7 @@ function bearer(v: unknown, secrets: string[]): string | undefined {
 }
 
 export function parsePolicy(text: string): Policy {
-  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'redact', 'server', 'limits', 'tools']);
+  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'redact', 'server', 'limits', 'classifier', 'tools']);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
     const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'perMinute', 'confirm', 'backup']);
@@ -150,8 +152,17 @@ export function parsePolicy(text: string): Policy {
       maxDepth: int(limits.maxDepth, 64, 4, 'limits.maxDepth'),
       callTimeoutSeconds: int(limits.callTimeoutSeconds, 120, 1, 'limits.callTimeoutSeconds'),
     },
+    classifier: classifier(raw.classifier),
     tools,
   };
+}
+
+function classifier(v: unknown): Policy['classifier'] {
+  if (v === undefined) return undefined;
+  const c = rec(v, 'classifier', ['command', 'timeoutSeconds']);
+  if (!Array.isArray(c.command) || !c.command.length || !c.command.every((x) => typeof x === 'string' && x))
+    throw new Error('policy: classifier.command must be a list of strings, such as [python, prompt-guard.py]');
+  return { command: c.command as string[], timeoutSeconds: int(c.timeoutSeconds, 10, 1, 'classifier.timeoutSeconds') };
 }
 
 /** Whether the policy can never allow this tool, whatever its arguments. Such tools are left out of tools/list. */

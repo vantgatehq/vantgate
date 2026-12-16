@@ -337,6 +337,29 @@ test('audit: the hash chain catches edited, removed and cut-off lines', () => {
   assert.equal(verifyAudit(file).brokenAt, 0, 'cutting the end is caught by the head file');
 });
 
+test('audit: several processes writing one log keep one valid chain', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'vantgate-')), 'audit.jsonl');
+  const a = openAudit(file);
+  const b = openAudit(file); // two proxies opened before either wrote
+  a({ event: 'a' });
+  b({ event: 'b' });
+  a({ event: 'c' });
+  assert.deepEqual(verifyAudit(file), { ok: true, lines: 3 });
+
+  const src = new URL('../src/audit.ts', import.meta.url).href;
+  const writer = `const { openAudit } = await import(${JSON.stringify(src)}); const w = openAudit(process.argv[1]); for (let i = 0; i < 150; i++) w({ event: 'x', i });`;
+  const { spawn } = await import('node:child_process');
+  await Promise.all(
+    [1, 2, 3, 4].map(
+      () =>
+        new Promise<void>((done, fail) =>
+          spawn(process.execPath, ['--input-type=module', '-e', writer, file], { stdio: 'inherit' }).on('exit', (code) => (code ? fail(new Error(`writer exited ${code}`)) : done())),
+        ),
+    ),
+  );
+  assert.deepEqual(verifyAudit(file), { ok: true, lines: 603 });
+});
+
 test('pins: a server whose name or version changes is refused', () => {
   const first = setup('default: allow');
   first.gate.fromClient(req(1, 'initialize', {}));

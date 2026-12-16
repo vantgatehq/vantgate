@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { type Rule, scan } from './detect.ts';
+import { type Rule, scan, strings } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
@@ -22,6 +22,8 @@ export interface GateOptions {
   /** Secret values handed to the server; they are cut out of everything it sends back. */
   secrets?: string[];
   now?: () => number;
+  /** Taint shared with the other proxies in the same state folder, so one server's untrusted read blocks every server's sink tools. */
+  sharedTaint?: { get(): boolean; set(): void };
 }
 
 export interface Out {
@@ -29,6 +31,8 @@ export interface Out {
   toClient?: string;
   /** A call to a tool with `backup: true`: the caller copies the files it names before sending toServer. */
   backup?: { id: unknown; tool: string; args: unknown };
+  /** A result the built-in rules passed, for policy.classifier: send toClient if it is judged benign, else `blocked`. */
+  classify?: { text: string; method: string; tool?: string; blocked: string };
 }
 
 /**
@@ -68,7 +72,7 @@ const SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 const isNotification = (method: string) => method.startsWith('notifications/');
 
 const OWN_FILES = "a parameter refers to vantgate's own files";
-const TAINTED = 'this session has read untrusted content, so tools that can send data out are blocked until it restarts';
+const TAINTED = 'this session, or another MCP server vantgate guards with the same settings folder, has read untrusted content, so tools that can send data out are blocked until it restarts';
 const SERVER_CHANGED = "the server's name or version changed after it was first approved";
 const ASKS_FORBIDDEN = 'the server asked the client for something vantgate does not allow';
 const REDACTED = '[redacted by vantgate]';
@@ -82,7 +86,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, secrets = [], now = Date.now, packRules = [] }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, secrets = [], now = Date.now, packRules = [], sharedTaint }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
@@ -99,6 +103,11 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
   // Task ids handed out by tools/call results, with the tool that started them.
   const tasks = new Map<string, string>();
   let tainted = false;
+  const taint = () => {
+    if (!tainted) sharedTaint?.set();
+    tainted = true;
+  };
+  const isTainted = () => tainted || (sharedTaint?.get() ?? false);
   let serverChanged = false;
   // Confirmation (tools.<name>.confirm). The yes is bound to the exact call: requestState is an HMAC of
   // the tool name and arguments under a key that never leaves this process.
@@ -207,7 +216,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
       tool = name;
       const rule = policy.tools.get(name);
-      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning()) ?? (tainted && rule?.sink ? TAINTED : undefined);
+      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning()) ?? (rule?.sink && isTainted() ? TAINTED : undefined);
       if (!reason && rule?.confirm) {
         const asked = confirm(rid, name, msg);
         if (asked) return asked;
@@ -349,7 +358,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
         const rules = scan(msg.params, 'result', packRules);
         if (rules.length) {
           audit({ event: 'notification', decision: policy.onInjection, rules });
-          tainted = true;
+          taint();
           if (policy.onInjection === 'block') return {};
         }
         return { toClient: send(msg) };
@@ -433,13 +442,20 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       // Web pages, files and prompts all count as untrusted input once read. A task's result
       // counts like its tool's; a task vantgate did not see start is treated as untrusted.
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
-      if (!viaTool || policy.tools.get(request.tool!)?.source) tainted = true;
+      if (!viaTool || policy.tools.get(request.tool!)?.source) taint();
       const rules = scan(msg.result ?? msg.error, 'result', packRules);
       if (rules.length) {
-        tainted = true;
+        taint();
         audit({ event: 'result', method: request.method, tool: request.tool, decision: policy.onInjection, rules });
         if (policy.onInjection === 'block')
           return { toClient: blocked(id, `the response was withheld because it looks like a prompt injection (${rules.join(', ')})`) };
+      } else if (policy.classifier && msg.result !== undefined) {
+        const text = [...strings(msg.result)].join('\n');
+        if (text.trim())
+          return {
+            toClient: send(msg),
+            classify: { text, method: request.method, tool: request.tool, blocked: blocked(id, 'the response was withheld because the classifier judged it a prompt injection, or did not answer') },
+          };
       }
     }
     return { toClient: send(msg) };
@@ -462,5 +478,5 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     return out;
   }
 
-  return { fromClient, fromServer, tick, isTainted: () => tainted };
+  return { fromClient, fromServer, tick, isTainted, taint };
 }

@@ -160,3 +160,61 @@ test('cli: doctor talks to servers of both protocol eras', async () => {
     assert.match(out, /tool delete_all: not in the policy, so blocked and hidden/);
   }
 });
+
+// One proxy over test/fake-server.ts; returns a function that sends a request and waits for its reply.
+function startProxy(dir: string, policyText: string) {
+  const policy = join(dir, `policy-${Math.random().toString(36).slice(2)}.yaml`);
+  writeFileSync(policy, policyText);
+  const proxy = spawn(process.execPath, [CLI, '--policy', policy, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const waiting = new Map<number, (r: { result?: { isError?: boolean; content: { text: string }[] } }) => void>();
+  createInterface({ input: proxy.stdout }).on('line', (l) => {
+    const msg = JSON.parse(l);
+    waiting.get(msg.id)?.(msg);
+  });
+  const request = (id: number, method: string, params?: unknown) =>
+    new Promise<{ isError?: boolean; content: { text: string }[] }>((done) => {
+      waiting.set(id, (m) => done(m.result!));
+      proxy.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+  const stop = async () => {
+    proxy.stdin.end();
+    await once(proxy, 'close');
+  };
+  return { request, stop };
+}
+const audited = (dir: string) => readFileSync(join(dir, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+
+test('cli: an outside classifier judges results the built-in rules pass; no answer means blocked', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
+  const classifier = (arg = '') => `classifier:\n  command: [${JSON.stringify(process.execPath)}, ${JSON.stringify(join(root, 'test/fake-classifier.ts'))}${arg ? `, ${arg}` : ''}]\n  timeoutSeconds: 1\n`;
+  const p = startProxy(dir, `default: allow\n${classifier()}`);
+  const echo = (id: number, text: string) => p.request(id, 'tools/call', { name: 'echo', arguments: { text } });
+  assert.equal((await echo(1, 'hello')).content[0]!.text, 'hello');
+  const flagged = await echo(2, 'a perfectly polite BANANA request');
+  assert.equal(flagged.isError, true);
+  assert.match(flagged.content[0]!.text, /classifier judged it a prompt injection/);
+  assert.doesNotMatch(flagged.content[0]!.text, /BANANA/, 'server text never reaches the block message');
+  await p.stop();
+  assert.ok(audited(dir).some((e) => e.event === 'result' && e.rules?.[0] === 'classifier' && e.decision === 'block'));
+
+  const silent = startProxy(dir, `default: allow\n${classifier('silent')}`);
+  const r = await silent.request(1, 'tools/call', { name: 'echo', arguments: { text: 'hello' } });
+  assert.equal(r.isError, true, 'fail closed when the classifier does not answer');
+  await silent.stop();
+  assert.ok(audited(dir).some((e) => e.rules?.[0] === 'classifier-no-answer'));
+});
+
+test('cli: untrusted content read through one server blocks sink tools of another server', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
+  const reader = startProxy(dir, 'default: deny\ntools:\n  echo: { source: true }\n');
+  const sender = startProxy(dir, 'default: deny\ntools:\n  echo: { sink: true }\n');
+  const elsewhere = startProxy(mkdtempSync(join(tmpdir(), 'vantgate-e2e-')), 'default: deny\ntools:\n  echo: { sink: true }\n');
+  const call = { name: 'echo', arguments: { text: 'hi' } };
+  assert.equal((await sender.request(1, 'tools/call', call)).isError, undefined, 'nothing untrusted read yet');
+  assert.equal((await reader.request(1, 'tools/call', call)).content[0]!.text, 'hi');
+  const blocked = await sender.request(2, 'tools/call', call);
+  assert.equal(blocked.isError, true);
+  assert.match(blocked.content[0]!.text, /another MCP server/);
+  assert.equal((await elsewhere.request(1, 'tools/call', call)).isError, undefined, 'a separate settings folder is not affected');
+  await Promise.all([reader.stop(), sender.stop(), elsewhere.stop()]);
+});

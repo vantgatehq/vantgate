@@ -9,6 +9,7 @@ import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { audit, wrapConfig } from './configs.ts';
 import { doctor } from './doctor.ts';
+import { startClassifier } from './classifier.ts';
 import { LineReader } from './lines.ts';
 import { startUi } from './ui.ts';
 import { setLearning, suggest } from './learn.ts';
@@ -288,7 +289,23 @@ async function runProxy() {
     mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
     audit = openAudit(setup.auditFile);
     const own = [setup.dir, setup.policyFile];
+    // Untrusted content read through one server also blocks the sink tools of the other servers
+    // vantgate guards with the same state folder.
+    // shortcut: the marker cannot tell MCP clients apart, so it counts if written since this proxy
+    // started or up to 30 minutes before (a server the client starts late); use separate --dir per client to keep them apart.
+    const taintFile = join(setup.dir, 'taint.json');
+    const since = Date.now() - 30 * 60 * 1000;
     gate = createGate({
+      sharedTaint: {
+        get: () => {
+          try {
+            return JSON.parse(readFileSync(taintFile, 'utf8')).at >= since;
+          } catch {
+            return false;
+          }
+        },
+        set: () => writeFileSync(taintFile, JSON.stringify({ at: Date.now(), server: setup.server }) + '\n'),
+      },
       policy,
       packRules: currentPack(pkgRoot, setup.dir).rules,
       pins: openPins(setup.pinsFile, setup.server),
@@ -332,7 +349,19 @@ async function runProxy() {
   let stopServer: () => void = () => {};
   // Paths of a remote server are on another machine, so only local servers get file backups.
   const changes = url ? undefined : openChanges(setup.dir, setup.server);
+  const classifier = policy.classifier && startClassifier(policy.classifier.command, policy.classifier.timeoutSeconds * 1000);
   const write = (out: Out) => {
+    if (out.classify && classifier) {
+      const c = out.classify;
+      // Replies may go out of order while one waits for the classifier: JSON-RPC matches them by id.
+      void classifier.check(c.text).then((malicious) => {
+        if (malicious === false) return void process.stdout.write(out.toClient + '\n');
+        gate.taint();
+        audit({ event: 'result', method: c.method, tool: c.tool, decision: 'block', rules: [malicious ? 'classifier' : 'classifier-no-answer'] });
+        process.stdout.write(c.blocked + '\n');
+      });
+      return;
+    }
     if (out.backup) {
       try {
         const n = url ? 0 : changes!.backup(out.backup.tool, out.backup.args);
@@ -388,13 +417,19 @@ async function runProxy() {
     });
     // shortcut: write() back-pressure is ignored; add drain handling if large tool results make memory grow.
     toServer = (line) => child.stdin.write(line + '\n');
-    stopServer = () => child.kill();
+    stopServer = () => {
+      child.kill();
+      classifier?.stop();
+    };
     client.on('line', guarded('client', gate.fromClient));
     client.on('close', () => child.stdin.end());
     // The client closing stdin while the server is already gone is a normal shutdown, not a crash.
     child.stdin.on('error', () => {});
     new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server')).on('line', guarded('server', gate.fromServer));
-    child.on('close', (code) => finish(code ?? 1));
+    child.on('close', (code) => {
+      classifier?.stop();
+      finish(code ?? 1);
+    });
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
   }
 
