@@ -1,12 +1,12 @@
 // Prints how many people fetch and look at Vantgate, from public npm data and the GitHub API.
-// Usage: node scripts/stats.mjs [--save <file.jsonl>]
+// Usage: node scripts/stats.mjs [--save <file.jsonl>] [--csv <file.csv>]
 // GitHub keeps traffic (views, clones, referrers) for 14 days only, so run this with --save at
 // least once a week to keep a history. Traffic needs the GitHub CLI (`gh`) signed in with push
 // access to the repository; without it only the public numbers are shown.
 // Nothing here reaches any user's machine: these are counts npm and GitHub already keep.
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 
 const PKG = 'vantgate';
 const REPO = 'bider-web/vantgate';
@@ -62,5 +62,30 @@ line('GitHub clones, 14 days', clones ? `${clones.count} (${clones.uniques} peop
 if (referrers?.length) line('Top referrers', referrers.slice(0, 5).map((r) => `${r.referrer} ${r.uniques}`).join(', '));
 process.stdout.write('npm downloads include CI runs and mirrors, so they are an upper bound, not a count of people.\n');
 
-const at = process.argv.indexOf('--save');
-if (at > 0 && process.argv[at + 1]) appendFileSync(process.argv[at + 1], JSON.stringify(snapshot) + '\n');
+const arg = (name) => {
+  const at = process.argv.indexOf(name);
+  return at > 0 ? process.argv[at + 1] : undefined;
+};
+if (arg('--save')) appendFileSync(arg('--save'), JSON.stringify(snapshot) + '\n');
+// One row per run, for a spreadsheet (the weekly stats workflow keeps this file on the `stats` branch).
+const csv = arg('--csv');
+if (csv) {
+  const g = snapshot.github;
+  const cols = {
+    date: snapshot.at.slice(0, 10),
+    npm_last_week: snapshot.npm.lastWeek,
+    npm_last_month: snapshot.npm.lastMonth,
+    stars: g.stars,
+    forks: g.forks,
+    watchers: g.watchers,
+    open_issues: g.openIssues,
+    views_14d: g.views14d?.count,
+    visitors_14d: g.views14d?.uniques,
+    clones_14d: g.clones14d?.count,
+    cloners_14d: g.clones14d?.uniques,
+    top_referrers: g.referrers?.slice(0, 5).map((r) => `${r.referrer} ${r.uniques}`).join('; '),
+  };
+  const cell = (v) => (v === undefined || v === null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  if (!existsSync(csv)) appendFileSync(csv, Object.keys(cols).join(',') + '\n');
+  appendFileSync(csv, Object.values(cols).map(cell).join(',') + '\n');
+}
