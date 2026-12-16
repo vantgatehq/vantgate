@@ -10,6 +10,7 @@ import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { audit, wrapConfig } from './configs.ts';
 import { doctor } from './doctor.ts';
 import { LineReader } from './lines.ts';
+import { startUi } from './ui.ts';
 import { createGate, type Out } from './gate.ts';
 import { checkServerUrl, createHttpUpstream } from './http.ts';
 import { protectPaths } from './paths.ts';
@@ -29,7 +30,8 @@ const USAGE = `usage:
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   vantgate verify-log [--dir <state dir>]
   vantgate audit [--user] [<project folder>]   (checks the MCP servers in client config files)
-  vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)`;
+  vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
+  vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)`;
 
 function fail(message: string): never {
   // stdout carries protocol messages only; everything for humans goes to stderr.
@@ -48,10 +50,10 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
   process.exit(argv.length === 0 ? 2 : 0);
 }
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -154,6 +156,11 @@ if (sub === 'init') {
     writeFileSync(file, result.text);
     process.stderr.write(`wrapped: ${result.wrapped.join(', ')}. The old file is in ${backup}.\nNext: create a policy with "vantgate init" if you have none, and check each server with "vantgate doctor -- <its command>".\n`);
   }
+} else if (sub === 'ui') {
+  const port = args.values.port === undefined ? 0 : Number(args.values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port must be a port number');
+  const ui = await startUi(setup, { port, open: !args.values['no-open'] });
+  process.stdout.write(`Vantgate settings: ${ui.url}\nOnly this computer can open it. Press Ctrl+C to stop.\n`);
 } else {
   await runProxy();
 }

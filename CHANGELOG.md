@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 (beta)
+
+- `vantgate ui`: a local page to switch each protection on and off, and to block a tool or require your approval for it. Changes go to `policy.yaml` with its comments kept, are validated before they are written, and are recorded in the audit log. The page listens on 127.0.0.1 only, needs a per-run token, and refuses other Host headers.
+
 ## 0.1.3 (beta)
 
 Documentation only; the code is the same as 0.1.2.
