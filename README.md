@@ -1,6 +1,6 @@
 # Vantgate
 
-**Beta (0.1.4).** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
+**Beta (0.1.5).** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
 
 This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
 
@@ -8,7 +8,7 @@ Vantgate speaks both protocol eras: servers that start with `initialize` (2025-1
 
 [한국어 README](README.ko.md)
 
-**New in 0.1.2:** `vantgate audit` and `vantgate wrap` for the MCP config files in your projects, masking of well-known credential formats by default, path traversal (`../`) blocking, SSRF blocking for remote servers, and size limits enforced while a message is still arriving. See [CHANGELOG.md](CHANGELOG.md).
+**New in 0.1.5:** learning mode that drafts your policy from real use (`vantgate learn`), backups and one-command rollback of files the AI changed (`vantgate rollback`), and signed policy packs (`vantgate pack`). **0.1.4:** a settings page (`vantgate ui`). **0.1.2:** `vantgate audit` and `vantgate wrap` for the MCP config files in your projects, masking of well-known credential formats by default, path traversal (`../`) blocking, SSRF blocking for remote servers, and size limits enforced while a message is still arriving. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Why you might want it
 
@@ -190,6 +190,43 @@ opens a page in your browser with a switch for each protection: blocking unliste
 ### Asking the user before a call
 
 `confirm: true` on a tool makes Vantgate ask the user before each call, through the client's own form prompt (elicitation). The question shows the tool and its arguments. On a no, the call is blocked; on a yes, it goes ahead unchanged. The yes is tied to those exact arguments with a key that only Vantgate holds, so the model can't approve its own call. A client that can't show prompts gets a refusal instead.
+
+### Learning mode: let Vantgate suggest your policy
+
+Writing a policy by hand is the hard part. Learning mode watches real use and writes the first draft:
+
+```
+vantgate learn --start            # for 7 days (--days <n>), tools your policy does not list are allowed and logged
+vantgate learn                    # shows the suggested policy, changes nothing
+vantgate learn --write            # saves it (the old one is kept as policy.yaml.before-learn) and ends learning mode
+```
+
+Every other protection stays on while it learns, and learning ends by itself when the time is up, after which unlisted tools are blocked again. The suggestion adds the tools that were really used and marks each by its name: tools that send data out become `sink`, tools that read outside content become `source`, tools that delete or run things get `confirm`, and tools that write files get `backup`. Only tool names are logged, never arguments, so review the suggestion before you save it.
+
+### Undoing what the AI changed
+
+Give a tool `backup: true` and Vantgate copies every file its arguments name before the call reaches the server (the first time a file is named in a session). Then:
+
+```
+vantgate changes                  # sessions with recorded changes
+vantgate changes <session>        # the files in one session
+vantgate rollback                 # what rolling back the latest session would do, changes nothing
+vantgate rollback --write         # restores changed or deleted files and removes files the session created
+```
+
+If a backup fails, the call is blocked rather than sent unprotected. Vantgate never changes or deletes your files on its own; only a rollback you run does. Backups work for local servers only, cover files up to 20 MB, and are kept in the state folder.
+
+### Signed policy packs
+
+Presets and extra detection rules come in a pack signed with the Vantgate maintainers' Ed25519 key. `vantgate init --preset` and the proxy only use a pack whose signature checks out against the key built into Vantgate, and a tampered installed pack stops the proxy from starting.
+
+```
+vantgate pack                     # the pack in use
+vantgate pack update              # downloads the latest pack from the GitHub release
+vantgate pack install <file>      # installs a pack file
+```
+
+A pack is installed only if it is newer than the one in use.
 
 ## Secrets
 

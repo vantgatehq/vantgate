@@ -7,7 +7,7 @@ on:
   push:
     tags: ['v*']
 permissions:
-  contents: read
+  contents: write # attach the signed pack to the release
   id-token: write
 jobs:
   publish:
@@ -31,3 +31,7 @@ jobs:
           else
             npm publish --provenance --access public
           fi
+      - name: Attach the signed pack, so "vantgate pack update" finds it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" presets/vantgate-pack.json --clobber

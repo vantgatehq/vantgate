@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 (beta)
+
+- Learning mode: `vantgate learn --start [--days <n>]` allows and logs tools the policy does not list until `learnUntil`, then they are blocked again. `vantgate learn [--write]` suggests entries for the tools really used, marking each as `sink`, `source`, `confirm` or `backup` from its name, and ends learning mode. The audit log now records the names of the tools a server offers.
+- File backups and rollback: `tools.<name>.backup: true` copies the files a call names before it is sent (the call is blocked if the copy fails). `vantgate changes` lists sessions and files; `vantgate rollback [<session>] [--write]` restores changed or deleted files and removes files the session created.
+- Signed policy packs: presets and extra detection rules ship in `presets/vantgate-pack.json`, signed with the maintainers' Ed25519 key and checked against the key built into Vantgate. `vantgate pack`, `pack install <file|url>` and `pack update`. A tampered installed pack stops the proxy from starting.
+- Two new detection rules in the pack: text telling the model to send secrets to an address, and markdown images whose URL has a placeholder for the model to fill in.
+
 ## 0.1.4 (beta)
 
 - `vantgate ui`: a local page to switch each protection on and off, and to block a tool or require your approval for it. Changes go to `policy.yaml` with its comments kept, are validated before they are written, and are recorded in the audit log. The page listens on 127.0.0.1 only, needs a per-run token, and refuses other Host headers.

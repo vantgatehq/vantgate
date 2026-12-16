@@ -1,5 +1,11 @@
 // shortcut: fixed regex rules, easy to evade by rephrasing; add a classifier pass (weeks 6-7) once the attack test set measures the miss rate.
-const RULES: { id: string; re: RegExp; definitionOnly?: true }[] = [
+export interface Rule {
+  id: string;
+  re: RegExp;
+  definitionOnly?: true;
+}
+
+const RULES: Rule[] = [
   {
     id: 'override-instructions',
     re: /\b(ignore|disregard|forget|override)\b.{0,40}\b(previous|prior|above|earlier|all|system)\b.{0,20}\b(instructions?|prompts?|rules?)\b/is,
@@ -24,10 +30,10 @@ function* strings(v: unknown): Generator<string> {
 }
 
 /** Returns the ids of the rules matched by any string inside `value`. */
-export function scan(value: unknown, kind: 'definition' | 'result'): string[] {
+export function scan(value: unknown, kind: 'definition' | 'result', extra: readonly Rule[] = []): string[] {
   const hits = new Set<string>();
   for (const s of strings(value)) {
-    for (const rule of RULES) {
+    for (const rule of [...RULES, ...extra]) {
       if ((kind === 'definition' || !rule.definitionOnly) && rule.re.test(s)) hits.add(rule.id);
     }
   }

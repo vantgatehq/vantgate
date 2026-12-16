@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { scan } from './detect.ts';
+import { type Rule, scan } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
@@ -13,6 +13,8 @@ const isId = (v: unknown): v is Id => typeof v === 'string' || (typeof v === 'nu
 
 export interface GateOptions {
   policy: Policy;
+  /** Extra detection rules from a signed policy pack. */
+  packRules?: readonly Rule[];
   pins: Pins;
   audit: (entry: Json) => void;
   /** True when a string refers to vantgate's own files (policy, pins, audit log). */
@@ -80,7 +82,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, secrets = [], now = Date.now }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, secrets = [], now = Date.now, packRules = [] }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
@@ -274,7 +276,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
   }
 
   function checkTool(tool: Json & { name: string }): string | undefined {
-    const rules = scan(tool, 'definition');
+    const rules = scan(tool, 'definition', packRules);
     if (rules.length) {
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, rules });
       if (policy.onInjection === 'block') return `its definition looks like a prompt injection (${rules.join(', ')})`;
@@ -344,7 +346,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     if (typeof method === 'string') {
       if (!('id' in msg)) {
         if (!isNotification(method)) return {};
-        const rules = scan(msg.params, 'result');
+        const rules = scan(msg.params, 'result', packRules);
         if (rules.length) {
           audit({ event: 'notification', decision: policy.onInjection, rules });
           tainted = true;
@@ -432,7 +434,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       // counts like its tool's; a task vantgate did not see start is treated as untrusted.
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
       if (!viaTool || policy.tools.get(request.tool!)?.source) tainted = true;
-      const rules = scan(msg.result ?? msg.error, 'result');
+      const rules = scan(msg.result ?? msg.error, 'result', packRules);
       if (rules.length) {
         tainted = true;
         audit({ event: 'result', method: request.method, tool: request.tool, decision: policy.onInjection, rules });

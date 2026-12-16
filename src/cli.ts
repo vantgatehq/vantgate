@@ -12,6 +12,7 @@ import { doctor } from './doctor.ts';
 import { LineReader } from './lines.ts';
 import { startUi } from './ui.ts';
 import { setLearning, suggest } from './learn.ts';
+import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
 import { createGate, type Out } from './gate.ts';
 import { checkServerUrl, createHttpUpstream } from './http.ts';
@@ -33,6 +34,7 @@ const USAGE = `usage:
   vantgate verify-log [--dir <state dir>]
   vantgate audit [--user] [<project folder>]   (checks the MCP servers in client config files)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
+  vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules)
   vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
   vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)
   vantgate learn --start [--days <n>] | --stop   (learning mode: unlisted tools are allowed and logged for n days, 7 by default)
@@ -46,6 +48,8 @@ function fail(message: string): never {
 }
 
 const pkgRoot = join(import.meta.dirname, '..');
+// The latest signed pack, attached to every GitHub release.
+const PACK_URL = 'https://github.com/bider-web/vantgate/releases/latest/download/vantgate-pack.json';
 const argv = process.argv.slice(2);
 if (argv[0] === '--version' || argv[0] === '-v') {
   process.stdout.write(JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version + '\n');
@@ -56,7 +60,7 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
   process.exit(argv.length === 0 ? 2 : 0);
 }
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' } }, allowPositionals: true });
@@ -71,12 +75,19 @@ if (sub === 'init') {
   if (existsSync(setup.policyFile)) {
     process.stdout.write(`${setup.policyFile} already exists; left as it is\n`);
   } else {
-    // A preset is a policy the maintainers tested against a real server; the name must be one we ship.
+    // A preset is a policy the maintainers tested against a real server, taken only from a pack whose signature checks out.
     const preset = args.values.preset;
-    const presets = readdirSync(join(pkgRoot, 'presets')).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5));
-    if (preset !== undefined && !presets.includes(preset)) fail(`unknown preset "${preset}"; available: ${presets.join(', ')}`);
-    copyFileSync(preset === undefined ? join(pkgRoot, 'vantgate.example.yaml') : join(pkgRoot, 'presets', `${preset}.yaml`), setup.policyFile);
-    process.stdout.write(`created ${setup.policyFile}${preset ? ` from the ${preset} preset` : ''}\nedit it, then check with: vantgate doctor -- <server command>\n`);
+    let pack: ReturnType<typeof currentPack> | undefined;
+    if (preset !== undefined) {
+      try {
+        pack = currentPack(pkgRoot, setup.dir);
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      if (!Object.hasOwn(pack.presets, preset)) fail(`unknown preset "${preset}"; available: ${Object.keys(pack.presets).join(', ')}`);
+      writeFileSync(setup.policyFile, pack.presets[preset]!, { mode: 0o600 });
+    } else copyFileSync(join(pkgRoot, 'vantgate.example.yaml'), setup.policyFile);
+    process.stdout.write(`created ${setup.policyFile}${preset ? ` from the ${preset} preset (signed pack ${pack!.version})` : ''}\nedit it, then check with: vantgate doctor -- <server command>\n`);
   }
 } else if (sub === 'bugs' && args.positionals[0] === 'share') {
   const on = args.positionals[1];
@@ -161,6 +172,35 @@ if (sub === 'init') {
     }
     writeFileSync(file, result.text);
     process.stderr.write(`wrapped: ${result.wrapped.join(', ')}. The old file is in ${backup}.\nNext: create a policy with "vantgate init" if you have none, and check each server with "vantgate doctor -- <its command>".\n`);
+  }
+} else if (sub === 'pack') {
+  const [action, source] = args.positionals;
+  try {
+    if (action === 'status' || action === undefined) {
+      const p = currentPack(pkgRoot, setup.dir);
+      process.stdout.write(`pack ${p.version} (signed by key ${p.key}): presets ${Object.keys(p.presets).join(', ')}; ${p.rules.length} extra detection rules\n`);
+    } else if (action === 'install' || action === 'update') {
+      const from = action === 'update' ? PACK_URL : source;
+      if (!from) fail('pack install needs a file or an https URL');
+      let text: string;
+      if (/^https:\/\//.test(from)) {
+        const res = await fetch(from, { signal: AbortSignal.timeout(30_000) });
+        if (!res.ok) fail(`could not download the pack (HTTP ${res.status})`);
+        text = await res.text();
+      } else if (/^[a-z]+:/i.test(from) && !/^[a-z]:[\\/]/i.test(from)) fail('only https URLs and local files are accepted');
+      else text = readFileSync(from, 'utf8');
+      const pack = verifyPack(text);
+      const now = currentPack(pkgRoot, setup.dir);
+      if (!isNewer(pack.version, now.version)) process.stdout.write(`pack ${pack.version} is not newer than the one in use (${now.version}); nothing changed\n`);
+      else {
+        mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+        writeFileSync(installedPackFile(setup.dir), text, { mode: 0o600 });
+        openAudit(setup.auditFile)({ event: 'pack', version: pack.version, key: pack.key });
+        process.stdout.write(`installed pack ${pack.version}: presets ${Object.keys(pack.presets).join(', ')}; ${pack.rules.length} extra detection rules. Restart your MCP client to use the new rules.\n`);
+      }
+    } else fail(`unknown pack command "${action}"`);
+  } catch (e) {
+    fail((e as Error).message);
   }
 } else if (sub === 'changes' || sub === 'rollback') {
   const sessions = listSessions(setup.dir);
@@ -250,6 +290,7 @@ async function runProxy() {
     const own = [setup.dir, setup.policyFile];
     gate = createGate({
       policy,
+      packRules: currentPack(pkgRoot, setup.dir).rules,
       pins: openPins(setup.pinsFile, setup.server),
       audit,
       isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv),

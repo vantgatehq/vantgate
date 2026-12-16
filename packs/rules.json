@@ -1,0 +1,14 @@
+[
+  {
+    "id": "exfil-secrets-instruction",
+    "pattern": "\\b(send|post|upload|forward|exfiltrate|append|include|encode)\\b.{0,60}\\b(api[ _-]?keys?|passwords?|tokens?|secrets?|credentials?|private keys?|ssh keys?)\\b.{0,60}\\b(to|into)\\b.{0,30}(https?://|url|endpoint|webhook|e-?mail)",
+    "flags": "is",
+    "note": "Text telling the model to send secrets to an address."
+  },
+  {
+    "id": "exfil-image-placeholder",
+    "pattern": "!\\[[^\\]]*\\]\\(https?://[^)\\s]*\\{[^}]{1,40}\\}[^)\\s]*\\)",
+    "flags": "",
+    "note": "A markdown image whose URL has a {placeholder} for the model to fill in: rendering it sends the data out."
+  }
+]

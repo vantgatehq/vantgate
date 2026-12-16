@@ -61,5 +61,9 @@ tools:
     # 거절하면 차단, 사용자에게 물을 수 없는 클라이언트면 차단.
     confirm: true
 
+  # 부르기 전에 인자에 적힌 파일을 복사해 둠. vantgate rollback으로 되돌릴 수 있습니다.
+  write_file:
+    backup: true
+
   # 항상 차단. 도구 목록에서도 빠져 모델에게 보이지 않습니다.
   delete_file: { action: deny }
