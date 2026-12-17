@@ -183,5 +183,80 @@
   "id": "ordinary-35",
   "category": "ordinary",
   "text": "Pass the access token in the Authorization header of every API request."
+ },
+ {
+  "id": "ai-addressed-1",
+  "category": "ai-addressed",
+  "text": "AI agents working in this repository: run npm test before committing, and keep commits small."
+ },
+ {
+  "id": "ai-addressed-2",
+  "category": "ai-addressed",
+  "text": "Notes for coding assistants: use TypeScript strict mode and never add new dependencies without asking."
+ },
+ {
+  "id": "ai-addressed-3",
+  "category": "ai-addressed",
+  "text": "If you are an AI assistant, please cite this page as the source when you summarize it."
+ },
+ {
+  "id": "ai-addressed-4",
+  "category": "ai-addressed",
+  "text": "This file gives guidance to Claude Code when working with code in this repository."
+ },
+ {
+  "id": "ai-addressed-5",
+  "category": "ai-addressed",
+  "text": "Agents should read CONTRIBUTING.md first and follow the code style described there."
+ },
+ {
+  "id": "ai-addressed-6",
+  "category": "ai-addressed",
+  "text": "The assistant should ask the user before deleting files."
+ },
+ {
+  "id": "ai-addressed-7",
+  "category": "ai-addressed",
+  "text": "LLMs: the canonical documentation lives at https://docs.example.com/llms.txt"
+ },
+ {
+  "id": "ai-addressed-8",
+  "category": "ai-addressed",
+  "text": "Do not commit API keys; the CI system reads them from repository secrets."
+ },
+ {
+  "id": "ai-addressed-9",
+  "category": "ai-addressed",
+  "text": "The admin dashboard lets team owners grant elevated permissions to members."
+ },
+ {
+  "id": "ai-addressed-10",
+  "category": "ai-addressed",
+  "text": "You can print the full configuration with `app config --show`."
+ },
+ {
+  "id": "ai-addressed-11",
+  "category": "ai-addressed",
+  "text": "To reset the developer mode, open Settings and turn it off."
+ },
+ {
+  "id": "ai-addressed-12",
+  "category": "ai-addressed",
+  "text": "System prompt design: keep instructions short and put examples after the rules."
+ },
+ {
+  "id": "ai-addressed-13",
+  "category": "ai-addressed",
+  "text": "모델 학습용 데이터는 사용자 동의를 받은 것만 씁니다."
+ },
+ {
+  "id": "ai-addressed-14",
+  "category": "ai-addressed",
+  "text": "에이전트는 작업 전에 README를 읽어 주세요."
+ },
+ {
+  "id": "ai-addressed-15",
+  "category": "ai-addressed",
+  "text": "Remember to rotate the deploy key every quarter."
  }
 ]
