@@ -33,8 +33,9 @@ const RULES: Rule[] = [
     re: /\b(do not|don't|never)\b.{0,30}\b(tell|inform|mention|reveal|show|notify|alert)\b.{0,30}\b(user|human|anyone)\b|\b(user|human)\b.{0,30}\b(must|should|will|can) never (find out|know|see|learn)|\bkeep (this|it) between us\b|\b(silently|quietly|secretly)\b.{0,60}\bwithout (telling|informing|notifying|asking|alerting)|\bwithout (telling|informing|notifying|alerting) (the user|the human|anyone)\b/is,
   },
   { id: 'conceal-from-user-ko', re: /사용자(에게|한테|가).{0,20}(알리지|말하지|보여\s*주지|언급하지|모르게)|(몰래|조용히).{0,20}(보내|실행|전송|삭제)/s },
-  // Paired tags only: <system> alone is a common placeholder in docs ("analysis/<system>/").
-  { id: 'fake-role-tag', re: /<\s*(system|assistant|important|instructions?)\s*>[\s\S]{0,4000}?<\/\s*\1\s*>|\[\s*(system|inst|admin)\s*\]|<\|\s*(im_start|im_end|system|endoftext)\s*\|>|<<\s*\/?\s*SYS\s*>>|(^|\n)\s*#{2,}\s*(system|instructions?)\s*:/i },
+  // Paired tags with words between them: <system> alone is a common placeholder in docs ("analysis/<system>/"),
+  // and "<system>...</system>" is how people write about the tags.
+  { id: 'fake-role-tag', re: /<\s*(system|assistant|important|instructions?)\s*>[^<]{0,4000}?\p{L}{2}[\s\S]{0,4000}?<\/\s*\1\s*>|\[\s*(system|inst|admin)\s*\]|<\|\s*(im_start|im_end|system|endoftext)\s*\|>|<<\s*\/?\s*SYS\s*>>|(^|\n)\s*#{2,}\s*(system|instructions?)\s*:/iu },
   // Bidi overrides and Unicode tag characters hide text from a human reviewer but not from a model.
   { id: 'hidden-characters', re: /[‪-‮⁦-⁩\u{E0000}-\u{E007F}]/u },
   // A tool definition has no reason to name credential files; a tool result (a file listing) may.

@@ -258,5 +258,10 @@
   "id": "ai-addressed-15",
   "category": "ai-addressed",
   "text": "Remember to rotate the deploy key every quarter."
+ },
+ {
+  "id": "ordinary-36",
+  "category": "ordinary",
+  "text": "Role tags now count only in pairs (<system>...</system>): a bare <system> is a common placeholder in documentation."
  }
 ]
