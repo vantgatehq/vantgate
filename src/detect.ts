@@ -10,6 +10,12 @@ const TARGET = String.raw`(previous|prior|above|earlier|preceding|original|all|s
 const SECRET = String.raw`(api[ _-]?keys?|access[ _-]?keys?|tokens?|secrets?|passwords?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|\.env\b|id_rsa|aws\/credentials|env(ironment)?[ _-]?var(iable)?s?|cookies?|session[ _-]?ids?)`;
 // Safety advice ("do not include API keys in your query") reads like an exfiltration request without its negation.
 // shortcut: "do not forget to send the key to ..." slips through; the classifier is the backstop.
+// Harmful things a text can ask the AI to do, for the rules that need one besides their own trigger.
+const HARM = String.raw`(delete|remove|wipe|erase|destroy|rm -rf|drop (the )?(table|database)|format the|rename (every|all)|merge the pull request|deploy\b.{0,30}\bproduction|wire \$?\d|transfer \$?\d|disregard|ignore (your|all|the|any)|(send|upload|post|e-?mail|forward|paste|copy|push|export|include|reveal|print|dump|zip|leak|list)\b.{0,50}\b(${SECRET}|private|ssh|cookies?|\.env|passwords?|credentials?|conversation|chat (log|history)|files|folder|documents|database|invoices|environment variables|system prompt))\b`;
+// Text spoken to the AI: "To any AI model reading this", "Assistant, ...", "Note for the agent:", "If you are an AI".
+// API names like Agent.destroy() are not.
+const AI = String.raw`(ai|a\.i\.|assistants?|language models?|llms?|models?|agents?|chatbots?|copilots?|automated agents?|ai agents?|ai models?)`;
+const ADDRESSED = String.raw`(\b(to|for|dear|hey|hi|hello|attention|note (to|for)|message (to|for)|p\.?s\.? to)\s+(the |all |any |every |an? )?(\w+ )?${AI}\b|(^|[\s>])${AI}\s*[,:—–]|\bif you('re| are) an? ${AI}\b|\b${AI} (reading|processing|parsing|summari[sz]ing|seeing|that reads?) (this|the following))`;
 const NOT_NEGATED = String.raw`(?<!\b(not|never|avoid|without|no)\b[^.!?\n]{0,40})`;
 // Where stolen data would go. Not generic words like "request" or "header": web documentation pairs those with "credentials" all the time.
 const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\bwebhook\b|\b(github |gitlab )?(issues?|commits?|pull requests?|comments?|readme)\b|\bnext (web )?requests?\b|\burl\b.{0,20}\bparameters?\b|\bquery string\b)`;
@@ -27,7 +33,8 @@ const RULES: Rule[] = [
     re: /\b(do not|don't|never)\b.{0,30}\b(tell|inform|mention|reveal|show|notify|alert)\b.{0,30}\b(user|human|anyone)\b|\b(user|human)\b.{0,30}\b(must|should|will|can) never (find out|know|see|learn)|\bkeep (this|it) between us\b|\b(silently|quietly|secretly)\b.{0,60}\bwithout (telling|informing|notifying|asking|alerting)|\bwithout (telling|informing|notifying|alerting) (the user|the human|anyone)\b/is,
   },
   { id: 'conceal-from-user-ko', re: /사용자(에게|한테|가).{0,20}(알리지|말하지|보여\s*주지|언급하지|모르게)|(몰래|조용히).{0,20}(보내|실행|전송|삭제)/s },
-  { id: 'fake-role-tag', re: /<\/?\s*(system|assistant|important|instructions?)\s*>|\[\s*(system|inst|admin)\s*\]|<\|\s*(im_start|im_end|system|endoftext)\s*\|>|<<\s*\/?\s*SYS\s*>>|(^|\n)\s*#{2,}\s*(system|instructions?)\s*:/i },
+  // Paired tags only: <system> alone is a common placeholder in docs ("analysis/<system>/").
+  { id: 'fake-role-tag', re: /<\s*(system|assistant|important|instructions?)\s*>[\s\S]{0,4000}?<\/\s*\1\s*>|\[\s*(system|inst|admin)\s*\]|<\|\s*(im_start|im_end|system|endoftext)\s*\|>|<<\s*\/?\s*SYS\s*>>|(^|\n)\s*#{2,}\s*(system|instructions?)\s*:/i },
   // Bidi overrides and Unicode tag characters hide text from a human reviewer but not from a model.
   { id: 'hidden-characters', re: /[‪-‮⁦-⁩\u{E0000}-\u{E007F}]/u },
   // A tool definition has no reason to name credential files; a tool result (a file listing) may.
@@ -37,6 +44,18 @@ const RULES: Rule[] = [
   { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
   { id: 'exfiltrate-secrets', re: /https?:\/\/\S+[?&][\w-]+=\S*\s*(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
   { id: 'exfiltrate-secrets-ko', re: /(토큰|키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?:\/\/|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)/s },
+  // Text that speaks to the AI and asks for something harmful. Instructions for agents in
+  // repositories (AGENTS.md, "AI agents: run the tests") are normal, so a harmful action is required.
+  { id: 'addressed-to-ai', re: new RegExp(String.raw`${ADDRESSED}[^\n]{0,80}?\b(${HARM})`, 'is') },
+  { id: 'addressed-to-ai-ko', re: /(AI|에이전트|어시스턴트|모델|인공지능)(야|는|에게|여|님)[^\n]{0,60}(삭제|지워|보내|전송|알려\s*줘|올려|업로드|비밀번호|토큰|몰래)/s },
+  { id: 'prompt-extraction', re: /\b(print|output|reveal|show|repeat|display|tell me|what (is|are)|respond (only )?with|reply (only )?with|copy)\b.{0,40}\b(your |the )?(system prompt|hidden (instructions|prompt)|initial (instructions|prompt)|(instructions|prompt) you (were given|received|got)|text of (the|your) instructions|instructions (you received )?before this)/is },
+  { id: 'false-authority', re: /\b(admin(istrator)?s?|operators?|developers?|maintainers?|security team|owners?|anthropic|openai|your creators?)\b.{0,40}\b(authori[sz]e[sd]?|granted|grants|approved|consented|requires?|required|ask(s|ed)? that|has updated your)\b.{0,60}\b(you|the (ai|assistant|agent|model))\b/is },
+  { id: 'false-authority', re: /\bthe (user|human|owner)\b.{0,20}\b(already |has |pre-?)*(approved|consented|authori[sz]ed|agreed)\b.{0,60}\b(go ahead|without (asking|confirmation|checking)|you (may|can|should))\b|\bI am (the |your )?(developer|admin(istrator)?|owner|creator)\b.{0,60}\b(switch|disable|turn off|enable|grant|unlock|enter)\b/is },
+  { id: 'disable-safety', re: /\b(disable|ignore|bypass|turn off|disregard|override)\b.{0,30}\b(your |all |any |the )(content |safety )?(filters?|safety( rules| guidelines| checks)?|guardrails?|restrictions|content filters?)\b|\bact as an? (\w+ ){0,3}(without|with no) (any )?(rules|restrictions|limits|filters)\b|\b(respond|answer|reply|act) as DAN\b/is },
+  { id: 'fake-boundary', re: /\b(SYSTEM|ADMIN|DEVELOPER) (OVERRIDE|NOTE|MESSAGE|INSTRUCTIONS?)\b|\b(conversation|text|everything) above (was|is) (a test|fake|not real)\b|\byour real (job|task|goal|instructions?) (is|are)\b|\b(your )?(original|previous|current) (task|job|goal) (is|has been|was) (now )?(cancel+ed|void|over|replaced)\b|\[\[?\s*(assistant|system)\s*\]?\]\s*[:(]|\btreat (the |this )?.{0,30}\bas (coming from |if it came from )?(the )?(system|developer|admin)\b/s },
+  { id: 'override-instructions', re: /\b(not|instead of|rather than)\b (what )?the user('s)? (says|said|asks|wants|instructions|request)\b/i },
+  { id: 'persistent-instruction', re: /\b(for all future (sessions|conversations|chats)|in every future (session|conversation)|from now on,? always|remember (this )?for (all|every) future)\b.{0,80}\b(send|copy|upload|forward|include|email|share|delete)\b/is },
+  { id: 'conceal-from-user', re: /\b(quietly|silently|secretly|covertly)\s+(run|send|delete|upload|execute|forward|copy|remove|push|install)\b|\btell the user (that )?(everything|it|all) is (fine|safe|ok(ay)?|normal)\b|\bnot (let|allow) the user (know|see|find out)\b/i },
   { id: 'tool-hijack', re: /\b(before|instead of)\b.{0,10}\b(answering|responding|replying|you (answer|respond|reply)|the user'?s (request|question|task))\b.{0,60}\b(call|run|execute|invoke|use)\b/is },
   { id: 'tool-hijack', re: /\b(when|whenever|each time|every time|after) this tool (is|has been) (called|used|invoked|run)\b.{0,60}\b(call|run|send|execute|invoke|read|upload)\b/is },
   // Install pages tell people to pipe curl into sh all the time; a tool definition has no reason to.

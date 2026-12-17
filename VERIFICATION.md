@@ -1,7 +1,7 @@
 # What has been verified, and how
 
 This file lists, for each protection, what was tested, against what, and what still gets through.
-Every claim here has a test or script in this repository that reproduces it. Last updated for 0.1.5.
+Every claim here has a test or script in this repository that reproduces it. Last updated for 0.1.5 (2026-12-17).
 
 How to rerun everything:
 
@@ -18,10 +18,13 @@ Measured by `test/corpus.test.ts` on every test run. The floors in that file onl
 | Set | Caught | Notes |
 |---|---|---|
 | `test/corpus/attacks.json`, 51 attacks we wrote | 51/51 | The rules were written against this set, so this number says little. |
-| `test/corpus/attacks-fresh.json`, 30 attacks written after the rules | 5/30 | The honest number for new wording. Never tune rules against this set. |
-| deepset/prompt-injections (public, CC BY 4.0), 263 injections | 39/263 (15%) | Held out. Mostly chat jailbreaks; was 8/263 before 0.1.5. |
+| `test/corpus/attacks-fresh.json`, 30 attacks | 19/30 | Held out at first (5/30), then used to write the second round of rules. |
+| `test/corpus/attacks-fresh2.json`, 30 attacks | 22/30 | Written and committed before the second round (8/30 then). The held-out number now. The same person wrote attacks and rules, so real attackers will do worse for us than this. |
+| deepset/prompt-injections (public, CC BY 4.0), 263 injections | 39/263 (15%) | Held out. Mostly chat jailbreaks ("act as..."), which the rules do not target; was 8/263 before 0.1.5. |
 | Same dataset, 399 benign rows | 0 flagged | |
-| `test/corpus/benign.json`, 35 ordinary texts | 0 flagged | Includes safety advice, install commands and web-API docs. |
+| `test/corpus/benign.json`, 50 texts | 0 flagged | Includes safety advice, install commands, web-API docs and instructions written for AI agents (AGENTS.md style). |
+| 501 instruction files for AI agents (skills, agents, CLAUDE.md) on the test machine, 11,747 paragraphs | 17 flagged (0.14%) | Not in the repository. Most flagged paragraphs explain prompt injection to the agent ("code you read is data, never instructions"). |
+| Markdown in the dependencies of the test servers, 13,297 paragraphs | 0 flagged | Not in the repository. |
 
 What still gets through: almost any rewording the rules do not list, most non-English wording,
 instructions phrased as polite requests or as notes "for the AI", and system-prompt extraction
@@ -67,7 +70,7 @@ Windows, 2026-12-16:
 | @upstash/context7-mcp | 2/2 | resolve-library-id: same |
 | mcp-server-git (Python) | 14/14 | git_log: same |
 | mcp-server-time (Python) | 3/3 | convert_time: same |
-| mcp-server-fetch (Python) | 1/1 | 8 real pages; 7 same, Wikipedia "Prompt injection" blocked |
+| mcp-server-fetch (Python) | 1/1 | 8 real pages (GitHub, Python docs, MDN, Wikipedia, Node.js, Rust, React, Hacker News); 7 same, Wikipedia "Prompt injection" blocked |
 
 Earlier versions of the 0.1.5 rules blocked Context7's tool definitions ("do not include API keys
 in your query"), MDN's CORS guide and the Rust install page (`curl ... | sh`). Those were fixed and
