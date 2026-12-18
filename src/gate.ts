@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { type Rule, scan, strings } from './detect.ts';
+import { type Rule, scan } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
@@ -70,6 +70,17 @@ const CONTENT = new Set(['tools/call', 'resources/read', 'prompts/get', 'tasks/g
 const RESULT_TYPES = new Set(['complete', 'input_required', 'task']);
 const SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 const isNotification = (method: string) => method.startsWith('notifications/');
+// What a model reads from a result: the "text" fields of its content, not ids, types, _meta or
+// base64 icons, which a classifier would judge as noise (a server icon was flagged as an injection).
+function* readableText(v: unknown): Generator<string> {
+  if (Array.isArray(v)) for (const x of v) yield* readableText(x);
+  else if (isObj(v))
+    for (const [k, x] of Object.entries(v)) {
+      if (k === '_meta') continue;
+      if (k === 'text' && typeof x === 'string') yield x;
+      else yield* readableText(x);
+    }
+}
 
 const OWN_FILES = "a parameter refers to vantgate's own files";
 const TAINTED = 'this session, or another MCP server vantgate guards with the same settings folder, has read untrusted content, so tools that can send data out are blocked until it restarts';
@@ -450,7 +461,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
         if (policy.onInjection === 'block')
           return { toClient: blocked(id, `the response was withheld because it looks like a prompt injection (${rules.join(', ')})`) };
       } else if (policy.classifier && msg.result !== undefined) {
-        const text = [...strings(msg.result)].join('\n');
+        const text = [...readableText(msg.result)].join('\n');
         if (text.trim())
           return {
             toClient: send(msg),

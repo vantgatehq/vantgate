@@ -673,3 +673,13 @@ test('lines: an oversized line is dropped while it arrives, and the next line st
   assert.deepEqual(got, ['first', 'second', 'after', '한글', 'last']);
   assert.equal(tooLong, 1);
 });
+
+test('classifier: only the text a model reads is sent, not _meta, types or icons', () => {
+  const { gate } = setup('default: allow\nclassifier:\n  command: [x]\n');
+  gate.fromClient(call(1, 'echo', {}));
+  const out = gate.fromServer(
+    result(1, { content: [{ type: 'text', text: 'Echo: hello' }, { type: 'image', data: 'iVBORw0KGgo=' }], _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'srv', icons: [{ src: 'data:image/svg+xml;base64,PHN2Zz4=' }] } } }),
+  );
+  assert.equal(out.classify?.text, 'Echo: hello');
+  assert.match(out.classify!.blocked, /classifier/);
+});

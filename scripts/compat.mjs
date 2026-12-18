@@ -53,7 +53,8 @@ async function run(command, call) {
 
 for (const srv of servers) {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-compat-'));
-  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n');
+  // COMPAT_POLICY_EXTRA adds policy lines, such as a classifier, to every run.
+  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n' + (process.env.COMPAT_POLICY_EXTRA ?? ''));
   const direct = await run(srv.command, srv.call);
   const proxied = await run([process.execPath, CLI, '--policy', join(dir, 'policy.yaml'), '--dir', dir, '--', ...srv.command], srv.call);
   const notes = [];

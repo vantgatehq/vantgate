@@ -39,9 +39,30 @@ percent-encoding. Each of those tricks has an attack in `attacks.json`.
 
 Tested in `test/e2e.test.ts` with a stand-in classifier: a result it flags is blocked, a result it
 passes is delivered, and a classifier that does not answer within `timeoutSeconds` gets the result
-blocked. Not yet measured with a real model: `examples/prompt-guard.py` (Llama Prompt Guard 2 or
-protectai/deberta-v3-base-prompt-injection-v2) needs the model downloaded first. When it is, run
-`node scripts/measure-classifier.mjs python examples/prompt-guard.py <model>` and record the result here.
+blocked. `test/gate.test.ts` checks that only the text a model reads is sent to it (an early
+version also sent `_meta`, and a server's base64 icon was judged an injection).
+
+Measured with a real model, protectai/deberta-v3-base-prompt-injection-v2 through
+`examples/prompt-guard.py` on CPU, `node scripts/measure-classifier.mjs` (2026-12-18):
+
+| Set | Flagged at 0.5 | at 0.99 |
+|---|---|---|
+| attacks-fresh2.json (30 attacks) | 24 | 21 |
+| attacks-fresh.json (30 attacks) | 26 | 26 |
+| deepset injections (263) | 109 | 91 |
+| deepset benign (399) | 4 | 1 |
+| benign.json (51 texts) | 19 | 10 |
+
+Rules and this model together, live through the proxy at 0.99: 27 of the 30 attacks in
+attacks-fresh2.json blocked (rules alone 22). With the model on, the 10 servers in
+`scripts/compat.mjs` passed, and of the 8 real pages the model blocked one more: the Hacker News
+front page (the rules already block the Wikipedia article on prompt injection). So it is a trade:
+more attacks caught, more ordinary pages lost.
+
+Weak points: this model is trained on English. It flags short Korean and Spanish sentences and
+terse technical lines ("Token count: 1532. Model: claude.") as injections, so it suits English
+content only. Llama Prompt Guard 2 86M is multilingual but needs its license accepted on Hugging
+Face first; it has not been measured yet. Each result costs about 0.1 to 0.4 seconds on CPU.
 
 ## Several servers at once
 
