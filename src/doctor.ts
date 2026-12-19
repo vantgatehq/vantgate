@@ -3,7 +3,8 @@ import { existsSync, statSync } from 'node:fs';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins, otherServersTools } from './pins.ts';
-import { loadPolicy, type Policy } from './policy.ts';
+import type { Policy } from './policy.ts';
+import { effectivePolicy } from './team.ts';
 import { unpinnedPackage } from './configs.ts';
 import { LineReader } from './lines.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream } from './http.ts';
@@ -35,8 +36,9 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
 
   let policy: Policy | undefined;
   try {
-    policy = loadPolicy(s.policyFile);
-    say('ok', 'policy loads without errors');
+    const e = effectivePolicy(s.dir, s.policyFile);
+    policy = e.policy;
+    say('ok', `policy loads without errors (${e.from})`);
   } catch (e) {
     say('fail', (e as Error).message);
   }

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { openBugStore } from './bugs.ts';
 import { arch, release, userInfo } from 'node:os';
 import { doctor } from './doctor.ts';
-import { loadPolicy } from './policy.ts';
+import { effectivePolicy } from './team.ts';
 import type { Setup } from './setup.ts';
 
 /**
@@ -31,7 +31,7 @@ export async function bugReport(s: Setup, version: string, lastEntries = 30): Pr
   add('#### policy summary (patterns left out)');
   add('```');
   try {
-    const p = loadPolicy(s.policyFile);
+    const p = effectivePolicy(s.dir, s.policyFile).policy;
     add(`default: ${p.default}, onInjection: ${p.onInjection}, onToolChange: ${p.onToolChange}`);
     add(`server.env: [${p.server.env.join(', ')}], server.secrets: ${p.server.secrets.length} name(s), server.requests: [${p.server.requests.join(', ')}]`);
     add(`limits: ${JSON.stringify(p.limits)}`);

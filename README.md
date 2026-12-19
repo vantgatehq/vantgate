@@ -275,6 +275,53 @@ The audit log is always on. To send it to a log system, `vantgate export-log` pr
 
 Vantgate won't start if the policy file or the state folder is inside the project folder (where Vantgate was started) or inside a folder named in the server command, because the server could then edit them and switch the checks off.
 
+## Teams
+
+One policy for a whole team, without a server of ours. The admin signs the policy with a team key;
+each member's Vantgate checks the signature against the public key they joined with, uses that
+policy instead of the local file, and refuses an older version than the one it has.
+
+Admin, once:
+
+```
+vantgate team keygen                     # prints the public key; the private key stays on this computer
+```
+
+Admin, for each change:
+
+```
+vantgate team sign team-policy.yaml --key ~/.vantgate-team/team-ed25519.pem --team acme --out team-policy.signed.json
+```
+
+Put `team-policy.signed.json` where members can read it: an https URL (a git host or any web
+server) or a shared folder. Whoever hosts it cannot change it, because the signature would break.
+
+Member:
+
+```
+vantgate team join <public key> --url <https url or file> --member <your name>
+vantgate team update                     # after the admin publishes a change
+vantgate team status
+vantgate team leave                      # back to the local policy file
+```
+
+While a folder is in a team, `vantgate ui` and `vantgate learn --write` do not change the policy,
+and Vantgate does not start if the stored team policy fails its check. `vantgate export-log`
+adds the member name, so the team's logs can go into one OpenTelemetry collector.
+
+For a summary without a log system, members send their `audit.jsonl` (renamed to their name) and
+the admin runs:
+
+```
+vantgate team report kim.jsonl lee.jsonl
+```
+
+It shows, per member, whether the log is intact, the calls, the blocked calls and results, the
+most used tools and the most common reasons for blocks.
+
+Limits: the team policy replaces the local one whole (members cannot add their own rules on top
+yet), and there is no central dashboard or automatic log upload.
+
 ## Reporting bugs
 
 When Vantgate itself hits an internal error, the error is recorded in a local bug database (`bugs.sqlite`) in the state folder. Repeats of the same bug are counted on one row. Only the error type, a scrubbed message (quoted text, paths and long tokens removed), and function names with line numbers inside Vantgate's own code are stored. Message contents, tool arguments, the policy, environment variables and secrets are never stored, and nothing is sent anywhere unless you turn sharing on.

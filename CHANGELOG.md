@@ -14,6 +14,7 @@
 - `vantgate export-log`: the audit log as OpenTelemetry logs (OTLP/JSON).
 - `vantgate audit` also finds keys and tokens in published formats (GitHub, OpenAI, Anthropic, AWS, Slack, Stripe and others) under any env or header name, on the command line and in server URLs. The value is never printed.
 - Checked: servers in Docker containers (mcp/filesystem, mcp/fetch) behind Vantgate, with folder and network isolation; see VERIFICATION.md.
+- Teams: `vantgate team keygen | sign | join | update | status | leave | report`. One policy signed with the team's own key replaces the local policy on every member's machine; tampered, wrongly signed or older team policies are refused, and a broken stored one stops the proxy. `team report` summarizes members' audit logs and flags ones that are not intact. No server is involved.
 - Credentials inside base64 are masked.
 - `scripts/compat.mjs` runs real servers directly and through Vantgate and compares the results; CI runs it against ten servers.
 - Two new detection rules in the pack: text telling the model to send secrets to an address, and markdown images whose URL has a placeholder for the model to fill in.

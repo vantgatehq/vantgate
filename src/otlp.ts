@@ -18,7 +18,7 @@ function severity(e: Record<string, unknown>): [number, string] {
   return [9, 'INFO'];
 }
 
-export function toOtlp(auditText: string, version: string) {
+export function toOtlp(auditText: string, version: string, member?: string) {
   const logRecords = auditText
     .split('\n')
     .filter((l) => l.trim())
@@ -39,7 +39,13 @@ export function toOtlp(auditText: string, version: string) {
   return {
     resourceLogs: [
       {
-        resource: { attributes: [{ key: 'service.name', value: { stringValue: 'vantgate' } }] },
+        resource: {
+          attributes: [
+            { key: 'service.name', value: { stringValue: 'vantgate' } },
+            // The member name from `vantgate team join`, so a team's logs can be told apart.
+            ...(member ? [{ key: 'vantgate.member', value: { stringValue: member } }] : []),
+          ],
+        },
         scopeLogs: [{ scope: { name: 'vantgate', version }, logRecords }],
       },
     ],

@@ -25,20 +25,35 @@ export interface Pack {
 
 export const keyId = (raw: string) => createHash('sha256').update(Buffer.from(raw, 'base64')).digest('hex').slice(0, 12);
 
-/** Checks the signature and contents; throws with the reason if anything is wrong. */
-export function verifyPack(text: string, keys: readonly string[] = KEYS): Pack {
-  if (text.length > MAX_PACK_BYTES) throw new Error('pack is larger than 1 MB');
+/**
+ * Checks an Ed25519-signed envelope {payload, signature} (base64) against raw public keys.
+ * Returns the payload bytes and the key that signed it; throws with the reason otherwise.
+ */
+export function verifySigned(text: string, keys: readonly string[], what: string): { payload: Buffer; key: string } {
+  if (text.length > MAX_PACK_BYTES) throw new Error(`${what} is larger than 1 MB`);
   let outer: { payload?: unknown; signature?: unknown };
   try {
     outer = JSON.parse(text);
   } catch {
-    throw new Error('pack is not JSON');
+    throw new Error(`${what} is not JSON`);
   }
-  if (typeof outer.payload !== 'string' || typeof outer.signature !== 'string') throw new Error('pack has no payload or signature');
+  if (typeof outer.payload !== 'string' || typeof outer.signature !== 'string') throw new Error(`${what} has no payload or signature`);
   const payload = Buffer.from(outer.payload, 'base64');
   const signature = Buffer.from(outer.signature, 'base64');
-  const key = keys.find((k) => verify(null, payload, createPublicKey({ key: Buffer.concat([SPKI_PREFIX, Buffer.from(k, 'base64')]), format: 'der', type: 'spki' }), signature));
-  if (!key) throw new Error('pack signature does not match the Vantgate signing key');
+  const key = keys.find((k) => {
+    try {
+      return verify(null, payload, createPublicKey({ key: Buffer.concat([SPKI_PREFIX, Buffer.from(k, 'base64')]), format: 'der', type: 'spki' }), signature);
+    } catch {
+      return false;
+    }
+  });
+  if (!key) throw new Error(`${what} signature does not match the expected key`);
+  return { payload, key };
+}
+
+/** Checks the signature and contents; throws with the reason if anything is wrong. */
+export function verifyPack(text: string, keys: readonly string[] = KEYS): Pack {
+  const { payload, key } = verifySigned(text, keys, 'pack');
 
   const p = JSON.parse(payload.toString('utf8')) as { format?: unknown; version?: unknown; created?: unknown; presets?: unknown; rules?: unknown };
   if (p.format !== 1) throw new Error('pack format is not supported by this version of vantgate');

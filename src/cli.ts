@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
@@ -21,6 +21,9 @@ import { protectPaths } from './paths.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { toOtlp } from './otlp.ts';
+import { effectivePolicy, fetchTeamPolicy, installTeamPolicy, installedTeamPolicy, publicKeyOf, readTeam, signTeamPolicy, teamFile, teamKeygen, teamPolicyFile, verifyTeamPolicy } from './team.ts';
+import { teamReport } from './teamreport.ts';
+import { keyId } from './pack.ts';
 import { loadPolicy } from './policy.ts';
 import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
 
@@ -43,7 +46,13 @@ const USAGE = `usage:
   vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)
   vantgate learn --start [--days <n>] | --stop   (learning mode: unlisted tools are allowed and logged for n days, 7 by default)
   vantgate learn [--days <n>] [--write]          (suggests policy entries from the tools used in the last n days)
-  vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)`;
+  vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)
+team (one signed policy for everyone; no server needed):
+  vantgate team keygen [--out <private key file>]                       (admin: a new team signing key)
+  vantgate team sign <policy.yaml> --key <private key file> --team <name> [--release <2026.12.19>] [--out <file>]
+  vantgate team join <public key> --url <https url or file> --member <your name> [--dir <state dir>]
+  vantgate team update | status | leave [--dir <state dir>]
+  vantgate team report <audit.jsonl files...>                           (admin: one summary of members' logs)`;
 
 function fail(message: string): never {
   // stdout carries protocol messages only; everything for humans goes to stderr.
@@ -64,10 +73,10 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
   process.exit(argv.length === 0 ? 2 : 0);
 }
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'team'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, key: { type: 'string' }, team: { type: 'string' }, release: { type: 'string' }, out: { type: 'string' }, member: { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -135,7 +144,7 @@ if (sub === 'init') {
   process.exitCode = await doctor(setup);
 } else if (sub === 'export-log') {
   if (!existsSync(setup.auditFile)) fail(`no audit log at ${setup.auditFile}`);
-  process.stdout.write(JSON.stringify(toOtlp(readFileSync(setup.auditFile, 'utf8'), version)) + '\n');
+  process.stdout.write(JSON.stringify(toOtlp(readFileSync(setup.auditFile, 'utf8'), version, readTeam(setup.dir)?.member)) + '\n');
 } else if (sub === 'pins') {
   if (!existsSync(setup.pinsFile)) fail('no pins for this server yet; run it through vantgate first (give the same command after --)');
   const pins = openPins(setup.pinsFile, setup.server);
@@ -149,6 +158,69 @@ if (sub === 'init') {
     if (!held.size) process.stdout.write('no tools are held back\n');
     for (const [n, kind] of held) process.stdout.write(`${n}  ${kind === 'changed' ? 'definition changed after it was approved' : 'added after the tool list was approved'}\n`);
     if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>\n');
+  }
+} else if (sub === 'team') {
+  const [action, ...rest] = args.positionals;
+  try {
+    if (action === 'keygen') {
+      const out = args.values.out ?? join(homedir(), '.vantgate-team', 'team-ed25519.pem');
+      if (existsSync(out)) fail(`${out} already exists; a team key is never overwritten`);
+      const k = teamKeygen();
+      mkdirSync(dirname(out), { recursive: true, mode: 0o700 });
+      writeFileSync(out, k.privatePem, { mode: 0o600, flag: 'wx' });
+      process.stdout.write(`private key: ${out}\nKeep it off shared drives and out of git, and back it up: losing it means every member joins again.\n\npublic key (give this to members): ${k.publicKey}\n`);
+    } else if (action === 'sign') {
+      const [policyPath] = rest;
+      if (!policyPath || !args.values.key || !args.values.team) fail('team sign needs <policy.yaml>, --key and --team');
+      const d = new Date();
+      const release = args.values.release ?? `${d.getUTCFullYear()}.${d.getUTCMonth() + 1}.${d.getUTCDate()}`;
+      const pem = readFileSync(args.values.key, 'utf8');
+      const signed = signTeamPolicy(args.values.team, readFileSync(policyPath, 'utf8'), pem, release);
+      const out = args.values.out ?? 'team-policy.signed.json';
+      writeFileSync(out, signed);
+      process.stdout.write(`signed team policy ${release} for "${args.values.team}" with key ${keyId(publicKeyOf(pem))}: ${out}\nPublish that file where members can read it (an https URL or a shared folder); they run "vantgate team update".\n`);
+    } else if (action === 'join') {
+      const [key] = rest;
+      if (!key || !args.values.url || !args.values.member) fail('team join needs <public key>, --url and --member');
+      if (!/^[A-Za-z0-9+/]{43}=$/.test(key)) fail('the public key should be 44 characters of base64, as "vantgate team keygen" printed it');
+      if (!/^[A-Za-z0-9 ._@-]{1,64}$/.test(args.values.member)) fail('--member may use letters, digits, spaces, dots, dashes, underscores and @ (at most 64)');
+      if (readTeam(setup.dir)) fail('this folder is already in a team; run "vantgate team leave" first');
+      const team = { key, source: args.values.url, member: args.values.member };
+      const text = await fetchTeamPolicy(team.source);
+      const t = verifyTeamPolicy(text, key); // nothing is written unless it checks out
+      mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+      writeFileSync(teamFile(setup.dir), JSON.stringify(team, null, 2) + '\n', { mode: 0o600 });
+      process.stdout.write(installTeamPolicy(setup.dir, team, text) + '\n');
+      openAudit(setup.auditFile)({ event: 'policy-change', via: 'team', change: 'joined', team: t.team, version: t.version, key: keyId(key) });
+      process.stdout.write(`joined team "${t.team}" as ${team.member}. The local policy file is not used while you are in the team.\nRestart your MCP client to apply it.\n`);
+    } else if (action === 'update') {
+      const team = readTeam(setup.dir);
+      if (!team) fail('this folder is not in a team');
+      const text = await fetchTeamPolicy(team.source);
+      const msg = installTeamPolicy(setup.dir, team, text);
+      const t = installedTeamPolicy(setup.dir, team);
+      openAudit(setup.auditFile)({ event: 'policy-change', via: 'team', change: 'update', team: t.team, version: t.version });
+      process.stdout.write(msg + '\n');
+    } else if (action === 'status' || action === undefined) {
+      const team = readTeam(setup.dir);
+      if (!team) process.stdout.write(`not in a team; the policy is ${setup.policyFile}\n`);
+      else {
+        const t = installedTeamPolicy(setup.dir, team);
+        process.stdout.write(`team "${t.team}", policy ${t.version} (signed ${t.created}), key ${keyId(team.key)}, member ${team.member}, source ${team.source}\n`);
+      }
+    } else if (action === 'leave') {
+      const team = readTeam(setup.dir);
+      if (!team) fail('this folder is not in a team');
+      rmSync(teamPolicyFile(setup.dir), { force: true });
+      rmSync(teamFile(setup.dir));
+      openAudit(setup.auditFile)({ event: 'policy-change', via: 'team', change: 'left', key: keyId(team.key) });
+      process.stdout.write(`left the team; the policy is ${setup.policyFile} again. Restart your MCP client to apply it.\n`);
+    } else if (action === 'report') {
+      if (!rest.length) fail('team report needs one or more audit.jsonl files');
+      process.stdout.write(teamReport(rest));
+    } else fail(`unknown team command "${action}"`);
+  } catch (e) {
+    fail((e as Error).message);
   }
 } else if (sub === 'verify-log') {
   const check = verifyAudit(setup.auditFile);
@@ -243,6 +315,7 @@ if (sub === 'init') {
 } else if (sub === 'learn') {
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');
+  if (readTeam(setup.dir)) fail('this folder uses a team policy; ask your team admin to change it');
   if (!existsSync(setup.policyFile)) fail(`no policy file at ${setup.policyFile}; run "vantgate init" first`);
   const text = readFileSync(setup.policyFile, 'utf8');
   const save = (next: string, event: Record<string, unknown>) => {
@@ -280,6 +353,7 @@ if (sub === 'init') {
     fail((e as Error).message);
   }
 } else if (sub === 'ui') {
+  if (readTeam(setup.dir)) fail('this folder uses a team policy, which only your team admin can change');
   const port = args.values.port === undefined ? 0 : Number(args.values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port must be a port number');
   const ui = await startUi(setup, { port, open: !args.values['no-open'] });
@@ -304,7 +378,7 @@ async function runProxy() {
   let secrets: Map<string, string>;
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
-    policy = loadPolicy(setup.policyFile);
+    policy = effectivePolicy(setup.dir, setup.policyFile).policy;
     secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
     mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
     audit = openAudit(setup.auditFile);

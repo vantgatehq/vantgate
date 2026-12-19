@@ -164,6 +164,45 @@ vantgate verify-log
 
 정책 파일과 상태 폴더가 프로젝트 폴더(vantgate을 실행한 폴더)나 서버 명령에 적은 폴더 안에 있으면 시작하지 않습니다. 서버가 그 파일을 고쳐서 검사를 끌 수 있기 때문입니다.
 
+## 팀
+
+팀 전체에 정책 하나를 적용합니다. 저희 서버는 필요 없습니다. 관리자가 팀 키로 정책에 서명하면, 팀원의 Vantgate는 가입할 때 받은 공개 키로 서명을 확인하고 로컬 정책 대신 그 정책을 씁니다. 지금 쓰는 것보다 오래된 버전은 거부합니다.
+
+관리자 (처음 한 번):
+
+```
+vantgate team keygen                     # 공개 키를 출력합니다. 개인 키는 이 컴퓨터에만 둡니다
+```
+
+관리자 (정책을 바꿀 때마다):
+
+```
+vantgate team sign team-policy.yaml --key ~/.vantgate-team/team-ed25519.pem --team acme --out team-policy.signed.json
+```
+
+`team-policy.signed.json`을 팀원이 읽을 수 있는 곳(https 주소나 공유 폴더)에 올립니다. 올린 곳에서 내용을 바꾸면 서명이 깨지므로 바꿀 수 없습니다.
+
+팀원:
+
+```
+vantgate team join <공개 키> --url <https 주소 또는 파일> --member <내 이름>
+vantgate team update                     # 관리자가 새 정책을 올렸을 때
+vantgate team status
+vantgate team leave                      # 로컬 정책 파일로 돌아가기
+```
+
+팀에 가입한 폴더에서는 `vantgate ui`와 `vantgate learn --write`가 정책을 바꾸지 않습니다. 저장된 팀 정책의 서명 확인이 실패하면 Vantgate가 시작하지 않습니다. `vantgate export-log`는 팀원 이름을 붙여 내보내므로 팀 로그를 OpenTelemetry 수집기 하나로 모을 수 있습니다.
+
+로그 시스템 없이 요약만 보려면, 팀원이 `audit.jsonl`을 자기 이름으로 바꿔 보내고 관리자가 실행합니다:
+
+```
+vantgate team report kim.jsonl lee.jsonl
+```
+
+팀원별로 로그가 고쳐지지 않았는지, 호출 수, 막힌 호출·결과 수, 많이 쓴 도구, 자주 막힌 이유를 보여 줍니다.
+
+한계: 팀 정책은 로컬 정책을 통째로 대신합니다(팀원이 자기 규칙을 더하는 기능은 아직 없음). 중앙 대시보드나 로그 자동 업로드는 아직 없습니다.
+
 ## 버그 신고
 
 Vantgate 자체가 오류를 내거나 죽으면, 그 내용이 상태 폴더의 로컬 버그 데이터베이스(`bugs.sqlite`)에 자동으로 기록됩니다. 같은 버그는 한 줄로 묶여 횟수가 올라갑니다. 기록되는 것은 오류 종류, 따옴표 안 글·경로·긴 토큰을 지운 메시지, Vantgate 코드 안의 함수 이름과 줄 번호뿐입니다. 메시지 내용, 도구 인자, 정책, 환경 변수, 비밀값은 기록하지 않습니다. 직접 켜기 전에는 어디로도 보내지 않습니다.
