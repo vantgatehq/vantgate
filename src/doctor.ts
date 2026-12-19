@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins, otherServersTools } from './pins.ts';
@@ -155,7 +155,8 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     if (!modern) sendLine(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
     const list = await ask(3, 'tools/list', modern ? { _meta: meta } : {});
     if (!list) return say('fail', 'the server did not answer tools/list within 20 seconds');
-    const all = ((list.raw as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((t) => t.name);
+    const tools = (list.raw as { result?: { tools?: { name: string; inputSchema?: unknown }[] } }).result?.tools ?? [];
+    const all = tools.map((t) => t.name);
     const kept = new Set((JSON.parse(list.passed ?? '{}').result?.tools ?? []).map((t: { name: string }) => t.name));
     for (const name of all) {
       if (otherTools.has(name)) say('warn', `tool ${name}: another server in this settings folder has a tool with the same name, so a call meant for one may reach the other`);
@@ -167,7 +168,43 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       else
         say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.sink ? ', sends data out' : ''}${rule.perMinute ? `, at most ${rule.perMinute} calls a minute` : ''}`);
     }
+    const lines = suggestLimits(tools.filter((t) => kept.has(t.name)), policy, s.url ? [] : s.commandArgs);
+    if (lines.length) {
+      say('info', 'allowed tools take paths or URLs with no limit on them. To limit them, replace these tools\' lines under "tools:" (check the folders, and put the real hosts in place of example.com):');
+      for (const l of lines) say('info', `  ${l}`);
+    }
   } finally {
     stop();
   }
+}
+
+const PATH_ARG = /^(path|paths|file|files|filename|filepath|dir|directory|source|destination|target|root)$|(path|_dir|Dir|directory)$/i;
+const URL_ARG = /^(url|urls|uri|href|endpoint)$|(Url|_url)$/;
+
+/**
+ * One policy line per allowed tool whose path or URL arguments have no condition yet: its current
+ * settings plus `under` (the folders named in the server command) or `hosts` (a placeholder to fill in).
+ * Each line replaces that tool's line under `tools:`.
+ */
+export function suggestLimits(tools: { name: string; inputSchema?: unknown }[], policy: Policy, commandArgs: string[]): string[] {
+  const folders = commandArgs.filter((a) => isAbsolute(a) && existsSync(a) && statSync(a).isDirectory());
+  const out: string[] = [];
+  for (const t of tools) {
+    const rule = policy.tools.get(t.name);
+    if (rule?.action === 'deny') continue;
+    const props = (t.inputSchema as { properties?: Record<string, { type?: unknown; items?: { type?: unknown } }> })?.properties ?? {};
+    const conds: string[] = [];
+    for (const [arg, p] of Object.entries(props)) {
+      if (rule?.args.has(arg)) continue;
+      const stringy = p?.type === 'string' || (p?.type === 'array' && p.items?.type === 'string');
+      if (!stringy || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(arg)) continue;
+      if (PATH_ARG.test(arg) && folders.length) conds.push(`${arg}: { under: [${folders.map((f) => JSON.stringify(f)).join(', ')}] }`);
+      else if (URL_ARG.test(arg)) conds.push(`${arg}: { hosts: [example.com] }`);
+    }
+    if (!conds.length) continue;
+    const keep = rule ? [...rule.args].map(([a, r]) => `${a}: { ${[r.pattern && `pattern: ${JSON.stringify(r.pattern.source)}`, r.under && `under: ${JSON.stringify(r.under)}`, r.hosts && `hosts: ${JSON.stringify(r.hosts)}`].filter(Boolean).join(', ')} }`) : [];
+    const flags = rule ? (['source', 'sink', 'confirm', 'backup'] as const).filter((f) => rule[f]).map((f) => `${f}: true`).concat(rule.perMinute ? [`perMinute: ${rule.perMinute}`] : []) : [];
+    out.push(`${t.name}: { ${[...flags, `args: { ${[...keep, ...conds].join(', ')} }`].join(', ')} }`);
+  }
+  return out;
 }

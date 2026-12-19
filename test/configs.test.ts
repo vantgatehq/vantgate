@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { auditConfig, behindVantgate, parseConfig, serversIn, wrapConfig } from '../src/configs.ts';
+import { suggestLimits } from '../src/doctor.ts';
+import { parsePolicy } from '../src/policy.ts';
 
 const CLI = process.env.VANTGATE_CLI ?? join(import.meta.dirname, '..', 'src/cli.ts');
 const SECRET = 'ghp_live0000000000000000000000000000';
@@ -105,4 +107,25 @@ test('audit: keys in published formats are found under any name, in arguments an
   assert.equal(levelOf(f, 'url', /URL holds a key/), 'warn');
   assert.equal(f.filter((x) => x.server === 'clean' && /secret|key or token/.test(x.text)).length, 0);
   assert.ok(!JSON.stringify(f).includes(gh), 'the value itself is never printed');
+});
+
+test('doctor suggestions: limits for path and URL arguments of allowed tools, as lines that parse', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-suggest-'));
+  const policy = parsePolicy('default: deny\ntools:\n  read_file: { source: true }\n  fetch: {}\n  write_file: { action: deny }\n  move_file: { args: { source: { pattern: "^/x" } } }\n');
+  const tools = [
+    { name: 'read_file', inputSchema: { properties: { path: { type: 'string' } } } },
+    { name: 'fetch', inputSchema: { properties: { url: { type: 'string' }, max_length: { type: 'integer' } } } },
+    { name: 'write_file', inputSchema: { properties: { path: { type: 'string' } } } },
+    { name: 'move_file', inputSchema: { properties: { source: { type: 'string' }, destination: { type: 'string' } } } },
+    { name: 'read_multiple_files', inputSchema: { properties: { paths: { type: 'array', items: { type: 'string' } } } } },
+  ];
+  const lines = suggestLimits(tools, policy, ['server.js', dir, '/no/such/dir']);
+  assert.equal(lines.length, 4, 'denied tools get no suggestion');
+  const merged = parsePolicy('default: deny\ntools:\n' + lines.map((l) => `  ${l}`).join('\n') + '\n');
+  assert.equal(merged.tools.get('read_file')!.source, true, 'existing settings are kept');
+  assert.deepEqual(merged.tools.get('read_file')!.args.get('path')!.under, [dir.includes('\\') ? dir.toLowerCase() : dir]);
+  assert.deepEqual(merged.tools.get('fetch')!.args.get('url')!.hosts, ['example.com']);
+  assert.equal(merged.tools.get('move_file')!.args.get('source')!.pattern!.source, '^\\/x', 'existing conditions are kept');
+  assert.ok(merged.tools.get('move_file')!.args.get('destination')!.under);
+  assert.ok(merged.tools.get('read_multiple_files')!.args.get('paths')!.under);
 });

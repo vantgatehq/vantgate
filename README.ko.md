@@ -69,7 +69,7 @@ npm install -g vantgate
 
    상태 폴더는 환경 변수 `VANTGATE_HOME`이나 `--dir`로 바꿀 수 있습니다. 정책 파일의 기본 위치는 `<상태 폴더>/policy.yaml`이고 `--policy`로 바꿀 수 있습니다. 정책 문법은 [vantgate.example.yaml](vantgate.example.yaml)에 주석과 함께 있습니다.
 
-2. 점검합니다. 서버 명령까지 주면 서버를 잠깐 띄워 어떤 도구가 허용·차단·숨김 되는지 보여 줍니다. 아무것도 기록하지 않습니다.
+2. 점검합니다. 서버 명령까지 주면 서버를 잠깐 띄워 어떤 도구가 허용·차단·숨김 되는지 보여 줍니다. 경로나 URL을 받는데 제한이 없는 허용 도구가 있으면, `under`(서버 명령에 적힌 폴더)나 `hosts`를 붙인 정책 줄을 출력하니 그 도구의 줄 대신 붙여 넣으면 됩니다. 아무것도 기록하지 않습니다.
 
    ```
    vantgate doctor -- npx -y @modelcontextprotocol/server-filesystem@<버전> /home/me/project

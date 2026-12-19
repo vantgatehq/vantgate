@@ -123,7 +123,7 @@ npm install -g vantgate
      run_query: { action: deny }
    ```
 
-2. Check your setup. Given a server command, `doctor` starts the server briefly and shows which tools would be allowed, blocked or hidden. It writes nothing.
+2. Check your setup. Given a server command, `doctor` starts the server briefly and shows which tools would be allowed, blocked or hidden. For allowed tools that take paths or URLs with no limit, it prints policy lines that add `under` (the folders in the server command) or `hosts`, to paste in place of those tools' lines. It writes nothing.
 
    ```
    vantgate doctor -- npx -y @modelcontextprotocol/server-filesystem@<version> /home/me/project
