@@ -2,6 +2,9 @@
 // when the policy lists the kind under `redact`. Patterns err on the side of fewer false hits;
 // card numbers must also pass the Luhn check.
 
+/** True when the text contains a credential in one of the published formats above. */
+export const hasCredential = (text: string) => CREDENTIALS.some((r) => r.test(text));
+
 export const PERSONAL_KINDS = ['credentials', 'email', 'phone', 'card', 'kr-rrn'] as const;
 export type PersonalKind = (typeof PERSONAL_KINDS)[number];
 

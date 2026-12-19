@@ -64,6 +64,12 @@ terse technical lines ("Token count: 1532. Model: claude.") as injections, so it
 content only. Llama Prompt Guard 2 86M is multilingual but needs its license accepted on Hugging
 Face first; it has not been measured yet. Each result costs about 0.1 to 0.4 seconds on CPU.
 
+Skipping the model for short texts was tried as a way to cut its false alarms, and rejected: at
+0.99, sending only texts of 60 characters or more cut benign.json false alarms from 10 to 4 but
+also cut attacks-fresh2.json from 21 to 15 and deepset from 91 to 74. Sending only mostly-Latin
+text cut false alarms from 10 to 7 and attacks-fresh2.json from 21 to 17. Neither helps the
+Hacker News page, which is long and in English.
+
 ## Several servers at once
 
 - Audit log: `test/gate.test.ts` starts four processes writing 150 entries each to one log; the
@@ -108,7 +114,7 @@ it, but the run stopped at sign-in before any call.
   are (`test/gate.test.ts`).
 - Learning mode guesses `sink`, `source`, `confirm` and `backup` from tool names only.
 
-## Running a server in a container (not yet tested here)
+## Running a server in a container
 
 Vantgate starts whatever command it is given, so a container works like any other server:
 
@@ -116,5 +122,17 @@ Vantgate starts whatever command it is given, so a container works like any othe
 vantgate -- docker run --rm -i --network none -v /path/to/project:/data mcp/filesystem /data
 ```
 
-`--network none` keeps the server off the network; mount only the folders it needs. Docker was not
-installed on the machine used for this release, so this has not been run yet.
+`--network none` keeps the server off the network; mount only the folders it needs. Checked on
+Windows 11 with Docker Desktop 4.103 (engine 29.10) and the mcp/filesystem and mcp/fetch images,
+by running each directly and through Vantgate with `scripts/compat.mjs` (2026-12-19):
+
+- mcp/filesystem with `--network none --read-only` and one folder mounted at /data: all 11 tools
+  listed through Vantgate, a file in the folder read with the same reply as direct.
+- The same server asked for /etc/passwd: the server refuses ("path outside allowed directories"),
+  and the host's files outside the mounted folder do not exist inside the container.
+- mcp/fetch with the default network fetches https://example.com; with `--network none` the same
+  call fails with a connection error, direct and through Vantgate alike.
+
+The container is what isolates the server; Vantgate still checks the messages. Vantgate itself does
+not start containers or choose the flags.
+

@@ -87,3 +87,22 @@ test('cli: audit exits 1 on findings, wrap is a dry run until --write and keeps 
   assert.doesNotMatch(again.stdout, /not behind vantgate/);
   assert.ok(!existsSync(`${file}.before-vantgate-1`));
 });
+
+test('audit: keys in published formats are found under any name, in arguments and in URLs', () => {
+  const gh = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+  const cfg = JSON.stringify({
+    mcpServers: {
+      env: { command: 'npx', args: ['pkg@1'], env: { GH: gh, MODE: 'fast' } },
+      arg: { command: 'npx', args: ['pkg@1', `--key=sk-proj-${'x'.repeat(40)}`] },
+      url: { url: `https://mcp.example.com/sse?token=${gh}` },
+      clean: { command: 'npx', args: ['pkg@1', '--root', '/home/me/a-very-long-folder-name-that-is-not-a-key-1234567890'], env: { LEVEL: 'debug' } },
+    },
+  });
+  const f = auditConfig('.mcp.json', cfg, true);
+  assert.equal(levelOf(f, 'env', /env GH holds a secret/), 'warn');
+  assert.equal(levelOf(f, 'env', /MODE/), undefined);
+  assert.equal(levelOf(f, 'arg', /command line holds a key/), 'warn');
+  assert.equal(levelOf(f, 'url', /URL holds a key/), 'warn');
+  assert.equal(f.filter((x) => x.server === 'clean' && /secret|key or token/.test(x.text)).length, 0);
+  assert.ok(!JSON.stringify(f).includes(gh), 'the value itself is never printed');
+});

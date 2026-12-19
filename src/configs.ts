@@ -5,6 +5,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
+import { hasCredential } from './privacy.ts';
 
 export type Level = 'fail' | 'warn' | 'info';
 export interface Finding {
@@ -170,9 +171,14 @@ export function auditConfig(file: string, text: string, project: boolean): Findi
       if (!isObj(map)) continue;
       for (const [k, v] of Object.entries(map)) {
         // The value itself is never printed.
-        if (typeof v === 'string' && v && !isReference(v) && SECRET_NAME.test(k)) say('warn', `${where} ${k} holds a secret written into a file that may be shared or committed; move it to vantgate's secrets.env`);
+        if (typeof v === 'string' && v && !isReference(v) && (SECRET_NAME.test(k) || hasCredential(v))) say('warn', `${where} ${k} holds a secret written into a file that may be shared or committed; move it to vantgate's secrets.env`);
       }
     }
+    // A key passed on the command line or in the URL (--api-key=sk-..., ?token=ghp_...) is just as exposed,
+    // and also shows in process lists. Only published key formats are matched here, not every long string.
+    const argv = wrapped ? wrapped.inner : words(spec);
+    if (argv.some(hasCredential)) say('warn', "the command line holds a key or token, which shows in the config file and in process lists; pass it through vantgate's secrets.env instead");
+    if (url && hasCredential(url)) say('warn', "the server URL holds a key or token; put it in vantgate's secrets.env and name it in server.bearer");
   }
   return out;
 }

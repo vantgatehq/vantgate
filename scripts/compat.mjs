@@ -73,6 +73,8 @@ for (const srv of servers) {
       else if (JSON.stringify(d) === JSON.stringify(p)) notes.push(`call ${srv.call[0]}: same reply (${(d.text ?? '').length} chars${d.isError ? ', server error' : ''})`);
       else if (d.timeout || p.timeout || (!srv.varies && (process.exitCode = 1))) notes.push(`call ${srv.call[0]}: replies differ or timed out (direct ${JSON.stringify(d).length} / proxied ${JSON.stringify(p).length} chars)`);
       else notes.push(`call ${srv.call[0]}: replies differ (direct ${JSON.stringify(d).length} / proxied ${JSON.stringify(p).length} chars)${srv.varies ? ' - expected, output varies per run' : ''}`);
+      // COMPAT_SHOW=1 prints the start of the proxied reply, to see what a server actually answered.
+      if (process.env.COMPAT_SHOW) notes.push(`reply: ${(p.text ?? '').replace(/\s+/g, ' ').slice(0, 160)}`);
     }
   }
   const audit = readFileSync(join(dir, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
