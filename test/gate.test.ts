@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +12,7 @@ import { defaultStateDir, isInside, type PathEnv, protectPaths } from '../src/pa
 import { openPins, otherServersTools } from '../src/pins.ts';
 import { toOtlp } from '../src/otlp.ts';
 import { decide, parsePolicy } from '../src/policy.ts';
-import { childEnv, loadSecrets } from '../src/setup.ts';
+import { childEnv, followLinks, loadSecrets } from '../src/setup.ts';
 
 const POLICY = `
 default: deny
@@ -770,4 +770,28 @@ test('policy: "hosts" limits URL arguments to named hosts', () => {
   assert.ok(!ok('api.github.com/x'), 'not a URL');
   assert.match(decide(p, 'fetch', { url: 'https://evil.io' })!, /not a URL on a host/);
   assert.throws(() => parsePolicy('tools: { a: { args: { u: { hosts: ["https://x.com"] } } } }'), /host names/);
+});
+
+test('policy: "under" follows symbolic links on this machine, so a link out of the folder does not let a call out', () => {
+  const root = mkdtempSync(join(tmpdir(), 'vantgate-link-'));
+  const inside = join(root, 'project');
+  const outside = join(root, 'secret');
+  mkdirSync(inside);
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'key.txt'), 'x');
+  writeFileSync(join(inside, 'ok.txt'), 'x');
+  try {
+    symlinkSync(outside, join(inside, 'link'), 'junction'); // a junction needs no admin rights on Windows
+  } catch {
+    return; // this system cannot make links here
+  }
+  const p = parsePolicy(`default: deny\ntools:\n  read_file:\n    args:\n      path: { under: [${JSON.stringify(inside)}] }\n`);
+  const ok = (path: string, rp?: typeof followLinks) => decide(p, 'read_file', { path }, false, rp) === undefined;
+  assert.ok(ok(join(inside, 'link', 'key.txt')), 'without link following it looks inside');
+  assert.ok(!ok(join(inside, 'link', 'key.txt'), followLinks), 'through the link it is outside');
+  assert.ok(!ok(join(inside, 'link', 'new-file.txt'), followLinks), 'also for a file that does not exist yet');
+  assert.ok(ok(join(inside, 'ok.txt'), followLinks));
+  assert.ok(ok(join(inside, 'sub', 'new.txt'), followLinks), 'a new file in a new folder inside is fine');
+  const c = parsePolicy('default: deny\ntools:\n  read_file:\n    args:\n      path: { under: [/no-such-folder-vantgate] }\n');
+  assert.equal(decide(c, 'read_file', { path: '/no-such-folder-vantgate/a' }, false, followLinks), undefined, 'a folder that is not on this machine (a container path) is checked lexically');
 });

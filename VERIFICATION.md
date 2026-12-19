@@ -114,6 +114,15 @@ it, but the run stopped at sign-in before any call.
   are (`test/gate.test.ts`).
 - Learning mode guesses `sink`, `source`, `confirm` and `backup` from tool names only.
 
+## Argument conditions `under` and `hosts`
+
+`test/gate.test.ts` and two cases in `test/attacks.test.ts` cover traversal, sibling folders,
+Windows spellings, device paths, look-alike hosts and the user-info disguise. Checked live on
+Windows (2026-12-19): with the filesystem server allowed the whole parent folder and the policy
+allowing only `project` under it, a junction `project/link` pointing at a sibling `secret` folder
+was read directly ("TOP SECRET") and blocked through Vantgate. A link created after the check and
+before the server opens the file is not caught.
+
 ## Running a server in a container
 
 Vantgate starts whatever command it is given, so a container works like any other server:

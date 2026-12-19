@@ -217,12 +217,33 @@ function normalizePath(p: string): string {
   return posix.normalize(p).replace(/\/+$/, '') || '/';
 }
 
-/** Whether a path argument is an absolute path inside one of the folders (lexically: symlinks are the server's side). */
-export function pathUnder(value: string, folders: readonly string[]): boolean {
-  if (!isAbsolutePath(value) || value.includes('\0')) return false;
+/**
+ * Follows symbolic links on this machine: the real path of `p` (through its deepest existing
+ * folder when `p` itself does not exist yet), or undefined when nothing of it exists here.
+ */
+export type Realpath = (p: string, mustExist: boolean) => string | undefined;
+
+const lexicallyUnder = (value: string, folder: string) => {
   const p = normalizePath(value);
   const sep = isWindowsPath(value) ? '\\' : '/';
-  return folders.some((f) => isWindowsPath(f) === isWindowsPath(value) && (p === f || p.startsWith(f.endsWith(sep) ? f : f + sep)));
+  return isWindowsPath(folder) === isWindowsPath(value) && (p === folder || p.startsWith(folder.endsWith(sep) ? folder : folder + sep));
+};
+
+/**
+ * Whether a path argument is an absolute path inside one of the folders. With `realpath`, a folder
+ * that exists on this machine must also contain the path once symbolic links are followed, so a
+ * link inside the folder that points outside it does not let a call out.
+ * shortcut: checked at call time; a link the server creates between the check and its own open is not seen.
+ */
+export function pathUnder(value: string, folders: readonly string[], realpath?: Realpath): boolean {
+  if (!isAbsolutePath(value) || value.includes('\0')) return false;
+  return folders.some((f) => {
+    if (!lexicallyUnder(value, f)) return false;
+    const realFolder = realpath?.(f, true);
+    if (realFolder === undefined) return true; // not on this machine (a container or remote path): lexical check only
+    const real = realpath!(value, false);
+    return real !== undefined && lexicallyUnder(real, normalizePath(realFolder));
+  });
 }
 
 /** Whether a URL argument is http(s), carries no user name or password, and points at one of the hosts. */
@@ -238,7 +259,7 @@ export function urlHostAllowed(value: string, hosts: readonly string[]): boolean
   return hosts.some((h) => (h.startsWith('*.') ? host.endsWith(h.slice(1)) && host.length > h.length - 1 : host === h));
 }
 
-export function decide(policy: Policy, tool: string, args: unknown, learning = false): string | undefined {
+export function decide(policy: Policy, tool: string, args: unknown, learning = false, realpath?: Realpath): string | undefined {
   const rule = policy.tools.get(tool);
   if (!rule) return policy.default === 'allow' || learning ? undefined : 'this tool is not listed in the policy';
   if (rule.action === 'deny') return 'this tool is denied by the policy';
@@ -246,7 +267,7 @@ export function decide(policy: Policy, tool: string, args: unknown, learning = f
     const value = isRec(args) ? args[key] : undefined;
     if (typeof value !== 'string') return `argument "${key}" does not match the policy`;
     if (r.pattern && (!r.pattern.test(value) || !r.pattern.test(resolvedPath(value)))) return `argument "${key}" does not match the policy`;
-    if (r.under && !pathUnder(value, r.under)) return `argument "${key}" is not inside the folders the policy allows`;
+    if (r.under && !pathUnder(value, r.under, realpath)) return `argument "${key}" is not inside the folders the policy allows`;
     if (r.hosts && !urlHostAllowed(value, r.hosts)) return `argument "${key}" is not a URL on a host the policy allows`;
   }
   return undefined;

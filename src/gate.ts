@@ -4,7 +4,7 @@ import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
-import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy } from './policy.ts';
+import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -19,6 +19,8 @@ export interface GateOptions {
   audit: (entry: Json) => void;
   /** True when a string refers to vantgate's own files (policy, pins, audit log). */
   isProtected?: (value: string) => boolean;
+  /** Follows symbolic links for `under` checks; given only when the server's paths are this machine's. */
+  realpath?: Realpath;
   /** Secret values handed to the server; they are cut out of everything it sends back. */
   secrets?: string[];
   now?: () => number;
@@ -99,7 +101,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, secrets = [], now = Date.now, packRules = [], sharedTaint, otherTools = new Map() }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, otherTools = new Map() }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
@@ -229,7 +231,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
       if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
       tool = name;
       const rule = policy.tools.get(name);
-      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning()) ?? (rule?.sink && isTainted() ? TAINTED : undefined);
+      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (rule?.sink && isTainted() ? TAINTED : undefined);
       if (!reason && rule?.confirm) {
         const asked = confirm(rid, name, msg);
         if (asked) return asked;

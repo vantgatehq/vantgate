@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
 
@@ -38,6 +38,24 @@ export function resolveSetup(options: { policy?: string; dir?: string; url?: str
     server,
     url: options.url,
   };
+}
+
+/** For `under` checks: the real path through symbolic links, via the deepest part of `p` that exists. */
+export function followLinks(p: string, mustExist: boolean): string | undefined {
+  let head = p;
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync.native(head);
+      return rest.length ? join(real, ...rest.reverse()) : real;
+    } catch {
+      if (mustExist) return undefined;
+      const up = dirname(head);
+      if (up === head) return undefined;
+      rest.push(basename(head));
+      head = up;
+    }
+  }
 }
 
 export const realPath = (p: string) => {

@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
@@ -22,7 +22,7 @@ import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
-import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
+import { childEnv, followLinks, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
 
 const USAGE = `usage:
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
@@ -333,6 +333,9 @@ async function runProxy() {
       otherTools: otherServersTools(setup.dir, setup.pinsFile),
       audit,
       isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv),
+      // Symbolic links are followed only when the server sees this machine's files: not for a remote
+      // server, and not for one run in a container, whose paths are the container's.
+      realpath: setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : followLinks,
       secrets: [...secrets.values()],
     });
     env = childEnv(policy, secrets, process.env, process.platform);
