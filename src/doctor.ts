@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
+import { basename } from 'node:path';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins, otherServersTools } from './pins.ts';
@@ -40,6 +41,14 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   } catch (e) {
     say('fail', (e as Error).message);
   }
+  // An `under` folder missing on this machine means links cannot be followed for it (fine for a
+  // container or remote server, a likely typo for a local one).
+  const container = /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(s.command ?? ''));
+  if (policy && !s.url && !container)
+    for (const [tool, rule] of policy.tools)
+      for (const [arg, r] of rule.args)
+        for (const folder of r.under ?? [])
+          if (!existsSync(folder)) say('warn', `tools.${tool}.args.${arg}.under: ${folder} does not exist on this computer, so paths under it are checked as written, without following links`);
 
   if (policy) {
     say(policy.default === 'deny' ? 'ok' : 'warn', `default: ${policy.default}${policy.default === 'allow' ? ' (tools not in the policy are allowed)' : ''}`);

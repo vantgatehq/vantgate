@@ -795,3 +795,14 @@ test('policy: "under" follows symbolic links on this machine, so a link out of t
   const c = parsePolicy('default: deny\ntools:\n  read_file:\n    args:\n      path: { under: [/no-such-folder-vantgate] }\n');
   assert.equal(decide(c, 'read_file', { path: '/no-such-folder-vantgate/a' }, false, followLinks), undefined, 'a folder that is not on this machine (a container path) is checked lexically');
 });
+
+test('policy: argument conditions apply to every item of a list argument', () => {
+  const p = parsePolicy('default: deny\ntools:\n  read_multiple_files:\n    args:\n      paths: { under: [/srv/data] }\n');
+  const ok = (paths: unknown) => decide(p, 'read_multiple_files', { paths }) === undefined;
+  assert.ok(ok(['/srv/data/a', '/srv/data/b']));
+  assert.ok(ok('/srv/data/a'));
+  assert.ok(!ok(['/srv/data/a', '/srv/data/../../etc/passwd']), 'one bad item blocks the call');
+  assert.ok(!ok([]));
+  assert.ok(!ok(['/srv/data/a', 3]));
+  assert.ok(!ok([['/srv/data/a']]));
+});

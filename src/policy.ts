@@ -264,11 +264,15 @@ export function decide(policy: Policy, tool: string, args: unknown, learning = f
   if (!rule) return policy.default === 'allow' || learning ? undefined : 'this tool is not listed in the policy';
   if (rule.action === 'deny') return 'this tool is denied by the policy';
   for (const [key, r] of rule.args) {
-    const value = isRec(args) ? args[key] : undefined;
-    if (typeof value !== 'string') return `argument "${key}" does not match the policy`;
-    if (r.pattern && (!r.pattern.test(value) || !r.pattern.test(resolvedPath(value)))) return `argument "${key}" does not match the policy`;
-    if (r.under && !pathUnder(value, r.under, realpath)) return `argument "${key}" is not inside the folders the policy allows`;
-    if (r.hosts && !urlHostAllowed(value, r.hosts)) return `argument "${key}" is not a URL on a host the policy allows`;
+    const given = isRec(args) ? args[key] : undefined;
+    // A list of strings (read_multiple_files' "paths") passes only if every item does; an empty list passes nothing.
+    const values = typeof given === 'string' ? [given] : Array.isArray(given) && given.length && given.every((v) => typeof v === 'string') ? (given as string[]) : undefined;
+    if (!values) return `argument "${key}" does not match the policy`;
+    for (const value of values) {
+      if (r.pattern && (!r.pattern.test(value) || !r.pattern.test(resolvedPath(value)))) return `argument "${key}" does not match the policy`;
+      if (r.under && !pathUnder(value, r.under, realpath)) return `argument "${key}" is not inside the folders the policy allows`;
+      if (r.hosts && !urlHostAllowed(value, r.hosts)) return `argument "${key}" is not a URL on a host the policy allows`;
+    }
   }
   return undefined;
 }
