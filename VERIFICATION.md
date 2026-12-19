@@ -131,6 +131,24 @@ urllib (`http://good.com\@evil.com/` is evil.com to them). After it, 15 URLs are
 is read as another host. mcp-server-fetch itself normalizes URLs with pydantic first and was not
 affected (checked live); servers that pass the URL straight to httpx, requests or urllib would have been.
 
+## Masking keys in results
+
+Measured 2026-12-19 with format-valid fake keys of 26 providers, each written 12 ways (plain, in an
+env line, in JSON, base64, base64 broken into lines, percent-encoded, hex, with an invisible
+character inside, with an HTML character reference, spread out with spaces, split in two, reversed):
+233 of 312 are masked, 45 before this change. All 26 formats are masked in the first nine ways;
+none in the last three (by design: mask those by value with `secrets.env`). On 10,524 benign files
+(89 MB: the real MCP servers' packages, local agent instruction files, this repository's code and
+tests) no text is masked that was not masked before. A first version of the decoders took 144
+seconds on a 200,000-letter result because its patterns backtracked; each is now one repeated
+character class, and `test/gate.test.ts` checks that long results stay fast.
+
+`under` on Windows was checked against the operating system the same way: 78 paths (`..` with
+trailing dots and spaces, `::$INDEX_ALLOCATION`, full-width dots, `\\?\` and `\\.\` prefixes,
+UNC paths to the same disk, 8.3 short names, drive-relative paths) were judged by Vantgate and then
+opened and resolved by Windows. None that Vantgate allowed read the secret file or resolved outside
+the folder.
+
 ## Running a server in a container
 
 Vantgate starts whatever command it is given, so a container works like any other server:

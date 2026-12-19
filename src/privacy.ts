@@ -36,6 +36,35 @@ const CREDENTIALS = [
   /(?<=AccountKey=)[A-Za-z0-9+/=]{40,}/, // Azure storage
   /(?<=authorization:\s*bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/i, // bearer header written out
   /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+(?=@)/i, // password in a URL
+  /\bhf_[A-Za-z0-9]{34,}/, // Hugging Face
+  /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/, // SendGrid
+  /\bshp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}\b/, // Shopify
+  /\bdo[opr]_v1_[a-f0-9]{64}\b/, // DigitalOcean
+  /\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}/, // PyPI
+  /\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b/, // Telegram bot
+  /\bSK[a-f0-9]{32}\b/, // Twilio API key
+  /\bkey-[a-f0-9]{32}\b/, // Mailgun
+  /\bsq0(?:atp|csp)-[A-Za-z0-9_-]{22,}/, // Square
+  /\bdapi[a-f0-9]{32}\b/, // Databricks
+  /\blin_api_[A-Za-z0-9]{40}\b/, // Linear
+  /\bdp\.(?:st|ct|sa|scim|audit)\.[A-Za-z0-9_.-]{40,}/, // Doppler
+  /\bgsk_[A-Za-z0-9]{52}\b/, // Groq
+  /\br8_[A-Za-z0-9]{37}\b/, // Replicate
+  /\bxai-[A-Za-z0-9]{80}\b/, // xAI
+];
+
+const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
+
+// Other ways a key gets written that a model reads as easily as the key itself. Each finds a run of
+// text, decodes it, and the whole run is hidden if a credential is inside. Every run is one character
+// class repeated, so the scan stays linear on long text (patterns with an inner repeat were not: 144 s
+// on 200,000 letters); the callback decides whether the run is worth decoding.
+const DECODERS: [RegExp, (m: string) => string][] = [
+  [/[A-Za-z0-9+/_=-]{28,}/g, (m) => Buffer.from(m, 'base64').toString('utf8')], // base64
+  [/[A-Za-z0-9+/=\r\n]{40,}/g, (m) => (/\n/.test(m) ? Buffer.from(m.replace(/\s/g, ''), 'base64').toString('utf8') : '')], // base64 broken into lines
+  [/[0-9a-fA-F]{40,}/g, (m) => Buffer.from(m.length % 2 ? m.slice(1) : m, 'hex').toString('utf8')], // hex
+  [/[A-Za-z0-9_.~+%-]{20,}/g, (m) => { if ((m.match(/%[0-9a-fA-F]{2}/g)?.length ?? 0) < 3) return ''; try { return decodeURIComponent(m); } catch { return ''; } }], // percent-encoding
+  [/[A-Za-z0-9_.:&#;-]{20,}/g, (m) => (m.includes('&#') ? m.replace(/&#(x?)([0-9a-fA-F]{1,6});/g, (_, x, n) => String.fromCodePoint(Math.min(parseInt(n, x ? 16 : 10), 0x10ffff))) : '')], // HTML character references
 ];
 
 const PATTERNS: Record<PersonalKind, { re: RegExp | RegExp[]; ok?: (m: string) => boolean }> = {
@@ -65,15 +94,21 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
         return `[${kind} hidden by vantgate]`;
       });
     }
-    // A credential inside base64 is hidden too: the model can decode it as easily as read it.
-    // shortcut: keys split into parts or spread out with spaces are not found; mask by value with server.secrets where that matters.
-    if (kind === 'credentials')
-      text = text.replace(/[A-Za-z0-9+/_-]{28,65536}={0,2}/g, (m) => {
-        const plain = Buffer.from(m, 'base64').toString('utf8');
-        if (!CREDENTIALS.some((r) => r.test(plain))) return m;
-        count++;
-        return '[credentials hidden by vantgate]';
-      });
+    // A credential hidden by invisible characters or encoded is hidden too: the model can decode it as easily as read it.
+    // shortcut: keys split into parts, spread out with spaces or reversed are not found; mask by value with server.secrets where that matters.
+    if (kind === 'credentials') {
+      const visible = text.replace(INVISIBLE, '');
+      if (visible !== text && hasCredential(visible)) {
+        text = visible;
+        for (const r of PATTERNS.credentials.re as RegExp[]) text = text.replace(r, () => (count++, '[credentials hidden by vantgate]'));
+      }
+      for (const [run, decode] of DECODERS)
+        text = text.replace(run, (m) => {
+          if (!hasCredential(decode(m))) return m;
+          count++;
+          return '[credentials hidden by vantgate]';
+        });
+    }
   }
   return { text, count };
 }

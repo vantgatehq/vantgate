@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { maskPersonal } from '../src/privacy.ts';
 import { scan } from '../src/detect.ts';
 import { openAudit, verifyAudit } from '../src/audit.ts';
 import { openBugStore, scrubMessage, scrubStack } from '../src/bugs.ts';
@@ -805,4 +806,24 @@ test('policy: argument conditions apply to every item of a list argument', () =>
   assert.ok(!ok([]));
   assert.ok(!ok(['/srv/data/a', 3]));
   assert.ok(!ok([['/srv/data/a']]));
+});
+
+test('privacy: credentials in more formats and in common encodings are masked, in linear time', () => {
+  const H = '[credentials hidden by vantgate]';
+  const key = 'hf_' + 'Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb';
+  const gh = 'ghp_' + 'aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX2';
+  const hidden = (text: string) => !maskPersonal(text, ['credentials']).text.includes(key.slice(-10)) && !maskPersonal(text, ['credentials']).text.includes(gh.slice(-10));
+  assert.ok(hidden(`token ${key}`), 'Hugging Face format');
+  assert.ok(hidden(Buffer.from(`# deploy\nexport A=${gh}\nexport REGION=us-east-1\n`).toString('base64').replace(/.{1,40}/g, '$&\n')), 'base64 broken into lines');
+  assert.ok(hidden(Buffer.from(gh).toString('hex')), 'hex');
+  assert.ok(hidden('cb?t=' + [...gh].map((c) => '%' + c.charCodeAt(0).toString(16)).join('')), 'percent-encoded');
+  assert.ok(hidden(gh.slice(0, 3) + '&#95;' + gh.slice(4)), 'HTML character reference');
+  assert.ok(hidden(gh.slice(0, 6) + '\u200b' + gh.slice(6)), 'invisible character inside');
+  const plain = 'sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 and %20 spaces &#65; ok';
+  assert.equal(maskPersonal(plain, ['credentials']).text, plain, 'hashes, a little percent-encoding and entities alone are left');
+  for (const long of ['a'.repeat(200_000), 'ab.'.repeat(70_000), 'a%4'.repeat(70_000), '&#'.repeat(100_000), ('QUJD'.repeat(5) + '\n').repeat(10_000)]) {
+    const t = performance.now();
+    maskPersonal(long, ['credentials']);
+    assert.ok(performance.now() - t < 2000, 'a long result is scanned quickly');
+  }
 });
