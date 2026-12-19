@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
-import { openPins } from './pins.ts';
+import { openPins, otherServersTools } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { unpinnedPackage } from './configs.ts';
 import { LineReader } from './lines.ts';
@@ -90,7 +90,8 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     return; // already reported above
   }
   const pins = openPins(s.pinsFile, s.server, { readOnly: true });
-  const gate = createGate({ policy, pins, audit: () => {} });
+  const otherTools = otherServersTools(s.dir, s.pinsFile);
+  const gate = createGate({ policy, pins, audit: () => {}, otherTools });
   const replies = new Map<number, { raw: unknown; passed?: string }>();
   let wake: () => void = () => {};
   const onLine = (line: string) => {
@@ -148,10 +149,11 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     const all = ((list.raw as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((t) => t.name);
     const kept = new Set((JSON.parse(list.passed ?? '{}').result?.tools ?? []).map((t: { name: string }) => t.name));
     for (const name of all) {
+      if (otherTools.has(name)) say('warn', `tool ${name}: another server in this settings folder has a tool with the same name, so a call meant for one may reach the other`);
       const rule = policy.tools.get(name);
       if (!rule && policy.default === 'deny') say('info', `tool ${name}: not in the policy, so blocked and hidden`);
       else if (rule?.action === 'deny') say('info', `tool ${name}: denied by the policy, so hidden`);
-      else if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection, changed since it was pinned, or appeared after the list was approved)`);
+      else if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection, changed since it was pinned, or appeared after the list was approved; see vantgate pins)`);
       else if (!rule) say('warn', `tool ${name}: not in the policy, so allowed`);
       else
         say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.sink ? ', sends data out' : ''}${rule.perMinute ? `, at most ${rule.perMinute} calls a minute` : ''}`);

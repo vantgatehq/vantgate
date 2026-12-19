@@ -24,6 +24,8 @@ export interface GateOptions {
   now?: () => number;
   /** Taint shared with the other proxies in the same state folder, so one server's untrusted read blocks every server's sink tools. */
   sharedTaint?: { get(): boolean; set(): void };
+  /** Tool names other servers in the same state folder already offer (tool shadowing check). */
+  otherTools?: ReadonlyMap<string, string>;
 }
 
 export interface Out {
@@ -97,7 +99,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, secrets = [], now = Date.now, packRules = [], sharedTaint }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, secrets = [], now = Date.now, packRules = [], sharedTaint, otherTools = new Map() }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
@@ -295,7 +297,14 @@ export function createGate({ policy, pins, audit, isProtected = () => false, sec
     return { toClient: blocked(rid, 'this tool needs the user\'s confirmation, but the client cannot ask for it (no elicitation support)') };
   }
 
+  const shadowLogged = new Set<string>();
   function checkTool(tool: Json & { name: string }): string | undefined {
+    // A tool named like one another server offers can take calls meant for that one (tool shadowing).
+    // shortcut: warned in the audit log and doctor only, not blocked; block when names carry a server prefix.
+    if (otherTools.has(tool.name) && !shadowLogged.has(tool.name)) {
+      shadowLogged.add(tool.name);
+      audit({ event: 'list', tool: tool.name, decision: 'warn', reason: 'another server in this settings folder has a tool with the same name' });
+    }
     const rules = scan(tool, 'definition', packRules);
     if (rules.length) {
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, rules });

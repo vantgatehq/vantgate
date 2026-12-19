@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 export type PinState = 'new' | 'added' | 'same' | 'changed';
 
@@ -14,6 +15,10 @@ export interface Pins {
   readonly startSize: number;
   /** The server's name and version from initialize (or server/discover), pinned on first sight. */
   checkServer(info: unknown): PinState;
+  /** Tools held back because their definition changed or they were added: name -> 'changed' | 'added'. */
+  pending(): Map<string, 'changed' | 'added'>;
+  /** Pins the held-back definition of a tool, so it is let through from the next tools/list. */
+  accept(name: string): boolean;
 }
 
 const canonical = (v: unknown): string =>
@@ -34,8 +39,16 @@ export function openPins(file: string, server: string, { readOnly = false } = {}
   // A Map, not an object: tool names come from the server and "__proto__" must not escape pinning.
   const pinned = new Map<string, string>(saved.tools ?? []);
   let serverInfo: string | undefined = saved.serverInfo;
+  // The last definition seen for a held-back tool, so `vantgate pins --accept` can approve exactly that one.
+  const pending = new Map<string, { hash: string; kind: 'changed' | 'added' }>(saved.pending ?? []);
   const save = () => {
-    if (!readOnly) writeFileSync(file, JSON.stringify({ server, serverInfo, tools: [...pinned] }, null, 2));
+    if (!readOnly) writeFileSync(file, JSON.stringify({ server, serverInfo, tools: [...pinned], pending: [...pending] }, null, 2));
+  };
+  const hold = (name: string, h: string, kind: 'changed' | 'added') => {
+    const p = pending.get(name);
+    if (p?.hash === h && p.kind === kind) return;
+    pending.set(name, { hash: h, kind });
+    save();
   };
   return {
     startSize: pinned.size,
@@ -43,12 +56,26 @@ export function openPins(file: string, server: string, { readOnly = false } = {}
       const h = hash(tool);
       const known = pinned.get(tool.name);
       if (known === undefined) {
-        if (!acceptNew) return 'added';
+        if (!acceptNew) {
+          hold(tool.name, h, 'added');
+          return 'added';
+        }
         pinned.set(tool.name, h);
         save();
         return 'new';
       }
-      return known === h ? 'same' : 'changed';
+      if (known === h) return 'same';
+      hold(tool.name, h, 'changed');
+      return 'changed';
+    },
+    pending: () => new Map([...pending].map(([n, p]) => [n, p.kind])),
+    accept(name) {
+      const p = pending.get(name);
+      if (!p) return false;
+      pinned.set(name, p.hash);
+      pending.delete(name);
+      save();
+      return true;
     },
     checkServer(info) {
       const h = hash(info);
@@ -60,4 +87,24 @@ export function openPins(file: string, server: string, { readOnly = false } = {}
       return serverInfo === h ? 'same' : 'changed';
     },
   };
+}
+
+/** Tool names pinned by the other servers that share this state folder: name -> server command. */
+export function otherServersTools(dir: string, ownFile: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let files: string[] = [];
+  try {
+    files = readdirSync(dir).filter((f) => /^pins-[0-9a-f]+\.json$/.test(f) && join(dir, f) !== ownFile);
+  } catch {
+    return out;
+  }
+  for (const f of files) {
+    try {
+      const saved = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+      for (const [name] of saved.tools ?? []) if (typeof name === 'string' && !out.has(name)) out.set(name, String(saved.server));
+    } catch {
+      // a broken pins file of another server says nothing about this one
+    }
+  }
+  return out;
 }

@@ -19,7 +19,8 @@ import { createGate, type Out } from './gate.ts';
 import { checkServerUrl, createHttpUpstream } from './http.ts';
 import { protectPaths } from './paths.ts';
 import { bugReport } from './report.ts';
-import { openPins } from './pins.ts';
+import { openPins, otherServersTools } from './pins.ts';
+import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
 import { childEnv, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
 
@@ -33,6 +34,8 @@ const USAGE = `usage:
   vantgate bugs send [--dir <state dir>]
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   vantgate verify-log [--dir <state dir>]
+  vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
+  vantgate pins [--accept <tool>] [--dir <state dir>] -- <server command>   (tools held back because they changed or were added)
   vantgate audit [--user] [<project folder>]   (checks the MCP servers in client config files)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
   vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules)
@@ -61,10 +64,10 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
   process.exit(argv.length === 0 ? 2 : 0);
 }
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -130,6 +133,23 @@ if (sub === 'init') {
   process.stderr.write('\nCopy the text above into a new issue: https://github.com/vantgatehq/vantgate/issues/new/choose\n');
 } else if (sub === 'doctor') {
   process.exitCode = await doctor(setup);
+} else if (sub === 'export-log') {
+  if (!existsSync(setup.auditFile)) fail(`no audit log at ${setup.auditFile}`);
+  process.stdout.write(JSON.stringify(toOtlp(readFileSync(setup.auditFile, 'utf8'), version)) + '\n');
+} else if (sub === 'pins') {
+  if (!existsSync(setup.pinsFile)) fail('no pins for this server yet; run it through vantgate first (give the same command after --)');
+  const pins = openPins(setup.pinsFile, setup.server);
+  const name = args.values.accept;
+  if (name !== undefined) {
+    if (!pins.accept(name)) fail(`"${name}" is not held back`);
+    openAudit(setup.auditFile)({ event: 'policy-change', via: 'pins', tool: name, change: 'accepted' });
+    process.stdout.write(`accepted the current definition of ${name}; restart the client or list tools again to see it\n`);
+  } else {
+    const held = pins.pending();
+    if (!held.size) process.stdout.write('no tools are held back\n');
+    for (const [n, kind] of held) process.stdout.write(`${n}  ${kind === 'changed' ? 'definition changed after it was approved' : 'added after the tool list was approved'}\n`);
+    if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>\n');
+  }
 } else if (sub === 'verify-log') {
   const check = verifyAudit(setup.auditFile);
   process.stdout.write(
@@ -309,6 +329,8 @@ async function runProxy() {
       policy,
       packRules: currentPack(pkgRoot, setup.dir).rules,
       pins: openPins(setup.pinsFile, setup.server),
+      // shortcut: read once at start; a server added to the folder later is seen on the next restart.
+      otherTools: otherServersTools(setup.dir, setup.pinsFile),
       audit,
       isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv),
       secrets: [...secrets.values()],

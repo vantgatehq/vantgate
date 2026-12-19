@@ -262,13 +262,16 @@ The server receives only the basic variables it needs to run (such as `PATH`) pl
 
 - `audit.jsonl`: the decision log. One line per decision with the tool name, allow or block, and the reason. Argument values are never logged. Each line contains the hash of the line before it.
 - `audit.jsonl.head`: the hash of the last line and the line count, so truncation is detected too.
-- `pins-*.json`: hashes of the approved tool definitions and of the server's name and version. If a legitimate server update gets blocked, delete this file to approve the new version.
+- `pins-*.json`: hashes of the approved tool definitions and of the server's name and version, and of tools held back because they changed or were added. `vantgate pins -- <server command>` lists the held-back tools; after reading a tool in the server, `vantgate pins --accept <tool> -- <server command>` approves exactly the definition that was held back. A server whose name or version changed is approved by deleting its pins file.
+- If another server in the same state folder already offers a tool with the same name, the audit log and `vantgate doctor` warn about it (tool shadowing: calls meant for one server may reach the other). It is a warning only, so two copies of one server on different folders also trigger it.
 
 To check that the log hasn't been altered:
 
 ```
 vantgate verify-log
 ```
+
+The audit log is always on. To send it to a log system, `vantgate export-log` prints it as OpenTelemetry logs in the OTLP/JSON encoding, one record per line, which an OpenTelemetry Collector accepts at `/v1/logs`.
 
 Vantgate won't start if the policy file or the state folder is inside the project folder (where Vantgate was started) or inside a folder named in the server command, because the server could then edit them and switch the checks off.
 
