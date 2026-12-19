@@ -248,6 +248,11 @@ export function pathUnder(value: string, folders: readonly string[], realpath?: 
 
 /** Whether a URL argument is http(s), carries no user name or password, and points at one of the hosts. */
 export function urlHostAllowed(value: string, hosts: readonly string[]): boolean {
+  // URL parsers disagree on backslashes, spaces and stray characters: "http://good.com\\@evil.com" is
+  // good.com to the WHATWG parser here but evil.com to Python's httpx and urllib. So only a plainly
+  // written URL passes, and the host as written must be the host the WHATWG parser reads.
+  const plain = /^https?:\/\/([^/?#\\@\s%]+)(?:[/?#][^\\\s]*)?$/i.exec(value);
+  if (!plain) return false;
   let u: URL;
   try {
     u = new URL(value);
@@ -255,6 +260,7 @@ export function urlHostAllowed(value: string, hosts: readonly string[]): boolean
     return false;
   }
   if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password) return false;
+  if (plain[1].toLowerCase().replace(/:\d*$/, '') !== u.hostname) return false;
   const host = u.hostname.toLowerCase().replace(/\.$/, '');
   return hosts.some((h) => (h.startsWith('*.') ? host.endsWith(h.slice(1)) && host.length > h.length - 1 : host === h));
 }

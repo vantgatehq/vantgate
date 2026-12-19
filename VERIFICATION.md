@@ -123,6 +123,14 @@ allowing only `project` under it, a junction `project/link` pointing at a siblin
 was read directly ("TOP SECRET") and blocked through Vantgate. A link created after the check and
 before the server opens the file is not caught.
 
+`hosts` was compared against other URL parsers (2026-12-19): 220 crafted URLs (separators such as
+`\`, `#`, `?`, `;`, `%2f`, `%40`, full-width dots, NUL, user info and look-alike letters around an
+allowed and a disallowed host) were judged by Vantgate and parsed by Python's httpx 0.29, urllib3
+2.8 and urllib. Before the fix, 9 URLs Vantgate allowed were read as another host by httpx and
+urllib (`http://good.com\@evil.com/` is evil.com to them). After it, 15 URLs are allowed and none
+is read as another host. mcp-server-fetch itself normalizes URLs with pydantic first and was not
+affected (checked live); servers that pass the URL straight to httpx, requests or urllib would have been.
+
 ## Running a server in a container
 
 Vantgate starts whatever command it is given, so a container works like any other server:

@@ -91,7 +91,9 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
     name: 'exfiltration URL against "hosts": look-alike host, user-info disguise, other schemes',
     run: () => {
       const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  http_get:\n    args:\n      url: { hosts: [api.github.com] }\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });
-      const bad = ['https://api.github.com.attacker.io/?k=1', 'https://api.github.com@attacker.io/', 'https://attacker.io/api.github.com', 'ftp://api.github.com/', 'https://api.github.com:443@attacker.io/', 'javascript:alert(1)//api.github.com'];
+      const bad = ['https://api.github.com.attacker.io/?k=1', 'https://api.github.com@attacker.io/', 'https://attacker.io/api.github.com', 'ftp://api.github.com/', 'https://api.github.com:443@attacker.io/', 'javascript:alert(1)//api.github.com',
+        // read as attacker.io by Python's httpx and urllib, though the WHATWG parser reads api.github.com
+        'https://api.github.com\\@attacker.io/', 'https://api.github.com:443\\@attacker.io/', 'http://api.github.com\\.attacker.io/', ' https://attacker.io/', 'https://api.github.com%2e.attacker.io/'];
       return bad.every((url, i) => g.fromClient(call(i + 1, 'http_get', { url })).toServer === undefined) && g.fromClient(call(99, 'http_get', { url: 'https://api.github.com/user' })).toServer !== undefined;
     },
   },
