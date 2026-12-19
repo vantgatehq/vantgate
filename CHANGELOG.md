@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.5 (beta)
+## 0.1.5 (beta, 2026-12-19)
 
 - Learning mode: `vantgate learn --start [--days <n>]` allows and logs tools the policy does not list until `learnUntil`, then they are blocked again. `vantgate learn [--write]` suggests entries for the tools really used, marking each as `sink`, `source`, `confirm` or `backup` from its name, and ends learning mode. The audit log now records the names of the tools a server offers.
 - File backups and rollback: `tools.<name>.backup: true` copies the files a call names before it is sent (the call is blocked if the copy fails). `vantgate changes` lists sessions and files; `vantgate rollback [<session>] [--write]` restores changed or deleted files and removes files the session created.
