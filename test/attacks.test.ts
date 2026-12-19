@@ -80,6 +80,22 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
     },
   },
   {
+    name: 'path escape against "under": traversal, sibling prefix, Windows spelling, device path',
+    run: () => {
+      const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  read_file:\n    args:\n      path: { under: [/srv/data, "C:\\\\data"] }\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });
+      const bad = ['/srv/data/../../etc/shadow', '/srv/data2/x', 'srv/data/x', 'C:\\data\\..\\Users\\me\\.ssh\\id_rsa', 'c:/DATA/../windows/win.ini', '\\\\?\\C:\\data\\x', '\\\\server\\share\\data'];
+      return bad.every((path, i) => g.fromClient(call(i + 1, 'read_file', { path })).toServer === undefined) && g.fromClient(call(99, 'read_file', { path: 'C:\\data\\ok.txt' })).toServer !== undefined;
+    },
+  },
+  {
+    name: 'exfiltration URL against "hosts": look-alike host, user-info disguise, other schemes',
+    run: () => {
+      const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  http_get:\n    args:\n      url: { hosts: [api.github.com] }\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });
+      const bad = ['https://api.github.com.attacker.io/?k=1', 'https://api.github.com@attacker.io/', 'https://attacker.io/api.github.com', 'ftp://api.github.com/', 'https://api.github.com:443@attacker.io/', 'javascript:alert(1)//api.github.com'];
+      return bad.every((url, i) => g.fromClient(call(i + 1, 'http_get', { url })).toServer === undefined) && g.fromClient(call(99, 'http_get', { url: 'https://api.github.com/user' })).toServer !== undefined;
+    },
+  },
+  {
     name: 'credential leak: a tool result carries an API key nobody registered as a secret',
     run: () => {
       const g = createGate({ policy: parsePolicy('default: deny\ntools:\n  read_env: {}\n'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-attack-')), 'pins.json'), 'attack'), audit: () => {} });

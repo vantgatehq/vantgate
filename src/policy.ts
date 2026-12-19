@@ -5,9 +5,19 @@ import { PERSONAL_KINDS, type PersonalKind } from './privacy.ts';
 
 export type Mode = 'block' | 'warn';
 
+/** Conditions on one argument; every one given must hold. */
+export interface ArgRule {
+  /** A regular expression the value (as written and with "." and ".." resolved) must match. */
+  pattern?: RegExp;
+  /** The value must be an absolute path inside one of these folders, after "." and ".." are resolved. */
+  under?: string[];
+  /** The value must be an http(s) URL whose host is one of these (exact, or "*.example.com" for subdomains). */
+  hosts?: string[];
+}
+
 export interface ToolRule {
   action: 'allow' | 'deny';
-  args: Map<string, RegExp>;
+  args: Map<string, ArgRule>;
   /** Its results are untrusted text (web pages, issues, mail): reading them taints the session. */
   source: boolean;
   /** It can send data out (mail, HTTP, posting): refused once the session is tainted. */
@@ -111,15 +121,31 @@ export function parsePolicy(text: string): Policy {
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
     const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'perMinute', 'confirm', 'backup']);
-    const args = new Map<string, RegExp>();
+    const args = new Map<string, ArgRule>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
-      const { pattern } = rec(a, `tools.${name}.args.${arg}`, ['pattern']);
-      if (typeof pattern !== 'string') throw new Error(`policy: tools.${name}.args.${arg}.pattern must be a string`);
-      try {
-        args.set(arg, new RegExp(pattern));
-      } catch {
-        throw new Error(`policy: tools.${name}.args.${arg}.pattern is not a valid regular expression`);
+      const where = `tools.${name}.args.${arg}`;
+      const { pattern, under, hosts } = rec(a, where, ['pattern', 'under', 'hosts']);
+      const r: ArgRule = {};
+      if (pattern !== undefined) {
+        if (typeof pattern !== 'string') throw new Error(`policy: ${where}.pattern must be a string`);
+        try {
+          r.pattern = new RegExp(pattern);
+        } catch {
+          throw new Error(`policy: ${where}.pattern is not a valid regular expression`);
+        }
       }
+      if (under !== undefined) {
+        if (!Array.isArray(under) || !under.length || !under.every((d) => typeof d === 'string' && isAbsolutePath(d)))
+          throw new Error(`policy: ${where}.under must be a list of absolute folder paths`);
+        r.under = under.map((d) => normalizePath(d));
+      }
+      if (hosts !== undefined) {
+        if (!Array.isArray(hosts) || !hosts.length || !hosts.every((h) => typeof h === 'string' && /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(h)))
+          throw new Error(`policy: ${where}.hosts must be a list of host names, such as api.github.com or *.example.com`);
+        r.hosts = hosts.map((h) => h.toLowerCase());
+      }
+      if (!r.pattern && !r.under && !r.hosts) throw new Error(`policy: ${where} needs pattern, under or hosts`);
+      args.set(arg, r);
     }
     tools.set(name, {
       action: oneOf(tool.action ?? 'allow', ['allow', 'deny'], `tools.${name}.action`),
@@ -183,13 +209,45 @@ export function resolvedPath(v: string): string {
   return (v.includes('\\') ? win32 : posix).normalize(v);
 }
 
+const isAbsolutePath = (p: string) => posix.isAbsolute(p) || /^[a-z]:[\\/]/i.test(p) || /^\\\\[^\\]/.test(p);
+const isWindowsPath = (p: string) => /^[a-z]:[\\/]/i.test(p) || p.startsWith('\\\\');
+/** "." and ".." resolved, one separator, no trailing separator; Windows paths lower-cased (case-insensitive there). */
+function normalizePath(p: string): string {
+  if (isWindowsPath(p)) return win32.normalize(p).replace(/\\+$/, '').toLowerCase();
+  return posix.normalize(p).replace(/\/+$/, '') || '/';
+}
+
+/** Whether a path argument is an absolute path inside one of the folders (lexically: symlinks are the server's side). */
+export function pathUnder(value: string, folders: readonly string[]): boolean {
+  if (!isAbsolutePath(value) || value.includes('\0')) return false;
+  const p = normalizePath(value);
+  const sep = isWindowsPath(value) ? '\\' : '/';
+  return folders.some((f) => isWindowsPath(f) === isWindowsPath(value) && (p === f || p.startsWith(f.endsWith(sep) ? f : f + sep)));
+}
+
+/** Whether a URL argument is http(s), carries no user name or password, and points at one of the hosts. */
+export function urlHostAllowed(value: string, hosts: readonly string[]): boolean {
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return false;
+  }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  return hosts.some((h) => (h.startsWith('*.') ? host.endsWith(h.slice(1)) && host.length > h.length - 1 : host === h));
+}
+
 export function decide(policy: Policy, tool: string, args: unknown, learning = false): string | undefined {
   const rule = policy.tools.get(tool);
   if (!rule) return policy.default === 'allow' || learning ? undefined : 'this tool is not listed in the policy';
   if (rule.action === 'deny') return 'this tool is denied by the policy';
-  for (const [key, re] of rule.args) {
+  for (const [key, r] of rule.args) {
     const value = isRec(args) ? args[key] : undefined;
-    if (typeof value !== 'string' || !re.test(value) || !re.test(resolvedPath(value))) return `argument "${key}" does not match the policy`;
+    if (typeof value !== 'string') return `argument "${key}" does not match the policy`;
+    if (r.pattern && (!r.pattern.test(value) || !r.pattern.test(resolvedPath(value)))) return `argument "${key}" does not match the policy`;
+    if (r.under && !pathUnder(value, r.under)) return `argument "${key}" is not inside the folders the policy allows`;
+    if (r.hosts && !urlHostAllowed(value, r.hosts)) return `argument "${key}" is not a URL on a host the policy allows`;
   }
   return undefined;
 }

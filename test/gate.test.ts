@@ -732,3 +732,42 @@ test('export-log: audit lines become OTLP/JSON log records', () => {
   assert.equal(recs[1]!.severityText, 'INFO');
   assert.deepEqual(recs[1]!.attributes, [{ key: 'vantgate.n', value: { intValue: '3' } }]);
 });
+
+test('policy: "under" keeps path arguments inside folders, ".." and Windows spellings included', () => {
+  const p = parsePolicy('default: deny\ntools:\n  read_file:\n    args:\n      path: { under: [/srv/data, "C:\\\\Work"] }\n');
+  const ok = (path: string) => decide(p, 'read_file', { path }) === undefined;
+  assert.ok(ok('/srv/data/a.txt'));
+  assert.ok(ok('/srv/data'));
+  assert.ok(ok('/srv/data/x/../b.txt'));
+  assert.ok(ok('C:\\Work\\notes.md'));
+  assert.ok(ok('c:/work/sub/notes.md'), 'Windows paths are case-insensitive and take either slash');
+  assert.ok(!ok('/srv/data/../../etc/passwd'));
+  assert.ok(!ok('/srv/database/x'), 'a sibling folder with the same prefix is outside');
+  assert.ok(!ok('/srv/data/\0../../etc/passwd'));
+  assert.ok(!ok('data/a.txt'), 'relative paths are refused: the server decides what they mean');
+  assert.ok(!ok('~/a.txt'));
+  assert.ok(!ok('C:\\Work\\..\\Windows\\win.ini'));
+  assert.ok(!ok('\\\\?\\C:\\Work\\x'), 'device paths are refused');
+  assert.ok(!ok('D:\\Work\\x'));
+  assert.match(decide(p, 'read_file', { path: '/etc/passwd' })!, /not inside the folders/);
+  assert.match(decide(p, 'read_file', {})!, /does not match/);
+  assert.throws(() => parsePolicy('tools: { a: { args: { p: { under: [relative/dir] } } } }'), /absolute folder paths/);
+  assert.throws(() => parsePolicy('tools: { a: { args: { p: {} } } }'), /needs pattern, under or hosts/);
+});
+
+test('policy: "hosts" limits URL arguments to named hosts', () => {
+  const p = parsePolicy('default: deny\ntools:\n  fetch:\n    args:\n      url: { hosts: [api.github.com, "*.example.com"] }\n');
+  const ok = (url: string) => decide(p, 'fetch', { url }) === undefined;
+  assert.ok(ok('https://api.github.com/repos/x'));
+  assert.ok(ok('https://API.GitHub.com./x'));
+  assert.ok(ok('http://docs.example.com/a'));
+  assert.ok(!ok('https://example.com/'), '"*.example.com" means subdomains only');
+  assert.ok(!ok('https://evil-example.com/'));
+  assert.ok(!ok('https://api.github.com.evil.io/'));
+  assert.ok(!ok('https://api.github.com@evil.io/'), 'user info is the classic disguise');
+  assert.ok(!ok('https://user:pw@api.github.com/'));
+  assert.ok(!ok('file:///etc/passwd'));
+  assert.ok(!ok('api.github.com/x'), 'not a URL');
+  assert.match(decide(p, 'fetch', { url: 'https://evil.io' })!, /not a URL on a host/);
+  assert.throws(() => parsePolicy('tools: { a: { args: { u: { hosts: ["https://x.com"] } } } }'), /host names/);
+});

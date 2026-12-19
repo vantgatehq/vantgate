@@ -14,6 +14,7 @@
 - `vantgate export-log`: the audit log as OpenTelemetry logs (OTLP/JSON).
 - `vantgate audit` also finds keys and tokens in published formats (GitHub, OpenAI, Anthropic, AWS, Slack, Stripe and others) under any env or header name, on the command line and in server URLs. The value is never printed.
 - Checked: servers in Docker containers (mcp/filesystem, mcp/fetch) behind Vantgate, with folder and network isolation; see VERIFICATION.md.
+- Argument conditions without regular expressions: `args.<name>.under: [folders]` allows only absolute paths inside those folders after `.` and `..` are resolved (relative and device paths refused, Windows paths compared case-insensitively with either slash), and `args.<name>.hosts: [hosts]` allows only http(s) URLs on those hosts (`*.example.com` for subdomains; URLs with a user name or password refused).
 - Credentials inside base64 are masked.
 - `scripts/compat.mjs` runs real servers directly and through Vantgate and compares the results; CI runs it against ten servers.
 - Two new detection rules in the pack: text telling the model to send secrets to an address, and markdown images whose URL has a placeholder for the model to fill in.

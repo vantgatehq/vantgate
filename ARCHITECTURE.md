@@ -106,7 +106,7 @@ MCP 서버 (자식 프로세스)
 - `tools.<이름>.backup`: 부르기 전에 인자에 적힌 파일(`path`, `source`, `destination` 등 맨 위 인자)을 상태 폴더의 `changes/<세션>/`에 복사. 복사 실패 시 호출 차단
 - `server.allowPrivateNetwork`: 원격 서버 주소가 사설망 주소로 풀려도 되는지(기본 false). 메타데이터·링크 로컬 주소는 항상 거부, 이 PC 주소는 `localhost`·`127.x`로 직접 적었을 때만 허용
 - `limits.maxMessageBytes`, `limits.maxDepth`, `limits.callTimeoutSeconds`
-- `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `source`, `sink`, `perMinute`(60초 안의 최대 호출 수), `confirm`(호출마다 사용자 확인)
+- `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `args.<인자>.under`(이 폴더들 안의 절대 경로만, `..` 정리 후), `args.<인자>.hosts`(이 호스트의 http(s) URL만, `*.도메인`은 하위 도메인), `source`, `sink`, `perMinute`(60초 안의 최대 호출 수), `confirm`(호출마다 사용자 확인)
 
 ## 6. 지금 버전의 한계
 
