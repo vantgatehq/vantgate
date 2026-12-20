@@ -52,6 +52,8 @@ export interface Policy {
     bearer: string | undefined;
     /** A remote server may resolve to a private network address (10/8, 192.168/16, ...). Cloud metadata addresses stay blocked. */
     allowPrivateNetwork: boolean;
+    /** Refuse to start a package runner (npx, uvx, docker run, ...) whose package is not pinned to one exact release. */
+    requirePinned: boolean;
   };
   limits: { maxMessageBytes: number; maxDepth: number; callTimeoutSeconds: number };
   /** An outside program that judges tool results after the built-in rules pass them (see classifier.ts). */
@@ -157,7 +159,7 @@ export function parsePolicy(text: string): Policy {
       backup: bool(tool.backup, `tools.${name}.backup`),
     });
   }
-  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork']);
+  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned']);
   const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
@@ -172,6 +174,7 @@ export function parsePolicy(text: string): Policy {
       requests: names(server.requests, 'server.requests', OPTIONAL_SERVER_REQUESTS),
       bearer: bearer(server.bearer, names(server.secrets, 'server.secrets')),
       allowPrivateNetwork: bool(server.allowPrivateNetwork, 'server.allowPrivateNetwork'),
+      requirePinned: bool(server.requirePinned, 'server.requirePinned'),
     },
     limits: {
       maxMessageBytes: int(limits.maxMessageBytes, 4 * 1024 * 1024, 1024, 'limits.maxMessageBytes'),

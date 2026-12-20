@@ -81,7 +81,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   } else if (s.command) {
     // A package runner fetches whatever version is newest today unless the version is written down.
     const pkg = unpinnedPackage([s.command, ...s.commandArgs]);
-    if (pkg) say('warn', `the server package "${pkg}" has no version; write it as ${pkg}@<version> so an update cannot slip in`);
+    if (pkg) say('warn', `the server package "${pkg}" is not pinned to one exact release; write an exact version (name@1.2.3, name==1.2.3, image@sha256:...) so a new or hijacked release cannot slip in`);
     if (policy) await probe(s, policy, say);
   } else {
     say('info', 'add "-- <server command>" to also check which tools the server would offer');

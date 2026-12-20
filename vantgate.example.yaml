@@ -31,6 +31,9 @@ server:
   # bearer: REMOTE_TOKEN
   # 원격 서버 주소가 사설망(10.x, 192.168.x 등)을 가리켜도 되는지 (기본 false). 클라우드 메타데이터 주소는 항상 거부합니다.
   # allowPrivateNetwork: false
+  # 서버 명령이 정확한 버전 하나로 고정되지 않은 패키지(npx, uvx, docker run 등)를 실행하면 시작하지 않음 (기본 false: 경고만).
+  # 고정 예: name@1.2.3, name==1.2.3, image@sha256:...
+  # requirePinned: false
 
 limits:
   maxMessageBytes: 4194304   # 이보다 큰 메시지는 버림 (기본 4 MiB)

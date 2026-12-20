@@ -103,12 +103,41 @@ export function behindVantgate(spec: Json): { inner: string[]; url?: string } | 
   return { inner: dash >= 0 ? rest.slice(dash + 1) : [] };
 }
 
-/** A package runner (npx, uvx, ...) with a package that has no version, so it fetches whatever is newest. */
+const EXACT = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
+// docker/podman run options that take the next word as their value.
+const DOCKER_VALUE = new Set(['-e', '--env', '--env-file', '-v', '--volume', '--mount', '--name', '-p', '--publish', '--network', '--net', '-w', '--workdir', '-u', '--user', '--entrypoint', '-l', '--label', '--platform', '-m', '--memory', '--cpus', '--add-host', '--hostname', '-h', '--device', '--cap-add', '--cap-drop', '--security-opt', '--tmpfs', '--ulimit', '--pull', '--restart', '--log-driver', '--ipc', '--pid']);
+
+/**
+ * The package or image a package runner fetches, when it is not pinned to one exact release: no version,
+ * a range or a tag (`latest`, `^1.2`, `1`), or a container image without an `@sha256:` digest. What runs can
+ * then change on any start, which is how a hijacked release reaches users. undefined when pinned or not a runner.
+ * shortcut: docker options with a value not in DOCKER_VALUE are taken for the image; add them as they turn up.
+ */
 export function unpinnedPackage(cmd: string[]): string | undefined {
-  const runner = cmd.findIndex((w) => /^(npx|uvx|bunx|dlx)$/.test(base(w)));
-  const pkg = runner < 0 ? undefined : cmd.slice(runner + 1).find((w) => !w.startsWith('-'));
+  const words = cmd.map((w, i) => (i === 0 || /^(npx|uvx|bunx|pnpx|pnpm|yarn|npm|pipx|bun|docker|podman|nerdctl)(\.(cmd|exe))?$/i.test(base(w)) ? base(w) : w));
+  const at = words.findIndex((w, i) => /^(npx|uvx|bunx|pnpx)$/.test(w) || (/^(pnpm|yarn)$/.test(w) && words[i + 1] === 'dlx') || (w === 'npm' && words[i + 1] === 'exec') || (w === 'pipx' && words[i + 1] === 'run') || (w === 'bun' && words[i + 1] === 'x') || (/^(docker|podman|nerdctl)$/.test(w) && words[i + 1] === 'run'));
+  if (at < 0) return undefined;
+  const runner = words[at]!;
+  const rest = cmd.slice(at + (/^(npx|uvx|bunx|pnpx)$/.test(runner) ? 1 : 2));
+  if (/^(docker|podman|nerdctl)$/.test(runner)) {
+    let i = 0;
+    while (i < rest.length && rest[i]!.startsWith('-')) i += DOCKER_VALUE.has(rest[i]!) ? 2 : 1;
+    const image = rest[i];
+    return image && !/@sha256:[0-9a-f]{64}$/i.test(image) ? image : undefined;
+  }
+  // The package: a --package/--from value if given, else the first word that is not an option.
+  let pkg: string | undefined;
+  for (let i = 0; i < rest.length && !pkg; i++) {
+    const w = rest[i]!;
+    const opt = /^(?:--package|-p|--from|--spec)(?:=(.*))?$/.exec(w);
+    if (opt) pkg = opt[1] ?? rest[i + 1];
+    else if (w === '--') pkg = rest[i + 1];
+    else if (!w.startsWith('-')) pkg = w;
+  }
   if (!pkg) return undefined;
-  return pkg.slice(1).includes('@') || pkg.includes('==') ? undefined : pkg;
+  const npmVersion = /^(@?[^@]+)@(.+)$/.exec(pkg)?.[2];
+  const pyVersion = /^[A-Za-z0-9_.\-\[\],]+==([^,;*]+)$/.exec(pkg)?.[1];
+  return (npmVersion && EXACT.test(npmVersion)) || (pyVersion && EXACT.test(pyVersion.trim())) ? undefined : pkg;
 }
 
 const SECRET_NAME = /token|secret|passw|api[_-]?key|private[_-]?key|credential|^pat$|auth/i;
@@ -135,7 +164,7 @@ function checkCommand(cmd: string[], project: boolean, say: (level: Level, text:
     if (local(target)) say('warn', `runs ${target} from inside this project; anyone who can change the repository changes what runs on your machine`);
   }
   const pkg = unpinnedPackage(cmd);
-  if (pkg) say('warn', `the package "${pkg}" has no version, so every start fetches whatever is newest; write ${pkg}@<version>`);
+  if (pkg) say('warn', `the package "${pkg}" is not pinned to one exact release, so every start may fetch a newer one (a hijacked release would run too); write an exact version such as name@1.2.3, name==1.2.3, or an image@sha256:... digest`);
 }
 
 function originOf(url: string) {

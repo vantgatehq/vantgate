@@ -99,6 +99,7 @@ npm install -g vantgate
    서버 패키지에는 버전을 붙이세요. 붙이지 않으면 실행할 때마다 최신 버전을 받아 옵니다(`doctor`가 경고합니다).
 
 4. 원격 서버는 명령 대신 `--url`로 주소를 줍니다. 클라이언트와는 그대로 stdio로 말하고, 서버에는 Streamable HTTP(2026-07-28, 또는 세션을 쓰는 2025-11-25 방식)로 보냅니다. `localhost`가 아니면 `https`만 받습니다. 사설망(`10.x`, `192.168.x` 등)에 있는 서버는 정책에 `server.allowPrivateNetwork: true`를 적어야 하고, 클라우드 메타데이터 주소는 항상 거부합니다.
+5. 서버 패키지는 정확한 버전 하나로 고정하세요(`npx -y 이름@1.2.3`, `uvx 이름==1.2.3`, `docker run 이미지@sha256:...`). 버전이 없으면 실행할 때마다 최신판을 받아 오므로, 해킹된 배포판이 나오면 다음 실행 때 내 PC에서 돌아갑니다. Vantgate는 이런 서버를 시작할 때 경고하고, `vantgate audit`과 `doctor`도 알려 줍니다. 정책에 `server.requirePinned: true`를 적으면 아예 시작하지 않습니다. 처음 기록한 서버 이름이나 버전과 다르게 응답하면 호출을 막습니다(`onToolChange`).
 
 5. 프로젝트를 IDE로 열기 전에 그 안의 MCP 설정을 점검하세요. 일부 IDE는 폴더를 여는 순간 설정에 적힌 서버를 실행합니다. `vantgate audit <프로젝트 폴더>`, 내 클라이언트 설정까지 보려면 `vantgate audit --user`. 문제가 있으면 1로 끝나고, 찾은 비밀값은 출력하지 않습니다. `vantgate wrap .mcp.json`은 바뀔 내용만 보여 주고, `--write`를 붙이면 원래 파일을 `.mcp.json.before-vantgate`로 남기고 저장합니다.
 

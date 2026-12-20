@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { auditConfig, behindVantgate, parseConfig, serversIn, wrapConfig } from '../src/configs.ts';
+import { auditConfig, behindVantgate, parseConfig, serversIn, unpinnedPackage, wrapConfig } from '../src/configs.ts';
 import { suggestLimits } from '../src/doctor.ts';
 import { feedbackUrl } from '../src/feedback.ts';
 import { parsePolicy } from '../src/policy.ts';
@@ -28,7 +28,7 @@ test('audit: flags servers that are not behind vantgate and the risky ways a con
   const f = auditConfig('.mcp.json', RISKY, true);
   assert.equal(levelOf(f, 'safe', /behind vantgate/), 'info');
   assert.equal(levelOf(f, 'unpinned', /not behind vantgate/), 'warn');
-  assert.equal(levelOf(f, 'unpinned', /has no version/), 'warn');
+  assert.equal(levelOf(f, 'unpinned', /not pinned/), 'warn');
   assert.equal(levelOf(f, 'inline', /inline/), 'fail');
   assert.equal(levelOf(f, 'local', /from inside this project/), 'warn');
   assert.equal(levelOf(f, 'local', /env GITHUB_TOKEN/), 'warn');
@@ -39,7 +39,7 @@ test('audit: flags servers that are not behind vantgate and the risky ways a con
   assert.equal(levelOf(auditConfig('~/.cursor/mcp.json', RISKY, false), 'local', /from inside this project/), undefined);
   // Wrapped servers are checked by what vantgate runs.
   const wrappedUnpinned = JSON.stringify({ mcpServers: { a: { command: 'cmd', args: ['/c', 'vantgate', '--', 'cmd', '/c', 'npx', '-y', 'pkg'] } } });
-  assert.equal(levelOf(auditConfig('x', wrappedUnpinned, true), 'a', /"pkg" has no version/), 'warn');
+  assert.equal(levelOf(auditConfig('x', wrappedUnpinned, true), 'a', /"pkg" is not pinned/), 'warn');
   assert.equal(levelOf(auditConfig('x', wrappedUnpinned, true), 'a', /inline/), undefined, 'cmd /c with a plain program is the normal Windows launcher');
   assert.equal(auditConfig('x', '{ nope', true)[0]!.level, 'fail');
 });
@@ -138,4 +138,19 @@ test('feedback: the link opens the chosen GitHub form with version and platform 
   assert.equal(u.searchParams.get('version'), '9.9.9');
   assert.match(u.searchParams.get('environment')!, /Node \d+/);
   for (const t of ['feedback', 'bug', 'false-positive', 'feature']) assert.ok(existsSync(join(import.meta.dirname, '..', '.github', 'ISSUE_TEMPLATE', `${t}.yml`)), `${t}.yml exists`);
+});
+
+test('package runners: only one exact release counts as pinned, and server.requirePinned refuses the rest', () => {
+  const loose = (c: string) => unpinnedPackage(c.split(' ')) !== undefined;
+  for (const c of ['npx -y pkg', 'npx -y pkg@latest', 'npx pkg@^1.2.0', 'npx pkg@1', 'uvx mcp-server-fetch', 'uvx mcp-server-fetch>=1', 'uvx --from zotero-mcp-server zotero-mcp', 'pnpm dlx pkg', 'npm exec -- pkg', 'bunx pkg', 'docker run -i --rm mcp/filesystem /data', 'docker run -i --rm -e TOKEN mcp/github:latest', 'cmd /c npx -y pkg'])
+    assert.ok(loose(c), c);
+  for (const c of ['npx -y @scope/pkg@2026.1.14 /tmp', 'npx --package=pkg@1.2.3 bin', 'uvx mcp-server-fetch==2025.4.7', 'uvx --from zotero-mcp-server==0.1.6 zotero-mcp', 'yarn dlx pkg@2.0.0', 'pipx run pkg==1.0.0', `docker run -i --rm -v /a:/b mcp/filesystem@sha256:${'a'.repeat(64)}`, 'node server.js', 'python -m mcp_server_fetch'])
+    assert.ok(!loose(c), c);
+
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-pin-'));
+  const policy = join(dir, 'policy.yaml');
+  writeFileSync(policy, 'default: deny\nserver:\n  requirePinned: true\n');
+  const r = spawnSync(process.execPath, [CLI, '--policy', policy, '--dir', join(dir, 'state'), '--', 'npx', '-y', 'some-mcp-server'], { encoding: 'utf8', input: '' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /"some-mcp-server" is not pinned to one exact release and the policy sets server.requirePinned/);
 });

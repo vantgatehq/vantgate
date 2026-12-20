@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { openAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
-import { audit, wrapConfig } from './configs.ts';
+import { audit, unpinnedPackage, wrapConfig } from './configs.ts';
 import { doctor } from './doctor.ts';
 import { feedbackUrl } from './feedback.ts';
 import { startClassifier } from './classifier.ts';
@@ -308,6 +308,8 @@ async function runProxy() {
   const { command, commandArgs, url } = setup;
   if (!command && !url) fail('missing server command or --url');
   if (command && url) fail('give either a server command or --url, not both');
+  // Node refuses to start .cmd and .bat files without a shell on Windows (spawn EINVAL); say how to run them.
+  if (command && process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)) fail(`${basename(command)} is a batch file, which Windows only runs through cmd; write the server command as: cmd /c ${basename(command).replace(/\.(cmd|bat)$/i, '')} ...`);
   const badUrl = url && checkServerUrl(url);
   if (badUrl) fail(`--url: ${badUrl}`);
   const [problem] = locationProblems(setup);
@@ -356,6 +358,13 @@ async function runProxy() {
     });
     env = childEnv(policy, secrets, process.env, process.platform);
     audit({ event: 'start', server: setup.server, env: Object.keys(env).sort() });
+    // A package runner without one exact release fetches whatever is newest, a hijacked release included.
+    const loose = command ? unpinnedPackage([command, ...commandArgs]) : undefined;
+    if (loose) {
+      audit({ event: 'server', decision: policy.server.requirePinned ? 'block' : 'warn', reason: 'server package not pinned to an exact release' });
+      if (policy.server.requirePinned) throw new Error(`the server package "${loose}" is not pinned to one exact release and the policy sets server.requirePinned; write an exact version (name@1.2.3, name==1.2.3, image@sha256:...)`);
+      console.error(`vantgate: the server package "${loose}" is not pinned to one exact release; a new or hijacked release would run on the next start. Write an exact version, or set server.requirePinned: true to refuse.`);
+    }
   } catch (e) {
     fail((e as Error).message);
   }

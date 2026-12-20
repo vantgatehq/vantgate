@@ -153,6 +153,7 @@ npm install -g vantgate
    Pin the server package to a version. Without one, `npx` fetches whatever is newest on every start, and `doctor` warns about it.
 
 4. For a remote server, give its URL with `--url` instead of a command. Vantgate still talks to your client over stdio and sends each message to the server over Streamable HTTP (2026-07-28, or the 2025-11-25 binding with sessions). Only `https` is accepted, except for `localhost`. If the server is on your private network (an address such as `10.x` or `192.168.x`), allow that with `server.allowPrivateNetwork: true`; cloud metadata addresses are always refused.
+5. Pin the server package to one exact release (`npx -y name@1.2.3`, `uvx name==1.2.3`, `docker run image@sha256:...`). Without a version, a package runner fetches whatever is newest on every start, so a hijacked release would run on your machine the next time. Vantgate warns when it starts such a server, `vantgate audit` and `doctor` point it out, and `server.requirePinned: true` in the policy makes vantgate refuse to start it. If the server then reports a different name or version than the one pinned on first use, its calls are blocked (`onToolChange`).
 
    ```
    vantgate doctor --url https://mcp.example.com/mcp
