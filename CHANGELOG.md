@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keys spread out with spaces (`g h p _ ...`) or written backwards are masked too. On the 312-case test set, 285 are masked (233 before); only keys split into two parts are still missed. No new masks on 10,528 benign files.
 - Fixed: `vantgate pack update` got 404, because every GitHub release was a pre-release and its URL (releases/latest) skips those. 0.1.6 is now a full release, and the release workflow makes full releases.
 
 ## 0.1.6 (beta, 2026-12-20)

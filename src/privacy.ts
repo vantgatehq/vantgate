@@ -64,6 +64,7 @@ const DECODERS: [RegExp, (m: string) => string][] = [
   [/[A-Za-z0-9+/=\r\n]{40,}/g, (m) => (/\n/.test(m) ? Buffer.from(m.replace(/\s/g, ''), 'base64').toString('utf8') : '')], // base64 broken into lines
   [/[0-9a-fA-F]{40,}/g, (m) => Buffer.from(m.length % 2 ? m.slice(1) : m, 'hex').toString('utf8')], // hex
   [/[A-Za-z0-9_.~+%-]{20,}/g, (m) => { if ((m.match(/%[0-9a-fA-F]{2}/g)?.length ?? 0) < 3) return ''; try { return decodeURIComponent(m); } catch { return ''; } }], // percent-encoding
+  [/(?:[!-~] ){15,}[!-~]/g, (m) => m.replace(/ /g, '')], // spread out with single spaces: "g h p _ a B 1 ..."
   [/[A-Za-z0-9_.:&#;-]{20,}/g, (m) => (m.includes('&#') ? m.replace(/&#(x?)([0-9a-fA-F]{1,6});/g, (_, x, n) => String.fromCodePoint(Math.min(parseInt(n, x ? 16 : 10), 0x10ffff))) : '')], // HTML character references
 ];
 
@@ -95,7 +96,7 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
       });
     }
     // A credential hidden by invisible characters or encoded is hidden too: the model can decode it as easily as read it.
-    // shortcut: keys split into parts, spread out with spaces or reversed are not found; mask by value with server.secrets where that matters.
+    // shortcut: a key split into parts is not found; mask by value with server.secrets where that matters.
     if (kind === 'credentials') {
       const visible = text.replace(INVISIBLE, '');
       if (visible !== text && hasCredential(visible)) {
@@ -108,6 +109,13 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
           count++;
           return '[credentials hidden by vantgate]';
         });
+      // Written backwards: the model can reverse it. Each key found in the reversed text is hidden where it sits.
+      const reversed = text.split('').reverse().join('');
+      if (hasCredential(reversed)) {
+        const spans: [number, number][] = [];
+        for (const r of PATTERNS.credentials.re as RegExp[]) for (const m of reversed.matchAll(r)) spans.push([text.length - m.index - m[0].length, text.length - m.index]);
+        for (const [a, b] of spans.sort((x, y) => y[0] - x[0])) if (!text.slice(a, b).includes('[credentials hidden')) (text = text.slice(0, a) + '[credentials hidden by vantgate]' + text.slice(b)), count++;
+      }
     }
   }
   return { text, count };
