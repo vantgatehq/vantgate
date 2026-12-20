@@ -47,7 +47,7 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 
 ## Genuine releases
 
-Vantgate is MIT-licensed, so copies and look-alikes are allowed and some already exist. Releases of this project are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records which repository and commit a package was built from. To check the package you installed:
+Versions up to 0.1.6 were released under MIT, so copies and look-alikes are allowed and some already exist. Releases of this project are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records which repository and commit a package was built from. To check the package you installed:
 
 ```
 npm audit signatures
@@ -332,4 +332,10 @@ npm pack           # build the package (only dist/ and the example policy are in
 
 ## License
 
-MIT. If you find a way around Vantgate, please report it privately as described in [SECURITY.md](SECURITY.md).
+From the next release on, Vantgate is under the [Functional Source License 1.1, MIT Future License](LICENSE.md) (FSL-1.1-MIT):
+
+- You may use, copy and change it for any purpose except offering it, or a product built from it, as a competing commercial product or service. Using it inside your company, for your own work, for research or for teaching is allowed.
+- Each version becomes MIT-licensed two years after its release.
+- Versions up to and including 0.1.6 stay under the MIT license they were released with.
+
+If you find a way around Vantgate, please report it privately as described in [SECURITY.md](SECURITY.md).

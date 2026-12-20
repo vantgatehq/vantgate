@@ -215,4 +215,10 @@ npm pack           # 배포 파일 만들기 (dist/와 예시 정책만 들어�
 
 ## 라이선스
 
-MIT. 우회 방법을 찾으셨다면 [SECURITY.md](SECURITY.md)대로 비공개로 알려 주세요.
+다음 버전부터 Vantgate는 [Functional Source License 1.1, MIT Future License](LICENSE.md)(FSL-1.1-MIT)를 따릅니다.
+
+- 경쟁 상용 제품이나 서비스로 제공하는 것만 빼고, 어떤 목적으로든 쓰고 복사하고 고칠 수 있습니다. 회사 안에서 쓰기, 개인 업무, 연구, 교육은 모두 허용됩니다.
+- 각 버전은 나온 지 2년이 지나면 MIT 라이선스로 바뀝니다.
+- 0.1.6까지의 버전은 원래대로 MIT 라이선스입니다.
+
+우회 방법을 찾으셨다면 [SECURITY.md](SECURITY.md)대로 비공개로 알려 주세요.
