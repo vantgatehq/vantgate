@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: `vantgate pack update` got 404, because every GitHub release was a pre-release and its URL (releases/latest) skips those. 0.1.6 is now a full release, and the release workflow makes full releases.
+
 ## 0.1.6 (beta, 2026-12-20)
 
 - `vantgate feedback [--bug | --false-positive | --feature]`: opens a GitHub issue form with the Vantgate version, OS and Node version filled in. Nothing is sent until the form is submitted. New feedback form (usefulness, what works, what is missing).
