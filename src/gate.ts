@@ -28,6 +28,8 @@ export interface GateOptions {
   sharedTaint?: { get(): boolean; set(): void };
   /** Tool names other servers in the same state folder already offer (tool shadowing check). */
   otherTools?: ReadonlyMap<string, string>;
+  /** The caller can ask the user itself (a page in the local browser) when the client cannot: see Out.ask. */
+  localAsk?: boolean;
 }
 
 export interface Out {
@@ -37,6 +39,8 @@ export interface Out {
   backup?: { id: unknown; tool: string; args: unknown };
   /** A result the built-in rules passed, for policy.classifier: send toClient if it is judged benign, else `blocked`. */
   classify?: { text: string; method: string; tool?: string; blocked: string };
+  /** A call held for the user's yes, which the caller asks for itself; give the answer to gate.answer(id, yes). */
+  ask?: { id: string; tool: string; args: unknown };
 }
 
 /**
@@ -93,6 +97,7 @@ const ASKS_FORBIDDEN = 'the server asked the client for something vantgate does 
 const REDACTED = '[redacted by vantgate]';
 const CONFIRM_KEY = 'vantgate_confirm';
 const NOT_APPROVED = 'the user did not approve this call';
+const LOCAL_ASK = 'vantgate-local-'; // held calls the local browser page answers; a client cannot answer these ids
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
 const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
 
@@ -101,7 +106,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, otherTools = new Map() }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, otherTools = new Map(), localAsk = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
@@ -178,15 +183,8 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
 
     if (isResponse(msg)) {
       // The user's answer to a confirmation vantgate asked for (2025-11-25 and earlier).
-      if (typeof id === 'string' && asking.has(id)) {
-        const held = asking.get(id)!;
-        asking.delete(id);
-        const yes = isObj(msg.result) && msg.result.action === 'accept' && isObj(msg.result.content) && msg.result.content.approve === true;
-        audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
-        if (!yes) return { toClient: blocked(held.rid, NOT_APPROVED) };
-        fromClientPending.set(held.rid, { method: 'tools/call', tool: held.tool, at: now() });
-        return { toServer: held.forward };
-      }
+      if (typeof id === 'string' && asking.has(id) && !id.startsWith(LOCAL_ASK))
+        return answer(id, isObj(msg.result) && msg.result.action === 'accept' && isObj(msg.result.content) && msg.result.content.approve === true);
       // A client answer is forwarded only for a request the server really sent.
       if (!isId(id) || !fromServerPending.delete(id)) {
         audit({ event: 'drop', from: 'client', reason: 'response to no pending server request' });
@@ -294,6 +292,12 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       asking.set(askId, { rid, forward: send(msg), tool: name });
       audit({ event: 'confirm', tool: name, decision: 'ask' });
       return { toClient: send({ jsonrpc: '2.0', id: askId, method: 'elicitation/create', params: question }) };
+    }
+    if (localAsk) {
+      const askId = `${LOCAL_ASK}${++askSeq}`;
+      asking.set(askId, { rid, forward: send(msg), tool: name });
+      audit({ event: 'confirm', tool: name, decision: 'ask', via: 'browser' });
+      return { ask: { id: askId, tool: name, args: params.arguments ?? {} } };
     }
     audit({ event: 'confirm', tool: name, decision: 'block', reason: 'client cannot ask the user' });
     return { toClient: blocked(rid, 'this tool needs the user\'s confirmation, but the client cannot ask for it (no elicitation support)') };
@@ -483,6 +487,17 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     return { toClient: send(msg) };
   }
 
+  /** The user's answer to a held call: from the client (elicitation) or from the caller (Out.ask). */
+  function answer(id: string, yes: boolean): Out {
+    const held = asking.get(id);
+    if (!held) return {};
+    asking.delete(id);
+    audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
+    if (!yes) return { toClient: blocked(held.rid, NOT_APPROVED) };
+    fromClientPending.set(held.rid, { method: 'tools/call', tool: held.tool, at: now() });
+    return { toServer: held.forward };
+  }
+
   /** Answers requests the server left unanswered for too long. Call it every second or so. */
   function tick(): Out[] {
     const out: Out[] = [];
@@ -500,5 +515,5 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     return out;
   }
 
-  return { fromClient, fromServer, tick, isTainted, taint };
+  return { fromClient, fromServer, tick, isTainted, taint, answer };
 }

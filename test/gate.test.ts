@@ -605,6 +605,21 @@ test('gate: confirm asks the user through the client, bound to the exact argumen
   assert.match(JSON.parse(plain.toClient!).result.content[0].text, /cannot ask/);
 });
 
+test('gate: without elicitation, a confirm call is held for the local page and only its answer releases it', () => {
+  const { gate, log } = setup('default: deny\ntools:\n  send_email: { confirm: true }\n', undefined, { localAsk: true });
+  const out = gate.fromClient(call(1, 'send_email', { to: 'a@b.io' }));
+  assert.equal(out.toServer, undefined);
+  assert.equal(out.toClient, undefined);
+  assert.deepEqual(out.ask!.args, { to: 'a@b.io' });
+  // The client cannot answer for the user by replying to the held id.
+  assert.deepEqual(gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: out.ask!.id, result: { action: 'accept', content: { approve: true } } })), {});
+  assert.deepEqual(JSON.parse(gate.answer(out.ask!.id, true).toServer!).params.arguments, { to: 'a@b.io' });
+  assert.deepEqual(gate.answer(out.ask!.id, true), {}, 'one answer per call');
+  const second = gate.fromClient(call(2, 'send_email', { to: 'c@d.io' }));
+  assert.match(JSON.parse(gate.answer(second.ask!.id, false).toClient!).result.content[0].text, /did not approve/);
+  assert.ok(log.some((e) => e.event === 'confirm' && e.via === 'browser'));
+});
+
 test('gate: confirm uses elicitation/create on the older protocol and holds the call until the answer', () => {
   const { gate } = setup('default: deny\ntools:\n  send_email: { confirm: true }\n');
   gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: {} }, clientInfo: { name: 't', version: '0' } } }));

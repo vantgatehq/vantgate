@@ -16,6 +16,7 @@ import { startUi } from './ui.ts';
 import { setLearning, suggest } from './learn.ts';
 import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
+import { type Approvals, createApprovals } from './approve.ts';
 import { createGate, type Out } from './gate.ts';
 import { checkServerUrl, createHttpUpstream } from './http.ts';
 import { protectPaths } from './paths.ts';
@@ -345,6 +346,8 @@ async function runProxy() {
         set: () => writeFileSync(taintFile, JSON.stringify({ at: Date.now(), server: setup.server }) + '\n'),
       },
       policy,
+      // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
+      localAsk: !process.env.VANTGATE_NO_BROWSER && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
       packRules: currentPack(pkgRoot, setup.dir).rules,
       pins: openPins(setup.pinsFile, setup.server),
       // shortcut: read once at start; a server added to the folder later is seen on the next restart.
@@ -400,6 +403,7 @@ async function runProxy() {
   // Paths of a remote server are on another machine, so only local servers get file backups.
   const changes = url ? undefined : openChanges(setup.dir, setup.server);
   const classifier = policy.classifier && startClassifier(policy.classifier.command, policy.classifier.timeoutSeconds * 1000);
+  let approvals: Approvals | undefined;
   const write = (out: Out) => {
     if (out.classify && classifier) {
       const c = out.classify;
@@ -423,6 +427,13 @@ async function runProxy() {
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: out.backup.id, result: { resultType: 'complete', content: [{ type: 'text', text: '[vantgate] Blocked: the files this tool would change could not be backed up.' }], isError: true } }) + '\n');
         return;
       }
+    }
+    if (out.ask) {
+      // The client cannot ask the user (no elicitation): ask on a page in the local browser instead.
+      const { id, tool, args } = out.ask;
+      approvals ??= createApprovals({ timeoutMs: Math.max(5, policy.limits.callTimeoutSeconds - 5) * 1000 });
+      void approvals.ask(tool, args).then((yes) => write(gate.answer(id, yes)));
+      return;
     }
     if (out.toServer !== undefined) toServer(out.toServer);
     if (out.toClient !== undefined) process.stdout.write(out.toClient + '\n');

@@ -7,6 +7,7 @@ import test from 'node:test';
 import { parsePolicy } from '../src/policy.ts';
 import { resolveSetup } from '../src/setup.ts';
 import { applySwitch, startUi, switches } from '../src/ui.ts';
+import { createApprovals, showValue } from '../src/approve.ts';
 
 const POLICY = `# my policy
 default: deny # keep this
@@ -72,4 +73,35 @@ test('ui: the page needs its token and its own host, and every change is audited
   } finally {
     ui.close();
   }
+});
+
+test('approval page: shows the exact arguments, needs the token and the right Host, and no answer means no', async () => {
+  let pageUrl = '';
+  const a = createApprovals({ open: (u) => (pageUrl = u), timeoutMs: 1500 });
+  const pending = a.ask('write_file', { path: '/home/me/.bashrc', content: 'echo hi\u200b\u202e' });
+  while (!pageUrl) await new Promise((r) => setTimeout(r, 10));
+  const u = new URL(pageUrl);
+  const p = new URLSearchParams(u.hash.slice(1));
+  const send = (path: string, opts: { method?: string; token?: string; host?: string; body?: string } = {}) =>
+    new Promise<{ status: number; body: string }>((ok, bad) => {
+      const r = request({ host: '127.0.0.1', port: u.port, path, method: opts.method ?? 'GET', headers: { host: opts.host ?? u.host, ...(opts.token ? { 'x-vantgate-token': opts.token } : {}) } }, (res) => {
+        let b = '';
+        res.on('data', (c) => (b += c));
+        res.on('end', () => ok({ status: res.statusCode!, body: b }));
+      });
+      r.on('error', bad);
+      r.end(opts.body);
+    });
+  assert.equal((await send(`/request?id=${p.get('id')}`)).status, 403, 'no token');
+  assert.equal((await send(`/request?id=${p.get('id')}`, { token: p.get('t')!, host: 'evil.example:80' })).status, 421, 'rebinding host');
+  assert.equal((await send('/answer', { method: 'POST', token: 'x'.repeat(48), body: JSON.stringify({ id: p.get('id'), yes: true }) })).status, 403, 'wrong token');
+  const shown = JSON.parse((await send(`/request?id=${p.get('id')}`, { token: p.get('t')! })).body);
+  assert.equal(shown.tool, 'write_file');
+  assert.match(shown.args, /\\u\{200b\}\\u\{202e\}/, 'invisible characters are spelled out');
+  assert.equal((await send('/answer', { method: 'POST', token: p.get('t')!, body: JSON.stringify({ id: p.get('id'), yes: true }) })).status, 200);
+  assert.equal(await pending, true);
+  assert.equal((await send('/answer', { method: 'POST', token: p.get('t')!, body: JSON.stringify({ id: p.get('id'), yes: true }) })).status, 404, 'answered once');
+  assert.equal(await a.ask('send_email', {}), false, 'no answer in time is a no');
+  assert.equal(showValue({ a: 'x\u0007' }), '{\n  "a": "x\\u0007"\n}', 'control characters stay escaped');
+  a.close();
 });
