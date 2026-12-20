@@ -173,6 +173,38 @@ test('http: a remote URL may not reach cloud metadata, this machine or the priva
   assert.match(JSON.parse(got[0]!).error.message, /blocked: .*metadata/);
 });
 
+test('http: a name that changes its DNS answer after the check (rebinding) still cannot reach this machine', async () => {
+  const { createHttpUpstream } = await import('../src/http.ts');
+  let hits = 0;
+  const server = createServer((req, res) => {
+    hits++;
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = (server.address() as AddressInfo).port;
+  // First answer public (passes the check), every later answer 127.0.0.1 (where the attacker wants the request to go).
+  let asked = 0;
+  const lookup = async () => (asked++ === 0 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: '127.0.0.1', family: 4 }]);
+  const got: string[] = [];
+  const up = createHttpUpstream({ url: `http://rebind.example:${port}/mcp`, onMessage: (m) => got.push(m), maxMessageBytes: 1e6, lookup });
+  up.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }));
+  for (let i = 0; i < 100 && !got.length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(hits, 0, 'nothing reached the local server');
+  assert.ok(asked >= 2, 'the connection resolved the name itself');
+  assert.match(JSON.parse(got[0]!).error.message, /cannot reach the server \(BlockedAddress\)/);
+
+  // The same lookup answering 127.0.0.1 for a URL that says localhost is allowed, and the response arrives.
+  const ok: string[] = [];
+  const local = createHttpUpstream({ url: `http://localhost:${port}/mcp`, onMessage: (m) => ok.push(m), maxMessageBytes: 1e6, lookup: async () => [{ address: '127.0.0.1', family: 4 }] });
+  local.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }));
+  for (let i = 0; i < 100 && !ok.length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(JSON.parse(ok[0]!).result, { tools: [] });
+  assert.equal(hits, 1);
+  server.close();
+});
+
 test('http: a redirect is refused, not followed', async () => {
   const server = createServer((_req, res) => res.writeHead(307, { location: 'http://169.254.169.254/latest/meta-data/' }).end());
   server.listen(0, '127.0.0.1');

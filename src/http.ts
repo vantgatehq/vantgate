@@ -5,7 +5,10 @@
 // and Mcp-Name headers) and the 2025-11-25 one (Mcp-Session-Id from initialize).
 
 import { lookup as dnsLookup } from 'node:dns/promises';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { Readable } from 'node:stream';
 
 export interface HttpUpstream {
   /** Sends one message that the gate let through. */
@@ -66,6 +69,46 @@ export async function addressProblem(url: string, allowPrivate: boolean, lookup:
     if (PRIVATE.check(address, type) && !allowPrivate) return `${host} points to the private network address ${address}; set server.allowPrivateNetwork: true in the policy if that is intended`;
   }
   return undefined;
+}
+
+/**
+ * fetch for one request, made over node:http(s) with a lookup that checks the addresses it connects to.
+ * The name is resolved once, those addresses are checked, and the socket goes to one of them, so a DNS
+ * answer that changes between the check and the connection (rebinding) cannot reach a blocked address.
+ * Redirects are refused, as with fetch's redirect: 'error'.
+ */
+export function pinnedFetch(allowPrivate: boolean, lookup: Lookup = systemLookup): typeof fetch {
+  return ((input: string | URL, init: RequestInit = {}) =>
+    new Promise<Response>((resolve, reject) => {
+      const url = new URL(String(input));
+      const checkedLookup = (host: string, opts: { all?: boolean }, cb: (...a: unknown[]) => void) => {
+        lookup(host).then(async (addrs) => {
+          const bad = await addressProblem(url.href, allowPrivate, async () => addrs);
+          if (bad) return cb(Object.assign(new Error(bad), { name: 'BlockedAddress' }));
+          if (opts.all) cb(null, addrs);
+          else cb(null, addrs[0]!.address, addrs[0]!.family);
+        }, (e) => cb(e));
+      };
+      const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
+        method: init.method ?? 'GET',
+        headers: init.headers as Record<string, string>,
+        signal: init.signal ?? undefined,
+        lookup: checkedLookup as never,
+      }, (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          res.destroy();
+          return reject(new TypeError('redirect refused'));
+        }
+        const headers = new Headers();
+        for (let i = 0; i < res.rawHeaders.length; i += 2) headers.append(res.rawHeaders[i]!, res.rawHeaders[i + 1]!);
+        const empty = [204, 205, 304].includes(status);
+        if (empty) res.resume();
+        resolve(new Response(empty ? null : (Readable.toWeb(res) as ReadableStream), { status, headers }));
+      });
+      req.on('error', reject);
+      req.end(typeof init.body === 'string' ? init.body : undefined);
+    })) as typeof fetch;
 }
 
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
@@ -131,7 +174,8 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number): AsyncG
   if (data.length) yield data.join('\n');
 }
 
-export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageBytes, fetch: doFetch = fetch, allowPrivateNetwork = false, lookup = systemLookup }: HttpOptions): HttpUpstream {
+export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageBytes, fetch: givenFetch, allowPrivateNetwork = false, lookup = systemLookup }: HttpOptions): HttpUpstream {
+  const doFetch = givenFetch ?? pinnedFetch(allowPrivateNetwork, lookup);
   let session: string | undefined; // 2025-11-25 only
   let legacyVersion: string | undefined; // protocol version agreed by initialize
   const open = new Map<unknown, AbortController>();
@@ -161,8 +205,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
     const abort = new AbortController();
     if (id !== undefined) open.set(id, abort);
     try {
-      // Checked on every request, so a host whose DNS answer changes later is caught too.
-      // shortcut: fetch resolves the name again after this check (a rebinding window of milliseconds); pin the address with a custom dispatcher if that matters.
+      // Checked on every request for a clear message; pinnedFetch checks again the addresses it connects to.
       const bad = await addressProblem(url, allowPrivateNetwork, lookup);
       if (bad) return errorFor(id, `blocked: ${bad}`);
       const res = await doFetch(url, { method: 'POST', headers: h, body: line, redirect: 'error', signal: abort.signal });
