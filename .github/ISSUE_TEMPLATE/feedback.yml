@@ -1,0 +1,43 @@
+name: Feedback / 사용 후기
+description: How Vantgate works for you, what is missing, what got in the way
+labels: [feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Short answers are fine. Do not paste secrets, file contents or audit log lines with private data.
+        짧게 적어도 됩니다. 비밀값, 파일 내용, 개인 정보가 담긴 감사 로그는 붙이지 마세요.
+  - type: dropdown
+    id: rating
+    attributes:
+      label: How useful is Vantgate to you? / 얼마나 쓸모 있나요?
+      options:
+        - Very useful / 아주 유용함
+        - Somewhat useful / 어느 정도 유용함
+        - Not yet / 아직은 아님
+        - Did not get it working / 동작시키지 못함
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: What do you use it with? / 어떤 클라이언트·서버와 쓰나요?
+      placeholder: e.g. Claude Code with the filesystem and GitHub servers
+  - type: textarea
+    id: good
+    attributes:
+      label: What works well? / 잘 되는 점
+  - type: textarea
+    id: bad
+    attributes:
+      label: What got in the way or is missing? / 불편하거나 없는 점
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Vantgate version / 버전
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Node / 운영체제와 Node

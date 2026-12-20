@@ -9,6 +9,7 @@ import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { audit, wrapConfig } from './configs.ts';
 import { doctor } from './doctor.ts';
+import { feedbackUrl } from './feedback.ts';
 import { startClassifier } from './classifier.ts';
 import { LineReader } from './lines.ts';
 import { startUi } from './ui.ts';
@@ -28,6 +29,7 @@ const USAGE = `usage:
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
   vantgate init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
+  vantgate feedback [--bug | --false-positive | --feature] [--no-open]   (opens a GitHub form with the version filled in; nothing is sent until you submit it)
   vantgate bug-report [--dir <state dir>] [-- <server command> [args...]]
   vantgate bugs [--dir <state dir>]
   vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
@@ -64,6 +66,20 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
   process.exit(argv.length === 0 ? 2 : 0);
 }
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
+if (argv[0] === 'feedback') {
+  const kind = (['bug', 'false-positive', 'feature'] as const).find((k) => argv.includes(`--${k}`)) ?? 'feedback';
+  const url = feedbackUrl(version, kind);
+  process.stdout.write(`Tell us what works, what does not and what is missing (a GitHub account is needed; nothing is sent until you submit the form):\n${url}\n`);
+  if (!argv.includes('--no-open')) {
+    const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+    try {
+      spawn(cmd, args as string[], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).on('error', () => {}).unref();
+    } catch {
+      // No browser to open: the address is printed anyway.
+    }
+  }
+  process.exit(0);
+}
 const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {

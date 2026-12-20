@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { auditConfig, behindVantgate, parseConfig, serversIn, wrapConfig } from '../src/configs.ts';
 import { suggestLimits } from '../src/doctor.ts';
+import { feedbackUrl } from '../src/feedback.ts';
 import { parsePolicy } from '../src/policy.ts';
 
 const CLI = process.env.VANTGATE_CLI ?? join(import.meta.dirname, '..', 'src/cli.ts');
@@ -128,4 +129,13 @@ test('doctor suggestions: limits for path and URL arguments of allowed tools, as
   assert.equal(merged.tools.get('move_file')!.args.get('source')!.pattern!.source, '^\\/x', 'existing conditions are kept');
   assert.ok(merged.tools.get('move_file')!.args.get('destination')!.under);
   assert.ok(merged.tools.get('read_multiple_files')!.args.get('paths')!.under);
+});
+
+test('feedback: the link opens the chosen GitHub form with version and platform filled in', () => {
+  const u = new URL(feedbackUrl('9.9.9', 'bug'));
+  assert.equal(u.origin + u.pathname, 'https://github.com/vantgatehq/vantgate/issues/new');
+  assert.equal(u.searchParams.get('template'), 'bug.yml');
+  assert.equal(u.searchParams.get('version'), '9.9.9');
+  assert.match(u.searchParams.get('environment')!, /Node \d+/);
+  for (const t of ['feedback', 'bug', 'false-positive', 'feature']) assert.ok(existsSync(join(import.meta.dirname, '..', '.github', 'ISSUE_TEMPLATE', `${t}.yml`)), `${t}.yml exists`);
 });

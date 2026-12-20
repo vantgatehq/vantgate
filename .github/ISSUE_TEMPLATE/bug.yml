@@ -49,3 +49,11 @@ body:
       options:
         - label: 붙인 내용에 토큰·비밀번호·개인 경로가 없는지 확인했습니다.
           required: true
+  - type: input
+    id: version
+    attributes:
+      label: Vantgate version / 버전
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Node / 운영체제와 Node

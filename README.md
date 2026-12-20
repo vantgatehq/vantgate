@@ -281,6 +281,18 @@ The audit log is always on. To send it to a log system, `vantgate export-log` pr
 
 Vantgate won't start if the policy file or the state folder is inside the project folder (where Vantgate was started) or inside a folder named in the server command, because the server could then edit them and switch the checks off.
 
+## Feedback
+
+Tell us how Vantgate works for you, what got in the way and what is missing:
+
+```
+vantgate feedback              # opens a short GitHub form with your version and OS filled in
+vantgate feedback --bug        # the bug form; also --false-positive and --feature
+```
+
+Nothing is sent until you submit the form, and you see everything in it first. You can also open
+the forms directly: https://github.com/vantgatehq/vantgate/issues/new/choose
+
 ## Reporting bugs
 
 When Vantgate itself hits an internal error, the error is recorded in a local bug database (`bugs.sqlite`) in the state folder. Repeats of the same bug are counted on one row. Only the error type, a scrubbed message (quoted text, paths and long tokens removed), and function names with line numbers inside Vantgate's own code are stored. Message contents, tool arguments, the policy, environment variables and secrets are never stored, and nothing is sent anywhere unless you turn sharing on.

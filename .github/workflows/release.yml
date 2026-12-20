@@ -34,4 +34,11 @@ jobs:
       - name: Attach the signed pack, so "vantgate pack update" finds it
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" presets/vantgate-pack.json --clobber
+        run: |
+          # The release is made here when it does not exist yet, with that version's CHANGELOG section as notes.
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            v="${GITHUB_REF_NAME#v}"
+            awk -v v="$v" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+            gh release create "$GITHUB_REF_NAME" --prerelease --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi
+          gh release upload "$GITHUB_REF_NAME" presets/vantgate-pack.json --clobber

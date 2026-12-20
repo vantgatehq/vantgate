@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vantgate feedback [--bug | --false-positive | --feature]`: opens a GitHub issue form with the Vantgate version, OS and Node version filled in. Nothing is sent until the form is submitted. New feedback form (usefulness, what works, what is missing).
+
 ## 0.1.5 (beta, 2026-12-19)
 
 - Learning mode: `vantgate learn --start [--days <n>]` allows and logs tools the policy does not list until `learnUntil`, then they are blocked again. `vantgate learn [--write]` suggests entries for the tools really used, marking each as `sink`, `source`, `confirm` or `backup` from its name, and ends learning mode. The audit log now records the names of the tools a server offers.
