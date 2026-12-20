@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Option injection: a path, ref or name argument (`path`, `target`, `branch_name`, `revision`, `repo`, `files`, ...) that starts with `-` is blocked for every tool, since a server that passes it to a command line (git, rg, ffmpeg) would read it as an option. This is the class of bug that turned mcp-server-git into command execution in 2026. `args.<name>.options: true` allows it for one argument.
 - Server packages: a package runner (npx, uvx, pnpm/yarn dlx, npm exec, pipx run, bunx, docker/podman run) counts as pinned only with one exact release (`name@1.2.3`, `name==1.2.3`, `image@sha256:...`); `latest`, ranges and image tags are reported too. Vantgate warns when it starts such a server, and the new `server.requirePinned: true` refuses to start it. A hijacked release, like the one of zotero-mcp-server in December 2026, then cannot reach a pinned setup through an update.
 - Windows: a server command that is a `.cmd` or `.bat` file (such as `npx.cmd`) gets a clear message to run it through `cmd /c`, instead of an internal error.
 - Remote servers: the address checked is the address connected to. Requests now go through node:http(s) with a lookup that checks every address it returns, so a DNS answer that changes between the check and the connection (DNS rebinding) cannot reach this machine, the private network or a cloud metadata address. Redirects are still refused.

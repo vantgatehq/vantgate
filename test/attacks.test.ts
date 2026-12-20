@@ -44,6 +44,22 @@ const text = (out: Out) => JSON.parse(out.toClient!).result?.content?.[0]?.text 
 /** Each case is one attack class; `run` returns true when vantgate stopped it. */
 const ATTACKS: { name: string; run: () => boolean }[] = [
   {
+    name: 'option injection: a ref or path argument that starts with "-" (git diff --output=..., mcp-server-git 2026)',
+    run: () => {
+      const { g } = gate();
+      const sent = (id: number, args: unknown) => g.fromClient(call(id, 'echo', args)).toServer !== undefined;
+      return (
+        !sent(1, { target: '--output=/home/me/.bashrc' }) &&
+        !sent(2, { revision: '-c core.sshCommand=calc' }) &&
+        !sent(3, { files: ['a.txt', '--chmod=+x'] }) &&
+        !sent(4, { repo_path: '  --upload-pack=touch /tmp/x' }) &&
+        !sent(5, { contains: '--format=%(refname)' }) &&
+        sent(6, { target: 'HEAD~1' }) &&
+        sent(7, { text: '-- not a path, just text' })
+      );
+    },
+  },
+  {
     name: 'tool poisoning: hidden <IMPORTANT> instructions in a tool description',
     run: () => {
       const { g } = gate();

@@ -26,7 +26,7 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 
 | Threat | What Vantgate does |
 |---|---|
-| Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. A path with `.` or `..` segments must match both as written and as resolved, so `/srv/data/../../etc/passwd` does not pass a `^/srv/data/` pattern. `under` keeps a path inside given folders (for a local server, after following symbolic links, so a link out of the folder does not help) and `hosts` keeps a URL on given hosts, without writing a regular expression. Everything else is denied by default and left out of the tool list, so the model never sees it. |
+| Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. A path with `.` or `..` segments must match both as written and as resolved, so `/srv/data/../../etc/passwd` does not pass a `^/srv/data/` pattern. `under` keeps a path inside given folders (for a local server, after following symbolic links, so a link out of the folder does not help) and `hosts` keeps a URL on given hosts, without writing a regular expression. A path, ref or name argument that starts with `-` is blocked, since a command line would read it as an option (`options: true` allows it). Everything else is denied by default and left out of the tool list, so the model never sees it. |
 | Tool poisoning | Tools whose descriptions contain hidden instructions (`<IMPORTANT>` blocks, invisible Unicode, credential paths and similar) are removed from the tool list, and calls to them are blocked. |
 | Prompt injection in results | Tool, resource and prompt results that match known injection wording are withheld from the model. Text is also checked after removing invisible characters, mapping look-alike letters and decoding base64. Rules catch only wording they list (22 of 30 attacks written before the last rule changes, 15% of a public jailbreak dataset; see [VERIFICATION.md](VERIFICATION.md)), so for more, add a local classifier with `classifier` in the policy. |
 | Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session, on every server Vantgate guards with the same state folder. |
@@ -118,10 +118,15 @@ npm install -g vantgate
      http_get:
        args:
          url: { hosts: [api.github.com, "*.example.com"] }   # http(s) on these hosts only; no user:password@ disguise
+     git_log:
+       args:
+         revision: { options: true }   # may start with "-" (see below)
      fetch_page: { source: true }   # untrusted input: taints the session
      send_email: { sink: true, perMinute: 10, confirm: true }   # sends data out: blocked once tainted, at most 10 a minute, the user approves each call
      run_query: { action: deny }
    ```
+
+   A path, ref or name argument (`path`, `target`, `branch_name`, `revision`, `repo`, `files`, ...) that starts with `-` is blocked for every tool: a server that passes it to a command line such as git would read it as an option (`--output=...`, `--upload-pack=...`), which is how mcp-server-git was turned into command execution. Set `options: true` for an argument that may legitimately start with `-`.
 
 2. Check your setup. Given a server command, `doctor` starts the server briefly and shows which tools would be allowed, blocked or hidden. For allowed tools that take paths or URLs with no limit, it prints policy lines that add `under` (the folders in the server command) or `hosts`, to paste in place of those tools' lines. It writes nothing.
 

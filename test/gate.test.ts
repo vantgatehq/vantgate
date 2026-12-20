@@ -45,6 +45,12 @@ test('policy: default, deny, and argument patterns', () => {
   assert.match(decide(p, 'delete_all', {})!, /denied/);
   assert.equal(decide(p, 'read_file', { path: '/work/a.txt' }), undefined);
   assert.match(decide(p, 'read_file', { path: '/etc/passwd' })!, /"path"/);
+  // A path, ref or name argument may not start with "-", unless the policy says options: true for it.
+  assert.match(decide(p, 'echo', { branch_name: '--orphan=x' })!, /"branch_name" starts with "-"/);
+  assert.equal(decide(p, 'echo', { message: '-1 is fine in text' }), undefined);
+  const lenient = parsePolicy('default: deny\ntools:\n  git_log:\n    args:\n      revision: { options: true }\n');
+  assert.equal(decide(lenient, 'git_log', { revision: '--since=yesterday' }), undefined);
+  assert.match(decide(lenient, 'git_log', { path: '-x' })!, /"path"/);
   assert.match(decide(p, 'read_file', {})!, /"path"/, 'a missing constrained argument is denied');
 });
 
@@ -753,7 +759,7 @@ test('policy: "under" keeps path arguments inside folders, ".." and Windows spel
   assert.match(decide(p, 'read_file', { path: '/etc/passwd' })!, /not inside the folders/);
   assert.match(decide(p, 'read_file', {})!, /does not match/);
   assert.throws(() => parsePolicy('tools: { a: { args: { p: { under: [relative/dir] } } } }'), /absolute folder paths/);
-  assert.throws(() => parsePolicy('tools: { a: { args: { p: {} } } }'), /needs pattern, under or hosts/);
+  assert.throws(() => parsePolicy('tools: { a: { args: { p: {} } } }'), /needs pattern, under, hosts or options/);
 });
 
 test('policy: "hosts" limits URL arguments to named hosts', () => {

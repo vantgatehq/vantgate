@@ -13,6 +13,8 @@ export interface ArgRule {
   under?: string[];
   /** The value must be an http(s) URL whose host is one of these (exact, or "*.example.com" for subdomains). */
   hosts?: string[];
+  /** The value may start with "-". Off by default for path-, ref- and name-like arguments (see OPTION_LIKE_ARG). */
+  options?: boolean;
 }
 
 export interface ToolRule {
@@ -126,7 +128,7 @@ export function parsePolicy(text: string): Policy {
     const args = new Map<string, ArgRule>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const where = `tools.${name}.args.${arg}`;
-      const { pattern, under, hosts } = rec(a, where, ['pattern', 'under', 'hosts']);
+      const { pattern, under, hosts, options } = rec(a, where, ['pattern', 'under', 'hosts', 'options']);
       const r: ArgRule = {};
       if (pattern !== undefined) {
         if (typeof pattern !== 'string') throw new Error(`policy: ${where}.pattern must be a string`);
@@ -146,7 +148,8 @@ export function parsePolicy(text: string): Policy {
           throw new Error(`policy: ${where}.hosts must be a list of host names, such as api.github.com or *.example.com`);
         r.hosts = hosts.map((h) => h.toLowerCase());
       }
-      if (!r.pattern && !r.under && !r.hosts) throw new Error(`policy: ${where} needs pattern, under or hosts`);
+      if (options !== undefined) r.options = bool(options, `${where}.options`);
+      if (!r.pattern && !r.under && !r.hosts && r.options === undefined) throw new Error(`policy: ${where} needs pattern, under, hosts or options`);
       args.set(arg, r);
     }
     tools.set(name, {
@@ -268,10 +271,32 @@ export function urlHostAllowed(value: string, hosts: readonly string[]): boolean
   return hosts.some((h) => (h.startsWith('*.') ? host.endsWith(h.slice(1)) && host.length > h.length - 1 : host === h));
 }
 
+// Arguments that servers commonly pass to a command line (git, rg, ffmpeg, ...) as a path, ref or name.
+const OPTION_LIKE_ARG = /^(paths?|files?|filename|filepath|dir|directory|source|destination|target|root|repo|repository|branch|ref|refs|revision|rev|commit|tag|remote|name|base|head|contains|not_contains)$|(path|_dir|Dir|directory|_file|File|branch|Branch|_ref|Ref|_name|Name|_repo|Repo)$/;
+
+/**
+ * A path, ref or name argument that starts with "-": a server that hands it to a command line makes it an
+ * option (`--output=...`, `--upload-pack=...`, `-c core.sshCommand=...`), which is how mcp-server-git was
+ * turned into command execution in 2026. Blocked unless the policy sets `options: true` for that argument.
+ */
+function optionInjection(args: unknown, rule: ToolRule | undefined): string | undefined {
+  if (!isRec(args)) return undefined;
+  for (const [key, given] of Object.entries(args)) {
+    if (!OPTION_LIKE_ARG.test(key) || rule?.args.get(key)?.options) continue;
+    const values = typeof given === 'string' ? [given] : Array.isArray(given) ? given : [];
+    if (values.some((v) => typeof v === 'string' && /^\s*-/.test(v)))
+      return `argument "${key}" starts with "-", which a command-line tool would read as an option; set options: true for it in the policy if that is intended`;
+  }
+  return undefined;
+}
+
 export function decide(policy: Policy, tool: string, args: unknown, learning = false, realpath?: Realpath): string | undefined {
   const rule = policy.tools.get(tool);
-  if (!rule) return policy.default === 'allow' || learning ? undefined : 'this tool is not listed in the policy';
-  if (rule.action === 'deny') return 'this tool is denied by the policy';
+  if (rule?.action === 'deny') return 'this tool is denied by the policy';
+  if (!rule && policy.default !== 'allow' && !learning) return 'this tool is not listed in the policy';
+  const injected = optionInjection(args, rule);
+  if (injected) return injected;
+  if (!rule) return undefined;
   for (const [key, r] of rule.args) {
     const given = isRec(args) ? args[key] : undefined;
     // A list of strings (read_multiple_files' "paths") passes only if every item does; an empty list passes nothing.

@@ -65,6 +65,13 @@ tools:
     args:
       url: { hosts: [api.github.com, "*.example.com"] }
 
+  # 경로·브랜치·리비전·이름 인자(path, target, branch_name, revision, repo, files 등)가 "-"로 시작하면 어느 도구든 막습니다.
+  # git 같은 명령줄 도구에 넘어가면 옵션(--output=..., --upload-pack=...)으로 읽혀 명령 실행으로 이어질 수 있어서입니다.
+  # "-"로 시작해도 되는 인자에만 options: true를 적습니다.
+  git_log:
+    args:
+      revision: { options: true }
+
   # 믿을 수 없는 글을 가져오는 도구. 한 번 부르면 이 세션은 "오염" 상태가 됩니다.
   # (resources/read와 prompts/get 응답, 지시문이 탐지된 응답도 세션을 오염시킵니다.)
   fetch:
