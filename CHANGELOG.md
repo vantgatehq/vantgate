@@ -3,7 +3,7 @@
 ## Unreleased
 
 - License: from this release on, Vantgate is under the Functional Source License 1.1, MIT Future License (FSL-1.1-MIT, see LICENSE.md): any use except a competing commercial product or service, and each version becomes MIT two years after release. Versions up to and including 0.1.6 remain MIT.
-- Keys spread out with spaces (`g h p _ ...`) or written backwards are masked too. On the 312-case test set, 285 are masked (233 before); only keys split into two parts are still missed. No new masks on 10,528 benign files.
+- Keys spread out with spaces (`g h p _ ...`), written backwards, or split into parts on one line (`part1=ghp_... part2=...`, `'ghp_...' + '...'`) are masked too. On the 312-case test set, 309 are masked (233 before). Still missed: a split Telegram or Twilio key, whose first part has no known prefix, and one percent-encoded Telegram key. On 10,527 benign files the only new masks are fake keys that test code builds by joining strings (`"AKIA" + "Q7XK..."`), which is the form this catches, and one list of key prefixes in another key scanner's tests.
 - Fixed: `vantgate pack update` got 404, because every GitHub release was a pre-release and its URL (releases/latest) skips those. 0.1.6 is now a full release, and the release workflow makes full releases.
 
 ## 0.1.6 (beta, 2026-12-20)

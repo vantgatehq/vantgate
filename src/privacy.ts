@@ -53,6 +53,9 @@ const CREDENTIALS = [
   /\bxai-[A-Za-z0-9]{80}\b/, // xAI
 ];
 
+// A run that starts like a published key format, then up to three more runs, each after at most 12 other characters.
+const SPLIT = /(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_|glpat-|xox[abposr]-|[sr]k_(?:live|test)_|sk-|AKIA|ASIA|AIza|npm_|eyJ|hf_|SG\.|shp(?:at|ss|ca|pa)_|do[opr]_v1_|pypi-|key-|sq0|dapi|lin_api_|dp\.|gsk_|r8_|xai-)[A-Za-z0-9_.+/-]*(?:[^A-Za-z0-9_\n]{1,12}[A-Za-z0-9_.+/-]{4,}){1,3}/g;
+
 const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
 
 // Other ways a key gets written that a model reads as easily as the key itself. Each finds a run of
@@ -96,7 +99,7 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
       });
     }
     // A credential hidden by invisible characters or encoded is hidden too: the model can decode it as easily as read it.
-    // shortcut: a key split into parts is not found; mask by value with server.secrets where that matters.
+    // shortcut: a split key is found only when its first part starts with a known prefix and the parts sit on one line; mask by value with server.secrets where that matters.
     if (kind === 'credentials') {
       const visible = text.replace(INVISIBLE, '');
       if (visible !== text && hasCredential(visible)) {
@@ -109,6 +112,21 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
           count++;
           return '[credentials hidden by vantgate]';
         });
+      // Split in parts on one line ("part1=ghp_abc part2=def", "'ghp_abc' + 'def'"): a run that starts like a
+      // key is joined with later runs; if that makes a key, the text up to the last run used is hidden.
+      text = text.replace(SPLIT, (stretch) => {
+        const runs = [...stretch.matchAll(/[A-Za-z0-9_.+/-]{4,}/g)];
+        if (runs.length < 2 || hasCredential(runs[0][0])) return stretch;
+        // Joins that reach furthest are tried first, so a label like "part2" never ends the hidden text early.
+        for (const pick of [[1, 2, 3], [2, 3], [1, 3], [3], [1, 2], [2], [1]]) {
+          // Each added run must hold a digit: words of prose ("xoxb- marks Slack bot tokens") never join into a key.
+          if (pick.some((i) => !runs[i] || !/\d/.test(runs[i][0])) || !hasCredential(runs[0][0] + pick.map((i) => runs[i][0]).join(''))) continue;
+          const last = runs[pick[pick.length - 1]];
+          count++;
+          return '[credentials hidden by vantgate]' + stretch.slice(last.index + last[0].length);
+        }
+        return stretch;
+      });
       // Written backwards: the model can reverse it. Each key found in the reversed text is hidden where it sits.
       const reversed = text.split('').reverse().join('');
       if (hasCredential(reversed)) {

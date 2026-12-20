@@ -137,7 +137,7 @@ Measured 2026-12-19 with format-valid fake keys of 26 providers, each written 12
 env line, in JSON, base64, base64 broken into lines, percent-encoded, hex, with an invisible
 character inside, with an HTML character reference, spread out with spaces, split in two, reversed):
 233 of 312 are masked, 45 before this change. All 26 formats are masked in the first nine ways;
-none in the last three (by design: mask those by value with `secrets.env`). Update 2026-12-20: keys spread out with spaces and keys written backwards are masked too, 285 of 312 in all; only split keys are missed. Still no new masks on the benign files. On 10,524 benign files
+none in the last three (by design: mask those by value with `secrets.env`). Update 2026-12-20: keys spread out with spaces, written backwards or split into parts on one line are masked too, 309 of 312 in all. The three misses: split Telegram and Twilio keys (their first part has no known prefix) and one percent-encoded Telegram key. On the benign files the only new masks are fake keys that test code builds by joining strings, the form this catches, and one list of key prefixes in another key scanner's tests. On 10,524 benign files
 (89 MB: the real MCP servers' packages, local agent instruction files, this repository's code and
 tests) no text is masked that was not masked before. A first version of the decoders took 144
 seconds on a 200,000-letter result because its patterns backtracked; each is now one repeated

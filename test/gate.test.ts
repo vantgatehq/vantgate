@@ -821,6 +821,9 @@ test('privacy: credentials in more formats and in common encodings are masked, i
   assert.ok(hidden(gh.slice(0, 6) + '\u200b' + gh.slice(6)), 'invisible character inside');
   assert.ok(hidden(`key: ${gh.split('').join(' ')} end`), 'spread out with spaces');
   assert.ok(hidden(`reversed: ${[...gh].reverse().join('')} ok`), 'written backwards');
+  assert.ok(hidden(`part1=${gh.slice(0, 12)} part2=${gh.slice(12)}`), 'split in two parts');
+  assert.ok(hidden(`'${gh.slice(0, 10)}' + '${gh.slice(10, 25)}' + '${gh.slice(25)}'`), 'split in three parts');
+  assert.equal(maskPersonal('xoxb- marks Slack bot tokens and AKIA prefixes mark AWS key ids', ['credentials']).count, 0, 'prose about key prefixes is left alone');
   assert.equal(maskPersonal('keep: 2X1wV1uT0sR9qP8oN7mL6kJ5iH4gF3eD2cB1a_phg', ['credentials']).text.startsWith('keep: [credentials hidden'), true, 'a backwards key is hidden in place');
   const plain = 'sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 and %20 spaces &#65; ok';
   assert.equal(maskPersonal(plain, ['credentials']).text, plain, 'hashes, a little percent-encoding and entities alone are left');
