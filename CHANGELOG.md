@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.6 (beta, 2026-12-20)
 
 - `vantgate feedback [--bug | --false-positive | --feature]`: opens a GitHub issue form with the Vantgate version, OS and Node version filled in. Nothing is sent until the form is submitted. New feedback form (usefulness, what works, what is missing).
+- The release workflow creates the GitHub release itself, so the signed pack is attached (it failed for 0.1.5, where the release was made by hand).
+- A protocol fuzz test sends 20,000 mangled messages each way (duplicate keys, method spellings, batches, odd ids, broken JSON): no crash, no disallowed call reaches the server, no listed secret reaches the client.
 
 ## 0.1.5 (beta, 2026-12-19)
 
