@@ -312,3 +312,50 @@ test('fuzz: random and mutated messages never crash the gate or let a denied cal
   }
   assert.ok(forwardedCalls > 100, `the fuzzer should also produce allowed calls (got ${forwardedCalls})`);
 });
+
+test('fuzz: mangled client and server messages never crash the gate, never reach the server as a call to a tool the policy does not allow, never leak the secret', () => {
+  let seed = 0x9e3779b9;
+  const rnd = (n: number) => {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+    return (seed >>> 0) % n;
+  };
+  const pick = <T,>(a: readonly T[]) => a[rnd(a.length)]!;
+  const allowed = new Set(['echo', 'fetch_page', 'send_email']);
+  const names = ['echo', 'fetch_page', 'send_email', 'delete_all', 'unknown_tool', 'ECHO', 'echo ', 'echo\u0000', '\u0065cho', 'delete_all\u200b'];
+  const methods = ['tools/call', 'TOOLS/CALL', 'tools/call ', 'tools//call', 'tools\\call', 'tools/list', 'resources/read', 'prompts/get', 'initialize', 'ping', 'sampling/createMessage'];
+  const mutate = (s: string): string => {
+    switch (rnd(12)) {
+      case 0: return s.slice(0, rnd(s.length + 1));
+      case 1: { const i = rnd(s.length); return s.slice(0, i) + pick(['"', '\\', '{', '}', '[', ']', ',', ':', '\u0000', '\n', ' ', '\ud800']) + s.slice(i); }
+      case 2: return `[${s}]`;
+      case 3: return s.replace('"name":', `"name":${JSON.stringify(pick(names))},"name":`); // duplicate key
+      case 4: return s.replace('"method":', `"method":${JSON.stringify(pick(methods))},"method":`);
+      case 5: return s.replace(/"params":\{/, '"params":{"params":{},');
+      case 6: return s.replace(/"id":\d+/, `"id":${pick(['null', '1e400', '-0', '"x"', '{}', '[]', '9007199254740993', 'true'])}`);
+      case 7: return s.replace(/"arguments":/, '"arguments":"{\\"path\\":\\"/etc/passwd\\"}","_a":');
+      case 8: return s.replace(/e/g, () => (rnd(4) ? 'e' : '\\u0065'));
+      case 9: return ' \t' + s + ' \r';
+      case 10: return s.replace('"jsonrpc":"2.0"', pick(['"jsonrpc":"1.0"', '"jsonrpc":2', '']));
+      default: return s;
+    }
+  };
+  const { g } = gate();
+  let forwarded = 0;
+  let answered = 0;
+  for (let i = 0; i < 20_000; i++) {
+    const msg = { jsonrpc: '2.0', id: i, method: pick(methods), params: { name: pick(names), arguments: { path: '/tmp/x', text: 'hi' } } };
+    let line = JSON.stringify(msg);
+    for (let k = rnd(3); k >= 0; k--) line = mutate(line);
+    const out = g.fromClient(line);
+    if (out.toServer !== undefined) {
+      const m = JSON.parse(out.toServer);
+      forwarded++;
+      if (typeof m.method === 'string' && m.method === 'tools/call') assert.ok(allowed.has(m.params?.name), `call to ${JSON.stringify(m.params?.name)} reached the server from ${JSON.stringify(line)}`);
+    }
+    const back = mutate(JSON.stringify({ jsonrpc: '2.0', id: i, result: { content: [{ type: 'text', text: `value ${SECRET} ${pick(names)}` }] } }));
+    const r = g.fromServer(back);
+    assert.ok(!(r.toClient ?? '').includes(SECRET), `secret reached the client from ${JSON.stringify(back)}`);
+    if ((r.toClient ?? '').includes('value ')) answered++;
+  }
+  assert.ok(forwarded > 1000 && answered > 500, `the fuzz reached the server ${forwarded} times and the client ${answered} times`);
+});

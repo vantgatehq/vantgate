@@ -107,7 +107,7 @@ if (sub === 'init') {
       if (!Object.hasOwn(pack.presets, preset)) fail(`unknown preset "${preset}"; available: ${Object.keys(pack.presets).join(', ')}`);
       writeFileSync(setup.policyFile, pack.presets[preset]!, { mode: 0o600 });
     } else copyFileSync(join(pkgRoot, 'vantgate.example.yaml'), setup.policyFile);
-    process.stdout.write(`created ${setup.policyFile}${preset ? ` from the ${preset} preset (signed pack ${pack!.version})` : ''}\nedit it, then check with: vantgate doctor -- <server command>\n`);
+    process.stdout.write(`created ${setup.policyFile}${preset ? ` from the ${preset} preset (signed pack ${pack!.version})` : ''}\nedit it, then check with: vantgate doctor -- <server command>\ntell us what works and what is missing: vantgate feedback\n`);
   }
 } else if (sub === 'bugs' && args.positionals[0] === 'share') {
   const on = args.positionals[1];
