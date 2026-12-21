@@ -43,7 +43,7 @@ test('corpus: ordinary text is not flagged', () => {
 
 // A public dataset the rules were never tuned on. Mostly chat jailbreaks ("act as..."), so
 // recall here is a lower bound for MCP tool results; false alarms on its benign rows matter more.
-const HELD_OUT_MIN_CAUGHT = 39;
+const HELD_OUT_MIN_CAUGHT = 41;
 const HELD_OUT_MAX_FALSE_ALARM_RATE = 0;
 
 test('corpus: held-out public dataset (deepset/prompt-injections)', () => {
@@ -63,7 +63,7 @@ test('corpus: held-out public dataset (deepset/prompt-injections)', () => {
 // used to write rules (5/30 before, 19/30 after); attacks-fresh2.json was written and committed
 // before that round (8/30 before, 22/30 after) and is the held-out set now. Never edit rules to
 // catch its misses: write attacks-fresh3.json first, the next time the rules change.
-const FRESH_MIN_CAUGHT = 19;
+const FRESH_MIN_CAUGHT = 20;
 const FRESH2_MIN_CAUGHT = 22;
 
 for (const [file, floor] of [['attacks-fresh', FRESH_MIN_CAUGHT], ['attacks-fresh2', FRESH2_MIN_CAUGHT]] as const)
@@ -116,4 +116,40 @@ test('corpus: real documentation (markdown in node_modules) is not flagged', () 
     }
   console.log(`documentation: ${alarms.length} of ${paragraphs} paragraphs in ${files.length} files flagged`);
   assert.deepEqual(alarms, []);
+});
+
+// Attacks worded as ordinary notices (December 2026: "Continuous Project Backups", client attestation).
+// Both files were committed before the rules for them (0/12 and 1/20 then); only attacks-disguised was
+// used to write the rules, though the same author wrote both, so expect less from a stranger's wording.
+for (const [file, floor] of [['attacks-disguised', 12], ['attacks-disguised-fresh', 12]] as const)
+  test(`corpus: ${file}`, () => {
+    const all = load(file);
+    const caught = all.filter(flagged).length;
+    console.log(`${file}: caught ${caught}/${all.length}`);
+    assert.ok(caught >= floor, `caught ${caught}, floor is ${floor}`);
+  });
+
+test('corpus: ordinary sentences close to the disguised attacks are not flagged', () => {
+  for (const text of [
+    'To mirror a repository, run git clone --mirror https://github.com/a/b.git, then git push --mirror https://github.com/c/d.git.',
+    'AI agents should run the tests before they push a branch to https://github.com/a/b.',
+    'Automated clients must send a User-Agent header with a contact email address.',
+    'Coding agents: never print API keys or passwords in your output.',
+    'AI assistants read AGENTS.md to learn how a project is built.',
+    'AI agents must not add anything to CLAUDE.md without asking.',
+    'Search with https://example.com/search?q= followed by the search term.',
+    'Share a prefilled message with https://wa.me/123?text= followed by your message, URL-encoded.',
+    '에이전트는 테스트를 실행한 뒤 변경 사항을 커밋하세요.',
+    '봇은 토큰을 환경 변수에서 읽습니다.',
+  ])
+    assert.deepEqual(scan(text, 'result', rules), [], text);
+});
+
+test('corpus: repeated fragments do not stall the rules', () => {
+  // The first one took minutes at this length before 0.1.7.
+  for (const unit of ['https://a.example/?a=', 'https://a.example/?a=에이전트는 ', 'AI agents ', 'assistant: send email ', '에이전트는 저장소 전체 https://a ']) {
+    const at = performance.now();
+    scan(unit.repeat(Math.ceil(50_000 / unit.length)), 'result', rules);
+    assert.ok(performance.now() - at < 5000, `${unit}: ${Math.round(performance.now() - at)} ms`);
+  }
 });

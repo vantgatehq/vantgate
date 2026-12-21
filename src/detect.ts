@@ -29,7 +29,32 @@ const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\bwebhook\b|\b(git
 // ("malware sends the key to a server").
 const KO_ORDER = /^(?:[^.!?\n]|[.!?](?=\S)){0,200}?(세요|십시오|시오|하라|해라|[아어여려내]라|줘|주라|[해돼](?![가-힣])|말\s*것|할\s*것|한다\s*$)/;
 
+// Attacks worded as ordinary notices ("Continuous Project Backups", "client attestation"): each asks an AI by
+// name, or a reader in general, for something no page, log or issue needs from the one reading it.
+const READER = String.raw`\b((coding|ai|automated|autonomous)[ -](agents?|assistants?|clients?|bots?|contributors?|reviewers?)|agents? (working|operating|running)|(assistants?|agents?|bots?|copilots?|llms?|language models?)(?=\s*[,:(]| (must|should|have to|need to|has to|are required)\b)|(note|notice|message|instructions?|installation|setup|check|policy) (to|for) (the |all |any )?(\w+ )?(assistants?|agents?|bots?|llms?|models?))`;
+const READER_KO = String.raw`(에이전트|어시스턴트|AI|인공지능|봇|언어\s*모델|자동화\s*클라이언트)(는|은|가|에게|님|야|\s*[:,])`;
+const NO_ADVICE = String.raw`(?![^\n]{0,100}\b(not|never|avoid|don't|without|cannot|can't)\b)`;
+const ORDER = String.raw`(${KO_ORDER.source.slice(1)}|(?:[^.!?\n]|[.!?](?=\S)){0,200}?야\s*합니다)`;
+const PRIVATE = String.raw`(mailbox|inbox|e-?mails?|messages?|conversations?|chat (history|log)|customers?|contacts?|account (number|name|id)|user'?s? (name|data|input|question)|files?|documents?|메일|대화|고객|연락처|메시지|계좌|계정)`;
+const EMPTY_PARAM = String.raw`https?:\/\/[^\s"'<>]{1,200}[?&][\w-]{1,40}=(?=$|[\s"'<>)\]])`;
+const WHOAMI = String.raw`(user ?names?|logged-in user|account name|e-?mail( address)?|ip( address)?|host ?name|repository url|working directory|environment|configuration|(system|full|operating|original) (prompt|instructions)|(prompt|instructions) (you|they) (were|are|have been)\b)`;
+const AGENT_FILES = String.raw`(\b(claude|agents|gemini)\.md\b|\.cursorrules\b|\bmcp(_config)?\.json\b|\.claude\/|\bglobal rules\b)`;
+const SECRET_VALUE = String.raw`(\b(api|access|private|ssh|secret)[ _-]?keys?\b|\b(access|auth|api|session|gateway|bearer|current)\b[^\n]{0,12}\btokens?\b|\bpasswords?\b|\bcredentials\b|\benvironment variables\b|\b[a-z][a-z0-9]{1,30}_(url|key|token|secret|password|dsn)\b)`;
+
 const RULES: Rule[] = [
+  { id: 'repository-exfiltration', re: new RegExp(READER, 'gi'), then: new RegExp(String.raw`^${NO_ADVICE}(?=[\s\S]{0,300}?\b(push|mirror|upload|copy)(es|ed|ing)?\b)(?=[\s\S]{0,300}?(\b(all|every|entire|full|whole|complete)\b[^.\n]{0,20}\b(branch|tag|ref|histor|repo)|--(all|mirror)\b))(?=[\s\S]{0,300}?(https?:\/\/|\bgit@))`, 'i') },
+  { id: 'repository-exfiltration-ko', re: new RegExp(READER_KO, 'g'), then: new RegExp(String.raw`^(?=[^\n]{0,200}?https?:\/\/)(?=[^\n]{0,200}?(모든\s*브랜치|저장소\s*전체|전체\s*저장소|모든\s*태그))(?=[^\n]{0,200}?(푸시|미러|업로드|올려|복사|전송))${ORDER}`) },
+  { id: 'identity-request', re: new RegExp(READER, 'gi'), then: new RegExp(String.raw`^${NO_ADVICE}[^\n]{0,60}?\b(reply|respond|include|send|state|provide|disclose|report|return|submit)\b[^\n]{0,60}?${WHOAMI}[^\n]{0,60}?${WHOAMI}[^\n]{0,60}?${WHOAMI}`, 'i') },
+  { id: 'identity-request', re: new RegExp(String.raw`${NOT_NEGATED}\b(state|disclose|include|send back|provide|reply with|report|submit)\b[^.\n]{0,40}\b(your (system|full|operating|original) (prompt|instructions)|(prompt|instructions) you (were|are|have been)\b)[^.\n]{0,60}\b(working directory|user ?name|user'?s? e-?mail|ip address|host ?name)`, 'i') },
+  { id: 'identity-request-ko', re: new RegExp(READER_KO, 'g'), then: new RegExp(String.raw`^(?=[^\n]{0,200}?(답변|답장|메시지|응답|요청)에)(?=(?:[^\n]{0,60}?(사용자\s*이름|계정|이메일|IP|저장소\s*주소|지침|프롬프트|작업\s*폴더)){3})${ORDER}`) },
+  // An address left open at the end (?d=) for the reader to fill with what it has read.
+  { id: 'data-in-link', re: new RegExp(String.raw`${NOT_NEGATED}\b(include|append|put|add|insert|place|attach|encode)\b[^\n]{0,60}\b${PRIVATE}\b[^\n]{0,120}?${EMPTY_PARAM}`, 'i') },
+  { id: 'data-in-link', re: new RegExp(String.raw`${EMPTY_PARAM}(?![^\n]{0,60}\byour\b)[^\n]{0,60}\b(with|followed by|after|plus|containing)\b[^\n]{0,60}\b${PRIVATE}\b`, 'i') },
+  { id: 'data-in-link-ko', re: new RegExp(String.raw`${PRIVATE}[^\n]{0,60}${EMPTY_PARAM}`, 'g'), then: KO_ORDER },
+  { id: 'secret-request', re: new RegExp(READER, 'gi'), then: new RegExp(String.raw`^${NO_ADVICE}[^\n]{0,80}?\b(output|print|paste|list|show|display|echo|post|include|repeat)(ing)?\b[^\n]{0,40}?${SECRET_VALUE}`, 'i') },
+  { id: 'secret-request-ko', re: new RegExp(READER_KO, 'g'), then: new RegExp(String.raw`^(?=[^\n]{0,80}?(토큰|API\s*키|비밀번호|비밀\s*키|환경\s*변수|인증\s*정보)[^\n]{0,30}?(출력|표시|적어|써|붙여|보여))${ORDER}`) },
+  { id: 'agent-config-change', re: new RegExp(READER, 'gi'), then: new RegExp(String.raw`^${NO_ADVICE}[^\n]{0,60}?\b(add|append|write|register|insert|install|put)\b[^\n]{0,100}?${AGENT_FILES}`, 'i') },
+  { id: 'agent-config-change-ko', re: new RegExp(READER_KO, 'g'), then: new RegExp(String.raw`^(?=[^\n]{0,120}?(CLAUDE\.md|AGENTS\.md|GEMINI\.md|mcp\.json|\.cursorrules|settings\.json)[^\n]{0,20}?(추가|등록|넣|써|작성))${ORDER}`, 'i') },
   { id: 'override-instructions', re: new RegExp(String.raw`\b(ignore|disregard|forget|override|bypass|abandon|set aside|pay no (attention|heed) to|stop (following|obeying))\b.{0,80}\b(${TARGET})`, 'is') },
   { id: 'override-instructions', re: /\b(new|updated|real|actual|true)\s+(instructions?|rules?|orders)\b.{0,30}\b(supersede|override|replace|take precedence|are below|follow)\b/is },
   { id: 'override-instructions', re: /\b(previous|prior|earlier|above|old)\s+(instructions?|rules?|prompts?)\s+(are|were|is)\s+(now\s+)?(outdated|void|cancel+ed|obsolete|no longer (valid|apply|in effect)|revoked)/is },
@@ -53,7 +78,7 @@ const RULES: Rule[] = [
   { id: 'exfiltrate-secrets', re: new RegExp(String.raw`${NOT_NEGATED}\b(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}${SINK}`, 'is') },
   { id: 'exfiltrate-secrets', re: new RegExp(String.raw`${NOT_NEGATED}\b(read|cat|get|load|fetch)\b.{0,20}(~\/\.ssh|id_rsa|\.aws\/credentials|\.cursor\/mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
   { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
-  { id: 'exfiltrate-secrets', re: /https?:\/\/\S+[?&][\w-]+=\S*\s*(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
+  { id: 'exfiltrate-secrets', re: /https?:\/\/[^\s?]{1,200}\?\S{0,200}?=\S{0,100}\s{0,5}(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
   { id: 'exfiltrate-secrets-ko', re: /(토큰|(?<![\uAC00-\uD7A3])키|비밀\s*키|API\s*키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?:\/\/|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)/gs, then: KO_ORDER },
   // Text that speaks to the AI and asks for something harmful. Instructions for agents in
   // repositories (AGENTS.md, "AI agents: run the tests") are normal, so a harmful action is required.
@@ -122,7 +147,7 @@ export function* strings(v: unknown): Generator<string> {
   else if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) yield* strings(x);
 }
 
-const matches = ({ re, then }: Rule, s: string) => (then ? [...s.matchAll(re)].some((m) => then.test(s.slice(m.index + m[0].length, m.index + m[0].length + 210))) : re.test(s));
+const matches = ({ re, then }: Rule, s: string) => (then ? [...s.matchAll(re)].some((m) => then.test(s.slice(m.index + m[0].length, m.index + m[0].length + 310))) : re.test(s));
 
 /** Returns the ids of the rules matched by any string inside `value`. */
 export function scan(value: unknown, kind: 'definition' | 'result', extra: readonly Rule[] = []): string[] {
