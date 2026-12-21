@@ -30,6 +30,10 @@ test('packages: what each runner would fetch', () => {
   assert.deepEqual(names('cmd', '/c', 'npx -y pkg@1.0.0'), ['npm pkg 1.0.0']);
   assert.deepEqual(names('powershell', '-NoProfile', '-Command', 'uvx srv==1.0'), ['PyPI srv 1.0']);
   assert.deepEqual(names('deno', 'run', '-A', 'npm:@a/b@1.0.0/server', '/dir'), ['npm @a/b 1.0.0']);
+  assert.deepEqual(names('pnpm', '--package=pkg@1.0.0', 'dlx', 'bin'), ['npm pkg 1.0.0']);
+  assert.deepEqual(names('npx', '--loglevel', 'error', 'pkg@1.0.0'), ['npm pkg 1.0.0']);
+  assert.deepEqual(names('node', '/usr/lib/node_modules/npm/bin/npx-cli.js', '-y', 'pkg@1.0.0'), ['npm pkg 1.0.0']);
+  assert.deepEqual(names('sh', '-c', 'x=`npx \\\n pkg@1.0.0`'), ['npm pkg 1.0.0']);
   assert.deepEqual(names('npm', 'run', 'exec'), []);
   assert.deepEqual(names('npm', 'start'), []);
   assert.deepEqual(names('bash', '-c', 'node server.js --mode x'), []);
