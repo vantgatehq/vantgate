@@ -128,6 +128,8 @@ const EXACT = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 const DOCKER_VALUE = new Set(['-e', '--env', '--env-file', '-v', '--volume', '--mount', '--name', '-p', '--publish', '--network', '--net', '-w', '--workdir', '-u', '--user', '--entrypoint', '-l', '--label', '--platform', '-m', '--memory', '--cpus', '--add-host', '--hostname', '-h', '--device', '--cap-add', '--cap-drop', '--security-opt', '--tmpfs', '--ulimit', '--pull', '--restart', '--log-driver', '--ipc', '--pid']);
 
 const isDocker = (w: string) => /^(docker|podman|nerdctl)$/.test(w);
+// Options of the package runners that take the next word as their value, so it is not the package.
+const RUNNER_VALUE = /^(--registry|--prefix|--cache|--userconfig|--workspace|-w|--call|-c|--index|--default-index|--index-url|-i|--extra-index-url|--find-links|-f|--with-editable|--with-requirements|--cache-dir|--config-file|--directory|--project|--env-file|--python-preference|--resolution|--prerelease|--exclude-newer|--pip-args)$/;
 
 export interface RunnerPackage {
   ecosystem: 'npm' | 'PyPI' | 'image';
@@ -141,14 +143,16 @@ export interface RunnerPackage {
 
 /**
  * The packages or the image a package runner in this command fetches; empty when there is no runner.
- * shortcut: docker options with a value not in DOCKER_VALUE are taken for the image; add them as they turn up.
+ * shortcut: docker options with a value not in DOCKER_VALUE are taken for the image, and runner options not in
+ * RUNNER_VALUE for the package; add them as they turn up.
  */
 export function runnerPackages(cmd: string[]): RunnerPackage[] {
   const words = cmd.map((w, i) => (i === 0 || /^(npx|uvx|bunx|pnpx|pnpm|yarn|npm|pipx|bun|uv|docker|podman|nerdctl)(\.(cmd|exe))?$/i.test(base(w)) ? base(w) : w));
-  const at = words.findIndex((w, i) => /^(npx|uvx|bunx|pnpx)$/.test(w) || (/^(pnpm|yarn)$/.test(w) && words[i + 1] === 'dlx') || (w === 'npm' && /^(exec|x)$/.test(words[i + 1] ?? '')) || (w === 'pipx' && words[i + 1] === 'run') || (w === 'uv' && words[i + 1] === 'tool' && words[i + 2] === 'run') || (w === 'bun' && words[i + 1] === 'x') || (isDocker(w) && words[i + 1] === 'run'));
+  const at = words.findIndex((w, i) => /^(npx|uvx|bunx|pnpx)$/.test(w) || (/^(pnpm|yarn)$/.test(w) && words[i + 1] === 'dlx') || (w === 'npm' && /^(exec|x)$/.test(words[i + 1] ?? '')) || (w === 'pipx' && words[i + 1] === 'run') || (w === 'uv' && words[i + 1] === 'tool' && words[i + 2] === 'run') || (w === 'uv' && words[i + 1] === 'run') || (w === 'bun' && words[i + 1] === 'x') || (isDocker(w) && words[i + 1] === 'run'));
   if (at < 0) return [];
   const runner = words[at]!;
-  const rest = cmd.slice(at + (/^(npx|uvx|bunx|pnpx)$/.test(runner) ? 1 : runner === 'uv' ? 3 : 2));
+  const rest = cmd.slice(at + (/^(npx|uvx|bunx|pnpx)$/.test(runner) ? 1 : runner === 'uv' && words[at + 1] === 'tool' ? 3 : 2));
+  const local = runner === 'uv' && words[at + 1] === 'run'; // runs a file or command of the project; only --with fetches
   if (isDocker(runner)) {
     let i = 0;
     while (i < rest.length && rest[i]!.startsWith('-')) i += DOCKER_VALUE.has(rest[i]!) ? 2 : 1;
@@ -166,6 +170,8 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
       const value = opt[2] ?? rest[++i];
       if (value && /^(-p|--python)$/.test(opt[1]!) && python) continue; // the Python version, not a package
       if (value) (opt[1] === '--with' ? added : main).push(...(opt[1] === '--with' ? value.split(',') : [value]));
+    } else if (RUNNER_VALUE.test(w)) {
+      i++;
     } else if (w === '--') {
       if (!main.length && rest[i + 1]) main.push(rest[i + 1]!);
       break;
@@ -174,8 +180,8 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
       break; // the rest are the server's own arguments
     }
   }
-  return [...main, ...added].map((spec) => {
-    const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)\s*([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec) ?? [undefined, spec, undefined];
+  return [...(local ? [] : main), ...added].map((spec) => {
+    const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)\s*([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec.replace(/^.+@npm:/, '')) ?? [undefined, spec, undefined];
     return { ecosystem: python ? 'PyPI' : 'npm', spec, name: name!, ...(version ? { version: version.trim() } : {}), exact: version !== undefined && (python ? /^\d[\w.!+-]*$/ : EXACT).test(version.trim()) };
   });
 }

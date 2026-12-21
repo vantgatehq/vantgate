@@ -15,6 +15,11 @@ test('packages: what each runner would fetch', () => {
   assert.deepEqual(names('uv', 'tool', 'run', 'srv'), ['PyPI srv -']);
   assert.deepEqual(names('docker', 'run', '--rm', '-i', 'img:1'), ['image img:1 -']);
   assert.deepEqual(names('node', 'server.js'), []);
+  assert.deepEqual(names('npx', '-y', '--registry', 'https://r.example', 'pkg@1.0.0'), ['npm pkg 1.0.0']);
+  assert.deepEqual(names('npx', 'innocent@npm:evil@1.0.0'), ['npm evil 1.0.0']);
+  assert.deepEqual(names('uvx', '--index-url', 'https://r.example', 'srv==1.0'), ['PyPI srv 1.0']);
+  assert.deepEqual(names('uv', 'run', '--with', 'mcp==1.2.0', 'mcp', 'run', 'server.py'), ['PyPI mcp 1.2.0']);
+  assert.deepEqual(names('uv', '--directory', '/x', 'run', 'server.py'), []);
   assert.equal(unpinnedPackage(['uvx', 'srv==1.0']), undefined, 'two numbers are one release on PyPI');
   assert.equal(unpinnedPackage(['uvx', 'srv==1.*']), 'srv==1.*');
   assert.equal(unpinnedPackage(['npx', '-p', 'one@1.0.0', '-p', 'two', 'bin']), 'two');
@@ -51,7 +56,10 @@ test('packages: a release from the last three days is reported, and no answer is
   assert.deepEqual(await checkPackages(['npx', 'a@1.0.0'], { doFetch: down, now }), [{ what: 'a@1.0.0', malware: [], unknown: true }]);
   assert.equal((await checkPackages(['npx', 'a'], { doFetch: down, now }))[0]!.unknown, true);
   const hangs = ((_: string, i: RequestInit) => new Promise((_ok, no) => i.signal!.addEventListener('abort', () => no(new Error('t'))))) as unknown as typeof fetch;
+  // A real request keeps the process alive while it waits; this stand-in needs a timer for that.
+  const alive = setTimeout(() => {}, 5000);
   assert.equal((await checkPackages(['npx', 'a@1.0.0'], { doFetch: hangs, now, timeoutMs: 50 }))[0]!.unknown, true);
+  clearTimeout(alive);
 });
 
 test('packages: only name and version leave the machine, and nothing that is not a registry name', async () => {
