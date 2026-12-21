@@ -71,6 +71,7 @@ test('risky calls: a key, a key file or a hidden command is asked about once, an
     [{ text: Buffer.from(`token ${K}`).toString('base64') }, 'secret'],
     [{ text: Buffer.from(Buffer.from(K).toString('hex')).toString('base64') }, 'secret'],
     [{ a: K.slice(0, 20), b: K.slice(20) }, 'secret'],
+    [{ region: 'eu', a: K.slice(0, 9), b: K.slice(9, 20), c: K.slice(20), bucket: 'logs' }, 'secret'],
     [{ [K]: 1 }, 'secret'],
     [{ note: 'the value is hunter2hunter2' }, 'secret'],
     [{ path: '/home/u/x/../.env' }, 'key-file'],

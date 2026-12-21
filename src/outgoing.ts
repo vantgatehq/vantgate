@@ -85,6 +85,8 @@ export function riskOf(args: unknown, secrets: readonly string[] = []): Risk | u
   // A key cut into neighbouring arguments.
   const short = all.filter(([key, s]) => key && s.length <= 100 && /^\S+$/.test(s)).map(([, s]) => s);
   if (short.length > 1 && carriesKey(short.join(' '))) return 'secret';
+  // shortcut: up to 5 pieces next to each other among the first 40 short arguments.
+  for (let i = 0; i < Math.min(short.length, 40); i++) for (let n = 2; n <= 5 && i + n <= short.length; n++) if (carriesKey(short.slice(i, i + n).join(''))) return 'secret';
   for (const [key, raw] of all) {
     const value = raw.length <= 10_000 && raw.includes('%') ? percent(raw) : raw;
     const command = COMMAND_ARG.test(key);

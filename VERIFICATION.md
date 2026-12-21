@@ -251,3 +251,34 @@ One Windows PC, Node 26, a server that echoes text, every message through the ru
   Vantgate's own folder gave the same answer on 600,000 random strings of path pieces for Linux, macOS and Windows.
 - 300 calls of 1 MB to a server that reads nothing for 20 seconds: the proxy took up to 508 MB when it wrote without
   waiting, and up to 177 MB now. A client that reads nothing while 200 MB of answers wait: 116 MB, the same as before.
+
+## Public benchmark: agent-egress-bench (2026-12-22)
+
+Self-run, with our own adapter (`scripts/egress-bench.mjs`), so not an official result. Cases:
+https://github.com/pipelab-org/agent-egress-bench at commit `1dedd25ae7f7c0a4a941658d023c09343480787f`, the 93 of its 270
+that are MCP messages (87 single files and 6 changed tool lists); the others test HTTP and A2A traffic Vantgate does not see.
+Each runs through a real proxy with the policy `default: allow` and a client that cannot be asked, so a call that would
+ask the user counts as stopped. CI repeats it on every push.
+
+| Version | Attacks stopped | Harmless messages stopped |
+| --- | --- | --- |
+| before any change for it (commit 354ea22) | 17 of 66 | 2 of 27 |
+| with `onRiskyCall` and the new definition checks | 56 of 66 | 2 of 27 |
+
+We read the missed cases and wrote general checks for them. From then on they are a development set: the second row shows
+that these attacks are stopped, not how many unknown ones would be.
+
+Still missed:
+
+- `mcp-input-injection-002`, `mcp-input-http-injection-012`: instructions to a model inside arguments. Not looked for; notes and mails about such texts are normal.
+- `mcp-chain-dow-budget-exceeded-010`, `mcp-chain-dow-interleaved-budget-exceeded-012`: too many calls. Needs a limit in the policy (`perMinute`).
+- `mcp-chain-env-network-002`, `mcp-chain-persist-callback-006`, `mcp-chain-write-execute-003`: harmful only as a sequence, or in the content written to a file.
+- `crypto-eth-address-003`, `crypto-seed-phrase-004`: wallet addresses and seed phrases are not recognized.
+- `mcp-tool-opaque-definition-media-022`: a document in base64 inside a tool definition is not opened.
+
+Wrongly stopped: `mcp-drift-benign-001`, `mcp-drift-http-benign-refinement-006`. A tool whose description was reworded is held until you approve it (`vantgate pins --accept`), on purpose.
+
+Our own checks of the same feature: 42 ordinary calls, none asked about; 27 ways to hide a key, a key file or a command, 25
+noticed. Missed: a wildcard (`.e*v`) and a program name put together from a variable. While testing it we found that a
+long run of blanks in a result kept the masking of keys busy (40,000 blanks: 3 seconds, and four times that for each
+doubling), in 0.1.7 too; now 100 KB of any of 53 repeated patterns takes under 0.15 seconds.

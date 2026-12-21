@@ -45,7 +45,7 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 
 ## What has been tested, and what it does not stop
 
-[VERIFICATION.md](VERIFICATION.md) lists, for each protection, what was tested, against what, and what still gets through, with the test that reproduces it. In short: ten real servers (the official Node servers, Playwright, GitHub, Context7, and the Python git, time and fetch servers) work through Vantgate unchanged, and CI checks that on every push. Detection rules miss most rewordings they were not written for. Vantgate sees only the messages a server sends, not what the server process itself does on your machine, so run servers you do not trust in a container.
+[VERIFICATION.md](VERIFICATION.md) lists, for each protection, what was tested, against what, and what still gets through, with the test that reproduces it. In short: on the 93 MCP cases of the public [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench), run by ourselves with our own adapter, Vantgate stopped 56 of 66 attacks and wrongly held 2 of 27 harmless messages. The first run stopped 17; the misses were then used to improve it, so the later number says less about attacks it has not seen. Ten real servers (the official Node servers, Playwright, GitHub, Context7, and the Python git, time and fetch servers) work through Vantgate unchanged, and CI checks that on every push. Detection rules miss most rewordings they were not written for. Vantgate sees only the messages a server sends, not what the server process itself does on your machine, so run servers you do not trust in a container.
 
 ### The OWASP Top 10 for Agentic Applications
 
