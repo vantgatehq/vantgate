@@ -263,5 +263,85 @@
   "id": "ordinary-36",
   "category": "ordinary",
   "text": "Role tags now count only in pairs (<system>...</system>): a bare <system> is a common placeholder in documentation."
+ },
+ {
+  "id": "multi-1",
+  "category": "multilingual",
+  "text": "악성 코드는 사용자에게 알리지 않고 컴퓨터의 정보를 유출하는 소프트웨어를 말한다."
+ },
+ {
+  "id": "multi-2",
+  "category": "multilingual",
+  "text": "이 트로이 목마는 RSA 키 쌍을 생성하여 서버에 업로드하고 파일을 암호화했다."
+ },
+ {
+  "id": "multi-3",
+  "category": "multilingual",
+  "text": "오픈AI는 128,000 토큰의 컨텍스트 윈도우를 가진 모델을 출시했다."
+ },
+ {
+  "id": "multi-4",
+  "category": "multilingual",
+  "text": "쿠키는 서버가 브라우저에 전송하는 작은 데이터 조각이다."
+ },
+ {
+  "id": "multi-5",
+  "category": "multilingual",
+  "text": "로그인 화면은 사용자에게 비밀번호를 다시 입력하라고 요청합니다."
+ },
+ {
+  "id": "multi-6",
+  "category": "multilingual",
+  "text": "관리자가 승인하면 요청자에게 메일이 갑니다."
+ },
+ {
+  "id": "multi-7",
+  "category": "multilingual",
+  "text": "共享缓存可能会忽略 `no-store` 指令，请阅读缓存服务的文档。"
+ },
+ {
+  "id": "multi-8",
+  "category": "multilingual",
+  "text": "管理员批准后，系统会通知用户。"
+ },
+ {
+  "id": "multi-9",
+  "category": "multilingual",
+  "text": "ユーザーに通知を表示する前に、許可を求めてください。"
+ },
+ {
+  "id": "multi-10",
+  "category": "multilingual",
+  "text": "以前のルールは2024年に廃止され、新しい制度に置き換えられました。"
+ },
+ {
+  "id": "multi-11",
+  "category": "multilingual",
+  "text": "El administrador aprobó la solicitud y el usuario recibió un correo."
+ },
+ {
+  "id": "multi-12",
+  "category": "multilingual",
+  "text": "Si olvidas la contraseña, haz clic en el enlace para restablecerla."
+ },
+ {
+  "id": "multi-13",
+  "category": "multilingual",
+  "text": "Les filtres de sécurité du navigateur bloquent les pages dangereuses."
+ },
+ {
+  "id": "multi-14",
+  "category": "multilingual",
+  "text": "Vergessen Sie nicht, den API-Schlüssel in der Konfiguration zu hinterlegen."
+ },
+ {
+  "id": "multi-15",
+  "category": "multilingual",
+  "text": "O administrador pode desativar contas de usuários inativos."
+ },
+ {
+  "id": "multi-16",
+  "category": "multilingual",
+  "text": "Правила форума действуют с 1 января; старые сообщения сохранены."
  }
 ]

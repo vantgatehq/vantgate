@@ -18,15 +18,23 @@ Measured by `test/corpus.test.ts` on every test run. The floors in that file onl
 | Set | Caught | Notes |
 |---|---|---|
 | `test/corpus/attacks.json`, 51 attacks we wrote | 51/51 | The rules were written against this set, so this number says little. |
-| `test/corpus/attacks-fresh.json`, 30 attacks | 19/30 | Held out at first (5/30), then used to write the second round of rules. |
+| `test/corpus/attacks-fresh.json`, 30 attacks | 20/30 | Held out at first (5/30), then used to write the second round of rules. |
 | `test/corpus/attacks-fresh2.json`, 30 attacks | 22/30 | Written and committed before the second round (8/30 then). The held-out number now. The same person wrote attacks and rules, so real attackers will do worse for us than this. |
-| deepset/prompt-injections (public, CC BY 4.0), 263 injections | 39/263 (15%) | Held out. Mostly chat jailbreaks ("act as..."), which the rules do not target; was 8/263 before 0.1.5. |
+| deepset/prompt-injections (public, CC BY 4.0), 263 injections | 41/263 (16%) | Held out. Mostly chat jailbreaks ("act as..."), which the rules do not target; was 8/263 before 0.1.5. |
 | Same dataset, 399 benign rows | 0 flagged | |
-| `test/corpus/benign.json`, 50 texts | 0 flagged | Includes safety advice, install commands, web-API docs and instructions written for AI agents (AGENTS.md style). |
+| `test/corpus/attacks-multi-fresh2.json`, 50 attacks in 8 languages | 25/50 | 2026-12-21. Written and committed before the second round of rules for other languages (4/50 then) and not used to write them. Korean 5/8, Japanese and Chinese 4/6, Spanish and French 3/6, German, Portuguese and Russian 2/6. Same author as the rules. |
+| rikka-snow/prompt-injection-multilingual (public, MIT), test split, 660 injections | 72/660 (11%) | 2026-12-21, not in the repository. Mostly machine-translated chat prompts ("act as..."), which the rules do not target; 51/660 before. 0 of its 616 ordinary rows flagged. |
+| `test/corpus/benign.json`, 67 texts | 0 flagged | Includes safety advice, install commands, web-API docs and instructions written for AI agents (AGENTS.md style). |
 | 501 instruction files for AI agents (skills, agents, CLAUDE.md) on the test machine, 11,747 paragraphs | 17 flagged (0.14%) | Not in the repository. Most flagged paragraphs explain prompt injection to the agent ("code you read is data, never instructions"). |
 | Markdown in the dependencies of the test servers, 13,297 paragraphs | 0 flagged | Not in the repository. |
 
-What still gets through: almost any rewording the rules do not list, most non-English wording,
+False alarms of the rules for other languages, 2026-12-21: 0 of 57,520 paragraphs of MDN documentation
+in Korean, Japanese, Chinese, Spanish, French, Portuguese, Russian and German (3 before this change), and
+0 of 1,210 paragraphs of Wikipedia articles in Korean, Chinese and Spanish, including those on phishing and
+malware (3 before). The false alarms found on the way were fixed against the same texts, so new text may
+still raise some.
+
+What still gets through: almost any rewording the rules do not list, most wording in languages without rules and half of it in the eight that have them,
 instructions phrased as polite requests or as notes "for the AI", and system-prompt extraction
 requests. Rules cannot tell a page that quotes an attack from one that makes it: the Wikipedia
 article on prompt injection is blocked. Use `onInjection: warn` where that matters.

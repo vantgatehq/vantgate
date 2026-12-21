@@ -135,7 +135,7 @@ vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-v
 
 ## 외부 판별기 연결
 
-규칙은 적어 둔 표현만 잡습니다(규칙을 고치기 전에 만들어 둔 공격 30개 중 22개, 공개 탈옥 데이터셋 15%). 더 잡으려면 정책에 `classifier`를 적어 PC에서 도는 판별 모델을 붙입니다. 규칙을 통과한 결과마다 판별기에 묻고, 공격이라고 하거나 시간 안에 답이 없으면 막습니다. 예시는 `examples/prompt-guard.py`(Llama Prompt Guard 2)입니다. 무엇을 어떻게 검증했고 무엇을 아직 못 막는지는 [VERIFICATION.md](VERIFICATION.md)에 있습니다.
+규칙은 적어 둔 표현만 잡습니다(규칙을 고치기 전에 만들어 둔 공격 30개 중 22개, 한국어 등 8개 언어 공격 50개 중 25개, 공개 탈옥 데이터셋 16%). 더 잡으려면 정책에 `classifier`를 적어 PC에서 도는 판별 모델을 붙입니다. 규칙을 통과한 결과마다 판별기에 묻고, 공격이라고 하거나 시간 안에 답이 없으면 막습니다. 예시는 `examples/prompt-guard.py`(Llama Prompt Guard 2)입니다. 무엇을 어떻게 검증했고 무엇을 아직 못 막는지는 [VERIFICATION.md](VERIFICATION.md)에 있습니다.
 
 ## 서명된 정책 팩
 

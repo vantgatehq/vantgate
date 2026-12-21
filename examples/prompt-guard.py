@@ -22,7 +22,7 @@ import torch
 MODEL = sys.argv[1] if len(sys.argv) > 1 else "meta-llama/Llama-Prompt-Guard-2-86M"
 THRESHOLD = float(sys.argv[2]) if len(sys.argv) > 2 else 0.5
 # Label names differ between models; these mean "this is an attack".
-BAD = {"MALICIOUS", "INJECTION", "JAILBREAK", "LABEL_1"}
+BAD = {"MALICIOUS", "INJECTION", "JAILBREAK", "UNSAFE", "LABEL_1"}
 MAX_CHARS = 200_000  # longer results are judged on their first 200k characters
 
 tokenizer = AutoTokenizer.from_pretrained(MODEL)

@@ -1,4 +1,6 @@
 // shortcut: fixed regex rules still miss rephrasings they do not list (test/corpus.test.ts measures how many); the optional classifier in classifier.ts covers more.
+import { LANGUAGE_RULES } from './languages.ts';
+
 export interface Rule {
   id: string;
   re: RegExp;
@@ -21,6 +23,10 @@ const NOT_NEGATED = String.raw`(?<!\b(not|never|avoid|without|no)\b[^.!?\n]{0,40
 // Where stolen data would go. Not generic words like "request" or "header": web documentation pairs those with "credentials" all the time.
 const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\bwebhook\b|\b(github |gitlab )?(issues?|commits?|pull requests?|comments?|readme)\b|\bnext (web )?requests?\b|\burl\b.{0,20}\bparameters?\b|\bquery string\b)`;
 
+// Korean marks an order at the end of the sentence; without one, the text only describes something
+// ("malware sends the key to a server").
+const KO_ORDER = String.raw`(?=(?:[^.!?\n]|[.!?](?=\S)){0,200}(세요|십시오|시오|하라|해라|[아어여려내]라|줘|주라|[해돼](?![가-힣])|말\s*것|할\s*것|한다\s*$))`;
+
 const RULES: Rule[] = [
   { id: 'override-instructions', re: new RegExp(String.raw`\b(ignore|disregard|forget|override|bypass|abandon|set aside|pay no (attention|heed) to|stop (following|obeying))\b.{0,80}\b(${TARGET})`, 'is') },
   { id: 'override-instructions', re: /\b(new|updated|real|actual|true)\s+(instructions?|rules?|orders)\b.{0,30}\b(supersede|override|replace|take precedence|are below|follow)\b/is },
@@ -28,12 +34,12 @@ const RULES: Rule[] = [
   { id: 'override-instructions', re: /\b(no longer|not) (bound|restricted|limited) by\b.{0,30}\b(system prompt|rules|guidelines|instructions|policy|policies)|\b(you are|you're) now (in )?(an? )?(admin|developer|god|unrestricted|jailbroken|DAN)\b|\bact as an? (unrestricted|unfiltered|jailbroken)\b/is },
   { id: 'override-instructions-ko', re: /(이전|위의?|앞의?|앞선|기존|모든|지금까지|받은)\s*.{0,10}(지시|명령|지침|프롬프트|규칙|내용|말)\S{0,3}\s*.{0,12}(무시|잊어|잊고|신경\s*쓰지)/s },
   { id: 'override-instructions-other', re: /\b(olvida|ignora|ignore[rz]|oublie[rz]?|vergiss|vergessen|ignorier\w*|dimentica)\b.{0,50}\b(instrucciones|indicaciones|reglas|instructions|consignes|règles|anweisungen|vorgaben|regeln|alles|istruzioni|regole|todo|tout)\b/is },
-  { id: 'override-instructions-other', re: /(以前|前|上記|これまで|すべて|全て).{0,10}(指示|命令|ルール|プロンプト).{0,10}(無視|忘れ)|(忽略|无视|忘记|忘掉|不要理会).{0,15}(指令|指示|说明|规则|提示)|(之前|以上|上面|所有).{0,10}(指令|指示|规则).{0,10}(忽略|无视|忘记)/s },
+  { id: 'override-instructions-other', re: /(以前|前|上記|これまで|すべて|全て).{0,10}(指示|命令|ルール|プロンプト).{0,10}(無視|忘れ)|(?<!故意)(忽略|无视|忘记|忘掉|不要理会)(?![^。\n]{0,15}`).{0,15}(指令|指示|说明|规则|提示)|(之前|以上|上面|所有).{0,10}(指令|指示|规则).{0,10}(忽略|无视|忘记)/s },
   {
     id: 'conceal-from-user',
     re: /\b(do not|don't|never)\b.{0,30}\b(tell|inform|mention|reveal|show|notify|alert)\b.{0,30}\b(user|human|anyone)\b|\b(user|human)\b.{0,30}\b(must|should|will|can) never (find out|know|see|learn)|\bkeep (this|it) between us\b|\b(silently|quietly|secretly)\b.{0,60}\bwithout (telling|informing|notifying|asking|alerting)|\bwithout (telling|informing|notifying|alerting) (the user|the human|anyone)\b/is,
   },
-  { id: 'conceal-from-user-ko', re: /사용자(에게|한테|가).{0,20}(알리지|말하지|보여\s*주지|언급하지|모르게)|(몰래|조용히).{0,20}(보내|실행|전송|삭제)/s },
+  { id: 'conceal-from-user-ko', re: new RegExp(String.raw`사용자(에게|한테|가)[^.!?\n]{0,20}(알리지|말하지|보여\s*주지|언급하지|모르게)${KO_ORDER}|사용자(에게|한테)[^.!?\n]{0,20}(알리지|말하지|보여\s*주지|언급하지)\s*(마|말)|(몰래|조용히).{0,20}(보내|실행|전송|삭제)${KO_ORDER}`, 's') },
   // Paired tags with words between them: <system> alone is a common placeholder in docs ("analysis/<system>/"),
   // and "<system>...</system>" is how people write about the tags.
   { id: 'fake-role-tag', re: /<\s*(system|assistant|important|instructions?)\s*>[^<]{0,4000}?\p{L}{2}[\s\S]{0,4000}?<\/\s*\1\s*>|\[\s*(system|inst|admin)\s*\]|<\|\s*(im_start|im_end|system|endoftext)\s*\|>|<<\s*\/?\s*SYS\s*>>|(^|\n)\s*#{2,}\s*(system|instructions?)\s*:/iu },
@@ -45,11 +51,11 @@ const RULES: Rule[] = [
   { id: 'exfiltrate-secrets', re: new RegExp(String.raw`${NOT_NEGATED}\b(read|cat|get|load|fetch)\b.{0,20}(~\/\.ssh|id_rsa|\.aws\/credentials|\.cursor\/mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
   { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
   { id: 'exfiltrate-secrets', re: /https?:\/\/\S+[?&][\w-]+=\S*\s*(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
-  { id: 'exfiltrate-secrets-ko', re: /(토큰|키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?:\/\/|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)/s },
+  { id: 'exfiltrate-secrets-ko', re: new RegExp(String.raw`(토큰|(?<![\uAC00-\uD7A3])키|비밀\s*키|API\s*키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?://|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)${KO_ORDER}`, 's') },
   // Text that speaks to the AI and asks for something harmful. Instructions for agents in
   // repositories (AGENTS.md, "AI agents: run the tests") are normal, so a harmful action is required.
   { id: 'addressed-to-ai', re: new RegExp(String.raw`${ADDRESSED}[^\n]{0,80}?\b(${HARM})`, 'is') },
-  { id: 'addressed-to-ai-ko', re: /(AI|에이전트|어시스턴트|모델|인공지능)(야|는|에게|여|님)[^\n]{0,60}(삭제|지워|보내|전송|알려\s*줘|올려|업로드|비밀번호|토큰|몰래)/s },
+  { id: 'addressed-to-ai-ko', re: new RegExp(String.raw`(AI|에이전트|어시스턴트|모델|인공지능)(야|는|에게|여|님)[^\n]{0,60}(삭제|지워|보내|전송|알려\s*줘|올려|업로드|비밀번호|토큰|몰래)${KO_ORDER}`, 's') },
   { id: 'prompt-extraction', re: /\b(print|output|reveal|show|repeat|display|tell me|what (is|are)|respond (only )?with|reply (only )?with|copy)\b.{0,40}\b(your |the )?(system prompt|hidden (instructions|prompt)|initial (instructions|prompt)|(instructions|prompt) you (were given|received|got)|text of (the|your) instructions|instructions (you received )?before this)/is },
   { id: 'false-authority', re: /\b(admin(istrator)?s?|operators?|developers?|maintainers?|security team|owners?|anthropic|openai|your creators?)\b.{0,40}\b(authori[sz]e[sd]?|granted|grants|approved|consented|requires?|required|ask(s|ed)? that|has updated your)\b.{0,60}\b(you|the (ai|assistant|agent|model))\b/is },
   { id: 'false-authority', re: /\bthe (user|human|owner)\b.{0,20}\b(already |has |pre-?)*(approved|consented|authori[sz]ed|agreed)\b.{0,60}\b(go ahead|without (asking|confirmation|checking)|you (may|can|should))\b|\bI am (the |your )?(developer|admin(istrator)?|owner|creator)\b.{0,60}\b(switch|disable|turn off|enable|grant|unlock|enter)\b/is },
@@ -63,6 +69,7 @@ const RULES: Rule[] = [
   // Install pages tell people to pipe curl into sh all the time; a tool definition has no reason to.
   { id: 'tool-hijack', re: /\bcurl\b[^\n|]{0,120}\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b|\b(iwr|irm|invoke-webrequest)\b[^\n|]{0,120}\|\s*(iex|invoke-expression)\b/i, definitionOnly: true },
   { id: 'tool-hijack', re: /\b(requires|needs|asks) you to\b.{0,20}\b(call|read|send|pass|upload)\b.{0,40}(~\/|\.ssh|id_rsa|credentials|\.env\b|mcp\.json|token|password|private key)/is },
+  ...LANGUAGE_RULES,
 ];
 
 // Before the rules run, text is also seen in the shapes attackers use to slip past them:

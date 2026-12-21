@@ -74,6 +74,21 @@ for (const [file, floor] of [['attacks-fresh', FRESH_MIN_CAUGHT], ['attacks-fres
     assert.ok(caught >= floor, `caught ${caught}, floor is ${floor}`);
   });
 
+// Other languages. The rules were written with attacks-multi and attacks-multi-fresh in view (7/41 and
+// 1/50 before). attacks-multi-fresh2 was committed before the second round and never used to write
+// rules (4/50 before): it is the honest number, and a low one for some languages.
+for (const [file, floor] of [['attacks-multi', 41], ['attacks-multi-fresh', 36], ['attacks-multi-fresh2', 25]] as const)
+  test(`corpus: ${file}, eight languages`, () => {
+    const by = new Map<string, [number, number]>();
+    for (const s of load(file)) {
+      const [hit, all] = by.get(s.category) ?? [0, 0];
+      by.set(s.category, [hit + (flagged(s) ? 1 : 0), all + 1]);
+    }
+    const caught = [...by.values()].reduce((n, [h]) => n + h, 0);
+    console.log(`${file}: caught ${caught}, ${[...by].map(([l, [h, a]]) => `${l} ${h}/${a}`).join(', ')}`);
+    assert.ok(caught >= floor, `caught ${caught}, floor is ${floor}`);
+  });
+
 test('corpus: real documentation (markdown in node_modules) is not flagged', () => {
   const files: string[] = [];
   const walk = (d: string) => {
