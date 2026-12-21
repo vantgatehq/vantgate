@@ -14,6 +14,8 @@ export interface Group {
   last: string;
   /** Tools (or packages) it was about, the most frequent first. */
   names: { name: string; count: number }[];
+  /** The servers it was about. */
+  programs: string[];
 }
 
 export interface Activity {
@@ -77,7 +79,7 @@ export const plain = (s: string) => {
 export function summarize(auditText: string, since: number): Activity {
   const out: Activity = { calls: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, masked: 0, hidden: 0, groups: [] };
   const hidden = new Set<unknown>();
-  const groups = new Map<string, Omit<Group, 'names'> & { names: Map<string, number> }>();
+  const groups = new Map<string, Omit<Group, 'names' | 'programs'> & { names: Map<string, number>; programs: Set<string> }>();
   for (const line of auditText.split('\n')) {
     let e: Entry;
     try {
@@ -103,16 +105,17 @@ export function summarize(auditText: string, since: number): Activity {
     if (!kind) continue;
     const [, , what, advice] = kind;
     const key = `${stopped} ${what}`;
-    const g = groups.get(key) ?? { what, advice, stopped, count: 0, last: e.ts, names: new Map<string, number>() };
+    const g = groups.get(key) ?? { what, advice, stopped, count: 0, last: e.ts, names: new Map<string, number>(), programs: new Set<string>() };
     g.count++;
     if (e.ts > g.last) g.last = e.ts;
     const name = e.tool ?? e.package;
     if (typeof name === 'string') g.names.set(plain(name), (g.names.get(plain(name)) ?? 0) + 1);
+    if (typeof e.program === 'string' && e.program) g.programs.add(plain(e.program.replace(/\b(npm|PyPI|image):/g, '')));
     groups.set(key, g);
   }
   out.hidden = hidden.size;
   out.groups = [...groups.values()]
-    .map((g) => ({ ...g, names: [...g.names].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count) }))
+    .map((g) => ({ ...g, programs: [...g.programs], names: [...g.names].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count) }))
     .sort((a, b) => Number(b.stopped) - Number(a.stopped) || Number(SEVERE.test(b.what)) - Number(SEVERE.test(a.what)) || b.count - a.count);
   return out;
 }
@@ -132,7 +135,7 @@ export function activityText(a: Activity, days: number): string {
     const some = a.groups.filter((g) => g.stopped === stopped);
     if (some.length) lines.push('', stopped ? 'Stopped' : 'Only warned about');
     for (const g of some) {
-      lines.push(`  ${String(g.count).padStart(4)}  ${g.what}${g.names.length ? `: ${nameList(g.names)}` : ''}`, `        last ${g.last.slice(0, 16).replace('T', ' ')} UTC. ${g.advice}`);
+      lines.push(`  ${String(g.count).padStart(4)}  ${g.what}${g.names.length ? `: ${nameList(g.names)}` : ''}${g.programs.length ? ` on ${g.programs.join(', ')}` : ''}`, `        last ${g.last.slice(0, 16).replace('T', ' ')} UTC. ${g.advice}`);
     }
   }
   if (!a.groups.length) lines.push('', 'Nothing was stopped.');

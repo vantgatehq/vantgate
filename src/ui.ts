@@ -7,7 +7,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
-import { openAudit } from './audit.ts';
+import { openAudit, readAudit } from './audit.ts';
 import { nameList, summarize } from './activity.ts';
 import { parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
@@ -268,8 +268,9 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
     if (!tokenOk(req)) return json(res, 403, { error: 'this page is out of date; open the address vantgate ui printed' });
     if (path === '/api/activity') {
       if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
-      const activity = summarize(existsSync(setup.auditFile) ? readFileSync(setup.auditFile, 'utf8') : '', Date.now() - ACTIVITY_DAYS * 864e5);
-      return json(res, 200, { days: ACTIVITY_DAYS, activity: { ...activity, groups: activity.groups.map((g) => ({ ...g, names: undefined, list: nameList(g.names) })) } });
+      const since = Date.now() - ACTIVITY_DAYS * 864e5;
+      const activity = summarize(readAudit(setup.auditFile, since), since);
+      return json(res, 200, { days: ACTIVITY_DAYS, activity: { ...activity, groups: activity.groups.map((g) => ({ ...g, names: undefined, list: [nameList(g.names), g.programs.length ? `on ${g.programs.join(', ')}` : ''].filter(Boolean).join(' ') })) } });
     }
     if (!existsSync(setup.policyFile)) return json(res, 409, { error: `no policy file at ${setup.policyFile}; run "vantgate init" first` });
     try {

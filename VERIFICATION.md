@@ -240,3 +240,14 @@ on Windows.
   malware list. The package itself was not downloaded.
 - Not covered: a malicious release nobody has reported yet, container images, and packages from private registries,
   whose names are not sent anywhere.
+
+## Long sessions (2026-12-22)
+
+One Windows PC, Node 26, a server that echoes text, every message through the running proxy or the gate:
+
+- A short call takes about 3 ms longer through Vantgate, a 100 KB answer 34 ms, a 1 MB answer 0.33 seconds and an 8 MB
+  answer 2.5 seconds. Most of it is reading the answer for injections and secrets.
+- A 1 MB argument of short words was checked in 1356 ms before and 167 ms now. The old and the new check of paths into
+  Vantgate's own folder gave the same answer on 600,000 random strings of path pieces for Linux, macOS and Windows.
+- 300 calls of 1 MB to a server that reads nothing for 20 seconds: the proxy took up to 508 MB when it wrote without
+  waiting, and up to 177 MB now. A client that reads nothing while 200 MB of answers wait: 116 MB, the same as before.

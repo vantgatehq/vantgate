@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 /**
  * Append-only audit log in which every line carries the hash of the line before it, so an
  * edited or deleted line breaks the chain. A small head file records the last hash and the
  * line count, so cutting lines off the end is noticed too.
+ * A log that has grown to MAX_BYTES is set aside as audit.1.jsonl, audit.2.jsonl and so on, and the chain goes
+ * on in a new file. Nothing is deleted.
  */
+const MAX_BYTES = 20 * 1024 * 1024;
 const GENESIS = '0'.repeat(64);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -47,11 +51,28 @@ function withLock<T>(lock: string, fn: () => T): T {
   }
 }
 
+/** The files set aside before this one, the oldest first. */
+function older(file: string): { file: string; n: number }[] {
+  const stem = basename(file).replace(/\.jsonl$/, '');
+  if (!existsSync(dirname(file))) return [];
+  return readdirSync(dirname(file))
+    .flatMap((f) => (f.startsWith(`${stem}.`) && /^\.\d+\.jsonl$/.test(f.slice(stem.length)) ? [{ file: join(dirname(file), f), n: Number(f.slice(stem.length + 1, -6)) }] : []))
+    .sort((a, b) => a.n - b.n);
+}
+
+/** The whole log as text, or only the files written to since `since`. Empty when there is none. */
+export function readAudit(file: string, since = 0): string {
+  return [...older(file).map((o) => o.file), file].filter((f) => existsSync(f) && statSync(f).mtimeMs >= since).map((f) => readFileSync(f, 'utf8')).join('');
+}
+
 /** The last line of the log and the line count, read from the head file when it agrees with the log. */
 function tail(file: string, head: string): { prev: string; count: number } {
-  if (!existsSync(file)) return { prev: GENESIS, count: 0 };
+  if (!existsSync(file)) {
+    const before = older(file).at(-1);
+    return { prev: before ? tail(before.file, '').prev : GENESIS, count: 0 };
+  }
   const size = statSync(file).size;
-  if (existsSync(head)) {
+  if (head && existsSync(head)) {
     try {
       const h = JSON.parse(readFileSync(head, 'utf8'));
       const fd = openSync(file, 'r');
@@ -71,11 +92,19 @@ function tail(file: string, head: string): { prev: string; count: number } {
   return { prev: lines.length ? sha(lines.at(-1)!) : GENESIS, count: lines.length };
 }
 
-export function openAudit(file: string): (entry: Record<string, unknown>) => void {
+export function openAudit(file: string, maxBytes = MAX_BYTES): (entry: Record<string, unknown>) => void {
   const head = `${file}.head`;
   return (entry) =>
     withLock(`${file}.lock`, () => {
-      const { prev, count } = tail(file, head);
+      let { prev, count } = tail(file, head);
+      if (count && statSync(file).size >= maxBytes) {
+        try {
+          renameSync(file, file.replace(/\.jsonl$/, `.${(older(file).at(-1)?.n ?? 0) + 1}.jsonl`));
+          count = 0;
+        } catch {
+          // something has it open (Windows): go on in the same file and try again next time
+        }
+      }
       const line = JSON.stringify({ ts: new Date().toISOString(), ...entry, prev });
       appendFileSync(file, line + '\n');
       writeFileSync(head, JSON.stringify({ lines: count + 1, last: sha(line) }) + '\n');
@@ -88,27 +117,45 @@ export interface AuditCheck {
   /** 1-based line number where the chain breaks, or 0 when the head file disagrees. */
   brokenAt?: number;
   reason?: string;
+  /** The file with the break, when it is one set aside before. */
+  file?: string;
+  /** Files that came before the oldest one here and are gone. */
+  missing?: number;
 }
 
 export function verifyAudit(file: string): AuditCheck {
-  if (!existsSync(file)) return { ok: true, lines: 0 };
-  const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
-  let prev = GENESIS;
-  for (const [i, line] of lines.entries()) {
-    let entry: { prev?: unknown };
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      return { ok: false, lines: lines.length, brokenAt: i + 1, reason: 'not JSON' };
+  const before = older(file);
+  let total = 0;
+  let prev: string | undefined = GENESIS;
+  let count = 0;
+  let next = 1;
+  for (const { file: f, n } of [...before, ...(existsSync(file) ? [{ file, n: (before.at(-1)?.n ?? 0) + 1 }] : [])]) {
+    const where = f === file ? {} : { file: f };
+    const lines = readFileSync(f, 'utf8').split('\n').filter(Boolean);
+    // Old files may be moved away on purpose; a gap in the middle is a break.
+    if (n !== next) {
+      if (total) return { ok: false, lines: total, brokenAt: 0, reason: `the file number ${next} is missing`, ...where };
+      prev = undefined;
     }
-    if (entry.prev !== prev) return { ok: false, lines: lines.length, brokenAt: i + 1, reason: 'hash chain broken (a line was changed, removed or inserted)' };
-    prev = sha(line);
+    for (const [i, line] of lines.entries()) {
+      let entry: { prev?: unknown };
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        return { ok: false, lines: total + lines.length, brokenAt: i + 1, reason: 'not JSON', ...where };
+      }
+      if (prev !== undefined && entry.prev !== prev) return { ok: false, lines: total + lines.length, brokenAt: i + 1, reason: 'hash chain broken (a line was changed, removed or inserted)', ...where };
+      prev = sha(line);
+    }
+    total += lines.length;
+    count = lines.length;
+    next = n + 1;
   }
+  const missing = before.length && before[0]!.n > 1 ? { missing: before[0]!.n - 1 } : {};
   const headFile = `${file}.head`;
   if (existsSync(headFile)) {
     const head = JSON.parse(readFileSync(headFile, 'utf8'));
-    if (head.lines !== lines.length || head.last !== prev)
-      return { ok: false, lines: lines.length, brokenAt: 0, reason: 'the log does not end where the head file says (lines cut off the end?)' };
+    if (head.lines !== count || head.last !== prev) return { ok: false, lines: total, brokenAt: 0, reason: 'the log does not end where the head file says (lines cut off the end?)', ...missing };
   }
-  return { ok: true, lines: lines.length };
+  return { ok: true, lines: total, ...missing };
 }

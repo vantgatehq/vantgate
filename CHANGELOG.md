@@ -6,6 +6,8 @@
 - The malware check also covers what a server package depends on: a known malicious dependency keeps the server from starting. For npm it looks at the versions npx installed before, or that npm would install now; for PyPI at what `uv` would install, or without uv at the list of deps.dev, which lacks many recent releases. Names and versions of public packages are now also sent to deps.dev.
 - The package checks find a runner inside shell text (`bash -c "cd x && npx -y name"`), behind options (`pnpm --silent dlx`, `npm --prefix x exec`) in `deno run npm:name`, and in `npm init name` or `npm create name` (which run the package `create-name`).
 - `vantgate ui` has switches for the malware check, for refusing servers without a fixed version, and for marking a tool as reading your own data, reading content from strangers or sending data out.
+- The audit log goes on in a new file every 20 MB (`audit.1.jsonl`, `audit.2.jsonl`, ...). `verify-log` follows the chain through all of them and says so when a file is missing. Every entry names the server it is about, and `vantgate activity` shows it.
+- Calls with large arguments are checked about 8 times faster (a 1 MB argument of many words took 1.4 seconds), and a server that stops reading makes the client wait instead of filling Vantgate's memory.
 
 ## 0.1.7 (beta, 2026-12-21)
 

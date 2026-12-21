@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readAudit } from './audit.ts';
 import { openBugStore } from './bugs.ts';
 import { arch, release, userInfo } from 'node:os';
 import { doctor } from './doctor.ts';
@@ -46,7 +47,7 @@ export async function bugReport(s: Setup, version: string, lastEntries = 30): Pr
   add(`#### last ${lastEntries} audit entries (arguments are never logged)`);
   add('```');
   if (existsSync(s.auditFile)) {
-    const entries = readFileSync(s.auditFile, 'utf8').trim().split('\n').slice(-lastEntries);
+    const entries = readAudit(s.auditFile).trim().split('\n').slice(-lastEntries);
     for (const line of entries) {
       try {
         const { prev: _prev, env: _env, ...rest } = JSON.parse(line);

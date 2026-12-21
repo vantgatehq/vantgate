@@ -15,7 +15,7 @@ const LOG = [
   line({ event: 'call', tool: 'send', decision: 'block', reason: 'this tool is not listed in the policy' }),
   line({ event: 'call', tool: 'send', decision: 'block', reason: 'this tool is not listed in the policy' }),
   line({ event: 'call', tool: 'read_file', decision: 'block', reason: 'argument "path" is not inside the folders the policy allows' }),
-  line({ event: 'result', tool: 'fetch', decision: 'block', rules: ['override'] }),
+  line({ program: 'npm:srv', event: 'result', tool: 'fetch', decision: 'block', rules: ['override'] }),
   line({ event: 'list', tool: 'rm', decision: 'block', reason: 'denied by the policy' }),
   line({ event: 'list', tool: 'rm', decision: 'block', reason: 'denied by the policy' }),
   line({ event: 'server', decision: 'warn', reason: 'server package not pinned to an exact release' }),
@@ -39,6 +39,7 @@ test('activity: counts, reasons and what to do, attacks first', () => {
   assert.equal(a.hidden, 1);
   assert.deepEqual(a.groups.map((g) => [g.stopped, g.count, g.names[0]?.name.slice(0, 9)]), [[true, 1, 'fetch'], [true, 2, 'send'], [true, 1, 'read_file'], [true, 1, 'a\\u{1b}[2'], [false, 1, undefined]]);
   const text = activityText(a, 7);
+  assert.match(text, /fetch on srv\n/);
   assert.match(text, /2 {2}Tools that are not in your policy: send \(2\)\n.*vantgate learn/);
   assert.doesNotMatch(text, /[^\n\P{C}]/u, 'no control characters from tool names');
   assert.match(activityText(summarize('', 0), 1), /Last 1 day: 0 tool calls[^]*Nothing was stopped/);

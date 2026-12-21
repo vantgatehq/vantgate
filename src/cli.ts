@@ -4,7 +4,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { openAudit, verifyAudit } from './audit.ts';
+import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { audit, unpinnedPackage, wrapConfig } from './configs.ts';
@@ -202,8 +202,9 @@ if (sub === 'init') {
 } else if (sub === 'doctor') {
   process.exitCode = await doctor(setup);
 } else if (sub === 'export-log') {
-  if (!existsSync(setup.auditFile)) fail(`no audit log at ${setup.auditFile}`);
-  process.stdout.write(JSON.stringify(toOtlp(readFileSync(setup.auditFile, 'utf8'), version)) + '\n');
+  const log = readAudit(setup.auditFile);
+  if (!log) fail(`no audit log at ${setup.auditFile}`);
+  process.stdout.write(JSON.stringify(toOtlp(log, version)) + '\n');
 } else if (sub === 'pins') {
   if (!existsSync(setup.pinsFile)) fail('no pins for this server yet; run it through vantgate first (give the same command after --)');
   const pins = openPins(setup.pinsFile, setup.server, { program: setup.program });
@@ -224,8 +225,8 @@ if (sub === 'init') {
   const check = verifyAudit(setup.auditFile);
   process.stdout.write(
     check.ok
-      ? `ok: ${setup.auditFile} has ${check.lines} lines and the hash chain is intact\n`
-      : `BROKEN: ${setup.auditFile} line ${check.brokenAt}: ${check.reason}\n`,
+      ? `ok: ${setup.auditFile} has ${check.lines} lines and the hash chain is intact${check.missing ? ` (the ${check.missing} oldest file(s) were moved or deleted)` : ''}\n`
+      : `BROKEN: ${check.file ?? setup.auditFile} line ${check.brokenAt}: ${check.reason}\n`,
   );
   process.exitCode = check.ok ? 0 : 1;
 } else if (sub === 'audit') {
@@ -313,11 +314,13 @@ if (sub === 'init') {
 } else if (sub === 'activity') {
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 365) fail('--days must be a whole number from 1 to 365');
-  if (!existsSync(setup.auditFile)) {
+  const since = Date.now() - days * 864e5;
+  const log = readAudit(setup.auditFile, since);
+  if (!log && !existsSync(setup.auditFile)) {
     process.stdout.write(`Nothing recorded yet in ${setup.dir}. The log starts once a client runs a server through vantgate; "vantgate setup" puts your servers behind it.\n`);
     process.exit(0);
   }
-  process.stdout.write(activityText(summarize(readFileSync(setup.auditFile, 'utf8'), Date.now() - days * 864e5), days));
+  process.stdout.write(activityText(summarize(log, since), days));
   const check = verifyAudit(setup.auditFile);
   if (!check.ok) process.stdout.write(`\nThe audit log was changed by something else (${check.reason}), so this may not be complete. See: vantgate verify-log\n`);
 } else if (sub === 'learn') {
@@ -340,8 +343,8 @@ if (sub === 'init') {
       save(setLearning(text, undefined), { learning: 'stop' });
       process.stdout.write('Learning mode is off. Tools your policy does not list are blocked again.\n');
     } else {
-      const audit = existsSync(setup.auditFile) ? readFileSync(setup.auditFile, 'utf8') : '';
-      const s = suggest(audit, text, Date.now() - days * 864e5);
+      const since = Date.now() - days * 864e5;
+      const s = suggest(readAudit(setup.auditFile, since), text, since);
       const out = (line = '') => process.stderr.write(line + '\n');
       out(`Tools used in the last ${days} days: ${s.uses.length ? s.uses.map((u) => `${u.name} (${u.calls}${u.blocked ? `, ${u.blocked} blocked` : ''})`).join(', ') : 'none'}`);
       for (const a of s.added) out(`  add ${a.name}: ${Object.keys(a.rule).length ? Object.keys(a.rule).join(', ') : 'allowed'}${a.why.length ? ` (${a.why.join('; ')})` : ''}`);
@@ -391,7 +394,9 @@ async function runProxy() {
     secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
     masked.push(...secrets.values());
     mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
-    audit = openAudit(setup.auditFile);
+    const log = openAudit(setup.auditFile);
+    // Several servers share one log: every entry says which one it is about.
+    audit = (entry) => log({ program: setup.program, ...entry });
     const own = [setup.dir, setup.policyFile];
     // Untrusted content read through one server also blocks the sink tools of the other servers
     // vantgate guards with the same state folder.
@@ -479,6 +484,7 @@ async function runProxy() {
   process.on('unhandledRejection', crash('unhandledRejection'));
 
   let toServer: (line: string) => void = () => {};
+  let toClient = (line: string): void => void process.stdout.write(line + '\n');
   let stopServer: () => void = () => {};
   // Paths of a remote server are on another machine, so only local servers get file backups.
   const changes = url ? undefined : openChanges(setup.dir, setup.server);
@@ -489,10 +495,10 @@ async function runProxy() {
       const c = out.classify;
       // Replies may go out of order while one waits for the classifier: JSON-RPC matches them by id.
       void classifier.check(c.text).then((malicious) => {
-        if (malicious === false) return void process.stdout.write(out.toClient + '\n');
+        if (malicious === false) return void toClient(out.toClient!);
         gate.taint();
         audit({ event: 'result', method: c.method, tool: c.tool, decision: 'block', rules: [malicious ? 'classifier' : 'classifier-no-answer'] });
-        process.stdout.write(c.blocked + '\n');
+        toClient(c.blocked);
       });
       return;
     }
@@ -516,7 +522,7 @@ async function runProxy() {
       return;
     }
     if (out.toServer !== undefined) toServer(out.toServer);
-    if (out.toClient !== undefined) process.stdout.write(out.toClient + '\n');
+    if (out.toClient !== undefined) toClient(out.toClient!);
   };
   // A message that makes the gate throw is dropped, never forwarded unchecked.
   const guarded = (from: string, handle: (line: string) => Out) => (line: string) => {
@@ -557,8 +563,7 @@ async function runProxy() {
       console.error(`vantgate: cannot start the server: ${e.message}`);
       process.exit(1);
     });
-    // shortcut: write() back-pressure is ignored; add drain handling if large tool results make memory grow.
-    toServer = (line) => child.stdin.write(line + '\n');
+    toServer = client.into(child.stdin);
     stopServer = () => {
       child.kill();
       classifier?.stop();
@@ -567,7 +572,9 @@ async function runProxy() {
     client.on('close', () => child.stdin.end());
     // The client closing stdin while the server is already gone is a normal shutdown, not a crash.
     child.stdin.on('error', () => {});
-    new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server')).on('line', guarded('server', gate.fromServer));
+    const answers = new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server'));
+    toClient = answers.into(process.stdout);
+    answers.on('line', guarded('server', gate.fromServer));
     child.on('close', (code) => {
       classifier?.stop();
       finish(code ?? 1);

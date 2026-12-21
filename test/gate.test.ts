@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { maskPersonal } from '../src/privacy.ts';
 import { scan } from '../src/detect.ts';
-import { openAudit, verifyAudit } from '../src/audit.ts';
+import { PassThrough } from 'node:stream';
+import { LineReader } from '../src/lines.ts';
+import { openAudit, readAudit, verifyAudit } from '../src/audit.ts';
 import { openBugStore, scrubMessage, scrubStack } from '../src/bugs.ts';
 import { createGate, type GateOptions } from '../src/gate.ts';
 import { DuplicateKeyError, parseStrict } from '../src/json.ts';
@@ -345,6 +347,59 @@ test('audit: the hash chain catches edited, removed and cut-off lines', () => {
   assert.equal(verifyAudit(file).brokenAt, 2);
   writeFileSync(file, lines.slice(0, 2).join('\n') + '\n');
   assert.equal(verifyAudit(file).brokenAt, 0, 'cutting the end is caught by the head file');
+});
+
+test('own files: the word check still sees a path between many words, when started inside or above the folder', () => {
+  const filler = 'word other x.txt '.repeat(5000);
+  const root = '/home/me/state/vantgate';
+  for (const [cwd, path] of [['/home/me/proj', '../state/x/../vantgate/a'], ['/home/me/state', 'vantgate'], ['/home/me/state/vantgate', 'policy.yaml'], ['/home/me/state/vantgate/sub', '..']] as const) {
+    const own = protectPaths([root], { cwd, home: '/home/me', platform: 'linux', env: {} });
+    assert.equal(own(`${filler}${path} ${filler}`), true, `${cwd} ${path}`);
+  }
+  assert.equal(protectPaths([root], { cwd: '/home/me/proj', home: '/home/me', platform: 'linux', env: {} })(filler), false);
+});
+
+test('lines: a full output pauses the reading until it drains', async () => {
+  const input = new PassThrough();
+  const out = new PassThrough({ highWaterMark: 10 });
+  const reader = new LineReader(input, 1000, () => {});
+  const write = reader.into(out);
+  reader.on('line', write);
+  input.write('aaaaaaaaaaaa\n');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(input.isPaused(), true);
+  input.write('b\n');
+  assert.equal(out.read().toString(), 'aaaaaaaaaaaa\n');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(input.isPaused(), false);
+  assert.equal(out.read().toString(), 'b\n');
+});
+
+test('audit: a long log goes on in a new file, with one chain over all of them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-'));
+  const file = join(dir, 'audit.jsonl');
+  const write = openAudit(file, 1000);
+  for (let i = 0; i < 60; i++) write({ event: 'x', i });
+  const files = readdirSync(dir).filter((f) => /^audit\.\d+\.jsonl$/.test(f));
+  assert.ok(files.length >= 5, String(files));
+  assert.deepEqual(verifyAudit(file), { ok: true, lines: 60 });
+  assert.deepEqual(readAudit(file).trim().split('\n').map((l) => JSON.parse(l).i), Array.from({ length: 60 }, (_, i) => i), 'in order, 10 after 9');
+  const old = join(dir, 'audit.2.jsonl');
+  const text = readFileSync(old, 'utf8');
+  writeFileSync(old, text.replace(/"i":\d+/, '"i":999'));
+  assert.equal(verifyAudit(file).ok, false);
+  assert.equal(verifyAudit(file).file, old);
+  rmSync(old);
+  assert.match(verifyAudit(file).reason!, /number 2 is missing/);
+  rmSync(join(dir, 'audit.1.jsonl'));
+  assert.deepEqual([verifyAudit(file).ok, verifyAudit(file).missing], [true, 2], 'old files can be moved away, and it says so');
+  // Set aside, then stopped before the first line of the new file.
+  renameSync(file, join(dir, `audit.${files.length + 1}.jsonl`));
+  assert.equal(verifyAudit(file).ok, true);
+  write({ event: 'y' });
+  assert.equal(verifyAudit(file).ok, true);
+  rmSync(file);
+  assert.equal(verifyAudit(file).ok, false, 'a deleted current file is noticed');
 });
 
 test('audit: several processes writing one log keep one valid chain', async () => {

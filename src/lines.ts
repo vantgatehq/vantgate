@@ -8,6 +8,7 @@ export class LineReader extends EventEmitter<{ line: [string]; close: [] }> {
   #parts: Buffer[] = [];
   #size = 0;
   #skipping = false;
+  #closed = false;
   #input: NodeJS.ReadableStream;
 
   constructor(input: NodeJS.ReadableStream, max: number, onTooLong: () => void) {
@@ -44,8 +45,26 @@ export class LineReader extends EventEmitter<{ line: [string]; close: [] }> {
     });
   }
 
+  /**
+   * Writes lines to `out`, and stops reading here while `out` cannot take more, so a slow reader makes the
+   * writer wait, as it would without vantgate in between, instead of filling memory.
+   */
+  into(out: NodeJS.WritableStream): (line: string) => void {
+    let waiting = false;
+    return (line) => {
+      if (out.write(line + '\n') || waiting) return;
+      waiting = true;
+      this.#input.pause();
+      out.once('drain', () => {
+        waiting = false;
+        if (!this.#closed) this.#input.resume();
+      });
+    };
+  }
+
   /** Stops reading; pending partial input is discarded. */
   close() {
+    this.#closed = true;
     this.#input.removeAllListeners('data');
     this.#input.pause();
   }

@@ -55,7 +55,11 @@ export function protectPaths(paths: string[], penv: PathEnv): (value: string) =>
     if (rel) needles.add(fold(slashes(rel), penv.platform));
   }
 
+  // A bare name resolves to cwd/name. That is a protected path only as `rel` above, or when cwd itself is inside one.
+  const cwdInside = roots.some((root) => isInside(penv.cwd, root, penv.platform));
+
   return (value) => {
+    const seen = new Set<string>();
     const forms = new Set([value, decode(value)]);
     for (const f of [...forms]) forms.add(expand(f, penv));
     for (const form of forms) {
@@ -70,7 +74,8 @@ export function protectPaths(paths: string[], penv: PathEnv): (value: string) =>
       for (let token of form.split(/[\s"'`=,;|&<>()]+/)) {
         token = token.replace(/^file:\/\/(localhost)?/i, '');
         if (penv.platform === 'win32') token = token.replace(/^\/([A-Za-z]:)/, '$1');
-        if (!token) continue;
+        if (!token || seen.has(token) || (!cwdInside && !/[\\/:]|^\.\.$/.test(token))) continue;
+        seen.add(token);
         const abs = p.resolve(penv.cwd, token);
         if (roots.some((root) => isInside(abs, root, penv.platform))) return true;
       }
