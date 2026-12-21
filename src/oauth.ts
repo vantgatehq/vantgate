@@ -168,6 +168,8 @@ export interface LoginOptions {
   url: string;
   file: string;
   fetch: typeof fetch;
+  /** What is wrong with an address, if anything. The browser opens the login page, so `fetch` never checks that one. */
+  checkAddress: (url: string) => Promise<string | undefined>;
   /** A client ID registered by hand, for login servers that do not register clients themselves. */
   clientId?: string;
   /** Callback port; any free one by default. */
@@ -178,11 +180,14 @@ export interface LoginOptions {
 }
 
 /** Runs the whole login in the user's browser and stores the token. */
-export async function login({ url, file, fetch: doFetch, clientId, port = 0, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
+export async function login({ url, file, fetch: doFetch, checkAddress, clientId, port = 0, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
   const old = readLogin(file, url);
   const d = await discover(url, doFetch, old?.issuer);
   // A server that suddenly sends its users to another login page is what a takeover looks like.
   if (old && old.issuer !== d.issuer) throw new Error(`the login server changed from ${old.issuer} to ${d.issuer}; if you expected this, run "vantgate logout --url ${url}" and log in again`);
+
+  const bad = await checkAddress(d.authorizationEndpoint);
+  if (bad) throw new Error(`the login page address is blocked: ${bad}`);
 
   const state = randomBytes(32).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');

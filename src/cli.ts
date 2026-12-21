@@ -168,7 +168,7 @@ if (sub === 'init') {
       const port = args.values.port === undefined ? 0 : Number(args.values.port);
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a port number');
       const done = await login({
-        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), clientId: args.values['client-id'], port,
+        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), checkAddress: (u) => addressProblem(u, allowPrivate), clientId: args.values['client-id'], port,
         say: (t) => console.error(`vantgate: ${t}`),
         open: (page) => {
           console.error(`vantgate: open this page to continue: ${page}`);

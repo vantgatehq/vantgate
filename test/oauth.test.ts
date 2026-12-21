@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { pinnedFetch } from '../src/http.ts';
+import { addressProblem, pinnedFetch } from '../src/http.ts';
 import { discover, login, logout, openTokens, readLogin, resourceCovers } from '../src/oauth.ts';
 import { resolveSetup } from '../src/setup.ts';
 
@@ -76,7 +76,7 @@ const browse = async (page: string) => {
   await fetch(/href="([^"]+)"/.exec(html)![1]!.replace(/&#38;/g, '&')).then((r) => r.text(), () => {});
 };
 const tmpFile = () => join(mkdtempSync(join(tmpdir(), 'vantgate-oauth-')), 'login.json');
-const run = (url: string, file = tmpFile(), open: (p: string) => void = (p) => void browse(p)) => login({ url, file, fetch: pinnedFetch(false), open, say: () => {}, timeoutMs: 5000 });
+const run = (url: string, file = tmpFile(), open: (p: string) => void = (p) => void browse(p)) => login({ url, file, fetch: pinnedFetch(false), checkAddress: (u) => addressProblem(u, false), open, say: () => {}, timeoutMs: 5000 });
 
 test('login: gets a token for this server with PKCE and the resource, and stores it for this URL only', async () => {
   const s = await fake();
@@ -102,6 +102,7 @@ test('login: refuses a server or login server that lies about who it is', async 
     ['script as the login page', { as: { authorization_endpoint: 'javascript:alert(1)' } }, /https/],
     ['command as the login page', { as: { authorization_endpoint: 'file:///c:/windows/system32/calc.exe' } }, /https/],
     ['control characters', { as: { authorization_endpoint: 'https://a.example/\u001b[2J' } }, /no valid/],
+    ['login page on the private network', { as: { authorization_endpoint: 'https://192.168.0.1/login' } }, /private network/],
     ['plain http token address', { as: { token_endpoint: 'http://a.example/token' } }, /https/],
     ['login information on another host', { challenge: 'Bearer resource_metadata="https://evil.example/prm"' }, /another host/],
     ['answer from another login server', { callback: { iss: 'https://evil.example' } }, /another login server/],
