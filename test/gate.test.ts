@@ -56,6 +56,28 @@ test('policy: default, deny, and argument patterns', () => {
   assert.match(decide(p, 'read_file', {})!, /"path"/, 'a missing constrained argument is denied');
 });
 
+test('stop: nothing that acts or carries content passes, answers under way included, until resume', () => {
+  let stopped = false;
+  const { gate, log } = setup('default: allow\ntools: { mail: { confirm: true } }\n', undefined, { isStopped: () => stopped, localAsk: true });
+  const req = (id: number, method: string, params = {}) => JSON.stringify({ jsonrpc: '2.0', id, method, params });
+  assert.ok(gate.fromClient(call(1, 'echo')).toServer);
+  const held = gate.fromClient(call(2, 'mail')).ask!;
+  assert.ok(gate.fromServer(req(90, 'roots/list')).toClient);
+  stopped = true;
+  assert.match(gate.fromServer(result(1, { content: [{ type: 'text', text: 'late' }] })).toClient!, /vantgate stop/);
+  assert.match(gate.answer(held.id, true).toClient!, /vantgate stop/, 'a yes given after the stop does not send the call');
+  assert.match(gate.fromClient(result(90, { roots: [] })).toServer!, /Stopped by the user/);
+  const no = gate.fromClient(call(3, 'echo'));
+  assert.equal(no.toServer, undefined);
+  assert.match(no.toClient!, /vantgate resume/);
+  for (const [i, m] of ['resources/read', 'prompts/get', 'completion/complete', 'tasks/get', 'tasks/update', 'resources/subscribe', 'subscriptions/listen', 'logging/setLevel'].entries())
+    assert.equal(gate.fromClient(req(10 + i, m)).toServer, undefined, m);
+  for (const [i, m] of ['ping', 'tools/list', 'initialize'].entries()) assert.ok(gate.fromClient(req(30 + i, m)).toServer, m);
+  assert.ok(log.some((e) => e.event === 'stopped' && e.tool === 'echo'));
+  stopped = false;
+  assert.ok(gate.fromClient(call(4, 'echo')).toServer);
+});
+
 test('policy: typos and bad values stop startup', () => {
   assert.throws(() => parsePolicy('tools: { echo: { acton: deny } }'), /unknown key "acton"/);
   assert.throws(() => parsePolicy('default: maybe'), /default must be one of/);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,9 +60,9 @@ test('ui: the page needs its token and its own host, and every change is audited
   const ui = await startUi(resolveSetup({ dir }, []), {});
   const { host, hash } = new URL(ui.url);
   const token = new URLSearchParams(hash.slice(1)).get('t')!;
-  const send = (method: string, headers: Record<string, string>, body?: string) =>
+  const send = (method: string, headers: Record<string, string>, body?: string, path = '/api/switches') =>
     new Promise<{ status: number; body: string }>((ok, fail) => {
-      const req = request({ host: '127.0.0.1', port: Number(host.split(':')[1]), path: '/api/switches', method, headers: { host, ...headers } }, (res) => {
+      const req = request({ host: '127.0.0.1', port: Number(host.split(':')[1]), path, method, headers: { host, ...headers } }, (res) => {
         let b = '';
         res.on('data', (c) => (b += c)).on('end', () => ok({ status: res.statusCode!, body: b }));
       });
@@ -79,6 +79,10 @@ test('ui: the page needs its token and its own host, and every change is audited
     assert.equal(parsePolicy(readFileSync(join(dir, 'policy.yaml'), 'utf8')).onInjection, 'warn');
     assert.match(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), /"event":"policy-change","via":"ui","switch":"injection","on":false/);
     assert.equal((await send('POST', json, JSON.stringify({ id: 'nope', on: true }))).status, 400);
+    assert.equal((await send('POST', { 'content-type': 'application/json' }, '{"on":true}', '/api/stop')).status, 403, 'stop needs the token too');
+    assert.equal(JSON.parse((await send('POST', json, '{"on":true}', '/api/stop')).body).stopped, true);
+    assert.equal(existsSync(join(dir, 'stopped')), true);
+    assert.equal(JSON.parse((await send('POST', json, '{"on":false}', '/api/stop')).body).stopped, false);
   } finally {
     ui.close();
   }

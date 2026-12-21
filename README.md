@@ -239,6 +239,15 @@ vantgate activity              # the last 7 days (--days <n>)
 
 lists what Vantgate stopped or warned about, from the audit log: signs of an attack first, then calls your policy did not allow, each with the tools it was about and what to do if it was wrong. `vantgate ui` shows the same at the top of its page. Nothing leaves your computer.
 
+### Stopping everything
+
+```
+vantgate stop
+vantgate resume
+```
+
+`stop` blocks every tool call of every server that uses the same settings folder, at once and without a restart, including answers that are still on their way. It cannot undo what a tool has already done, and it does not reach servers that run without Vantgate. `vantgate ui` has a button for it.
+
 ### Switching protections on and off
 
 ```

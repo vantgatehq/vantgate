@@ -56,6 +56,27 @@ test('cli: proxies a real child process over stdio', async () => {
   assert.match(report, /8 lines and the hash chain is intact/);
 });
 
+test('cli: stop blocks the calls of a running proxy at once, resume lets them through', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n');
+  const proxy = spawn(process.execPath, [CLI, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: proxy.stdout })[Symbol.asyncIterator]();
+  let id = 0;
+  const say = async () => {
+    proxy.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hello' } } }) + '\n');
+    return JSON.parse((await lines.next()).value).result.content[0].text as string;
+  };
+  const cli = async (...args: string[]) => assert.equal((await once(spawn(process.execPath, [CLI, ...args, '--dir', dir], { stdio: 'ignore' }), 'close'))[0], 0);
+  assert.equal(await say(), 'hello');
+  await cli('stop');
+  assert.match(await say(), /stopped all tool use/);
+  await cli('resume');
+  assert.equal(await say(), 'hello');
+  await cli('verify-log');
+  proxy.stdin.end();
+  await once(proxy, 'close');
+});
+
 test('cli: refuses to start without a policy file', async () => {
   const proxy = spawn(process.execPath, [CLI, '--policy', '/nonexistent.yaml', '--', 'true'], {
     stdio: ['ignore', 'pipe', 'pipe'],

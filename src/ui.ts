@@ -11,7 +11,7 @@ import { openAudit, readAudit } from './audit.ts';
 import { nameList, summarize } from './activity.ts';
 import { parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
-import type { Setup } from './setup.ts';
+import { type Setup, setStopped } from './setup.ts';
 
 export interface Switch {
   id: string;
@@ -181,13 +181,14 @@ h1{font-size:1.4rem;margin:0 0 .25rem}h2{font-size:1rem;margin:2rem 0 .5rem;colo
 .row div{flex:1}.row b{display:block;font-weight:600}.row small{color:#666}
 .off{border-color:#e0a800;background:#fffbea}
 input[type=checkbox]{width:2.6rem;height:1.4rem;margin-top:.15rem;accent-color:#1a7f37;cursor:pointer}
+button{font:inherit;padding:.4rem 1rem;border-radius:6px;border:1px solid #888;background:#fff;cursor:pointer}button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
 #status{position:sticky;top:0;padding:.5rem 1rem;border-radius:6px;display:none}
 #status.ok{display:block;background:#e6f4ea}#status.err{display:block;background:#fde7e9}
 </style></head><body>
 <h1>Vantgate settings</h1>
 <p class="note" id="file"></p>
 <p class="note">Changes are saved to the policy file and recorded in the audit log. Restart your MCP client so running proxies pick them up. Message size limits, strict message checks, path checks, cloud metadata blocking and the audit log are always on.</p>
-<div id="status"></div><section id="activity"></section><div id="list"></div>
+<div id="status"></div><p id="stopline"><button id="stop"></button> <span id="stopnote"></span></p><section id="activity"></section><div id="list"></div>
 <script nonce="${nonce}">
 const token = new URLSearchParams(location.hash.slice(1)).get('t');
 const titles = { general: 'Protections', masking: 'Hide data from the model', tools: 'Tools in your policy' };
@@ -211,7 +212,15 @@ function showActivity({ days, activity: a }) {
     add(text, 'small', 'Last ' + new Date(g.last).toLocaleString() + '. ' + g.advice);
   }
 }
-function render({ file, switches }) {
+function render({ file, switches, stopped }) {
+  const button = document.getElementById('stop');
+  button.textContent = stopped ? 'Resume tool calls' : 'Stop everything';
+  button.className = stopped ? '' : 'danger';
+  document.getElementById('stopnote').textContent = stopped ? 'Stopped: every tool call is blocked.' : 'Blocks every tool call of every server at once, until you resume.';
+  button.onclick = async () => {
+    try { render(await call('POST', { on: !stopped }, '/api/stop')); status('ok', stopped ? 'Tool calls work again.' : 'Stopped. This works at once, without a restart.'); }
+    catch (e) { status('err', 'Not done: ' + e.message); }
+  };
   document.getElementById('file').textContent = 'Policy file: ' + file;
   const list = document.getElementById('list');
   list.replaceChildren();
@@ -244,7 +253,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
   const audit = openAudit(setup.auditFile);
   let host = '';
   const json = (res: ServerResponse, code: number, body: unknown) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
-  const state = () => ({ file: setup.policyFile, switches: switches(readFileSync(setup.policyFile, 'utf8')) });
+  const state = () => ({ file: setup.policyFile, stopped: existsSync(setup.stopFile), switches: switches(readFileSync(setup.policyFile, 'utf8')) });
   const tokenOk = (req: IncomingMessage) => {
     const got = Buffer.from(String(req.headers['x-vantgate-token'] ?? ''));
     return got.length === token.length && timingSafeEqual(got, Buffer.from(token));
@@ -264,7 +273,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
         })
         .end(PAGE(nonce));
     }
-    if (path !== '/api/switches' && path !== '/api/activity') return json(res, 404, { error: 'not found' });
+    if (path !== '/api/switches' && path !== '/api/activity' && path !== '/api/stop') return json(res, 404, { error: 'not found' });
     if (!tokenOk(req)) return json(res, 403, { error: 'this page is out of date; open the address vantgate ui printed' });
     if (path === '/api/activity') {
       if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
@@ -282,6 +291,11 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
         if (body.length > 4096) return json(res, 413, { error: 'request too large' });
       }
       const { id, on } = JSON.parse(body) as { id: unknown; on: unknown };
+      if (path === '/api/stop') {
+        if (typeof on !== 'boolean') return json(res, 400, { error: 'bad request' });
+        setStopped(setup, on, 'ui');
+        return json(res, 200, state());
+      }
       if (typeof id !== 'string' || typeof on !== 'boolean') return json(res, 400, { error: 'bad request' });
       const next = applySwitch(readFileSync(setup.policyFile, 'utf8'), id, on);
       const tmp = `${setup.policyFile}.${process.pid}.tmp`;

@@ -45,6 +45,7 @@ const KINDS: [string, RegExp, string, string][] = [
   ['call', /definition changed|copies a tool|appeared after/, 'Tools held back because they are new or changed', 'Review them with vantgate pins, then accept the ones you trust.'],
   ['call', /prompt injection/, 'Calls to tools with hidden instructions in their description', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['call', /./, 'Calls to tools that were held back', 'vantgate pins shows tools that are new or changed.'],
+  ['stopped', /.?/, 'Everything, because you used vantgate stop', 'Turn it back on with vantgate resume.'],
   ['result', /classifier-no-answer/, 'Answers the classifier did not judge in time', 'Check that the program under classifier in the policy still runs.'],
   ['result', /.?/, 'Answers with hidden instructions for the AI', FALSE_ALARM],
   ['notification', /.?/, 'Notices with hidden instructions for the AI', FALSE_ALARM],

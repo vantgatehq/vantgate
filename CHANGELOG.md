@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vantgate stop` blocks every tool call of every server that uses the same settings folder at once, without a restart, answers under way included; `vantgate resume` turns them back on. The settings page has a button for it.
 - `vantgate activity [--days <n>]`: what was stopped or warned about lately, why, and what to do when that was wrong, with signs of an attack first. `vantgate ui` shows it at the top of the page.
 - The malware check also covers what a server package depends on: a known malicious dependency keeps the server from starting. For npm it looks at the versions npx installed before, or that npm would install now; for PyPI at what `uv` would install, or without uv at the list of deps.dev, which lacks many recent releases. Names and versions of public packages are now also sent to deps.dev.
 - The package checks find a runner inside shell text (`bash -c "cd x && npx -y name"`), behind options (`pnpm --silent dlx`, `npm --prefix x exec`) in `deno run npm:name`, and in `npm init name` or `npm create name` (which run the package `create-name`).

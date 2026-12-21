@@ -34,6 +34,8 @@ export interface GateOptions {
   otherTools?: ReadonlyMap<string, string>;
   /** The caller can ask the user itself (a page in the local browser) when the client cannot: see Out.ask. */
   localAsk?: boolean;
+  /** The user stopped everything (`vantgate stop`): nothing that acts or carries content passes until `vantgate resume`. */
+  isStopped?: () => boolean;
   /** The server is reached over HTTP: tools with invalid x-mcp-header annotations are held back. */
   remote?: boolean;
 }
@@ -77,6 +79,8 @@ export const CLIENT_REQUESTS = new Set([
 ]);
 /** Requests the server may leave open as long as it likes: they are not timed out. */
 const LONG_LIVED = new Set(['initialize', 'subscriptions/listen']);
+/** What still passes after `vantgate stop`: the connection itself and lists, which do nothing and are checked as always. */
+const WHILE_STOPPED = new Set(['initialize', 'server/discover', 'ping', 'tools/list', 'prompts/list', 'resources/list', 'resources/templates/list', 'resources/unsubscribe', 'tasks/cancel']);
 /** Requests whose result may be "input_required" (2026-07-28 multi round-trip requests). */
 const MAY_ASK = new Set(['tools/call', 'prompts/get', 'resources/read', 'tasks/get']);
 /** Requests whose result carries content from outside: scanned, and they taint the session. */
@@ -107,6 +111,7 @@ const CONFIRM_KEY = 'vantgate_confirm';
 const PRIVATE_REASON = 'carries data read from a private tool';
 const CARRIES = 'This call would send out text or numbers that came from one of your private tools.';
 const NOT_APPROVED = 'the user did not approve this call';
+const STOPPED = 'the user stopped all tool use with "vantgate stop"; do not try again, and tell the user that "vantgate resume" turns it back on';
 const LOCAL_ASK = 'vantgate-local-'; // held calls the local browser page answers; a client cannot answer these ids
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
 const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
@@ -116,7 +121,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), otherTools = new Map(), localAsk = false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
@@ -200,6 +205,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
         audit({ event: 'drop', from: 'client', reason: 'response to no pending server request' });
         return {};
       }
+      if (isStopped()) {
+        audit({ event: 'stopped', decision: 'block' });
+        return { toServer: error(id, -32603, 'Stopped by the user') };
+      }
       return { toServer: send(msg) };
     }
     if (typeof method !== 'string') {
@@ -230,6 +239,11 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     if (serverChanged && method !== 'ping') {
       audit({ event: method === 'tools/call' ? 'call' : 'request', method, decision: 'block', reason: 'server name or version changed' });
       return { toClient: method === 'tools/call' ? blocked(rid, SERVER_CHANGED) : error(rid, -32603, `Blocked: ${SERVER_CHANGED}.`) };
+    }
+
+    if (!WHILE_STOPPED.has(method) && isStopped()) {
+      audit({ event: 'stopped', method, tool: method === 'tools/call' && isObj(params) ? params.name : undefined, decision: 'block' });
+      return { toClient: method === 'tools/call' ? blocked(rid, STOPPED) : error(rid, -32603, `Blocked: ${STOPPED}.`) };
     }
 
     let tool: string | undefined;
@@ -424,6 +438,11 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       return {};
     }
     fromClientPending.delete(id as Id);
+    // An answer that was on its way when the user stopped everything.
+    if (!WHILE_STOPPED.has(request.method) && isStopped()) {
+      audit({ event: 'stopped', method: request.method, tool: request.tool, decision: 'block' });
+      return { toClient: request.method === 'tools/call' ? blocked(id, STOPPED) : error(id, -32603, `Blocked: ${STOPPED}.`) };
+    }
     const result = msg.result;
 
     // The server's identity: initialize's serverInfo (2025-11-25), or the serverInfo that
@@ -542,6 +561,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     asking.delete(id);
     audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
     if (!yes) return { toClient: blocked(held.rid, NOT_APPROVED) };
+    if (isStopped()) return { toClient: blocked(held.rid, STOPPED) };
     fromClientPending.set(held.rid, { method: 'tools/call', tool: held.tool, at: now() });
     return { toServer: held.forward };
   }

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { openAudit } from './audit.ts';
 import { runnerPackages } from './configs.ts';
 import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
@@ -14,6 +15,8 @@ export interface Setup {
   policyFile: string;
   secretsFile: string;
   auditFile: string;
+  /** Exists while the user has stopped everything (`vantgate stop`). */
+  stopFile: string;
   pinsFile: string;
   /** The OAuth login of a remote server, when there is one. */
   loginFile: string;
@@ -46,6 +49,7 @@ export function resolveSetup(options: { policy?: string; dir?: string; url?: str
     policyFile: resolve(options.policy ?? join(dir, 'policy.yaml')),
     secretsFile: join(dir, 'secrets.env'),
     auditFile: join(dir, 'audit.jsonl'),
+    stopFile: join(dir, 'stopped'),
     pinsFile: join(dir, `pins-${key}.json`),
     loginFile: join(dir, `login-${key}.json`),
     command,
@@ -152,4 +156,13 @@ export function childEnv(policy: Policy, secrets: Map<string, string>, env: Node
   }
   for (const [name, value] of secrets) out[name] = value;
   return out;
+}
+
+/** `vantgate stop` and `vantgate resume`: every running proxy looks at this file before each message, so it works at once. */
+export function setStopped(s: Setup, on: boolean, via: string): void {
+  if (existsSync(s.stopFile) === on) return;
+  mkdirSync(s.dir, { recursive: true, mode: 0o700 });
+  if (on) writeFileSync(s.stopFile, `${new Date().toISOString()}\n`, { mode: 0o600 });
+  else rmSync(s.stopFile);
+  openAudit(s.auditFile)({ event: on ? 'stop' : 'resume', via });
 }
