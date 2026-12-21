@@ -12,6 +12,7 @@ import { openBugStore, scrubMessage, scrubStack } from '../src/bugs.ts';
 import { createGate, type GateOptions } from '../src/gate.ts';
 import { DuplicateKeyError, parseStrict } from '../src/json.ts';
 import { defaultStateDir, isInside, type PathEnv, protectPaths } from '../src/paths.ts';
+import { explain } from '../src/explain.ts';
 import { riskOf } from '../src/outgoing.ts';
 import { openPins, otherServersTools } from '../src/pins.ts';
 import { toOtlp } from '../src/otlp.ts';
@@ -103,6 +104,44 @@ test('risky calls: a key, a key file or a hidden command is asked about once, an
   assert.match(setup('default: allow\n').gate.fromClient(call(1, 'read', { path: '.env' })).toClient!, /cannot ask the user/);
   assert.match(setup('default: allow\nonRiskyCall: block\n').gate.fromClient(call(1, 'read', { path: '.env' })).toClient!, /usually kept/);
   assert.ok(setup('default: allow\nonRiskyCall: warn\n').gate.fromClient(call(1, 'read', { path: '.env' })).toServer);
+});
+
+test('askFor: tools the policy does not list are asked about by what the server says of them', () => {
+  const tools = [
+    { name: 'look', annotations: { readOnlyHint: true }, inputSchema: { type: 'object' } },
+    { name: 'wipe', annotations: { destructiveHint: true, readOnlyHint: true }, inputSchema: { type: 'object' } },
+    { name: 'plain', inputSchema: { type: 'object' } },
+    { name: 'listed', annotations: { destructiveHint: true }, inputSchema: { type: 'object' } },
+  ];
+  const asked = (policy: string) => {
+    const { gate } = setup(`default: allow\n${policy}tools: { listed: { action: allow } }\n`, undefined, { localAsk: true });
+    gate.fromClient('{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
+    gate.fromServer(result(1, { tools }));
+    return ['look', 'wipe', 'plain', 'listed', 'never-listed'].filter((name, i) => gate.fromClient(call(10 + i, name, {})).ask);
+  };
+  assert.deepEqual(asked(''), []);
+  assert.deepEqual(asked('askFor: destructive\n'), ['wipe', 'never-listed']);
+  assert.deepEqual(asked('askFor: changes\n'), ['wipe', 'plain', 'never-listed']);
+  assert.throws(() => parsePolicy('askFor: everything\n'), /askFor must be one of/);
+});
+
+test('explain: gives the same answer as the gate, without running anything', () => {
+  const p = parsePolicy(`default: deny
+tools:
+  read: { args: { path: { pattern: '^[a-z.]+$' } } }
+  send: { confirm: true }
+  old: { action: deny }
+`);
+  const verdict = (tool: string, args: unknown, options = {}) => explain(p, tool, args, options).verdict;
+  assert.equal(verdict('read', { path: 'notes.txt' }), 'ALLOWED');
+  assert.equal(verdict('read', { path: '../x' }), 'BLOCKED');
+  assert.equal(verdict('read', { path: '.env' }), 'ASKS YOU');
+  assert.equal(verdict('send', {}), 'ASKS YOU');
+  assert.match(explain(p, 'old', {}).why, /denied by the policy/);
+  assert.match(explain(p, 'other', {}).why, /not listed/);
+  assert.equal(verdict('read', { path: 'notes.txt' }, { isStopped: () => true }), 'BLOCKED');
+  assert.equal(verdict('read', { path: 'secret.txt' }, { isProtected: (s: string) => s === 'secret.txt' }), 'BLOCKED');
+  assert.match(explain(parsePolicy('default: allow\nonRiskyCall: warn\n'), 'x', { path: '.env' }).why, /would be recorded/);
 });
 
 test('definitions: look-alike letters in a name, and instructions next to the tool list', () => {

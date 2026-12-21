@@ -8,9 +8,11 @@ import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { audit, unpinnedPackage, wrapConfig } from './configs.ts';
+import { explain } from './explain.ts';
 import { doctor } from './doctor.ts';
 import { feedbackUrl } from './feedback.ts';
 import { startClassifier } from './classifier.ts';
+import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
 import { startUi } from './ui.ts';
 import { activityText, summarize } from './activity.ts';
@@ -46,6 +48,7 @@ const USAGE = `usage:
   vantgate bugs send [--dir <state dir>]
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
+  vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
   vantgate verify-log [--dir <state dir>]
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
@@ -92,7 +95,7 @@ if (argv[0] === 'feedback') {
   }
   process.exit(0);
 }
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'stop', 'resume'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
@@ -319,6 +322,25 @@ if (sub === 'init') {
       ? `Stopped: every tool call through the vantgate settings in ${setup.dir} is blocked from now on, running servers included.\nThis cannot call back what a tool has already done, and does not cover servers that run without vantgate.\nTurn it back on with: vantgate resume\n`
       : `Tool calls through the vantgate settings in ${setup.dir} work again, under your policy.\n`,
   );
+} else if (sub === 'explain') {
+  const [tool, json, ...rest] = args.positionals;
+  if (!tool || rest.length) fail('explain takes a tool name and, if you like, its arguments as JSON in quotes');
+  let given: unknown = {};
+  try {
+    if (json !== undefined) given = parseStrict(json);
+  } catch {
+    fail('the arguments are not valid JSON');
+  }
+  if (typeof given !== 'object' || given === null || Array.isArray(given)) fail('the arguments must be a JSON object, like \'{"path":"notes.txt"}\'');
+  try {
+    const policy = loadPolicy(setup.policyFile);
+    const own = [setup.dir, setup.policyFile];
+    const r = explain(policy, tool, given, { isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv), realpath: followLinks, packRules: currentPack(pkgRoot, setup.dir).rules, isStopped: () => existsSync(setup.stopFile) });
+    process.stdout.write(`${r.verdict}: ${r.why}\n(policy: ${setup.policyFile}. Not covered: tools held back because they changed, and what happened earlier in a session.)\n`);
+    process.exitCode = r.verdict === 'BLOCKED' ? 1 : 0;
+  } catch (e) {
+    fail((e as Error).message);
+  }
 } else if (sub === 'activity') {
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 365) fail('--days must be a whole number from 1 to 365');

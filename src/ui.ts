@@ -73,6 +73,14 @@ const GENERAL: Def[] = [
     set: (d, _p, on) => (on ? d.delete('onRiskyCall') : d.set('onRiskyCall', 'warn')),
   },
   {
+    id: 'ask-changes',
+    group: 'general',
+    label: 'Ask before tools that can change things',
+    help: 'For tools your policy does not list: you are asked unless the server marks the tool as read-only. The mark is the server\'s own word.',
+    get: (p) => p.askFor === 'changes',
+    set: (d, _p, on) => (on ? d.set('askFor', 'changes') : d.delete('askFor')),
+  },
+  {
     id: 'private-network',
     group: 'general',
     label: 'Block remote servers on the private network',

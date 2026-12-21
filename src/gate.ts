@@ -122,6 +122,12 @@ const CARRIES: Why = {
   note: 'This call would send out text or numbers that came from one of your private tools.',
   refuse: 'it would send out text that was read from a private tool',
 };
+const CHANGES: Why = {
+  once: true,
+  reason: 'the tool can change things',
+  note: 'The server does not say that this tool only reads.',
+  refuse: 'this tool may change things and needs the user\'s yes',
+};
 const RISKS: Record<Risk, Why> = {
   secret: { once: true, reason: 'carries a key or password', note: 'This call carries what looks like a key or password.', refuse: 'its arguments carry what looks like a key or password' },
   'key-file': { once: true, reason: 'names a file where keys are kept', note: 'This call names a file where keys or passwords are usually kept.', refuse: 'it names a file where keys or passwords are usually kept' },
@@ -148,6 +154,8 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   // A tool that first shows up after the first tools/list (or after an earlier session pinned the
   // list) is held back until the policy names it: servers can add tools at any time.
   let listSeen = false;
+  // What the server says about each tool in its list, for `askFor`. A tool it never listed counts as one that changes things.
+  const hints = new Map<string, 'reads' | 'destructive' | 'unmarked'>();
   const hiddenLogged = new Set<string>();
   let toolsLogged = '';
   const learning = () => policy.learnUntil !== undefined && now() < policy.learnUntil;
@@ -280,6 +288,8 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
         else if (risk && policy.onRiskyCall === 'block') reason = RISKS[risk].refuse;
         else if (risk) why = RISKS[risk];
       }
+      const hint = hints.get(name);
+      if (!reason && !why && !rule && policy.askFor && hint !== 'reads' && !(policy.askFor === 'destructive' && hint === 'unmarked')) why = CHANGES;
       if (!reason && (rule?.confirm || why)) {
         const asked = confirm(rid, name, msg, why, rule?.confirm ?? false);
         if (asked) return asked;
@@ -525,6 +535,8 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
           hiddenLogged.add(tool.name);
           return false;
         }
+        const says = isObj(tool.annotations) ? tool.annotations : {};
+        hints.set(tool.name, says.destructiveHint === true ? 'destructive' : says.readOnlyHint === true ? 'reads' : 'unmarked');
         const reason = checkTool(tool as Json & { name: string });
         if (reason) blockedTools.set(tool.name, `this tool is unavailable because ${reason}`);
         else blockedTools.delete(tool.name);

@@ -105,6 +105,7 @@ MCP 서버 (자식 프로세스)
 - `onInjection`: 지시문 의심 시 `block` 또는 `warn`
 - `onToolChange`: 도구 정의나 서버 이름·버전 변경 시 `block` 또는 `warn`
 - `onRiskyCall`: 인자에 키가 있거나, 키 파일을 가리키거나, 숨긴 명령일 때(`src/outgoing.ts`) `ask`(기본), `block`, `warn`. 도구별 `risky: true`로 제외
+- `askFor`: 정책에 없는 도구를 서버의 표시(annotations)에 따라 먼저 물어봄. `destructive` 또는 `changes`(읽기 전용 표시가 없는 도구 모두). 적지 않으면 꺼짐
 - `redact`: 서버 응답에서 가릴 종류(`credentials`, `email`, `phone`, `card`, `kr-rrn`). 적지 않으면 `[credentials]`. 값만 가리고 키와 id는 그대로
 - `server.env`, `server.secrets`, `server.requests`: 서버에 넘길 환경 변수, 비밀값, 서버가 보낼 수 있는 추가 요청
 - `server.bearer`: 원격 서버(`--url`)에 `Authorization: Bearer`로 보낼 비밀값 이름(`server.secrets`에 있어야 함)

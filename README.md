@@ -47,6 +47,23 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 
 [VERIFICATION.md](VERIFICATION.md) lists, for each protection, what was tested, against what, and what still gets through, with the test that reproduces it. In short: ten real servers (the official Node servers, Playwright, GitHub, Context7, and the Python git, time and fetch servers) work through Vantgate unchanged, and CI checks that on every push. Detection rules miss most rewordings they were not written for. Vantgate sees only the messages a server sends, not what the server process itself does on your machine, so run servers you do not trust in a container.
 
+### The OWASP Top 10 for Agentic Applications
+
+Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-applications-2026/) Vantgate does something about, by our own reading. OWASP has not reviewed this. "Partly" means: only for what passes through Vantgate as MCP.
+
+| Risk | Covered | How, and what is left |
+| --- | --- | --- |
+| ASI01 Agent goal hijack | Partly | Hidden instructions in tool descriptions and results are looked for; after an untrusted read, `sink` tools are blocked. New wordings can pass. |
+| ASI02 Tool misuse | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
+| ASI03 Identity and privilege abuse | Partly | Servers get only the secrets you name; keys are masked in results and asked about in arguments. Accounts and their rights are not managed. |
+| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs. A bad package nobody has reported yet can pass. |
+| ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS), asking before hidden commands. What an allowed command does is not analysed. |
+| ASI06 Memory and context poisoning | Partly | Only what comes in through MCP results. The client's own memory is not seen. |
+| ASI07 Insecure communication between agents | No | |
+| ASI08 Cascading failures | Partly | Call limits, shared taint between servers, `stop` for everything at once. |
+| ASI09 Human trust exploitation | Partly | Questions show the real tool and arguments. Whether you read them is up to you. |
+| ASI10 Rogue agents | Partly | The policy holds whatever the model wants, and the log shows what was tried. Behaviour is not analysed. |
+
 ## Genuine releases
 
 Versions up to 0.1.6 were released under MIT, so copies and look-alikes are allowed and some already exist. Releases of this project are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records which repository and commit a package was built from. To check the package you installed:
@@ -269,6 +286,16 @@ You are asked about the same call once per session. Without a way to ask, the ca
 ### Asking the user before a call
 
 `confirm: true` on a tool makes Vantgate ask the user before each call, through the client's own form prompt (elicitation). The question shows the tool and its arguments. On a no, the call is blocked; on a yes, it goes ahead unchanged. The yes is tied to those exact arguments with a key that only Vantgate holds, so the model can't approve its own call. When the client can't show prompts, Vantgate opens a page in your browser instead: it shows the tool and its arguments exactly, with invisible characters spelled out, and has Allow once and Deny buttons. The page is only reachable from this computer, through the address Vantgate opened, with a token that changes every run, so another web page can't approve for you. No answer before the call's time limit counts as Deny. Set `VANTGATE_NO_BROWSER=1` to refuse such calls instead, as on a Linux machine with no desktop.
+
+To be asked about tools the policy does not list, set `askFor`: `destructive` asks before tools the server marks as destructive, `changes` before every tool it does not mark as read-only. The marks are the server's own word, so this helps against accidents, not against a server that lies. Off by default.
+
+### Would this call be blocked?
+
+```
+vantgate explain read_file '{"path":"/home/me/.env"}'
+```
+
+`explain` puts the call through your policy and the built-in checks and prints `ALLOWED`, `ASKS YOU` or `BLOCKED` with the reason. Nothing is run. It cannot know what happens within a session: tools held back because they changed, or private data read earlier.
 
 ### Learning mode: let Vantgate suggest your policy
 

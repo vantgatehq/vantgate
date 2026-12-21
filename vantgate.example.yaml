@@ -19,6 +19,9 @@ onToolChange: block
 # 물어볼 수 없으면 차단합니다. 원래 그런 일을 하는 도구에는 tools 아래에 risky: true를 적으세요.
 onRiskyCall: ask
 
+# 아래 tools에 없는 도구를 쓰기 전에 물어보기. destructive: 서버가 위험하다고 표시한 도구, changes: 읽기 전용 표시가 없는 도구 모두.
+# askFor: changes
+
 # 서버가 돌려주는 글에서 가릴 것: credentials(형식이 알려진 API 키·토큰·개인 키·URL 속 비밀번호),
 # email, phone, card(카드번호, Luhn 검사 통과만), kr-rrn(주민등록번호)
 # 적지 않으면 [credentials]만 켜집니다. []로 두면 아무것도 가리지 않습니다.

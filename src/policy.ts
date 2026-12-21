@@ -48,6 +48,8 @@ export interface Policy {
   onToolChange: Mode;
   /** A call that carries a key, names a file where keys are kept, or hides what it runs (see outgoing.ts): ask the user, block, or only log. */
   onRiskyCall: 'ask' | Mode;
+  /** Tools the policy does not list, by what the server says about them: ask before the ones marked destructive, or before all not marked read-only. */
+  askFor?: 'destructive' | 'changes';
   /** Kinds of personal data masked in everything the server sends back. */
   redact: PersonalKind[];
   server: {
@@ -143,7 +145,7 @@ function sandbox(v: unknown): Sandbox | undefined {
 }
 
 export function parsePolicy(text: string): Policy {
-  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'onRiskyCall', 'redact', 'server', 'limits', 'classifier', 'tools']);
+  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'onRiskyCall', 'askFor', 'redact', 'server', 'limits', 'classifier', 'tools']);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
     const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'confirm', 'backup', 'risky']);
@@ -196,6 +198,7 @@ export function parsePolicy(text: string): Policy {
     redact: (raw.redact === undefined ? ['credentials'] : names(raw.redact, 'redact', [...PERSONAL_KINDS])) as PersonalKind[],
     onToolChange: oneOf(raw.onToolChange ?? 'block', ['block', 'warn'], 'onToolChange'),
     onRiskyCall: oneOf(raw.onRiskyCall ?? 'ask', ['ask', 'block', 'warn'], 'onRiskyCall'),
+    askFor: raw.askFor === undefined ? undefined : oneOf(raw.askFor, ['destructive', 'changes'] as const, 'askFor'),
     server: {
       env: names(server.env, 'server.env'),
       secrets: names(server.secrets, 'server.secrets'),
