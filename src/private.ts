@@ -10,6 +10,7 @@ import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync
 import { join } from 'node:path';
 import { views } from './detect.ts';
 import { type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
+import { decoded } from './privacy.ts';
 
 const PIECE = 32;
 const WINDOW = 17;
@@ -77,9 +78,19 @@ export function pieces(text: string, seed: number, winnow: boolean): number[] {
 const LONG_NUMBER = /(?<![\p{L}\d])\+?\d(?:[ .-]?\d){8,}(?![\p{L}\d])/gu;
 // Dates (20261221...), Unix times and 123456789 are everywhere and say nothing.
 const TIME = /^((19|20)\d\d(0[1-9]|1[0-2])([0-2]\d|3[01])\d*|1[5-9]\d{8}(\d{3}|\d{6})?)$/;
-const numbersIn = (v: string | number) => (String(v).match(LONG_NUMBER) ?? []).map((n) => n.replace(/\D/g, '')).filter((n) => !TIME.test(n) && !'012345678901234567890'.includes(n));
+// +82 10-1234-5678 is 010-1234-5678: without the country's one to three digits, and with the 0.
+const national = (n: string) => (n.startsWith('+') ? [1, 2, 3].map((k) => `0${n.replace(/\D/g, '').slice(k)}`).filter((x) => x.length > 8) : []);
+const numbersIn = (v: string | number) => (String(v).match(LONG_NUMBER) ?? []).flatMap((n) => [n.replace(/\D/g, ''), ...national(n)]).filter((n) => !TIME.test(n) && !'012345678901234567890'.includes(n));
 // A reply has to name the message or thread it answers.
 const ID_KEY = /(^|[_-])ids?$|Ids?$/;
+
+/** The text as it is, decoded, and backwards. */
+function* forms(text: string): Generator<string> {
+  yield* views(text);
+  yield* decoded(text);
+  if (/\\u[0-9a-f]{4}|\\x[0-9a-f]{2}/i.test(text)) yield text.replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, (_, u, x) => String.fromCharCode(parseInt(u ?? x, 16)));
+  yield [...text].reverse().join('');
+}
 
 export function createPrivateMemory(key: Buffer, share?: { write(prints: number[]): void; read(): number[] }): PrivateMemory {
   const known = new Set<number>();
@@ -107,8 +118,8 @@ export function createPrivateMemory(key: Buffer, share?: { write(prints: number[
       const all = [...leaves(args)];
       const strings = (names: boolean) => all.flatMap(([k, v]) => (typeof v === 'string' && (names || k !== '') ? [v] : []));
       // The pieces of a text split over several arguments are looked at together too.
-      for (const t of [...strings(true), strings(false).join(' ')]) for (const v of views(t)) if (pieces(v, seed, false).some((p) => known.has(p))) return true;
-      return all.some(([k, v]) => !ID_KEY.test(k) && (typeof v === 'string' ? views(v) : [v]).some((x) => numbersIn(x).some((n) => known.has(numberPrint(n)))));
+      for (const t of [...strings(true), strings(false).join(' ')]) for (const v of forms(t)) if (pieces(v, seed, false).some((p) => known.has(p))) return true;
+      return all.some(([k, v]) => !ID_KEY.test(k) && (typeof v === 'string' ? [...forms(v)] : [v]).some((x) => numbersIn(x).some((n) => known.has(numberPrint(n)))));
     },
   };
 }

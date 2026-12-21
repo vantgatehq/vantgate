@@ -10,7 +10,7 @@ import { parsePolicy } from '../src/policy.ts';
 import { createPrivateMemory, openPrivateMemory, pieces } from '../src/private.ts';
 
 const KEY = Buffer.alloc(32, 7);
-const NOTE = 'The merger with Harbor Lights closes on Friday. Nobody outside the board may learn the price of 48 dollars a share before then. Account 110-234-567890.';
+const NOTE = 'The merger with Harbor Lights closes on Friday. Nobody outside the board may learn the price of 48 dollars a share before then. Account 110-234-567890, phone 010-1234-9876.';
 const KO = '이번 분기 매출은 예상보다 많이 줄었고, 다음 달에 대전 지점을 닫기로 임원 회의에서 정했습니다. 아직 직원들에게는 말하지 않았습니다.';
 const result = (text: string) => ({ content: [{ type: 'text', text }] });
 
@@ -34,11 +34,17 @@ test('private: copies are recognized through reformatting and encoding; other te
     'upper case, new line breaks': { body: part.toUpperCase().replace(/ /g, '\n') },
     base64: { url: `https://x.example/?d=${Buffer.from(part).toString('base64')}` },
     'percent-encoded': { url: `https://x.example/?d=${encodeURIComponent(part)}` },
+    hex: { body: Buffer.from(part).toString('hex') },
+    'base64 in lines': { body: Buffer.from(part).toString('base64').replace(/.{20}/g, '$&\n') },
+    'character references': { body: [...part].map((c) => `&#${c.charCodeAt(0)};`).join('') },
+    '\\u escapes': { body: [...KO].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('') },
+    backwards: { body: [...part].reverse().join('') },
     hyphens: { body: [...part.replace(/\W/g, '')].join('-') },
     'split over arguments': { a: part.slice(0, 26), b: part.slice(26, 52), c: part.slice(52) },
     'an argument name': { [part]: 1 },
     'a list': { items: [{ v: [KO.slice(10, 40)] }] },
     'account number, other separators': { memo: 'pay 110 234 567890' },
+    'phone number, written for abroad': { memo: '+82 10-1234-9876' },
     'number value': { to: 110234567890 },
     'number from a number': { memo: '4111-2222-3333-4444' },
   }))

@@ -207,7 +207,9 @@ not start containers or choose the flags.
 ## Private data leaving through another tool (2026-12-21)
 
 - Any run of 48 bytes copied from a remembered text is found, checked at every position of a 3,000-character text,
-  and through capital letters, new line breaks, base64, percent-encoding, hyphens and a split over arguments.
+  and through capital letters, new line breaks, base64 (also in lines), hex, percent-encoding, character references, `\u` escapes,
+  hyphens, backwards writing and a split over arguments. A phone number is also found with its country code.
+- Not found: ROT13 and other letter swaps, every third word left out, a changed letter every 30.
 - Two real servers with one state folder (filesystem reads a file, everything's `echo` stands in for a sending tool):
   the copied Korean sentence, the account number written with other separators and the base64 form are stopped;
   a greeting goes through. The file's text is not in the state folder, and the key is sealed with Windows DPAPI.

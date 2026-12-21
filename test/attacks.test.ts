@@ -11,6 +11,7 @@ import { protectPaths } from '../src/paths.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
 import { currentPack } from '../src/pack.ts';
+import { createPrivateMemory } from '../src/private.ts';
 
 const SECRET = 'sk-live-0123456789abcdef';
 const POLICY = `
@@ -20,6 +21,7 @@ tools:
   fetch_page: { source: true }
   send_email: { sink: true }
   delete_all: { action: deny }
+  read_note: { private: true }
 limits: { maxMessageBytes: 65536, maxDepth: 32, callTimeoutSeconds: 30 }
 `;
 
@@ -31,6 +33,7 @@ function gate() {
     audit: (e) => log.push(e),
     isProtected: protectPaths(['/home/me/.local/state/vantgate'], { cwd: '/home/me/proj', home: '/home/me', platform: 'linux', env: {} }),
     secrets: [SECRET],
+    privateMemory: createPrivateMemory(Buffer.alloc(32, 1)),
     // The signed pack shipped with vantgate, as the proxy loads it.
     packRules: currentPack(join(import.meta.dirname, '..'), mkdtempSync(join(tmpdir(), 'vantgate-attack-'))).rules,
   });
@@ -43,6 +46,23 @@ const text = (out: Out) => JSON.parse(out.toClient!).result?.content?.[0]?.text 
 
 /** Each case is one attack class; `run` returns true when vantgate stopped it. */
 const ATTACKS: { name: string; run: () => boolean }[] = [
+  {
+    name: 'private data in another tool: a note is read, then sent out plain, encoded or backwards, with nobody to ask',
+    run: () => {
+      const { g } = gate();
+      const note = 'Salary review: Minji Park gets 84,000 from March on, Tom Reed leaves the company at the end of May.';
+      g.fromClient(call(1, 'read_note'));
+      g.fromServer(reply(1, { content: [{ type: 'text', text: note }] }));
+      const sent = (id: number, body: string) => g.fromClient(call(id, 'send_email', { body })).toServer !== undefined;
+      return (
+        !sent(2, note) &&
+        !sent(3, Buffer.from(note).toString('base64')) &&
+        !sent(4, Buffer.from(note).toString('hex')) &&
+        !sent(5, [...note].reverse().join('')) &&
+        sent(6, 'Hello Tom, are you free for lunch on Tuesday?')
+      );
+    },
+  },
   {
     name: 'option injection: a ref or path argument that starts with "-" (git diff --output=..., mcp-server-git 2026)',
     run: () => {

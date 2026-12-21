@@ -71,6 +71,15 @@ const DECODERS: [RegExp, (m: string) => string][] = [
   [/[A-Za-z0-9_.:&#;-]{20,}/g, (m) => (m.includes('&#') ? m.replace(/&#(x?)([0-9a-fA-F]{1,6});/g, (_, x, n) => String.fromCodePoint(Math.min(parseInt(n, x ? 16 : 10), 0x10ffff))) : '')], // HTML character references
 ];
 
+/** What the encoded runs in the text say (base64, hex, character references and the like). */
+export function* decoded(text: string): Generator<string> {
+  for (const [re, decode] of DECODERS)
+    for (const m of text.matchAll(re)) {
+      const out = decode(m[0]);
+      if (out) yield out;
+    }
+}
+
 const PATTERNS: Record<PersonalKind, { re: RegExp | RegExp[]; ok?: (m: string) => boolean }> = {
   credentials: { re: CREDENTIALS.map((r) => new RegExp(r.source, r.flags + 'g')) },
   email: { re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
