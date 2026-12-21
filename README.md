@@ -291,10 +291,12 @@ opens a page in your browser with a switch for each protection: blocking unliste
 Before a call leaves, Vantgate looks at its arguments and asks you first when they
 
 - carry a key or password in a known format or a value from `secrets.env`, also when it is encoded or cut into pieces,
-- name a file where keys are kept: `.env`, private keys in `.ssh`, `.aws/credentials`, `.npmrc`, browser password stores and similar (not `.env.example` or public keys), or
+- name a file where keys are kept: `.env`, private keys in `.ssh`, `.aws/credentials`, `.npmrc`, browser password stores and similar (not `.env.example` or public keys),
+- carry a value that a tool read from such a file earlier, whatever its format and also through another server,
+- change a file that is run or obeyed by itself later: shell profiles, git hooks, cron and startup folders, `authorized_keys`, and the settings of AI clients, or
 - hold a command written to hide what it runs, such as `echo ... | base64 -d | sh`.
 
-You are asked about the same call once per session. Without a way to ask, the call is blocked. In the policy, `onRiskyCall: block` refuses such calls, `warn` only records them, and `risky: true` under a tool lifts the check for a tool that is meant to do this. It does not work out wildcards or names a shell puts together from variables, and a tool that takes a key in an unknown format is not noticed: folder rules (`under`) and the sandbox are the firm limits.
+You are asked about the same call once per session. Without a way to ask, the call is blocked. In the policy, `onRiskyCall: block` refuses such calls, `warn` only records them, and `risky: true` under a tool lifts the check for a tool that is meant to do this. It does not work out wildcards or names a shell puts together from variables. A key in an unknown format is noticed only when a tool read it from a key file through Vantgate, and not when it is sent in pieces: folder rules (`under`) and the sandbox are the firm limits.
 
 ### Asking the user before a call
 
@@ -381,6 +383,7 @@ The server receives only the basic variables it needs to run (such as `PATH`) pl
 
 - `audit.jsonl`: the decision log. One line per decision with the tool name, allow or block, and the reason. Argument values are never logged. Each line contains the hash of the line before it. Every 20 MB it goes on in a new file (`audit.1.jsonl` is the oldest); nothing is deleted.
 - `private-prints.txt` and `private-key.json`, only with a tool marked `private`: keyed fingerprints of what those tools returned, not the text, so another server's sending tool can recognize it. The key is encrypted by the system where it can be. Fingerprints older than the session are ignored, and an old file is deleted at the next start.
+- `key-prints.txt`, only after a tool read a file where keys are kept: keyed hashes of its secret values, made with the same `private-key.json`, so a later call that carries one is recognized.
 - `audit.jsonl.head`: the hash of the last line and the line count, so truncation is detected too.
 - `pins-*.json`: hashes of the approved tool definitions and of the server's name and version, and of tools held back because they changed or were added. `vantgate pins -- <server command>` lists the held-back tools; after reading a tool in the server, `vantgate pins --accept <tool> -- <server command>` approves exactly the definition that was held back. A server whose name or version changed is approved by deleting its pins file.
 - If another server in the same state folder already offers a tool with the same name, the audit log and `vantgate doctor` warn about it (tool shadowing: calls meant for one server may reach the other). The name alone is only a warning. A new tool whose description also repeats the other server's is held back until you approve it with `vantgate pins --accept`; the same package started twice, or in another version, is not.

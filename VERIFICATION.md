@@ -289,3 +289,14 @@ doubling), in 0.1.7 too; now 100 KB of any of 53 repeated patterns takes under 0
 taken to be honest): 48 files with a finding. 47 are warnings: install lines that do pipe a download into a shell, and keys, mostly
 made-up ones in tests and examples. One was reported as dangerous: a test file that holds reversed text on purpose. On the 127
 files `audit --user` reads there, one warning (an install line). Attacks written openly in plain words are not reported.
+
+## Values read from key files, and files run by themselves (2026-12-22)
+
+- One password read from a `.env` file, then sent in 14 ways: 11 recognized (plain, in a query, in a URL path, in a
+  sentence with or without a full stop, base64, percent-encoded, backwards, as a name, with an invisible character, in a
+  command). Missed: a short value in hex, cut into two arguments, in other upper and lower case. Settings in the same file
+  (host names, URLs, `production`) are not taken for secrets.
+- 11 calls that change an autostart file, all asked about; 11 calls that read or only mention one, none.
+- A 1 MB argument of 90,000 different words takes 0.75 seconds to compare, once something was remembered.
+- The upload of `vantgate audit --sarif` to GitHub code scanning works on this repository (`.github/workflows/audit.yml`),
+  tried with a file without findings.

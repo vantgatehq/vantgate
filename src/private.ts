@@ -9,6 +9,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { views } from './detect.ts';
+import { createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
 import { decoded } from './privacy.ts';
 
@@ -85,14 +86,20 @@ const numbersIn = (v: string | number) => (String(v).match(LONG_NUMBER) ?? []).f
 const ID_KEY = /(^|[_-])ids?$|Ids?$/;
 
 /** The text as it is, decoded, and backwards. */
-function* forms(text: string): Generator<string> {
+export function* forms(text: string): Generator<string> {
   yield* views(text);
   yield* decoded(text);
   if (/\\u[0-9a-f]{4}|\\x[0-9a-f]{2}/i.test(text)) yield text.replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, (_, u, x) => String.fromCharCode(parseInt(u ?? x, 16)));
   yield [...text].reverse().join('');
 }
 
-export function createPrivateMemory(key: Buffer, share?: { write(prints: number[]): void; read(): number[] }): PrivateMemory {
+/** Fingerprints kept in a file the proxies of one state folder share. */
+export interface PrintStore {
+  write(prints: number[]): void;
+  read(): number[];
+}
+
+export function createPrivateMemory(key: Buffer, share?: PrintStore): PrivateMemory {
   const known = new Set<number>();
   const seed = createHmac('sha256', key).update('pieces').digest().readInt32LE(0);
   const numberPrint = (n: string) => Number(createHmac('sha256', key).update(n).digest().readBigUInt64LE(0) >> 11n);
@@ -139,7 +146,18 @@ function sharedKey(file: string, store: Keystore): Buffer {
 
 /** The memory shared by the proxies of one state folder: what was read since `since`. */
 export function openPrivateMemory(dir: string, since: number, store: Keystore = systemKeystore): PrivateMemory {
-  const file = join(dir, 'private-prints.txt');
+  return createPrivateMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(join(dir, 'private-prints.txt'), since));
+}
+
+/** The same for values read from key files. Opened when the first is read here or by another proxy, so nothing is made for users who never do. */
+export function openKeyMemory(dir: string, since: number, store: Keystore = systemKeystore): KeyMemory {
+  const file = join(dir, 'key-prints.txt');
+  let memory: KeyMemory | undefined;
+  const open = () => (memory ??= createKeyMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(file, since)));
+  return { add: (result) => open().add(result), carried: (args) => (memory || existsSync(file) ? open().carried(args) : false) };
+}
+
+function printFile(file: string, since: number): PrintStore {
   if (existsSync(file) && statSync(file).mtimeMs < since) rmSync(file, { force: true });
   let offset = 0;
   const write = (prints: number[]) => {
@@ -167,5 +185,5 @@ export function openPrivateMemory(dir: string, since: number, store: Keystore = 
       return Number(at) >= since ? prints.map((p) => parseInt(p, 36)) : [];
     });
   };
-  return createPrivateMemory(sharedKey(join(dir, 'private-key.json'), store), { write, read });
+  return { write, read };
 }

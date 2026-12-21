@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, utimesSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -7,7 +7,7 @@ import { createGate } from '../src/gate.ts';
 import { ruleFor } from '../src/learn.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
-import { createPrivateMemory, openPrivateMemory, pieces } from '../src/private.ts';
+import { createPrivateMemory, openKeyMemory, openPrivateMemory, pieces } from '../src/private.ts';
 
 const KEY = Buffer.alloc(32, 7);
 const NOTE = 'The merger with Harbor Lights closes on Friday. Nobody outside the board may learn the price of 48 dollars a share before then. Account 110-234-567890, phone 010-1234-9876.';
@@ -123,4 +123,17 @@ test('private: with nobody to ask, the call is blocked; public results are not r
 test('private: learning mode suggests it for tools that read the user\'s own data', () => {
   for (const n of ['read_text_file', 'search_emails', 'list_calendar_events', 'get_file_contents', 'read_graph', 'get_document']) assert.equal(ruleFor(n, false).rule.private, true, n);
   for (const n of ['send_message', 'fetch_page', 'get_weather', 'list_directory', 'create_document', 'search_repositories']) assert.equal(ruleFor(n, false).rule.private, undefined, n);
+});
+
+test('key files: what one server read is known to the next, and nothing is written before that', () => {
+  const store = { name: 'test', put: (_: string, k: Buffer) => k.toString('hex'), get: (_: string, w: string) => Buffer.from(w, 'hex'), remove: () => {} };
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-keys-'));
+  const since = Date.now() - 1000;
+  const files = openKeyMemory(dir, since, store);
+  const web = openKeyMemory(dir, since, store);
+  assert.equal(web.carried({ q: 'Sommer-Regen.42' }), false);
+  assert.deepEqual(readdirSync(dir), []);
+  files.add({ content: [{ type: 'text', text: 'DB_PASSWORD=Sommer-Regen.42' }] });
+  assert.equal(web.carried({ q: 'Sommer-Regen.42' }), true);
+  assert.doesNotMatch(readFileSync(join(dir, 'key-prints.txt'), 'utf8'), /Sommer/);
 });

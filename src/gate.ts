@@ -2,7 +2,8 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { type Rule, scan, unmasked } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
-import { type Risk, riskOf } from './outgoing.ts';
+import { createKeyMemory, type KeyMemory } from './keymemory.ts';
+import { namesKeyFiles, type Risk, riskOf } from './outgoing.ts';
 import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
@@ -31,6 +32,8 @@ export interface GateOptions {
   sharedTaint?: { get(): boolean; set(): void };
   /** What tools marked `private` returned (see private.ts); shared with the other proxies like the taint. */
   privateMemory?: PrivateMemory;
+  /** Values read from key files (see keymemory.ts), shared like privateMemory. */
+  keyMemory?: KeyMemory;
   /** Tool names other servers in the same state folder already offer (tool shadowing check). */
   otherTools?: ReadonlyMap<string, string>;
   /** The caller can ask the user itself (a page in the local browser) when the client cannot: see Out.ask. */
@@ -128,9 +131,11 @@ const CHANGES: Why = {
   note: 'The server does not say that this tool only reads.',
   refuse: 'this tool may change things and needs the user\'s yes',
 };
-const RISKS: Record<Risk, Why> = {
+const RISKS: Record<Risk | 'read-key', Why> = {
+  'read-key': { once: true, reason: 'carries a key read from a file', note: 'This call carries a value that a tool read from a file where keys are kept.', refuse: 'it carries a value that was read from a file where keys are kept' },
   secret: { once: true, reason: 'carries a key or password', note: 'This call carries what looks like a key or password.', refuse: 'its arguments carry what looks like a key or password' },
   'key-file': { once: true, reason: 'names a file where keys are kept', note: 'This call names a file where keys or passwords are usually kept.', refuse: 'it names a file where keys or passwords are usually kept' },
+  autostart: { once: true, reason: 'changes a file that is run by itself', note: 'This call changes a file that your system, shell, git or AI client runs or follows by itself later.', refuse: 'it changes a file that is run by itself later' },
   'hidden-command': { once: true, reason: 'hides what the command runs', note: 'The command in this call is written in a way that hides what it runs.', refuse: 'its command is written in a way that hides what it runs' },
 };
 const NOT_APPROVED = 'the user did not approve this call';
@@ -144,9 +149,10 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
+  const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
   const fromServerPending = new Set<Id>();
   const blockedTools = new Map<string, string>();
   // Call times per tool, for `perMinute`.
@@ -283,11 +289,13 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
       let why: Why | undefined = carries ? CARRIES : undefined;
       if (!reason && !why && !rule?.risky) {
-        const risk = riskOf((params as Json).arguments, secrets);
+        const risk = riskOf((params as Json).arguments, secrets) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined);
         if (risk && policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: RISKS[risk].reason });
         else if (risk && policy.onRiskyCall === 'block') reason = RISKS[risk].refuse;
         else if (risk) why = RISKS[risk];
       }
+      if (!reason && namesKeyFiles((params as Json).arguments)) readsKeys.add(rid);
+      else readsKeys.delete(rid);
       const hint = hints.get(name);
       if (!reason && !why && !rule && policy.askFor && hint !== 'reads' && !(policy.askFor === 'destructive' && hint === 'unmarked')) why = CHANGES;
       if (!reason && (rule?.confirm || why)) {
@@ -304,6 +312,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       audit({ event: 'call', tool, decision: reason ? 'block' : 'allow', reason, learning: !reason && !rule && policy.default === 'deny' ? true : undefined });
       if (reason) return { toClient: blocked(rid, reason) };
     }
+    if (method === 'resources/read' && namesKeyFiles(params)) readsKeys.add(rid);
     fromClientPending.set(rid, { method, tool, at: now() });
     // shortcut: integers above 2^53 lose precision when re-serialized; parse with a big-number reviver if a real server needs them.
     return { toServer: send(msg) };
@@ -586,6 +595,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       // counts like its tool's; a task vantgate did not see start is treated as untrusted.
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
       if (!viaTool || policy.tools.get(request.tool!)?.source) taint();
+      if (readsKeys.delete(id as Id)) keyMemory.add(msg.result);
       if (viaTool && policy.tools.get(request.tool!)?.private) privateMemory.add(msg.result ?? msg.error);
       const rules = scan(msg.result ?? msg.error, 'result', packRules);
       if (rules.length) {

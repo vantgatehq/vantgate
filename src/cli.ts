@@ -28,7 +28,7 @@ import { login, logout, openLoginPage, openTokens } from './oauth.ts';
 import { onboard } from './onboard.ts';
 import { checkPackages } from './packages.ts';
 import { protectPaths } from './paths.ts';
-import { openPrivateMemory } from './private.ts';
+import { openKeyMemory, openPrivateMemory } from './private.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { toOtlp } from './otlp.ts';
@@ -463,6 +463,7 @@ async function runProxy() {
       },
       policy,
       privateMemory: [...policy.tools.values()].some((r) => r.private) ? openPrivateMemory(setup.dir, since) : undefined,
+      keyMemory: openKeyMemory(setup.dir, since),
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
       localAsk: !process.env.VANTGATE_NO_BROWSER && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
       packRules: currentPack(pkgRoot, setup.dir).rules,

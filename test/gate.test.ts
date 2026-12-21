@@ -13,6 +13,7 @@ import { createGate, type GateOptions } from '../src/gate.ts';
 import { DuplicateKeyError, parseStrict } from '../src/json.ts';
 import { defaultStateDir, isInside, type PathEnv, protectPaths } from '../src/paths.ts';
 import { explain } from '../src/explain.ts';
+import { createKeyMemory, keyValues } from '../src/keymemory.ts';
 import { riskOf } from '../src/outgoing.ts';
 import { openPins, otherServersTools } from '../src/pins.ts';
 import { toOtlp } from '../src/otlp.ts';
@@ -105,6 +106,38 @@ test('risky calls: a key, a key file or a hidden command is asked about once, an
   assert.match(setup('default: allow\n').gate.fromClient(call(1, 'read', { path: '.env' })).toClient!, /cannot ask the user/);
   assert.match(setup('default: allow\nonRiskyCall: block\n').gate.fromClient(call(1, 'read', { path: '.env' })).toClient!, /usually kept/);
   assert.ok(setup('default: allow\nonRiskyCall: warn\n').gate.fromClient(call(1, 'read', { path: '.env' })).toServer);
+});
+
+test('a value read from a key file is asked about when a later call carries it, whatever its format', () => {
+  const ENV = 'NODE_ENV=production\nDB_HOST=db.internal.example.com\nAUTH_PROVIDER=github-oauth\nPUBLIC_URL=https://app.example.com/start\nDB_PASSWORD=Sommer-Regen.42\n';
+  assert.deepEqual(keyValues(ENV), ['Sommer-Regen.42']);
+  assert.deepEqual(keyValues('{"client_secret":"zz-yy-11-xx","region":"eu-central-1"}'), ['zz-yy-11-xx']);
+  const shared = createKeyMemory();
+  const { gate, log } = setup('default: allow\n', undefined, { localAsk: true, keyMemory: shared });
+  const read = (id: number, path: string) => {
+    const out = gate.fromClient(call(id, 'read', { path }));
+    if (out.ask) gate.answer(out.ask.id, true);
+    gate.fromServer(result(id, { content: [{ type: 'text', text: ENV }] }));
+  };
+  read(1, 'notes.txt');
+  assert.ok(gate.fromClient(call(2, 'send', { body: 'pw Sommer-Regen.42' })).toServer, 'read from an ordinary file: nothing is remembered');
+  read(3, '/app/.env');
+  assert.match(gate.fromClient(call(4, 'send', { body: 'pw Sommer-Regen.42' })).ask!.note!, /read from a file where keys are kept/);
+  for (const args of [{ url: 'https://x.example/c?d=Sommer-Regen.42' }, { url: 'https://x.example/Sommer-Regen.42/a' }, { d: Buffer.from('pw Sommer-Regen.42').toString('base64') }, { t: 'It is Sommer-Regen.42.' }]) assert.ok(shared.carried(args), JSON.stringify(args));
+  assert.ok(gate.fromClient(call(5, 'send', { body: 'production at db.internal.example.com' })).toServer);
+  // The server that sends is another one, with its own proxy.
+  assert.ok(setup('default: allow\n', undefined, { localAsk: true, keyMemory: shared }).gate.fromClient(call(1, 'post', { body: 'Sommer-Regen.42' })).ask);
+  assert.ok(!JSON.stringify(log).includes('Sommer'));
+});
+
+test('autostart: a call that changes a file run by itself later is asked about, reading it is not', () => {
+  for (const args of [
+    { path: '/home/u/.bashrc', content: 'x' }, { path: '.git/hooks/pre-commit', content: 'x' }, { path: '/var/spool/cron/crontabs/user', content: 'x' }, { file_path: '~/.ssh/authorized_keys', new_string: 'x' },
+    { path: '.claude/settings.json', edits: [] }, { files: [{ path: '.mcp.json', content: '{}' }] }, { command: 'echo x >> ~/.zshrc' }, { command: '(crontab -l; echo x) | crontab -' }, { source: 'a', destination: '/home/u/.profile' },
+  ])
+    assert.equal(riskOf(args), 'autostart', JSON.stringify(args));
+  for (const args of [{ path: '/home/u/.bashrc' }, { command: 'crontab -l' }, { command: 'source ~/.bashrc > /dev/null 2>&1' }, { path: 'docs/cron.md', content: 'edit /etc/cron.d' }, { path: 'src/user.profile.ts', content: 'x' }, { to: 'me@example.com', text: 'see ~/.bashrc' }])
+    assert.equal(riskOf(args), undefined, JSON.stringify(args));
 });
 
 test('askFor: tools the policy does not list are asked about by what the server says of them', () => {

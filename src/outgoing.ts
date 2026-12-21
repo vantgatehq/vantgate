@@ -5,7 +5,7 @@
 import { unmasked } from './detect.ts';
 import { decoded, maskPersonal } from './privacy.ts';
 
-export type Risk = 'secret' | 'key-file' | 'hidden-command';
+export type Risk = 'secret' | 'key-file' | 'autostart' | 'hidden-command';
 
 /** Every string with the name of the argument it is in, and the names themselves under ''. */
 function* leaves(v: unknown, key = ''): Generator<[string, string]> {
@@ -22,6 +22,7 @@ const carriesKey = (text: string) => maskPersonal(text, ['credentials']).count >
 
 const COMMAND_ARG = /^(commands?|cmd|args|argv|script|shell|shell_?command|command_?line)$/i;
 const PATH_ARG = /(path|file|uri|url|source|dir)/i;
+const PATH_ARG_OR_TARGET = /^(?!.*text)(.*(path|file|uri|dir).*|destination|target|to)$/i;
 
 // Private keys, cloud and package logins, password stores. Public keys, ssh's config and .env.example are not secret.
 const KEY_FILE = new RegExp(
@@ -45,6 +46,12 @@ const KEY_FILE = new RegExp(
 
 /** The folder as a whole, for a program that packs or copies it. */
 const KEY_FOLDER = /\b(tar|zip|7z|cp|scp|rsync|curl)\b[^\n]{0,200}[\\/\s"']\.(ssh|gnupg|aws)[\\/]?(?=[\s"';|&)]|$)/;
+
+// What the system, a shell, git, an editor or an AI client runs or obeys by itself.
+const AUTOSTART = /(^|[\\/\s"'=@:<(])(\.(bashrc|bash_profile|bash_login|zshrc|zshenv|zprofile|profile)(?![\w.-])|\.ssh[\\/](authorized_keys|rc)\b|\.git[\\/](hooks[\\/]|config\b)|(etc|spool)[\\/]cron|etc[\\/](profile|ld\.so\.preload|sudoers|rc\.local)|systemd[\\/](system|user)[\\/]|Library[\\/]Launch(Agents|Daemons)[\\/]|Start Menu[\\/]Programs[\\/]Startup|\.config[\\/]autostart[\\/]|\.claude\.json\b|\.claude[\\/]settings(\.local)?\.json\b|(\.mcp|\.cursor[\\/]mcp|\.vscode[\\/](mcp|tasks)|claude_desktop_config)\.?(json)?\b)/i;
+const NEW_TEXT = /^(content|contents|text|data|body|edits|new_?(text|str|string|content)|file_?text|append|patch|insert_?text|destination|target)$/i;
+const WRITES = />|\b(tee|cp|mv|ln|install|sed\s+-i|set-content|add-content|out-file|copy-item)\b/i;
+const CRON = /\bcrontab\s+(-(?!l\b)|[^\s-])|\|\s*crontab\b|\bschtasks\b[^\n]{0,40}\/create\b|\blaunchctl\s+(load|bootstrap)\b/i;
 
 const START = String.raw`(^|[;|&(\n]\s{0,20})`;
 const HIDDEN_COMMAND = [
@@ -77,6 +84,19 @@ const percent = (s: string) => {
 // shortcut: wildcards (.e*v) and names put together from variables are not worked out; policy `under` rules and the sandbox are the real limit.
 export const namesKeyFile = (s: string, command: boolean) => KEY_FILE.test(s) || (command && (KEY_FOLDER.test(s) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || KEY_FILE.test(s.replace(/["']/g, ''))));
 
+/** Whether a path, URL or command in the arguments names a key file. */
+export function namesKeyFiles(args: unknown): boolean {
+  return [...leaves(args)].some(([key, raw]) => reachesKeyFile(key, raw));
+}
+
+function reachesKeyFile(key: string, raw: string): boolean {
+  if (raw.length > 10_000) return false;
+  const value = raw.includes('%') ? percent(raw) : raw;
+  const command = COMMAND_ARG.test(key);
+  // Prose may talk about .env; a path, a URL or a command that names it reaches for it.
+  return (command || PATH_ARG.test(key) || /^\S{1,400}$/.test(value)) && namesKeyFile(unmasked(value), command);
+}
+
 /** What is risky about the arguments, or undefined. `secrets` are the values vantgate gave the server. */
 export function riskOf(args: unknown, secrets: readonly string[] = []): Risk | undefined {
   const all = [...leaves(args)];
@@ -87,12 +107,13 @@ export function riskOf(args: unknown, secrets: readonly string[] = []): Risk | u
   if (short.length > 1 && carriesKey(short.join(' '))) return 'secret';
   // shortcut: up to 5 pieces next to each other among the first 40 short arguments.
   for (let i = 0; i < Math.min(short.length, 40); i++) for (let n = 2; n <= 5 && i + n <= short.length; n++) if (carriesKey(short.slice(i, i + n).join(''))) return 'secret';
+  const writes = all.some(([k]) => NEW_TEXT.test(k)) || (typeof args === 'object' && args !== null && Object.keys(args).some((k) => NEW_TEXT.test(k)));
   for (const [key, raw] of all) {
     const value = raw.length <= 10_000 && raw.includes('%') ? percent(raw) : raw;
     const command = COMMAND_ARG.test(key);
     if (command && hidesCommand(value)) return 'hidden-command';
-    // Prose may talk about .env; a path, a URL or a command that names it reaches for it.
-    if ((command || PATH_ARG.test(key) || /^\S{1,400}$/.test(value)) && value.length <= 10_000 && namesKeyFile(unmasked(value), command)) return 'key-file';
+    if (reachesKeyFile(key, raw)) return 'key-file';
+    if (value.length <= 10_000 && (command ? CRON.test(value) || (WRITES.test(value.replace(/[\d&]?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) && AUTOSTART.test(value)) : writes && PATH_ARG_OR_TARGET.test(key) && AUTOSTART.test(unmasked(value)))) return 'autostart';
   }
   return undefined;
 }

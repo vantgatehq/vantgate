@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- After a tool read a file where keys are kept, a later call that carries one of its secret values is asked about, whatever format the value has and also when another server would send it. Only keyed hashes are kept (`key-prints.txt` in the state folder, dropped like the other session files).
+- You are also asked before a call that changes a file which is run or obeyed by itself later: shell profiles, git hooks, cron and startup folders, `authorized_keys`, and the settings of AI clients. `onRiskyCall` and `risky: true` apply to both.
+
 ## 0.1.8 (beta, 2026-12-22)
 
 - Fixed: a tool result with a very long run of spaces or empty lines could keep the masking of keys busy for minutes, and Vantgate stopped answering; with email masking on, a long run of letters did the same. 0.1.7 has this problem too.
