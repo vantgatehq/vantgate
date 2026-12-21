@@ -55,10 +55,12 @@ test('audit: reads VS Code (servers, comments, trailing commas) and ~/.claude.js
 
 test('wrap: every server goes behind vantgate, nothing else changes, and running it again changes nothing', () => {
   const r = wrapConfig(RISKY, 'linux');
-  assert.deepEqual(r.wrapped.sort(), ['inline', 'local', 'remote', 'unpinned']);
+  assert.deepEqual(r.wrapped.sort(), ['inline', 'local', 'unpinned']);
+  assert.match(r.skipped[0]!.reason, /must use https/, 'the proxy would refuse to start for it');
   const s = JSON.parse(r.text).mcpServers;
   assert.deepEqual(s.unpinned, { command: 'vantgate', args: ['--', 'npx', '-y', '@modelcontextprotocol/server-filesystem', '/tmp'] });
-  assert.deepEqual(s.remote, { type: 'stdio', command: 'vantgate', args: ['--url', 'http://mcp.example.com/mcp'] });
+  const https = wrapConfig(JSON.stringify({ mcpServers: { r: { type: 'http', url: 'https://mcp.example.com/mcp' } } }), 'linux');
+  assert.deepEqual(JSON.parse(https.text).mcpServers.r, { type: 'stdio', command: 'vantgate', args: ['--url', 'https://mcp.example.com/mcp'] });
   assert.equal(s.local.env.GITHUB_TOKEN, SECRET, 'env stays; the audit tells the user to move secrets');
   assert.deepEqual(JSON.parse(wrapConfig(RISKY, 'win32').text).mcpServers.unpinned.args.slice(0, 3), ['/c', 'vantgate', '--']);
   assert.deepEqual(wrapConfig(r.text, 'linux').wrapped, []);
@@ -85,9 +87,9 @@ test('cli: audit exits 1 on findings, wrap is a dry run until --write and keeps 
   const w = run('wrap', file, '--write');
   assert.equal(w.status, 0);
   assert.equal(readFileSync(`${file}.before-vantgate`, 'utf8'), RISKY);
-  assert.ok(Object.values(JSON.parse(readFileSync(file, 'utf8')).mcpServers).every((s) => behindVantgate(s as Record<string, unknown>)));
+  assert.deepEqual(Object.entries(JSON.parse(readFileSync(file, 'utf8')).mcpServers).filter(([, s]) => !behindVantgate(s as Record<string, unknown>)).map(([n]) => n), ['remote'], 'plain http is refused, so it is left alone');
   const again = run('audit', dir);
-  assert.doesNotMatch(again.stdout, /not behind vantgate/);
+  assert.doesNotMatch(again.stdout, /vantgate wrap can put it there/);
   assert.ok(!existsSync(`${file}.before-vantgate-1`));
 });
 

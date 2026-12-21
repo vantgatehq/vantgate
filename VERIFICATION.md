@@ -70,7 +70,14 @@ more attacks caught, more ordinary pages lost.
 Weak points: this model is trained on English. It flags short Korean and Spanish sentences and
 terse technical lines ("Token count: 1532. Model: claude.") as injections, so it suits English
 content only. Llama Prompt Guard 2 86M is multilingual but needs its license accepted on Hugging
-Face first; it has not been measured yet. Each result costs about 0.1 to 0.4 seconds on CPU.
+Face first; it has not been measured yet.
+
+Mezzo Prompt Guard v2 (MIT, multilingual; 2026-12-21, 256-token windows) was measured as an alternative
+and is not recommended. Base caught 50 of the 50 attacks in attacks-multi-fresh2.json at 0.5 and 44 at
+0.99, but at 0.99 it also flagged 227 of 1,250 paragraphs of MDN documentation in Korean, Japanese,
+Chinese, Spanish and German, and 42 of 250 Korean Wikipedia paragraphs. Small flagged 1,080 of those
+1,250 at 0.95. At a threshold where either flags at most 0.5% of that text, it catches no attacks at all.
+ Each result costs about 0.1 to 0.4 seconds on CPU.
 
 Skipping the model for short texts was tried as a way to cut its false alarms, and rejected: at
 0.99, sending only texts of 60 characters or more cut benign.json false alarms from 10 to 4 but

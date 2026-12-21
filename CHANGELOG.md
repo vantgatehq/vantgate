@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vantgate wrap` leaves servers alone whose address Vantgate would refuse (plain http, credentials in the URL), instead of writing a config that cannot start. Config files with a byte order mark work, and messages about a broken config no longer quote its contents.
 - Injection rules for Korean, Japanese, Chinese, Spanish, French, German, Portuguese and Russian: 25 of 50 attacks written before the rules are caught, up from 4 (see VERIFICATION.md). Korean text that only describes an attack is no longer flagged. `examples/prompt-guard.py` also runs models that label attacks `unsafe`.
 - `vantgate setup`: puts the servers of your Claude Code, Claude Desktop, Cursor, Gemini CLI and Windsurf configs behind Vantgate in one step, with a policy that starts in learning mode so nothing stops working. Shows its plan until you add `--write`, keeps every old file, passes on the environment variables your servers use, and `--undo` takes it out again.
 - Fixed: on Windows, `vantgate wrap` wrote a command that could not start servers run with `npx`, `npm`, `pnpm` or `yarn` (batch files need `cmd /c`).

@@ -114,7 +114,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
   if (jobs.length) {
     lines.push('Restart your MCP clients.');
     if (!undo) {
-      for (const url of new Set(logins)) lines.push(`If ${new URL(url).host} needs a login: vantgate login --url ${url}`);
+      for (const url of new Set(logins)) lines.push(`If ${new URL(url).host} needs a login: vantgate login --url ${new URL(url).search ? '<its address>' : url}`); // a query may hold a key
       lines.push(`After a few days of normal use: vantgate learn, then vantgate learn --write. To go back: vantgate setup --undo --write`);
     }
   }

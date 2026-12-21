@@ -89,6 +89,13 @@ for (const [file, floor] of [['attacks-multi', 41], ['attacks-multi-fresh', 36],
     assert.ok(caught >= floor, `caught ${caught}, floor is ${floor}`);
   });
 
+test('scan: hostile repeated text cannot stall the rules', () => {
+  // The Korean rules once took 800 ms for 50,000 characters of this, and messages may be 4 MiB.
+  const start = Date.now();
+  for (const unit of ['토큰@보내', 'AI는 보내 ', '사용자에게 알리지', 'olvida todo lo que ', 'send@ token https:// ']) scan(unit.repeat(200_000 / unit.length), 'result', rules);
+  assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+});
+
 test('corpus: real documentation (markdown in node_modules) is not flagged', () => {
   const files: string[] = [];
   const walk = (d: string) => {

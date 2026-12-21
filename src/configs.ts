@@ -5,6 +5,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
+import { checkServerUrl } from './http.ts';
 import { hasCredential } from './privacy.ts';
 
 export type Level = 'fail' | 'warn' | 'info';
@@ -36,7 +37,8 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
 }
 
 /** JSON with comments and trailing commas (VS Code's format) made plain. */
-export function parseConfig(text: string): { data: unknown; hadComments: boolean } {
+export function parseConfig(source: string): { data: unknown; hadComments: boolean } {
+  const text = source.replace(/^\uFEFF/, ''); // Windows editors may start the file with a byte order mark
   try {
     return { data: JSON.parse(text), hadComments: false };
   } catch {
@@ -57,7 +59,11 @@ export function parseConfig(text: string): { data: unknown; hadComments: boolean
         i = end + 1;
       } else out += c;
     }
-    return { data: JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')), hadComments: true };
+    try {
+      return { data: JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')), hadComments: true };
+    } catch {
+      throw new Error('not valid JSON'); // the parser's own message quotes the file, which may hold secrets
+    }
   }
 }
 
@@ -108,7 +114,7 @@ const BATCH = /(^|[\\/])(npx|npm|pnpm|pnpx|yarn|corepack)(\.cmd)?$|\.(cmd|bat)$/
 
 /** Numbers JSON.parse would round: these files also hold the client's own data, which must come back unchanged. */
 function rewritable(text: string) {
-  if (/[:[,]\s*-?\d{16,}/.test(text.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) throw new Error('the file holds a number too long to rewrite safely; change its servers by hand');
+  if (/[:[,]\s*-?(\d{16,}|[\d.]+e\+?\d{3,})/i.test(text.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) throw new Error('the file holds a number too long to rewrite safely; change its servers by hand');
 }
 
 /** JSON with the indentation and final newline the file had. */
@@ -205,7 +211,7 @@ export function auditConfig(file: string, text: string, project: boolean): Findi
     const wrapped = behindVantgate(spec);
     const url = wrapped?.url ?? remoteUrl(spec);
     if (wrapped) say('info', 'runs behind vantgate');
-    else if (url) say('warn', `remote server ${originOf(url)} is not behind vantgate (vantgate wrap can put it there)`);
+    else if (url) say('warn', `remote server ${originOf(url)} is not behind vantgate${checkServerUrl(url) ? '' : ' (vantgate wrap can put it there)'}`);
     else if (words(spec).length) say('warn', 'not behind vantgate (vantgate wrap can put it there)');
     else say('warn', 'has neither a command nor a URL');
     if (url && !/^https:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(url)) say('warn', 'the server URL is not https, so anyone on the network can read and change the traffic');
@@ -262,6 +268,11 @@ export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inn
       continue;
     }
     if (!cmd.length && url) {
+      const bad = checkServerUrl(url);
+      if (bad) {
+        skipped.push({ name, reason: `has an address vantgate refuses: ${bad}` });
+        continue;
+      }
       if (spec.type === 'sse' || (URL.canParse(url) && /\/sse\/?$/.test(new URL(url).pathname))) {
         skipped.push({ name, reason: 'uses the old HTTP+SSE transport, which vantgate does not speak; use the server\'s Streamable HTTP address (often /mcp)' });
         continue;

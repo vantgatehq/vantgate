@@ -112,6 +112,10 @@ test('wrap: npm commands on Windows get a shell, and files that would not surviv
   assert.deepEqual(argsOf('npx', 'linux'), ['--', 'npx', '-y', 'x@1.0.0']);
   assert.throws(() => wrapConfig('{"id": 12345678901234567890, "mcpServers": {}}', 'linux'), /too long/);
   assert.doesNotThrow(() => wrapConfig(cfg({ command: 'x' }, { id: ': 12345678901234567890' }), 'linux'));
+  // Neither the parser's message nor the login hint may show what the file holds.
+  assert.throws(() => wrapConfig('{"key": ghp_live0000}', 'linux'), (e: Error) => e.message === 'not valid JSON');
+  assert.deepEqual(wrapConfig('\uFEFF' + cfg({ command: 'node' }), 'linux').wrapped, ['s'], 'a byte order mark is fine');
+  for (const url of ['not a url', 'ftp://x.example/', 'https://user:pw@x.example/mcp']) assert.deepEqual(wrapConfig(cfg({ url }), 'linux').wrapped, [], url);
   const gemini = join('h', '.gemini', 'settings.json');
   assert.equal(JSON.parse(unwrapConfig(wrapConfig(cfg({ httpUrl: 'https://g.example/mcp' }), 'linux').text, gemini).text).mcpServers.s.httpUrl, 'https://g.example/mcp');
 });
