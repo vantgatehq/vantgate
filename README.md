@@ -34,6 +34,7 @@ Vantgate closes these holes at the protocol level, for any stdio server, without
 | Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked, and so are credentials in well-known formats (AWS, GitHub, GitLab, Slack, Stripe, OpenAI and Anthropic keys, JWTs, private key blocks, passwords in URLs) even if you never listed them. |
 | Malicious project configs | `vantgate audit` checks the MCP config files in a project (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and others) for servers that are not behind Vantgate, inline shell code, scripts run from the repository, unpinned packages and secrets written into the file. `vantgate wrap` puts every server behind Vantgate. |
 | Server-side request forgery | A remote server URL that resolves to a cloud metadata address, to this machine (other than `localhost`) or to the private network is refused, checked before every request. Redirects are refused, not followed. |
+| Fake or swapped logins | `vantgate login` logs in to a remote server without giving the token to the client or the model. A login server with the wrong identity, an answer from another login server, a login address that is not `https` or is on your network, and a later change of login server are all refused, and the token is sent to that one server URL only. |
 | Personal data in results | Email addresses, phone numbers, card numbers and Korean resident registration numbers in server output can be masked before the model sees them (`redact`). |
 | Risky actions | A tool marked `confirm` runs only after the user approves that exact call, in the client or, if the client can't ask, on a local browser page. The model cannot answer for the user, and an approval cannot be reused for other arguments. |
 | Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling or elicitation the policy doesn't permit (whether sent directly or as an input request inside a result) and unknown result types are rejected. Every message that passes is re-serialized from the parsed form. |
@@ -158,20 +159,29 @@ npm install -g vantgate
    Pin the server package to a version. Without one, `npx` fetches whatever is newest on every start, and `doctor` warns about it.
 
 4. For a remote server, give its URL with `--url` instead of a command. Vantgate still talks to your client over stdio and sends each message to the server over Streamable HTTP (2026-07-28, or the 2025-11-25 binding with sessions). Only `https` is accepted, except for `localhost`. If the server is on your private network (an address such as `10.x` or `192.168.x`), allow that with `server.allowPrivateNetwork: true`; cloud metadata addresses are always refused.
-5. Pin the server package to one exact release (`npx -y name@1.2.3`, `uvx name==1.2.3`, `docker run image@sha256:...`). Without a version, a package runner fetches whatever is newest on every start, so a hijacked release would run on your machine the next time. Vantgate warns when it starts such a server, `vantgate audit` and `doctor` point it out, and `server.requirePinned: true` in the policy makes vantgate refuse to start it. If the server then reports a different name or version than the one pinned on first use, its calls are blocked (`onToolChange`).
 
    ```
    vantgate doctor --url https://mcp.example.com/mcp
    claude mcp add remote -- vantgate --url https://mcp.example.com/mcp
    ```
 
-   If the server needs a token, keep it in `secrets.env` and name it in the policy; it is sent as `Authorization: Bearer <token>` and is never put in the URL:
+   If the server asks you to log in (OAuth), do it once through Vantgate:
+
+   ```
+   vantgate login --url https://mcp.example.com/mcp
+   ```
+
+   A page on your own computer first shows which login server the MCP server sends you to and which permissions it asks for; you continue to it from there. Vantgate checks the login server before that (`https` only, not a private address, metadata that names the right issuer, PKCE), stores the token for this one URL in its state folder, renews it when it expires, and masks it in replies. The client and the model never see it. If the server later names another login server, the login is refused until you run `vantgate logout --url ...`. The token file is not encrypted: it is protected by your user account's file permissions, like the credential files of other command line tools. For a login server that does not register clients itself (GitHub, for example), create a client there and pass `--client-id` and `--port`; clients that need a secret are not supported yet.
+
+   If the server uses a fixed token instead, keep it in `secrets.env` and name it in the policy; it is sent as `Authorization: Bearer <token>` and is never put in the URL:
 
    ```yaml
    server:
      secrets: [REMOTE_TOKEN]
      bearer: REMOTE_TOKEN
    ```
+
+5. Pin the server package to one exact release (`npx -y name@1.2.3`, `uvx name==1.2.3`, `docker run image@sha256:...`). Without a version, a package runner fetches whatever is newest on every start, so a hijacked release would run on your machine the next time. Vantgate warns when it starts such a server, `vantgate audit` and `doctor` point it out, and `server.requirePinned: true` in the policy makes vantgate refuse to start it. If the server then reports a different name or version than the one pinned on first use, its calls are blocked (`onToolChange`).
 
 ### Checking the MCP configs on your machine
 

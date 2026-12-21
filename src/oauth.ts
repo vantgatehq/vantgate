@@ -1,0 +1,340 @@
+// Login to a remote MCP server (OAuth 2.1 with PKCE, MCP authorization 2026-07-28), so the token stays
+// with vantgate and never reaches the client or the model. Everything the server says about where to log
+// in is untrusted: addresses must be https and not local or private, the metadata must name the issuer it
+// was fetched from, and the token is stored for one server URL and one login server and sent nowhere else.
+
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { openInBrowser } from './approve.ts';
+import { readLimited } from './http.ts';
+
+type Json = Record<string, unknown>;
+const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+
+export interface Login {
+  /** The exact server URL the token is for; never sent to any other. */
+  url: string;
+  resource: string;
+  issuer: string;
+  tokenEndpoint: string;
+  revocationEndpoint?: string;
+  clientId: string;
+  clientSecret?: string;
+  /** client_secret_basic or client_secret_post when the login server gave a secret. */
+  clientAuth?: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: number;
+}
+
+const isLocal = (u: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) || u.hostname.endsWith('.localhost');
+
+/** An address the server or its login server gave us: https only, and never this machine unless the MCP server itself is local. */
+function remoteUrl(value: unknown, what: string, serverUrl: string): string {
+  const text = str(value);
+  // Printable ASCII only: some of these are shown in the terminal.
+  if (!text || !/^[\x21-\x7e]+$/.test(text) || !URL.canParse(text)) throw new Error(`the server gave no valid ${what}`);
+  const u = new URL(text);
+  const localOk = isLocal(new URL(serverUrl)) && isLocal(u);
+  if (u.protocol !== 'https:' && !(localOk && u.protocol === 'http:')) throw new Error(`the ${what} does not use https`);
+  if (isLocal(u) && !localOk) throw new Error(`the ${what} points to this machine`);
+  if (u.username || u.password || u.hash) throw new Error(`the ${what} is not a plain address`);
+  return text;
+}
+
+async function getJson(doFetch: typeof fetch, url: string, init: RequestInit = {}): Promise<{ status: number; body: Json | undefined }> {
+  const res = await doFetch(url, { ...init, headers: { Accept: 'application/json', ...(init.headers as Record<string, string>) }, redirect: 'error', signal: AbortSignal.timeout(20_000) });
+  const text = res.body ? await readLimited(res.body, 1_000_000) : '';
+  try {
+    const body = JSON.parse(text ?? '');
+    return { status: res.status, body: isObj(body) ? body : undefined };
+  } catch {
+    return { status: res.status, body: undefined };
+  }
+}
+
+/** The first of the addresses that answers with a JSON object. */
+async function firstJson(doFetch: typeof fetch, urls: string[]): Promise<Json | undefined> {
+  for (const url of urls) {
+    const r = await getJson(doFetch, url).catch(() => undefined);
+    if (r?.status === 200 && r.body) return r.body;
+  }
+  return undefined;
+}
+
+/** True when the token's resource is the server URL itself, its origin, or a parent path of it. */
+export function resourceCovers(resource: string, serverUrl: string): boolean {
+  if (!URL.canParse(resource)) return false;
+  const [r, s] = [new URL(resource), new URL(serverUrl)];
+  const base = r.pathname.replace(/\/$/, '');
+  return r.origin === s.origin && !r.hash && (!r.search || r.search === s.search) && (s.pathname === base || s.pathname.startsWith(base + '/'));
+}
+
+export interface Discovered {
+  resource: string;
+  issuer: string;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  registrationEndpoint?: string;
+  revocationEndpoint?: string;
+  issInResponse: boolean;
+  scopes: string[];
+}
+
+/** Finds the login server for an MCP server and checks what both say. */
+export async function discover(serverUrl: string, doFetch: typeof fetch, knownIssuer?: string): Promise<Discovered> {
+  const probe = await doFetch(serverUrl, {
+    method: 'POST',
+    headers: { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate', version: '1' } } }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(20_000),
+  });
+  void probe.body?.cancel().catch(() => {});
+  if (probe.status !== 401) throw new Error(`the server did not ask for a login (HTTP ${probe.status})`);
+  const challenge = probe.headers.get('www-authenticate') ?? '';
+  const named = /\bresource_metadata\s*=\s*"?([^"\s,]+)/i.exec(challenge)?.[1];
+  const s = new URL(serverUrl);
+  if (named && new URL(remoteUrl(named, 'login information address', serverUrl)).origin !== s.origin) throw new Error('the login information address is on another host than the server');
+  const wellKnown = `${s.origin}/.well-known/oauth-protected-resource`;
+  // Servers from before this metadata existed (2025-03-26) are their own login server: same host, so nobody new is trusted.
+  const prm = (await firstJson(doFetch, named ? [named] : [...(s.pathname === '/' ? [] : [wellKnown + s.pathname]), wellKnown])) ?? { resource: serverUrl, authorization_servers: [s.origin] };
+  const resource = str(prm.resource);
+  if (!resource || !resourceCovers(resource, serverUrl)) throw new Error('the login information is for another server than this one');
+
+  const servers = strings(prm.authorization_servers);
+  const issuer = remoteUrl(servers.find((x) => x === knownIssuer) ?? servers[0], 'login server address', serverUrl);
+  const i = new URL(issuer);
+  const path = i.pathname.replace(/\/$/, '');
+  const as = await firstJson(doFetch, [
+    `${i.origin}/.well-known/oauth-authorization-server${path}`,
+    `${i.origin}/.well-known/openid-configuration${path}`,
+    ...(path ? [`${i.origin}${path}/.well-known/openid-configuration`] : []),
+  ]);
+  if (!as) throw new Error('the login server has no metadata');
+  if (as.issuer !== issuer) throw new Error('the login server metadata names another issuer');
+  if (!strings(as.code_challenge_methods_supported).includes('S256')) throw new Error('the login server does not support PKCE (S256)');
+  // RFC 6749 scope characters only: these are shown to the user.
+  const asked = /\bscope\s*=\s*"([^"]*)"/i.exec(challenge)?.[1]?.split(' ') ?? strings(prm.scopes_supported);
+  const scopes = asked.filter((x) => /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(x));
+  if (strings(as.scopes_supported).includes('offline_access') && !scopes.includes('offline_access')) scopes.push('offline_access');
+  const optional = (v: unknown, what: string) => (v === undefined ? undefined : remoteUrl(v, what, serverUrl));
+  return {
+    resource,
+    issuer,
+    authorizationEndpoint: remoteUrl(as.authorization_endpoint, 'login page address', serverUrl),
+    tokenEndpoint: remoteUrl(as.token_endpoint, 'token address', serverUrl),
+    registrationEndpoint: optional(as.registration_endpoint, 'registration address'),
+    revocationEndpoint: optional(as.revocation_endpoint, 'revocation address'),
+    issInResponse: as.authorization_response_iss_parameter_supported === true,
+    scopes,
+  };
+}
+
+/** A form POST to the login server, with the client's credentials the way it asked for them. */
+function form(doFetch: typeof fetch, endpoint: string, client: Pick<Login, 'clientId' | 'clientSecret' | 'clientAuth'>, fields: Record<string, string>) {
+  const body = new URLSearchParams(fields);
+  const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
+  if (client.clientSecret && client.clientAuth !== 'client_secret_post') {
+    const enc = (v: string) => new URLSearchParams({ v }).toString().slice(2);
+    headers.Authorization = `Basic ${Buffer.from(`${enc(client.clientId)}:${enc(client.clientSecret)}`).toString('base64')}`;
+  } else {
+    body.set('client_id', client.clientId);
+    if (client.clientSecret) body.set('client_secret', client.clientSecret);
+  }
+  return getJson(doFetch, endpoint, { method: 'POST', headers, body: body.toString() });
+}
+
+/** The parts of a token answer we keep. Throws on anything that is not a usable bearer token. */
+function readTokens(r: { status: number; body: Json | undefined }): Pick<Login, 'accessToken' | 'refreshToken' | 'expiresAt'> {
+  const token = str(r.body?.access_token);
+  // RFC 6750 characters: the token goes into a header. Short ones could not be masked in replies.
+  if (r.status !== 200 || !token || !/^[A-Za-z0-9._~+/-]{8,}=*$/.test(token) || String(r.body!.token_type).toLowerCase() !== 'bearer') throw new Error(`the login server gave no usable token (HTTP ${r.status})`);
+  const seconds = Number(r.body!.expires_in);
+  return { accessToken: token, refreshToken: str(r.body!.refresh_token), expiresAt: seconds > 0 ? Date.now() + seconds * 1000 : undefined };
+}
+
+const same = (a: string, b: string) => {
+  const [x, y] = [Buffer.from(a), Buffer.from(b)];
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export interface LoginOptions {
+  url: string;
+  file: string;
+  fetch: typeof fetch;
+  /** A client ID registered by hand, for login servers that do not register clients themselves. */
+  clientId?: string;
+  /** Callback port; any free one by default. */
+  port?: number;
+  open: (url: string) => void;
+  say: (text: string) => void;
+  timeoutMs?: number;
+}
+
+/** Runs the whole login in the user's browser and stores the token. */
+export async function login({ url, file, fetch: doFetch, clientId, port = 0, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
+  const old = readLogin(file, url);
+  const d = await discover(url, doFetch, old?.issuer);
+  // A server that suddenly sends its users to another login page is what a takeover looks like.
+  if (old && old.issuer !== d.issuer) throw new Error(`the login server changed from ${old.issuer} to ${d.issuer}; if you expected this, run "vantgate logout --url ${url}" and log in again`);
+
+  const state = randomBytes(32).toString('base64url');
+  const verifier = randomBytes(32).toString('base64url');
+  const page = `/${randomBytes(16).toString('hex')}`;
+  let authorizationUrl = '';
+  let host = '';
+  let settle: { ok: (code: string) => void; bad: (e: Error) => void };
+  const answered = new Promise<string>((ok, bad) => (settle = { ok, bad }));
+  answered.catch(() => {}); // awaited below; a failure before that must not count as unhandled
+  const server = createServer((req, res) => {
+    const reply = (status: number, html: string) =>
+      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", connection: 'close' })
+        .end(`<!doctype html><meta charset="utf-8"><title>vantgate login</title><body style="font:15px system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem">${html}`);
+    if (req.headers.host !== host) return reply(421, 'Wrong host.');
+    const u = new URL(req.url ?? '/', `http://${host}`);
+    if (req.method !== 'GET') return reply(405, 'Not allowed.');
+    if (u.pathname === page) {
+      return reply(200, `<h1>Log in to an MCP server</h1><p>The server <b>${esc(new URL(url).host)}</b> sends you to this login page:</p><p><b>${esc(new URL(authorizationUrl).host)}</b></p>` +
+        `<p>Permissions asked for: ${d.scopes.length ? esc(d.scopes.join(', ')) : 'none named'}</p><p>Continue only if you know this address.</p><p><a href="${esc(authorizationUrl)}">Continue to ${esc(new URL(authorizationUrl).host)}</a></p>`);
+    }
+    if (u.pathname !== '/callback') return reply(404, 'Not found.');
+    const one = (k: string) => (u.searchParams.getAll(k).length === 1 ? u.searchParams.get(k)! : undefined);
+    // Anyone can call this address; without our state it is not an answer to this login, so keep waiting.
+    if (!same(one('state') ?? '', state)) return reply(400, 'This is not the answer to the login that is running.');
+    const iss = one('iss');
+    if (u.searchParams.has('iss') ? iss !== d.issuer : d.issInResponse) {
+      settle.bad(new Error('the answer came from another login server (iss does not match)'));
+      return reply(400, 'Login refused: the answer came from another login server.');
+    }
+    const code = one('code');
+    if (!code || u.searchParams.has('error')) {
+      settle.bad(new Error(one('error') === 'access_denied' ? 'the login was refused' : 'the login server reported an error'));
+      return reply(400, 'The login did not succeed. See the terminal.');
+    }
+    settle.ok(code);
+    reply(200, 'Login received. You can close this tab and go back to the terminal.');
+  });
+  await new Promise<void>((ok, bad) => server.once('error', bad).listen(port, '127.0.0.1', ok));
+  host = `127.0.0.1:${(server.address() as { port: number }).port}`;
+  const redirectUri = `http://${host}/callback`;
+  const timer = setTimeout(() => settle.bad(new Error('no login within the time limit')), timeoutMs);
+  try {
+    let client: Pick<Login, 'clientId' | 'clientSecret' | 'clientAuth'>;
+    if (clientId) client = { clientId };
+    else {
+      // shortcut: no Client ID Metadata Document (it needs a page we host); add one when login servers drop registration.
+      if (!d.registrationEndpoint) throw new Error('this login server does not register clients itself; create a client there with the redirect address http://127.0.0.1:<port>/callback and pass --client-id and --port');
+      const r = await getJson(doFetch, d.registrationEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Vantgate', application_type: 'native', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }),
+      });
+      const id = str(r.body?.client_id);
+      if (r.status >= 300 || !id) throw new Error(`the login server refused to register vantgate (HTTP ${r.status})`);
+      client = { clientId: id, clientSecret: str(r.body!.client_secret), clientAuth: str(r.body!.token_endpoint_auth_method) };
+    }
+    const a = new URL(d.authorizationEndpoint);
+    const query = { response_type: 'code', client_id: client.clientId, redirect_uri: redirectUri, state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: d.resource, ...(d.scopes.length ? { scope: d.scopes.join(' ') } : {}) };
+    for (const [k, v] of Object.entries(query)) a.searchParams.set(k, v);
+    authorizationUrl = a.href;
+    say(`${new URL(url).host} sends you to log in at ${a.host}`);
+    say(`permissions asked for: ${d.scopes.join(', ') || 'none named'}`);
+    // Only our own local address goes to the operating system: nothing the server wrote reaches a command line.
+    open(`http://${host}${page}`);
+    const code = await answered;
+    const tokens = readTokens(await form(doFetch, d.tokenEndpoint, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: d.resource }));
+    const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens };
+    saveLogin(file, done);
+    return done;
+  } finally {
+    clearTimeout(timer);
+    server.close();
+  }
+}
+
+/** The stored login, only when it was made for exactly this URL. */
+export function readLogin(file: string, url: string): Login | undefined {
+  if (!existsSync(file)) return undefined;
+  const l = JSON.parse(readFileSync(file, 'utf8')) as Login;
+  if (l.url !== url) throw new Error('the stored login is for another server');
+  return l;
+}
+
+function saveLogin(file: string, l: Login) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(l, null, 2) + '\n', { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+/** Forgets the login here and, where the login server supports it, cancels it there. Returns whether it was cancelled there. */
+export async function logout(file: string, url: string, doFetch: typeof fetch): Promise<boolean> {
+  const l = readLogin(file, url);
+  if (!l) throw new Error('not logged in to this server');
+  rmSync(file);
+  if (!l.revocationEndpoint) return false;
+  const r = await form(doFetch, l.revocationEndpoint, l, { token: l.refreshToken ?? l.accessToken }).catch(() => undefined);
+  return r?.status === 200;
+}
+
+export interface Tokens {
+  /** The token to send now, renewed first when it is about to expire. */
+  get(): Promise<string | undefined>;
+  /** A newer token than the one the server just refused, or undefined when only a new login helps. */
+  renew(refused: string): Promise<string | undefined>;
+}
+
+/** Hands out the stored token for `url`; `onToken` hears every token before it is used, so it can be masked. */
+export function openTokens(file: string, url: string, doFetch: typeof fetch, onToken: (secret: string) => void): Tokens {
+  const read = () => {
+    const l = readLogin(file, url);
+    for (const s of [l?.accessToken, l?.refreshToken, l?.clientSecret]) if (s && s.length >= 8) onToken(s);
+    return l;
+  };
+  const refresh = async (refused: string): Promise<string | undefined> => {
+    // Refresh tokens work once, and several clients may run a proxy for the same server: one renews, the rest read its result.
+    const lock = `${file}.lock`;
+    for (let i = 0; ; i++) {
+      try {
+        closeSync(openSync(lock, 'wx'));
+        break;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST' && (e as NodeJS.ErrnoException).code !== 'EPERM') throw e;
+        const age = Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+        if (age > 60_000) rmSync(lock, { force: true });
+        else if (i > 150) return undefined;
+        await sleep(200);
+      }
+    }
+    try {
+      const l = read();
+      if (!l || l.accessToken !== refused) return l?.accessToken;
+      if (!l.refreshToken) return undefined;
+      const t = readTokens(await form(doFetch, l.tokenEndpoint, l, { grant_type: 'refresh_token', refresh_token: l.refreshToken, resource: l.resource }));
+      saveLogin(file, { ...l, ...t, refreshToken: t.refreshToken ?? l.refreshToken });
+      return read()!.accessToken;
+    } catch {
+      return undefined; // expired or unreachable: the caller reports that a login is needed
+    } finally {
+      rmSync(lock, { force: true });
+    }
+  };
+  let running: Promise<string | undefined> | undefined;
+  const renew = (refused: string) => (running ??= refresh(refused).finally(() => (running = undefined)));
+  return {
+    async get() {
+      const l = read();
+      if (!l) return undefined;
+      // Still send the old one if renewing fails: the server has the last word on whether it expired.
+      return l.expiresAt !== undefined && l.expiresAt < Date.now() + 60_000 ? ((await renew(l.accessToken)) ?? l.accessToken) : l.accessToken;
+    },
+    renew,
+  };
+}
+
+export const openLoginPage = (url: string) => openInBrowser(url, () => {});

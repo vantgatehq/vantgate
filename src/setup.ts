@@ -13,6 +13,8 @@ export interface Setup {
   secretsFile: string;
   auditFile: string;
   pinsFile: string;
+  /** The OAuth login of a remote server, when there is one. */
+  loginFile: string;
   command: string | undefined;
   commandArgs: string[];
   /** The server command line, or its URL for a remote server; names its pins file. */
@@ -26,13 +28,15 @@ export function resolveSetup(options: { policy?: string; dir?: string; url?: str
   const dir = resolve(options.dir ?? defaultStateDir(penv));
   const server = options.url ?? positionals.join(' ');
   const [command, ...commandArgs] = positionals;
+  const key = createHash('sha256').update(server).digest('hex').slice(0, 12);
   return {
     penv,
     dir,
     policyFile: resolve(options.policy ?? join(dir, 'policy.yaml')),
     secretsFile: join(dir, 'secrets.env'),
     auditFile: join(dir, 'audit.jsonl'),
-    pinsFile: join(dir, `pins-${createHash('sha256').update(server).digest('hex').slice(0, 12)}.json`),
+    pinsFile: join(dir, `pins-${key}.json`),
+    loginFile: join(dir, `login-${key}.json`),
     command,
     commandArgs,
     server,

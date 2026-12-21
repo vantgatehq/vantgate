@@ -36,6 +36,16 @@ for (const yes of [true, false]) document.getElementById(yes ? 'yes' : 'no').onc
 });
 </script>`;
 
+/** Opens one of vantgate's own local addresses. Never pass a URL that came from a server: it reaches a command line. */
+export function openInBrowser(url: string, failed: () => void) {
+  const [cmd, a] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+  try {
+    spawn(cmd, a as string[], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).on('error', failed).unref();
+  } catch {
+    failed();
+  }
+}
+
 /** open: false prints nothing and opens nothing (tests pass a function to receive the page address). */
 export function createApprovals({ open = true, timeoutMs }: { open?: boolean | ((url: string) => void); timeoutMs: number }): Approvals {
   const token = randomBytes(24).toString('hex');
@@ -93,12 +103,7 @@ export function createApprovals({ open = true, timeoutMs }: { open?: boolean | (
         const url = `http://${host}/#t=${token}&id=${id}`;
         if (typeof open === 'function') return open(url);
         if (!open) return;
-        const [cmd, a] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
-        try {
-          spawn(cmd, a as string[], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).on('error', () => finish(false)).unref();
-        } catch {
-          finish(false);
-        }
+        openInBrowser(url, () => finish(false));
       });
     },
     close() {

@@ -7,7 +7,8 @@ import { openPins, otherServersTools } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { unpinnedPackage } from './configs.ts';
 import { LineReader } from './lines.ts';
-import { addressProblem, checkServerUrl, createHttpUpstream } from './http.ts';
+import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
+import { openTokens } from './oauth.ts';
 import { childEnv, loadSecrets, locationProblems, type Setup } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
@@ -117,7 +118,8 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   if (s.url) {
     const headers: Record<string, string> = {};
     if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
-    const up = createHttpUpstream({ url: s.url, headers, onMessage: onLine, maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
+    const tokens = policy.server.bearer ? undefined : openTokens(s.loginFile, s.url, pinnedFetch(policy.server.allowPrivateNetwork), () => {});
+    const up = createHttpUpstream({ url: s.url, headers, tokens, onMessage: onLine, maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
     sendLine = up.send;
     stop = () => void up.close();
   } else {

@@ -9,6 +9,7 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { Readable } from 'node:stream';
+import type { Tokens } from './oauth.ts';
 
 export interface HttpUpstream {
   /** Sends one message that the gate let through. */
@@ -25,6 +26,8 @@ export interface HttpOptions {
   onMessage: (text: string) => void;
   /** Largest single message or SSE event accepted, in bytes. */
   maxMessageBytes: number;
+  /** A stored login: its token is sent as the bearer token, and renewed once when the server refuses it. */
+  tokens?: Tokens;
   fetch?: typeof fetch;
   /** Let the server resolve to a private network address (policy server.allowPrivateNetwork). */
   allowPrivateNetwork?: boolean;
@@ -79,8 +82,11 @@ export async function addressProblem(url: string, allowPrivate: boolean, lookup:
  */
 export function pinnedFetch(allowPrivate: boolean, lookup: Lookup = systemLookup): typeof fetch {
   return ((input: string | URL, init: RequestInit = {}) =>
-    new Promise<Response>((resolve, reject) => {
+    new Promise<Response>(async (resolve, reject) => {
       const url = new URL(String(input));
+      // node never calls lookup for an address written as an IP, so check that here.
+      const literal = isIP(url.hostname.replace(/^\[|\]$/g, '')) ? await addressProblem(url.href, allowPrivate, lookup) : undefined;
+      if (literal) return reject(Object.assign(new Error(literal), { name: 'BlockedAddress' }));
       const checkedLookup = (host: string, opts: { all?: boolean }, cb: (...a: unknown[]) => void) => {
         lookup(host).then(async (addrs) => {
           const bad = await addressProblem(url.href, allowPrivate, async () => addrs);
@@ -136,7 +142,7 @@ export function checkServerUrl(url: string): string | undefined {
 }
 
 /** The body as text, or undefined once it passes `max` bytes (the rest is never read). */
-async function readLimited(body: ReadableStream<Uint8Array>, max: number): Promise<string | undefined> {
+export async function readLimited(body: ReadableStream<Uint8Array>, max: number): Promise<string | undefined> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
@@ -174,7 +180,7 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number): AsyncG
   if (data.length) yield data.join('\n');
 }
 
-export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageBytes, fetch: givenFetch, allowPrivateNetwork = false, lookup = systemLookup }: HttpOptions): HttpUpstream {
+export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageBytes, fetch: givenFetch, allowPrivateNetwork = false, lookup = systemLookup, tokens }: HttpOptions): HttpUpstream {
   const doFetch = givenFetch ?? pinnedFetch(allowPrivateNetwork, lookup);
   let session: string | undefined; // 2025-11-25 only
   let legacyVersion: string | undefined; // protocol version agreed by initialize
@@ -208,7 +214,21 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       // Checked on every request for a clear message; pinnedFetch checks again the addresses it connects to.
       const bad = await addressProblem(url, allowPrivateNetwork, lookup);
       if (bad) return errorFor(id, `blocked: ${bad}`);
-      const res = await doFetch(url, { method: 'POST', headers: h, body: line, redirect: 'error', signal: abort.signal });
+      const send = (token?: string) => doFetch(url, { method: 'POST', headers: token ? { ...h, Authorization: `Bearer ${token}` } : h, body: line, redirect: 'error', signal: abort.signal });
+      const token = await tokens?.get();
+      let res = await send(token);
+      if (res.status === 401 && token) {
+        // Refused before anything ran, so the same message may be sent again with a renewed token.
+        const newer = await tokens!.renew(token);
+        if (newer && newer !== token) {
+          void res.body?.cancel().catch(() => {});
+          res = await send(newer);
+        }
+      }
+      if (res.status === 401 || (res.status === 403 && /insufficient_scope/i.test(res.headers.get('www-authenticate') ?? ''))) {
+        void res.body?.cancel().catch(() => {});
+        return errorFor(id, res.status === 403 ? 'the server wants more permissions than this login has' : tokens ? `the server asks for a login; run: vantgate login --url ${url}` : 'the server refused the token in server.bearer');
+      }
       const sid = res.headers.get('mcp-session-id');
       if (method === 'initialize' && sid) session = sid;
       const type = res.headers.get('content-type') ?? '';
@@ -246,7 +266,8 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
     async close() {
       for (const a of open.values()) a.abort();
       if (session) {
-        await doFetch(url, { method: 'DELETE', headers: { ...headers, 'Mcp-Session-Id': session }, redirect: 'error' }).catch(() => {});
+        const token = await tokens?.get().catch(() => undefined);
+        await doFetch(url, { method: 'DELETE', headers: { ...headers, ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Mcp-Session-Id': session }, redirect: 'error' }).catch(() => {});
       }
     },
   };

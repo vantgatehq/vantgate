@@ -18,7 +18,8 @@ import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
 import { type Approvals, createApprovals } from './approve.ts';
 import { createGate, type Out } from './gate.ts';
-import { checkServerUrl, createHttpUpstream } from './http.ts';
+import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
+import { login, logout, openLoginPage, openTokens } from './oauth.ts';
 import { protectPaths } from './paths.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
@@ -29,6 +30,8 @@ import { childEnv, followLinks, loadSecrets, locationProblems, realPath, resolve
 const USAGE = `usage:
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
+  vantgate login --url <https url> [--client-id <id>] [--port <n>] [--no-open]   (logs in to a remote server in your browser; the token stays with vantgate)
+  vantgate logout --url <https url>
   vantgate init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
   vantgate feedback [--bug | --false-positive | --feature] [--no-open]   (opens a GitHub form with the version filled in; nothing is sent until you submit it)
   vantgate bug-report [--dir <state dir>] [-- <server command> [args...]]
@@ -81,10 +84,10 @@ if (argv[0] === 'feedback') {
   }
   process.exit(0);
 }
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -148,6 +151,36 @@ if (sub === 'init') {
 } else if (sub === 'bug-report') {
   process.stdout.write(await bugReport(setup, version));
   process.stderr.write('\nCopy the text above into a new issue: https://github.com/vantgatehq/vantgate/issues/new/choose\n');
+} else if (sub === 'login' || sub === 'logout') {
+  const url = setup.url;
+  if (!url) fail(`${sub} needs --url <https url of a remote MCP server>`);
+  try {
+    const server = existsSync(setup.policyFile) ? loadPolicy(setup.policyFile).server : undefined;
+    const allowPrivate = server?.allowPrivateNetwork ?? false;
+    const bad = checkServerUrl(url) ?? (await addressProblem(url, allowPrivate));
+    if (bad) throw new Error(`--url: ${bad}`);
+    mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+    if (sub === 'logout') {
+      const cancelled = await logout(setup.loginFile, url, pinnedFetch(allowPrivate));
+      process.stdout.write(cancelled ? 'logged out here and at the login server\n' : 'logged out here; the login server did not confirm cancelling it, so also remove Vantgate in your account there\n');
+    } else {
+      if (server?.bearer) throw new Error('the policy sets server.bearer, which is used instead of a login; remove it first');
+      const port = args.values.port === undefined ? 0 : Number(args.values.port);
+      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a port number');
+      const done = await login({
+        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), clientId: args.values['client-id'], port,
+        say: (t) => console.error(`vantgate: ${t}`),
+        open: (page) => {
+          console.error(`vantgate: open this page to continue: ${page}`);
+          if (!args.values['no-open']) openLoginPage(page);
+        },
+      });
+      process.stdout.write(`logged in to ${new URL(url).host} through ${done.issuer}\nstart it with: vantgate --url ${url}\n`);
+    }
+  } catch (e) {
+    console.error(`vantgate: ${(e as Error).message}`);
+    process.exitCode = 1;
+  }
 } else if (sub === 'doctor') {
   process.exitCode = await doctor(setup);
 } else if (sub === 'export-log') {
@@ -321,10 +354,12 @@ async function runProxy() {
   let env: Record<string, string>;
   let policy: ReturnType<typeof loadPolicy>;
   let secrets: Map<string, string>;
+  const masked: string[] = []; // grows when a login token is renewed; the gate reads it on every reply
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
     policy = loadPolicy(setup.policyFile);
     secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
+    masked.push(...secrets.values());
     mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
     audit = openAudit(setup.auditFile);
     const own = [setup.dir, setup.policyFile];
@@ -357,7 +392,7 @@ async function runProxy() {
       // Symbolic links are followed only when the server sees this machine's files: not for a remote
       // server, and not for one run in a container, whose paths are the container's.
       realpath: setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : followLinks,
-      secrets: [...secrets.values()],
+      secrets: masked,
     });
     env = childEnv(policy, secrets, process.env, process.platform);
     audit({ event: 'start', server: setup.server, env: Object.keys(env).sort() });
@@ -463,7 +498,8 @@ async function runProxy() {
   if (url) {
     const headers: Record<string, string> = {};
     if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
-    const upstream = createHttpUpstream({ url, headers, onMessage: guarded('server', gate.fromServer), maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
+    const tokens = policy.server.bearer ? undefined : openTokens(setup.loginFile, url, pinnedFetch(policy.server.allowPrivateNetwork), (t) => void (masked.includes(t) || masked.push(t)));
+    const upstream = createHttpUpstream({ url, headers, tokens, onMessage: guarded('server', gate.fromServer), maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
     toServer = upstream.send;
     stopServer = () => void upstream.close();
     client.on('line', guarded('client', gate.fromClient));
