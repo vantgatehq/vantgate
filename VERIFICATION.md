@@ -282,3 +282,10 @@ Our own checks of the same feature: 42 ordinary calls, none asked about; 27 ways
 noticed. Missed: a wildcard (`.e*v`) and a program name put together from a variable. While testing it we found that a
 long run of blanks in a result kept the masking of keys busy (40,000 blanks: 3 seconds, and four times that for each
 doubling), in 0.1.7 too; now 100 KB of any of 53 repeated patterns takes under 0.15 seconds.
+
+## Skills and rule files (2026-12-22)
+
+`vantgate audit` over 1,894 different text files of the AI plugins installed on one PC (skills, scripts, docs and tests, all
+taken to be honest): 48 files with a finding. 47 are warnings: install lines that do pipe a download into a shell, and keys, mostly
+made-up ones in tests and examples. One was reported as dangerous: a test file that holds reversed text on purpose. On the 127
+files `audit --user` reads there, one warning (an install line). Attacks written openly in plain words are not reported.

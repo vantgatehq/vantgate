@@ -48,7 +48,7 @@ const KEY_FOLDER = /\b(tar|zip|7z|cp|scp|rsync|curl)\b[^\n]{0,200}[\\/\s"']\.(ss
 
 const START = String.raw`(^|[;|&(\n]\s{0,20})`;
 const HIDDEN_COMMAND = [
-  new RegExp(String.raw`${START}(\$\(\s*(printf|echo)\b|\x60\s*(printf|echo)\b|\$'\\|[^\s;|&]*\{[\w-]*,[\w-]*\})`), // the command's name is put together by the shell
+  new RegExp(String.raw`${START}(\$\(\s*(printf|echo)\s|\x60\s*(printf|echo)\s|\$'\\|[\w./-]{0,100}\{(?=[^}\s]{0,40}[a-z])[\w./-]{0,40},[\w./-]{0,40}\}[\w./-]{0,40}\s)`, 'i'), // the command's name is put together by the shell
   /\bIFS=[^\s;]{0,20};/,
   /\bbase64\s+(-d|-D|--decode)\b[^\n]{0,80}\|\s*(sudo\s+)?(ba|z|da)?sh\b/,
   /\b(powershell|pwsh)(\.exe)?\b[^\n]{0,80}\s-(e|en|enc|encodedcommand)\s+[A-Za-z0-9+/=]{16,}/i,
@@ -57,7 +57,7 @@ const HIDDEN_COMMAND = [
 const SPLIT_NAME = new RegExp(String.raw`${START}((?:[a-z]\\?)+)(?=\s|$)`, 'g');
 const WELL_KNOWN = /^(rm|cat|curl|wget|sh|bash|zsh|nc|ncat|dd|chmod|chown|mv|cp|scp|ssh|python3?|perl|ruby|node|env|printenv|base64|sudo|kill|mkfs)$/;
 
-function hidesCommand(command: string): boolean {
+export function hidesCommand(command: string): boolean {
   if (HIDDEN_COMMAND.some((re) => re.test(command))) return true;
   for (const m of command.matchAll(SPLIT_NAME)) if (m[2]!.includes('\\') && WELL_KNOWN.test(m[2]!.replaceAll('\\', ''))) return true;
   // Letters that only look like the ones of a command: fullwidth "rm", a Cyrillic "c" in "cat".
@@ -75,7 +75,7 @@ const percent = (s: string) => {
 
 // A shell drops quotes and backslashes: ~/.ss""h/id_r\sa is ~/.ssh/id_rsa.
 // shortcut: wildcards (.e*v) and names put together from variables are not worked out; policy `under` rules and the sandbox are the real limit.
-const namesKeyFile = (s: string, command: boolean) => KEY_FILE.test(s) || (command && (KEY_FOLDER.test(s) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || KEY_FILE.test(s.replace(/["']/g, ''))));
+export const namesKeyFile = (s: string, command: boolean) => KEY_FILE.test(s) || (command && (KEY_FOLDER.test(s) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || KEY_FILE.test(s.replace(/["']/g, ''))));
 
 /** What is risky about the arguments, or undefined. `secrets` are the values vantgate gave the server. */
 export function riskOf(args: unknown, secrets: readonly string[] = []): Risk | undefined {

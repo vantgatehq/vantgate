@@ -237,7 +237,20 @@ vantgate audit ~/code/some-repo
 vantgate audit --user
 ```
 
-It exits with 1 when it finds something. It never prints the values of secrets it finds. To put every server in a config file behind Vantgate:
+It also reads the files your AI client takes instructions from: skills with their scripts, agents, commands, `AGENTS.md`, `CLAUDE.md`, Cursor rules and similar. It reports invisible text, instructions in hidden comments, scripts that are downloaded and run at once, commands that hide what they run, and keys. Instructions written openly are not judged: read a skill before you install it.
+
+On GitHub, this shows the findings under Security > Code scanning, from the first release after 0.1.7:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+steps:
+  - uses: actions/checkout@v4
+  - uses: vantgatehq/vantgate@main   # better: the commit of a release
+```
+
+`vantgate audit --sarif` writes the same as a file for other tools. `audit` exits with 1 when it finds something; with `--sarif`, only for the dangerous findings. It never prints the values of secrets it finds. To put every server in a config file behind Vantgate:
 
 ```
 vantgate wrap .mcp.json            # shows the new file, changes nothing

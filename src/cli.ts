@@ -14,6 +14,8 @@ import { feedbackUrl } from './feedback.ts';
 import { startClassifier } from './classifier.ts';
 import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
+import { toSarif } from './sarif.ts';
+import { auditSkills } from './skills.ts';
 import { startUi } from './ui.ts';
 import { activityText, summarize } from './activity.ts';
 import { setLearning, suggest } from './learn.ts';
@@ -53,7 +55,7 @@ const USAGE = `usage:
   vantgate verify-log [--dir <state dir>]
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
-  vantgate audit [--user] [<project folder>]   (checks the MCP servers in client config files)
+  vantgate audit [--user] [--sarif] [<project folder>]   (checks the MCP servers in client config files, and skills and rule files for hidden instructions)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
   vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules)
   vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
@@ -98,7 +100,7 @@ if (argv[0] === 'feedback') {
 const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -236,13 +238,27 @@ if (sub === 'init') {
 } else if (sub === 'audit') {
   const root = resolve(args.positionals[0] ?? process.cwd());
   const { files, findings } = audit(root, args.values.user ? { home: homedir(), platform: process.platform, env: process.env } : undefined);
+  const configs = files.length;
+  // The files an AI client takes instructions from: skills, agents, commands, rules.
+  const roots = args.values.user && resolve(homedir()) !== root ? [root, homedir()] : [root];
+  const skills = roots.map(auditSkills);
+  for (const s of skills) {
+    findings.push(...s.findings);
+    files.push(...new Set(s.findings.map((f) => f.file)));
+  }
+  const checked = skills.reduce((n, s) => n + s.files.length, 0);
+  if (args.values.sarif) {
+    process.stdout.write(JSON.stringify(toSarif(findings, root, version), null, 2) + '\n');
+    process.exit(findings.some((f) => f.level === 'fail') ? 1 : 0);
+  }
   const MARK = { fail: '[FAIL]', warn: '[warn]', info: '[info]' } as const;
-  if (!files.length) process.stdout.write(`no MCP client config files found in ${root}${args.values.user ? ' or in your user folder' : ' (add --user to also check your own client configs)'}\n`);
+  if (!configs) process.stdout.write(`no MCP client config files found in ${root}${args.values.user ? ' or in your user folder' : ' (add --user to also check your own client configs)'}\n`);
   for (const file of files) {
     process.stdout.write(`${file.startsWith(root) ? relative(root, file) : file}\n`);
     if (!findings.some((x) => x.file === file)) process.stdout.write('  [info] no MCP servers defined\n');
-    for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${f.server}": `}${f.text}\n`);
+    for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${f.server}": `}${f.line ? `line ${f.line}: ` : ''}${f.text}\n`);
   }
+  if (checked) process.stdout.write(`${checked} skill, agent and rule file(s) checked, ${skills.reduce((n, s) => n + new Set(s.findings.map((f) => f.file)).size, 0)} with findings\n`);
   process.exitCode = findings.some((f) => f.level !== 'info') ? 1 : 0;
 } else if (sub === 'wrap') {
   const file = args.positionals[0];

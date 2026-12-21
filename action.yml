@@ -1,0 +1,46 @@
+name: Vantgate audit
+description: Checks the MCP configs, skills and AI rule files of a repository for hidden instructions, unpinned servers and leaked keys
+branding:
+  icon: shield
+  color: green
+inputs:
+  path:
+    description: Folder to check
+    default: .
+  upload:
+    description: Show the findings under Security > Code scanning (needs the permission security-events write)
+    default: 'true'
+outputs:
+  sarif:
+    description: The SARIF file with the findings
+    value: ${{ steps.audit.outputs.sarif }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - shell: bash
+      run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix "$ACTION_PATH"
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+    - id: audit
+      shell: bash
+      run: |
+        set +e
+        node "$ACTION_PATH/src/cli.ts" audit "$AUDIT_PATH"
+        node "$ACTION_PATH/src/cli.ts" audit --sarif "$AUDIT_PATH" > "$RUNNER_TEMP/vantgate.sarif"
+        echo "code=$?" >> "$GITHUB_OUTPUT"
+        echo "sarif=$RUNNER_TEMP/vantgate.sarif" >> "$GITHUB_OUTPUT"
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        AUDIT_PATH: ${{ inputs.path }}
+    - if: inputs.upload == 'true'
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.audit.outputs.sarif }}
+        category: vantgate
+    # Warnings are only shown; a dangerous finding, or an audit that did not run, fails the job.
+    - if: steps.audit.outputs.code != '0'
+      shell: bash
+      run: exit 1

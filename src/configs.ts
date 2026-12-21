@@ -14,6 +14,8 @@ export interface Finding {
   server?: string;
   level: Level;
   text: string;
+  /** Counted from 1. */
+  line?: number;
 }
 
 /** Config files that live in a project and are read when it is opened. */

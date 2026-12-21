@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `vantgate audit --sarif` and a GitHub Action (`uses: vantgatehq/vantgate`) show the findings under GitHub's code scanning.
+- `vantgate audit` also checks skills, agents, commands and rule files (`SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `.cursor/rules` and the like, with the scripts next to them) for invisible text, instructions in hidden comments, scripts downloaded and run at once, commands that hide what they run, and keys.
 - `vantgate explain <tool> '<arguments>'` says whether your policy would allow, ask about or block a call, and why, without running it.
 - `askFor: destructive` or `changes` asks before tools the policy does not list, going by the server's own read-only and destructive marks. Off by default; also a switch on the settings page.
 - New default: you are asked before a call that carries a key or password (also encoded or cut into pieces), names a file where keys are kept (`.env`, `.ssh`, `.aws/credentials` and the like) or hides what its command runs. The same call is asked about once per session; without a way to ask, it is blocked. `onRiskyCall: block` or `warn` changes that, `risky: true` lifts it for one tool.
