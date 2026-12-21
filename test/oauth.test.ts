@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { addressProblem, pinnedFetch } from '../src/http.ts';
+import { type Keystore, seal, systemKeystore, unseal } from '../src/keystore.ts';
 import { discover, login, logout, openTokens, readLogin, resourceCovers } from '../src/oauth.ts';
 import { resolveSetup } from '../src/setup.ts';
 
@@ -75,8 +76,11 @@ const browse = async (page: string) => {
   const html = await (await fetch(page)).text();
   await fetch(/href="([^"]+)"/.exec(html)![1]!.replace(/&#38;/g, '&')).then((r) => r.text(), () => {});
 };
+/** Stands in for the system's keystore; the CLI tests below use the real one. */
+const held = new Map<string, Buffer>();
+const keystore: Keystore = { name: 'test', put: (id, k) => (held.set(id, k), ''), get: (id) => held.get(id) ?? assert.fail('no key'), remove: (id) => void held.delete(id) };
 const tmpFile = () => join(mkdtempSync(join(tmpdir(), 'vantgate-oauth-')), 'login.json');
-const run = (url: string, file = tmpFile(), open: (p: string) => void = (p) => void browse(p)) => login({ url, file, fetch: pinnedFetch(false), checkAddress: (u) => addressProblem(u, false), open, say: () => {}, timeoutMs: 5000 });
+const run = (url: string, file = tmpFile(), open: (p: string) => void = (p) => void browse(p)) => login({ url, file, fetch: pinnedFetch(false), checkAddress: (u) => addressProblem(u, false), keystore, open, say: () => {}, timeoutMs: 5000 });
 
 test('login: gets a token for this server with PKCE and the resource, and stores it for this URL only', async () => {
   const s = await fake();
@@ -85,9 +89,11 @@ test('login: gets a token for this server with PKCE and the resource, and stores
   await run(s.url, file, (p) => void fetch(p).then((r) => r.text()).then((t) => ((shown = t), browse(p))));
   assert.match(shown, /files:read/);
   assert.equal(s.seen.tokens[0]!.resource, s.url);
-  assert.equal(readLogin(file, s.url)!.accessToken, 'access-token-1');
-  assert.throws(() => readLogin(file, 'https://other.example/mcp'), /another server/);
-  assert.equal(await logout(file, s.url, pinnedFetch(false)), true);
+  assert.equal(readLogin(file, s.url, keystore)!.accessToken, 'access-token-1');
+  assert.throws(() => readLogin(file, 'https://other.example/mcp', keystore), /another server/);
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /token|client-1|127\.0\.0\.1/, 'nothing readable in the file');
+  assert.equal(await logout(file, s.url, pinnedFetch(false), keystore), true);
+  assert.equal(held.size, 0, 'the key goes with it');
   assert.deepEqual(s.seen.revoked, ['refresh-token-1']);
   assert.equal(existsSync(file), false);
   s.close();
@@ -145,7 +151,7 @@ test('login: a forged callback is ignored and a changed login server is refused'
   });
   assert.deepEqual(statuses, [400, 400, 400]);
   assert.equal(s.seen.tokens.length, 1, 'the forged code was never sent on');
-  const l = JSON.parse(readFileSync(file, 'utf8'));
+  const l = readLogin(file, s.url, keystore);
   writeFileSync(file, JSON.stringify({ ...l, issuer: 'https://before.example' }));
   await assert.rejects(run(s.url, file), /login server changed/);
   s.close();
@@ -163,7 +169,7 @@ test('tokens: several proxies at once renew an expired token only once', async (
   await run(s.url, file);
   s.expire();
   const heard: string[] = [];
-  const got = await Promise.all([1, 2, 3, 4].map(() => openTokens(file, s.url, pinnedFetch(false), (t) => heard.push(t)).renew('access-token-1')));
+  const got = await Promise.all([1, 2, 3, 4].map(() => openTokens(file, s.url, pinnedFetch(false), (t) => heard.push(t), keystore).renew('access-token-1')));
   assert.deepEqual(got, Array(4).fill('access-token-2'));
   assert.equal(s.seen.tokens.filter((t) => t.grant_type === 'refresh_token').length, 1);
   assert.ok(heard.includes('access-token-2') && heard.includes('refresh-token-2'), 'new tokens are masked too');
@@ -184,7 +190,7 @@ test('proxy: sends the login token, renews it on 401, and masks it in replies; w
   assert.match((await before.ask(1, 'tools/list')).error.message, /vantgate login --url/);
   await stop(before.p);
 
-  await run(s.url, resolveSetup({ dir, url: s.url }, []).loginFile);
+  await login({ url: s.url, file: resolveSetup({ dir, url: s.url }, []).loginFile, fetch: pinnedFetch(false), checkAddress: async () => undefined, open: (p) => void browse(p), say: () => {} });
   s.expire();
   const { p, ask } = start();
   assert.equal((await ask(1, 'tools/list')).result.tools[0].name, 'echo');
@@ -194,6 +200,7 @@ test('proxy: sends the login token, renews it on 401, and masks it in replies; w
   await stop(p);
   assert.equal(s.seen.bearer.at(-1), 'Bearer access-token-2');
   assert.doesNotMatch(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), /(access|refresh)-token/);
+  await logout(resolveSetup({ dir, url: s.url }, []).loginFile, s.url, pinnedFetch(false));
   s.close();
 });
 
@@ -218,5 +225,35 @@ test('cli: login and logout run end to end and never print the token', async () 
   assert.doesNotMatch(a.out, /(access|refresh)-token/);
   assert.match((await cli('logout')).out, /logged out here and at the login server/);
   assert.equal((await cli('logout')).code, 1);
+  s.close();
+});
+
+test('keystore: the real one of this system keeps a key, or says it cannot', { skip: process.platform === 'linux' && !process.env.DBUS_SESSION_BUS_ADDRESS }, () => {
+  const file = tmpFile();
+  const sealed = seal(file, 'secret text', undefined, systemKeystore);
+  if (process.platform === 'win32') assert.ok(sealed, 'DPAPI always works for a user');
+  if (!sealed) return;
+  assert.ok(!sealed.includes('secret'));
+  assert.equal(unseal(file, sealed, systemKeystore), 'secret text');
+  systemKeystore.remove(`login-${createHash('sha256').update(join(file, '..')).digest('hex').slice(0, 12)}`);
+});
+
+test('keystore: a changed file, a lost key and a replaced key are refused; no keystore means a plain file', async () => {
+  const file = tmpFile();
+  const s = await fake();
+  await run(s.url, file);
+  const text = readFileSync(file, 'utf8');
+  const v = JSON.parse(text);
+  writeFileSync(file, JSON.stringify({ ...v, data: Buffer.from('x' + Buffer.from(v.data, 'base64').toString('latin1').slice(1), 'latin1').toString('base64') }));
+  assert.throws(() => readLogin(file, s.url, keystore), /cannot be opened/);
+  writeFileSync(file, JSON.stringify({ ...v, kid: '0'.repeat(16) }));
+  assert.throws(() => readLogin(file, s.url, keystore), /cannot be opened/);
+  assert.equal(await logout(file, s.url, pinnedFetch(false), keystore), false, 'it can still be forgotten');
+
+  const none: Keystore = { name: 'none', put: () => assert.fail('no keyring'), get: () => assert.fail('no keyring'), remove: () => {} };
+  let told = '';
+  await login({ url: s.url, file, fetch: pinnedFetch(false), checkAddress: async () => undefined, keystore: none, open: (p) => void browse(p), say: (t) => (told += t) });
+  assert.match(told, /plain file/);
+  assert.equal(readLogin(file, s.url, none)!.accessToken, 'access-token-2');
   s.close();
 });

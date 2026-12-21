@@ -240,7 +240,12 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       const bad = await addressProblem(url, allowPrivateNetwork, lookup);
       if (bad) return errorFor(id, `blocked: ${bad}`);
       const send = (token?: string, own = { ...h, ...paramHeaders() }, body = line) => doFetch(url, { method: 'POST', headers: token ? { ...own, Authorization: `Bearer ${token}` } : own, body, redirect: 'error', signal: abort.signal });
-      const token = await tokens?.get();
+      let token: string | undefined;
+      try {
+        token = await tokens?.get();
+      } catch (e) {
+        return errorFor(id, (e as Error).message); // our own text: the stored login cannot be opened
+      }
       let res = await send(token);
       if (res.status === 401 && token) {
         // Refused before anything ran, so the same message may be sent again with a renewed token.

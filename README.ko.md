@@ -108,7 +108,7 @@ npm install -g vantgate
    claude mcp add remote -- vantgate --url https://mcp.example.com/mcp
    ```
 
-   로그인(OAuth)이 필요한 서버는 `vantgate login --url https://mcp.example.com/mcp`로 한 번 로그인하세요. 어느 로그인 서버로 보내는지와 요청하는 권한을 내 PC의 화면에 먼저 보여 주고, 토큰은 Vantgate 상태 폴더에만 두며 그 서버 주소에만 보냅니다. 클라이언트와 모델은 토큰을 볼 수 없습니다. 나중에 로그인 서버가 바뀌면 거부합니다. 토큰 파일은 암호화하지 않고 사용자 계정의 파일 권한으로 보호합니다. 로그아웃은 `vantgate logout --url ...`입니다.
+   로그인(OAuth)이 필요한 서버는 `vantgate login --url https://mcp.example.com/mcp`로 한 번 로그인하세요. 어느 로그인 서버로 보내는지와 요청하는 권한을 내 PC의 화면에 먼저 보여 주고, 토큰은 Vantgate 상태 폴더에만 두며 그 서버 주소에만 보냅니다. 클라이언트와 모델은 토큰을 볼 수 없습니다. 나중에 로그인 서버가 바뀌면 거부합니다. 토큰 파일은 암호화하고 열쇠는 운영체제 보관함(Windows 데이터 보호, macOS 키체인, Linux 키링)에 둡니다. 파일만 복사하거나 읽어서는 토큰을 얻을 수 없지만, 내 계정으로 실행된 프로그램은 운영체제에 열쇠를 요청할 수 있습니다. 키링이 없는 Linux에서는 평문 파일로 저장하고 로그인할 때 알려 줍니다. 로그아웃은 `vantgate logout --url ...`입니다.
 
    고정 토큰을 쓰는 서버면 `secrets.env`에 두고 정책에 `server.secrets: [REMOTE_TOKEN]`, `server.bearer: REMOTE_TOKEN`으로 적으세요. `Authorization: Bearer` 헤더로만 보내고 주소에는 넣지 않습니다.
 

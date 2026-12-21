@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openInBrowser } from './approve.ts';
 import { readLimited } from './http.ts';
+import { forgetKey, type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -174,14 +175,15 @@ export interface LoginOptions {
   clientId?: string;
   /** Callback port; any free one by default. */
   port?: number;
+  keystore?: Keystore;
   open: (url: string) => void;
   say: (text: string) => void;
   timeoutMs?: number;
 }
 
 /** Runs the whole login in the user's browser and stores the token. */
-export async function login({ url, file, fetch: doFetch, checkAddress, clientId, port = 0, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
-  const old = readLogin(file, url);
+export async function login({ url, file, fetch: doFetch, checkAddress, clientId, port = 0, keystore = systemKeystore, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
+  const old = readLogin(file, url, keystore);
   const d = await discover(url, doFetch, old?.issuer);
   // A server that suddenly sends its users to another login page is what a takeover looks like.
   if (old && old.issuer !== d.issuer) throw new Error(`the login server changed from ${old.issuer} to ${d.issuer}; if you expected this, run "vantgate logout --url ${url}" and log in again`);
@@ -255,7 +257,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     const code = await answered;
     const tokens = readTokens(await form(doFetch, d.tokenEndpoint, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: d.resource }));
     const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens };
-    saveLogin(file, done);
+    say(saveLogin(file, done, keystore) ? `the login is stored encrypted; its key is kept by ${keystore.name}` : 'this system has no working keystore (on Linux: secret-tool and a running keyring), so the login is stored as a plain file that only your user can read');
     return done;
   } finally {
     clearTimeout(timer);
@@ -264,25 +266,40 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
 }
 
 /** The stored login, only when it was made for exactly this URL. */
-export function readLogin(file: string, url: string): Login | undefined {
+export function readLogin(file: string, url: string, store: Keystore = systemKeystore): Login | undefined {
   if (!existsSync(file)) return undefined;
-  const l = JSON.parse(readFileSync(file, 'utf8')) as Login;
+  let l: Login;
+  try {
+    l = JSON.parse(unseal(file, readFileSync(file, 'utf8'), store)) as Login;
+  } catch {
+    throw new Error(`the stored login cannot be opened; run "vantgate logout --url ${url}" and log in again`);
+  }
   if (l.url !== url) throw new Error('the stored login is for another server');
   return l;
 }
 
-function saveLogin(file: string, l: Login) {
+/** Returns whether it was stored encrypted. */
+function saveLogin(file: string, l: Login, store: Keystore): boolean {
+  const plain = JSON.stringify(l);
+  const sealed = seal(file, plain, existsSync(file) ? readFileSync(file, 'utf8') : undefined, store);
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(l, null, 2) + '\n', { mode: 0o600 });
+  writeFileSync(tmp, (sealed ?? plain) + '\n', { mode: 0o600 });
   renameSync(tmp, file);
+  return sealed !== undefined;
 }
 
 /** Forgets the login here and, where the login server supports it, cancels it there. Returns whether it was cancelled there. */
-export async function logout(file: string, url: string, doFetch: typeof fetch): Promise<boolean> {
-  const l = readLogin(file, url);
-  if (!l) throw new Error('not logged in to this server');
+export async function logout(file: string, url: string, doFetch: typeof fetch, store: Keystore = systemKeystore): Promise<boolean> {
+  if (!existsSync(file)) throw new Error('not logged in to this server');
+  let l: Login | undefined;
+  try {
+    l = readLogin(file, url, store);
+  } catch {
+    // a login that cannot be opened can still be forgotten
+  }
+  forgetKey(file, readFileSync(file, 'utf8'), store);
   rmSync(file);
-  if (!l.revocationEndpoint) return false;
+  if (!l?.revocationEndpoint) return false;
   const r = await form(doFetch, l.revocationEndpoint, l, { token: l.refreshToken ?? l.accessToken }).catch(() => undefined);
   return r?.status === 200;
 }
@@ -295,9 +312,9 @@ export interface Tokens {
 }
 
 /** Hands out the stored token for `url`; `onToken` hears every token before it is used, so it can be masked. */
-export function openTokens(file: string, url: string, doFetch: typeof fetch, onToken: (secret: string) => void): Tokens {
+export function openTokens(file: string, url: string, doFetch: typeof fetch, onToken: (secret: string) => void, store: Keystore = systemKeystore): Tokens {
   const read = () => {
-    const l = readLogin(file, url);
+    const l = readLogin(file, url, store);
     for (const s of [l?.accessToken, l?.refreshToken, l?.clientSecret]) if (s && s.length >= 8) onToken(s);
     return l;
   };
@@ -321,7 +338,7 @@ export function openTokens(file: string, url: string, doFetch: typeof fetch, onT
       if (!l || l.accessToken !== refused) return l?.accessToken;
       if (!l.refreshToken) return undefined;
       const t = readTokens(await form(doFetch, l.tokenEndpoint, l, { grant_type: 'refresh_token', refresh_token: l.refreshToken, resource: l.resource }));
-      saveLogin(file, { ...l, ...t, refreshToken: t.refreshToken ?? l.refreshToken });
+      saveLogin(file, { ...l, ...t, refreshToken: t.refreshToken ?? l.refreshToken }, store);
       return read()!.accessToken;
     } catch {
       return undefined; // expired or unreachable: the caller reports that a login is needed
