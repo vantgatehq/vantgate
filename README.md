@@ -256,6 +256,16 @@ vantgate ui
 
 opens a page in your browser with a switch for each protection: blocking unlisted tools, hidden instructions and changed tools, private network addresses, each kind of data masking, starting only servers with a fixed version and none that are known to be malicious, and for every tool in your policy, blocking it, asking you before it runs, and marking what it does with data (reads your own, reads from strangers, sends out). Turning a protection off asks you to confirm. Each change is saved to `policy.yaml` (its comments are kept, and an invalid result is never written) and recorded in the audit log. Restart your MCP client to apply it. The page listens on `127.0.0.1` only and needs a token that changes every run; `--no-open` prints the address without opening a browser.
 
+### Keys, key files and hidden commands
+
+Before a call leaves, Vantgate looks at its arguments and asks you first when they
+
+- carry a key or password in a known format or a value from `secrets.env`, also when it is encoded or cut into pieces,
+- name a file where keys are kept: `.env`, private keys in `.ssh`, `.aws/credentials`, `.npmrc`, browser password stores and similar (not `.env.example` or public keys), or
+- hold a command written to hide what it runs, such as `echo ... | base64 -d | sh`.
+
+You are asked about the same call once per session. Without a way to ask, the call is blocked. In the policy, `onRiskyCall: block` refuses such calls, `warn` only records them, and `risky: true` under a tool lifts the check for a tool that is meant to do this. It does not work out wildcards or names a shell puts together from variables, and a tool that takes a key in an unknown format is not noticed: folder rules (`under`) and the sandbox are the firm limits.
+
 ### Asking the user before a call
 
 `confirm: true` on a tool makes Vantgate ask the user before each call, through the client's own form prompt (elicitation). The question shows the tool and its arguments. On a no, the call is blocked; on a yes, it goes ahead unchanged. The yes is tied to those exact arguments with a key that only Vantgate holds, so the model can't approve its own call. When the client can't show prompts, Vantgate opens a page in your browser instead: it shows the tool and its arguments exactly, with invisible characters spelled out, and has Allow once and Deny buttons. The page is only reachable from this computer, through the address Vantgate opened, with a token that changes every run, so another web page can't approve for you. No answer before the call's time limit counts as Deny. Set `VANTGATE_NO_BROWSER=1` to refuse such calls instead, as on a Linux machine with no desktop.

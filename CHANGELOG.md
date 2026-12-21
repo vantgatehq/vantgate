@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- New default: you are asked before a call that carries a key or password (also encoded or cut into pieces), names a file where keys are kept (`.env`, `.ssh`, `.aws/credentials` and the like) or hides what its command runs. The same call is asked about once per session; without a way to ask, it is blocked. `onRiskyCall: block` or `warn` changes that, `risky: true` lifts it for one tool.
+- Fixed: a tool result with a very long run of spaces or empty lines could keep the masking of keys busy for minutes, and Vantgate stopped answering; with email masking on, a long run of letters did the same. 0.1.7 has this problem too.
+- Tools whose name is written with look-alike or invisible letters are held back, instructions a server puts next to its tool list are checked, and more descriptions that ask for keys, notes or whole messages are recognized.
+- A key encoded in base64 right after `name=` is masked too. Names like `sk-learn-...` are no longer taken for a key.
+- CI runs the 93 MCP cases of the public agent-egress-bench through a real proxy (`scripts/egress-bench.mjs`); results in VERIFICATION.md.
 - `vantgate stop` blocks every tool call of every server that uses the same settings folder at once, without a restart, answers under way included; `vantgate resume` turns them back on. The settings page has a button for it.
 - `vantgate activity [--days <n>]`: what was stopped or warned about lately, why, and what to do when that was wrong, with signs of an attack first. `vantgate ui` shows it at the top of the page.
 - The malware check also covers what a server package depends on: a known malicious dependency keeps the server from starting. For npm it looks at the versions npx installed before, or that npm would install now; for PyPI at what `uv` would install, or without uv at the list of deps.dev, which lacks many recent releases. Names and versions of public packages are now also sent to deps.dev.

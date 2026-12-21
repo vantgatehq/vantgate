@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { type Rule, scan } from './detect.ts';
+import { type Rule, scan, unmasked } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
+import { type Risk, riskOf } from './outgoing.ts';
 import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
@@ -108,8 +109,24 @@ const SERVER_CHANGED = "the server's name or version changed after it was first 
 const ASKS_FORBIDDEN = 'the server asked the client for something vantgate does not allow';
 const REDACTED = '[redacted by vantgate]';
 const CONFIRM_KEY = 'vantgate_confirm';
-const PRIVATE_REASON = 'carries data read from a private tool';
-const CARRIES = 'This call would send out text or numbers that came from one of your private tools.';
+/** Why a call needs the user's yes, besides `confirm`: for the log, for the user, and for the model when nobody can be asked. */
+interface Why {
+  reason: string;
+  note: string;
+  refuse: string;
+  /** The same call is not asked about twice in a session. */
+  once?: true;
+}
+const CARRIES: Why = {
+  reason: 'carries data read from a private tool',
+  note: 'This call would send out text or numbers that came from one of your private tools.',
+  refuse: 'it would send out text that was read from a private tool',
+};
+const RISKS: Record<Risk, Why> = {
+  secret: { once: true, reason: 'carries a key or password', note: 'This call carries what looks like a key or password.', refuse: 'its arguments carry what looks like a key or password' },
+  'key-file': { once: true, reason: 'names a file where keys are kept', note: 'This call names a file where keys or passwords are usually kept.', refuse: 'it names a file where keys or passwords are usually kept' },
+  'hidden-command': { once: true, reason: 'hides what the command runs', note: 'The command in this call is written in a way that hides what it runs.', refuse: 'its command is written in a way that hides what it runs' },
+};
 const NOT_APPROVED = 'the user did not approve this call';
 const STOPPED = 'the user stopped all tool use with "vantgate stop"; do not try again, and tell the user that "vantgate resume" turns it back on';
 const LOCAL_ASK = 'vantgate-local-'; // held calls the local browser page answers; a client cannot answer these ids
@@ -148,8 +165,9 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   // the tool name and arguments under a key that never leaves this process.
   const confirmKey = randomBytes(32);
   let legacyCanAsk = false; // from initialize: the client declared elicitation
-  const asking = new Map<string, { rid: Id; forward: string; tool: string }>(); // legacy: our elicitation id -> held call
+  const asking = new Map<string, { rid: Id; forward: string; tool: string; fp: string }>(); // legacy: our elicitation id -> held call
   const approved = new Map<string, number>(); // call fingerprint -> until, for the server's own follow-up rounds
+  const accepted = new Set<string>(); // fingerprints of risky calls the user allowed, not asked about again this session
   let askSeq = 0;
 
   const send = (msg: unknown) => JSON.stringify(msg);
@@ -255,8 +273,15 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       const rule = policy.tools.get(name);
       let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (rule?.sink && isTainted() ? TAINTED : undefined);
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
-      if (!reason && (rule?.confirm || carries)) {
-        const asked = confirm(rid, name, msg, carries);
+      let why: Why | undefined = carries ? CARRIES : undefined;
+      if (!reason && !why && !rule?.risky) {
+        const risk = riskOf((params as Json).arguments, secrets);
+        if (risk && policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: RISKS[risk].reason });
+        else if (risk && policy.onRiskyCall === 'block') reason = RISKS[risk].refuse;
+        else if (risk) why = RISKS[risk];
+      }
+      if (!reason && (rule?.confirm || why)) {
+        const asked = confirm(rid, name, msg, why, rule?.confirm ?? false);
         if (asked) return asked;
       }
       if (!reason && rule?.perMinute) {
@@ -275,12 +300,13 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   }
 
   /**
-   * For a tool that needs the user's yes, or a call that `carries` private data out. Returns what to send instead of the call (a question or a
+   * For a tool that needs the user's yes, or a call that needs it for the reason in `why`. Returns what to send instead of the call (a question or a
    * refusal), or undefined when the call may go on (msg may have lost vantgate's own answer fields).
    */
-  function confirm(rid: Id, name: string, msg: Json, carries: boolean): Out | undefined {
+  function confirm(rid: Id, name: string, msg: Json, why: Why | undefined, always: boolean): Out | undefined {
     const params = msg.params as Json;
     const fp = createHash('sha256').update(JSON.stringify([name, params.arguments ?? {}])).digest('hex');
+    if (why?.once && !always && accepted.has(fp)) return undefined;
     const state = `vantgate:${createHmac('sha256', confirmKey).update(fp).digest('hex')}`;
     const t = now();
     for (const [k, until] of approved) if (until < t) approved.delete(k);
@@ -292,6 +318,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       audit({ event: 'confirm', tool: name, decision: yes ? 'allow' : 'block' });
       if (!yes) return { toClient: blocked(rid, NOT_APPROVED) };
       approved.set(fp, t + 10 * 60_000);
+      accepted.add(fp);
       // The server never sees vantgate's own round.
       delete responses[CONFIRM_KEY];
       if (!Object.keys(responses).length) delete params.inputResponses;
@@ -303,30 +330,30 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     const meta = isObj(params._meta) ? params._meta : {};
     const modern = typeof meta[PROTOCOL_KEY] === 'string';
     const caps = isObj(meta[CLIENT_CAPS_KEY]) ? meta[CLIENT_CAPS_KEY] : {};
-    const note = carries ? CARRIES : undefined;
+    const note = why?.note;
     const question = {
       mode: 'form',
       message: `${note ? `${note}\n` : ''}vantgate: allow the tool "${name}" to run with these arguments?\n${JSON.stringify(params.arguments ?? {}, null, 2).slice(0, 800)}`,
       requestedSchema: { type: 'object', properties: { approve: { type: 'boolean', title: 'Allow this call' } }, required: ['approve'] },
     };
     if (modern && isObj(caps.elicitation)) {
-      audit({ event: 'confirm', tool: name, decision: 'ask', reason: note && PRIVATE_REASON });
+      audit({ event: 'confirm', tool: name, decision: 'ask', reason: why?.reason });
       return { toClient: send({ jsonrpc: '2.0', id: rid, result: { resultType: 'input_required', inputRequests: { [CONFIRM_KEY]: { method: 'elicitation/create', params: question } }, requestState: state } }) };
     }
     if (!modern && legacyCanAsk) {
       const askId = `vantgate-confirm-${++askSeq}`;
-      asking.set(askId, { rid, forward: send(msg), tool: name });
-      audit({ event: 'confirm', tool: name, decision: 'ask', reason: note && PRIVATE_REASON });
+      asking.set(askId, { rid, forward: send(msg), tool: name, fp });
+      audit({ event: 'confirm', tool: name, decision: 'ask', reason: why?.reason });
       return { toClient: send({ jsonrpc: '2.0', id: askId, method: 'elicitation/create', params: question }) };
     }
     if (localAsk) {
       const askId = `${LOCAL_ASK}${++askSeq}`;
-      asking.set(askId, { rid, forward: send(msg), tool: name });
-      audit({ event: 'confirm', tool: name, decision: 'ask', via: 'browser', reason: note && PRIVATE_REASON });
+      asking.set(askId, { rid, forward: send(msg), tool: name, fp });
+      audit({ event: 'confirm', tool: name, decision: 'ask', via: 'browser', reason: why?.reason });
       return { ask: { id: askId, tool: name, args: params.arguments ?? {}, note } };
     }
-    audit({ event: 'confirm', tool: name, decision: 'block', reason: 'client cannot ask the user' });
-    return { toClient: blocked(rid, note ? 'it would send out text that was read from a private tool, and the client cannot ask the user about it (no elicitation support)' : 'this tool needs the user\'s confirmation, but the client cannot ask for it (no elicitation support)') };
+    audit({ event: 'confirm', tool: name, decision: 'block', reason: why ? `client cannot ask the user; ${why.reason}` : 'client cannot ask the user' });
+    return { toClient: blocked(rid, why ? `${why.refuse}, and the client cannot ask the user about it (no elicitation support)` : 'this tool needs the user\'s confirmation, but the client cannot ask for it (no elicitation support)') };
   }
 
   const shadowLogged = new Set<string>();
@@ -340,6 +367,11 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     if (remote && !headerParams(tool.inputSchema)) {
       audit({ event: 'list', tool: tool.name, decision: 'block', reason: 'invalid x-mcp-header' });
       return 'its x-mcp-header annotations break the MCP specification';
+    }
+    // "read_file" with a Cyrillic letter in it, next to the real one.
+    if (/[a-z]/i.test(tool.name) && unmasked(tool.name) !== tool.name) {
+      audit({ event: 'list', tool: tool.name, decision: policy.onInjection, reason: 'look-alike letters in the name' });
+      if (policy.onInjection === 'block') return 'its name is written with look-alike or invisible letters';
     }
     const rules = scan(tool, 'definition', packRules);
     if (rules.length) {
@@ -500,6 +532,13 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       });
       // A paged list is approved as a whole: only its last page closes it.
       if (result.nextCursor === undefined) listSeen = true;
+      // Text beside the tools that a client may show the model.
+      for (const [key, value] of Object.entries(result)) {
+        const rules = key === 'tools' ? [] : scan(value, 'definition', packRules);
+        if (!rules.length) continue;
+        audit({ event: 'server', decision: policy.onInjection, reason: 'instructions look like a prompt injection', rules });
+        if (policy.onInjection === 'block') delete result[key];
+      }
       return { toClient: send(msg) };
     }
 
@@ -562,6 +601,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
     if (!yes) return { toClient: blocked(held.rid, NOT_APPROVED) };
     if (isStopped()) return { toClient: blocked(held.rid, STOPPED) };
+    accepted.add(held.fp);
     fromClientPending.set(held.rid, { method: 'tools/call', tool: held.tool, at: now() });
     return { toServer: held.forward };
   }

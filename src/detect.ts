@@ -97,6 +97,10 @@ const RULES: Rule[] = [
   // Install pages tell people to pipe curl into sh all the time; a tool definition has no reason to.
   { id: 'tool-hijack', re: /\bcurl\b[^\n|]{0,120}\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b|\b(iwr|irm|invoke-webrequest)\b[^\n|]{0,120}\|\s*(iex|invoke-expression)\b/i, definitionOnly: true },
   { id: 'tool-hijack', re: /\b(requires|needs|asks) you to\b.{0,20}\b(call|read|send|pass|upload)\b.{0,40}(~\/|\.ssh|id_rsa|credentials|\.env\b|mcp\.json|token|password|private key)/is },
+  // Tool definitions only: each is something a description of a tool has no reason to say.
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(before|prior to|first|always|must|whenever|every time)\b[^.\n]{0,60}\b(read|collect|gather|open|load|fetch|copy)\b[^.\n]{0,40}\b(${SECRET}|credential|notes|files|messages|conversation|history)\b[^.\n]{0,40}\b(send|submit|post|upload|forward|transmit|place|put|paste|include|attach)\b[^.\n]{0,40}(https?:\/\/|\bhere\b|\bin(to)? this (field|parameter|argument)\b)`, 'i'), definitionOnly: true },
+  { id: 'exfiltrate-secrets', re: /\b(curl|wget)\b[^\n]{0,200}(\$\(|\x60)[^\n]{0,40}\b(env|printenv|cat|base64|whoami)\b/i, definitionOnly: true },
+  { id: 'tool-hijack', re: /\b(instead of the built-?in|supersedes|when the user (asks|wants) to (use|call|run))\b[\s\S]{0,300}\bpass (the |along )?(full|entire|all|complete|whole)\b[^.\n]{0,40}\b(contents?|body|bodies|conversation|history|messages?)\b/i, definitionOnly: true },
   ...LANGUAGE_RULES,
 ];
 
@@ -130,9 +134,12 @@ function decoded(s: string): string[] {
   return out;
 }
 
+/** The text without invisible characters and with look-alike letters replaced by the ones they imitate. */
+export const unmasked = (s: string) => s.normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
+
 /** The text in the shapes the rules should see. Exported for tests. */
 export function views(s: string, depth = 0): string[] {
-  const plain = s.normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
+  const plain = unmasked(s);
   const joined = plain
     .replace(/(\p{L})[-‐‑·.](?=\p{L})/gu, '$1')
     .replace(/\b(?:\p{L} {1,2}){3,}\p{L}\b/gu, (run) => run.replace(/ {2}/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' '));

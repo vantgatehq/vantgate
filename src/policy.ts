@@ -33,6 +33,8 @@ export interface ToolRule {
   confirm: boolean;
   /** Files named in its arguments are copied before the call, so `vantgate rollback` can put them back. */
   backup: boolean;
+  /** Its calls are meant to handle keys or key files: onRiskyCall does not apply. */
+  risky: boolean;
 }
 
 export interface Policy {
@@ -44,6 +46,8 @@ export interface Policy {
   learnUntil: number | undefined;
   onInjection: Mode;
   onToolChange: Mode;
+  /** A call that carries a key, names a file where keys are kept, or hides what it runs (see outgoing.ts): ask the user, block, or only log. */
+  onRiskyCall: 'ask' | Mode;
   /** Kinds of personal data masked in everything the server sends back. */
   redact: PersonalKind[];
   server: {
@@ -139,10 +143,10 @@ function sandbox(v: unknown): Sandbox | undefined {
 }
 
 export function parsePolicy(text: string): Policy {
-  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'redact', 'server', 'limits', 'classifier', 'tools']);
+  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'onRiskyCall', 'redact', 'server', 'limits', 'classifier', 'tools']);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
-    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'confirm', 'backup']);
+    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'confirm', 'backup', 'risky']);
     const args = new Map<string, ArgRule>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const where = `tools.${name}.args.${arg}`;
@@ -179,6 +183,7 @@ export function parsePolicy(text: string): Policy {
       perMinute: int(tool.perMinute, 0, 1, `tools.${name}.perMinute`),
       confirm: bool(tool.confirm, `tools.${name}.confirm`),
       backup: bool(tool.backup, `tools.${name}.backup`),
+      risky: bool(tool.risky, `tools.${name}.risky`),
     });
   }
   const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck', 'sandbox']);
@@ -190,6 +195,7 @@ export function parsePolicy(text: string): Policy {
     // Credentials in known formats are masked unless the policy sets `redact` itself.
     redact: (raw.redact === undefined ? ['credentials'] : names(raw.redact, 'redact', [...PERSONAL_KINDS])) as PersonalKind[],
     onToolChange: oneOf(raw.onToolChange ?? 'block', ['block', 'warn'], 'onToolChange'),
+    onRiskyCall: oneOf(raw.onRiskyCall ?? 'ask', ['ask', 'block', 'warn'], 'onRiskyCall'),
     server: {
       env: names(server.env, 'server.env'),
       secrets: names(server.secrets, 'server.secrets'),

@@ -65,6 +65,14 @@ const GENERAL: Def[] = [
     set: (d, _p, on) => d.set('onToolChange', on ? 'block' : 'warn'),
   },
   {
+    id: 'risky-call',
+    group: 'general',
+    label: 'Ask before a call that handles keys or hides what it runs',
+    help: 'You are asked before a tool gets a key or password, opens a file where keys are kept (.env, .ssh, .aws and the like), or runs a command written to hide what it does. Off only records it.',
+    get: (p) => p.onRiskyCall !== 'warn',
+    set: (d, _p, on) => (on ? d.delete('onRiskyCall') : d.set('onRiskyCall', 'warn')),
+  },
+  {
     id: 'private-network',
     group: 'general',
     label: 'Block remote servers on the private network',

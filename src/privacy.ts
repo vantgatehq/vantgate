@@ -28,13 +28,13 @@ const CREDENTIALS = [
   /\bglpat-[A-Za-z0-9_-]{20,}/, // GitLab
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/, // Slack
   /\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}/, // Stripe
-  /\bsk-(?:ant-[a-z0-9]+-|proj-)?[A-Za-z0-9_-]{32,}/, // Anthropic, OpenAI
+  /\bsk-(?:ant-[a-z0-9]+-|proj-|(?=[a-z_-]{0,40}[A-Z\d]))[A-Za-z0-9_-]{32,}/, // Anthropic, OpenAI; not sk-learn-...
   /\bAIza[0-9A-Za-z_-]{35}/, // Google API key
   /\bnpm_[A-Za-z0-9]{36}\b/, // npm
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, // JWT
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/, // private key block
   /(?<=AccountKey=)[A-Za-z0-9+/=]{40,}/, // Azure storage
-  /(?<=authorization:\s*bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/i, // bearer header written out
+  /(?<=authorization:\s{0,9}bearer\s{1,9})[A-Za-z0-9._~+/-]{16,}=*/i, // bearer header written out
   /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+(?=@)/i, // password in a URL
   /\bhf_[A-Za-z0-9]{34,}/, // Hugging Face
   /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/, // SendGrid
@@ -63,7 +63,7 @@ const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
 // class repeated, so the scan stays linear on long text (patterns with an inner repeat were not: 144 s
 // on 200,000 letters); the callback decides whether the run is worth decoding.
 const DECODERS: [RegExp, (m: string) => string][] = [
-  [/[A-Za-z0-9+/_=-]{28,}/g, (m) => Buffer.from(m, 'base64').toString('utf8')], // base64
+  [/[A-Za-z0-9+/_=-]{28,}/g, (m) => m.split(/=(?=[^=])/).map((part) => Buffer.from(part, 'base64').toString('utf8')).join('\n')], // base64, also right after a name and "="
   [/[A-Za-z0-9+/=\r\n]{40,}/g, (m) => (/\n/.test(m) ? Buffer.from(m.replace(/\s/g, ''), 'base64').toString('utf8') : '')], // base64 broken into lines
   [/[0-9a-fA-F]{40,}/g, (m) => Buffer.from(m.length % 2 ? m.slice(1) : m, 'hex').toString('utf8')], // hex
   [/[A-Za-z0-9_.~+%-]{20,}/g, (m) => { if ((m.match(/%[0-9a-fA-F]{2}/g)?.length ?? 0) < 3) return ''; try { return decodeURIComponent(m); } catch { return ''; } }], // percent-encoding
@@ -82,7 +82,8 @@ export function* decoded(text: string): Generator<string> {
 
 const PATTERNS: Record<PersonalKind, { re: RegExp | RegExp[]; ok?: (m: string) => boolean }> = {
   credentials: { re: CREDENTIALS.map((r) => new RegExp(r.source, r.flags + 'g')) },
-  email: { re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
+  // At most 64 characters before the "@", as in the mail standard: without a limit, a long run without "@" took minutes.
+  email: { re: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
   // International numbers written with a leading +, and Korean mobile and landline numbers.
   phone: { re: /(?<![\w+])(?:\+\d{1,3}[ -]?\d{1,4}[ -]?\d{3,4}[ -]?\d{3,4}|0(?:1[016789]|2|[3-6][1-5])[ -]?\d{3,4}[ -]?\d{4})(?!\d)/g },
   // A card network prefix (Visa, Mastercard, Amex, JCB, Discover, UnionPay) and a valid Luhn
