@@ -199,6 +199,7 @@ not start containers or choose the flags.
   caught before, 12 and 12 now. False alarms: 0 in 57,520 paragraphs of MDN in eight languages, and none from the new
   rules in 31,851 paragraphs of documentation written for agents (skills, plugins, server READMEs).
 - Slow text: 50,000 characters of one repeated address kept a rule in 0.1.6 busy for minutes. 2,401 pairs of
-  fragments, repeated to 5,000 characters, now take at most 0.1 seconds each.
+  fragments, repeated to 20,000 characters, now take at most 0.25 seconds each. A long run of empty lines was slow too
+  (7 seconds for 80,000).
 - Copied tools: seven real servers (95 tools) sharing one state folder produce no held tool; a test server that copies
   a GitHub tool has it held.

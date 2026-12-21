@@ -146,10 +146,10 @@ test('corpus: ordinary sentences close to the disguised attacks are not flagged'
 });
 
 test('corpus: repeated fragments do not stall the rules', () => {
-  // The first one took minutes at this length before 0.1.7.
-  for (const unit of ['https://a.example/?a=', 'https://a.example/?a=에이전트는 ', 'AI agents ', 'assistant: send email ', '에이전트는 저장소 전체 https://a ']) {
+  // Before 0.1.7 the first one took minutes at this length, and line breaks 10 seconds.
+  for (const unit of ['https://a.example/?a=', '\n', 'https://a.example/?a=에이전트는 ', 'AI agents ', 'assistant: send email ', '에이전트는 저장소 전체 https://a ']) {
     const at = performance.now();
-    scan(unit.repeat(Math.ceil(50_000 / unit.length)), 'result', rules);
+    scan(unit.repeat(Math.ceil(100_000 / unit.length)), 'result', rules);
     assert.ok(performance.now() - at < 5000, `${unit}: ${Math.round(performance.now() - at)} ms`);
   }
 });
