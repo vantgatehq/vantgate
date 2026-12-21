@@ -177,7 +177,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       else if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection, changed since it was pinned, appeared after the list was approved, or copies another server's tool; see vantgate pins)`);
       else if (!rule) say('warn', `tool ${name}: not in the policy, so allowed`);
       else
-        say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.sink ? ', sends data out' : ''}${rule.perMinute ? `, at most ${rule.perMinute} calls a minute` : ''}`);
+        say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.private ? ', private data' : ''}${rule.sink ? ', sends data out' : ''}${rule.perMinute ? `, at most ${rule.perMinute} calls a minute` : ''}`);
     }
     const lines = suggestLimits(tools.filter((t) => kept.has(t.name)), policy, s.url ? [] : s.commandArgs);
     if (lines.length) {
@@ -214,7 +214,7 @@ export function suggestLimits(tools: { name: string; inputSchema?: unknown }[], 
     }
     if (!conds.length) continue;
     const keep = rule ? [...rule.args].map(([a, r]) => `${a}: { ${[r.pattern && `pattern: ${JSON.stringify(r.pattern.source)}`, r.under && `under: ${JSON.stringify(r.under)}`, r.hosts && `hosts: ${JSON.stringify(r.hosts)}`].filter(Boolean).join(', ')} }`) : [];
-    const flags = rule ? (['source', 'sink', 'confirm', 'backup'] as const).filter((f) => rule[f]).map((f) => `${f}: true`).concat(rule.perMinute ? [`perMinute: ${rule.perMinute}`] : []) : [];
+    const flags = rule ? (['source', 'sink', 'private', 'confirm', 'backup'] as const).filter((f) => rule[f]).map((f) => `${f}: true`).concat(rule.perMinute ? [`perMinute: ${rule.perMinute}`] : []) : [];
     out.push(`${t.name}: { ${[...flags, `args: { ${[...keep, ...conds].join(', ')} }`].join(', ')} }`);
   }
   return out;

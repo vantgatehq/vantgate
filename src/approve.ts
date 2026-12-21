@@ -10,7 +10,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 export interface Approvals {
-  ask(tool: string, args: unknown): Promise<boolean>;
+  /** `note` is vantgate's own sentence on why it asks, never text from a server. */
+  ask(tool: string, args: unknown, note?: string): Promise<boolean>;
   close(): void;
 }
 
@@ -20,7 +21,7 @@ export const showValue = (args: unknown) => JSON.stringify(args ?? {}, null, 2).
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>vantgate: approve a tool call?</title>
 <style>body{font:15px system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem}pre{background:#f4f4f4;padding:1rem;white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto}button{font-size:1rem;padding:.5rem 1.5rem;margin-right:1rem}</style>
-<h1>Allow this tool call?</h1><p>An AI tool wants to run <b id="tool"></b> with these arguments. Check every value before you allow it.</p>
+<h1>Allow this tool call?</h1><p>An AI tool wants to run <b id="tool"></b> with these arguments. Check every value before you allow it.</p><p><strong id="note"></strong></p>
 <pre id="args">loading...</pre><p><button id="yes">Allow once</button><button id="no">Deny</button></p><p id="done"></p>
 <script>
 const p = new URLSearchParams(location.hash.slice(1)), t = p.get('t'), id = p.get('id');
@@ -28,6 +29,7 @@ const call = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', header
 call('/request?id=' + encodeURIComponent(id)).then((r) => {
   if (r.error) { document.getElementById('args').textContent = r.error; return; }
   document.getElementById('tool').textContent = r.tool;
+  document.getElementById('note').textContent = r.note ?? '';
   document.getElementById('args').textContent = r.args;
 });
 for (const yes of [true, false]) document.getElementById(yes ? 'yes' : 'no').onclick = () => call('/answer', { id, yes }).then((r) => {
@@ -49,7 +51,7 @@ export function openInBrowser(url: string, failed: () => void) {
 /** open: false prints nothing and opens nothing (tests pass a function to receive the page address). */
 export function createApprovals({ open = true, timeoutMs }: { open?: boolean | ((url: string) => void); timeoutMs: number }): Approvals {
   const token = randomBytes(24).toString('hex');
-  const waiting = new Map<string, { tool: string; args: string; done: (yes: boolean) => void }>();
+  const waiting = new Map<string, { tool: string; args: string; note: string | undefined; done: (yes: boolean) => void }>();
   let seq = 0;
   let host = '';
   let ready: Promise<void> | undefined;
@@ -66,7 +68,7 @@ export function createApprovals({ open = true, timeoutMs }: { open?: boolean | (
     if (!tokenOk(req)) return json(res, 403, { error: 'missing or wrong token' });
     if (req.method === 'GET' && url.pathname === '/request') {
       const w = waiting.get(url.searchParams.get('id') ?? '');
-      return w ? json(res, 200, { tool: w.tool, args: w.args }) : json(res, 404, { error: 'This call was already answered or timed out.' });
+      return w ? json(res, 200, { tool: w.tool, args: w.args, note: w.note }) : json(res, 404, { error: 'This call was already answered or timed out.' });
     }
     if (req.method === 'POST' && url.pathname === '/answer') {
       let body = '';
@@ -87,7 +89,7 @@ export function createApprovals({ open = true, timeoutMs }: { open?: boolean | (
   server.unref();
 
   return {
-    async ask(tool, args) {
+    async ask(tool, args, note) {
       ready ??= new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok)).then(() => void (host = `127.0.0.1:${(server.address() as { port: number }).port}`));
       await ready;
       const id = String(++seq);
@@ -98,7 +100,7 @@ export function createApprovals({ open = true, timeoutMs }: { open?: boolean | (
           waiting.delete(id);
           resolve(yes);
         };
-        waiting.set(id, { tool, args: showValue(args), done: finish });
+        waiting.set(id, { tool, args: showValue(args), note, done: finish });
         // The token rides in the fragment, which the browser never sends to a server or in a Referer.
         const url = `http://${host}/#t=${token}&id=${id}`;
         if (typeof open === 'function') return open(url);

@@ -24,6 +24,8 @@ export interface ToolRule {
   source: boolean;
   /** It can send data out (mail, HTTP, posting): refused once the session is tainted. */
   sink: boolean;
+  /** Its results are the user's own data: a `sink` call that carries a piece of them needs the user's yes. */
+  private: boolean;
   /** At most this many calls in any 60 seconds; 0 means no limit. */
   perMinute: number;
   /** Every call needs the user's yes, asked through the client (elicitation), bound to the exact arguments. */
@@ -126,7 +128,7 @@ export function parsePolicy(text: string): Policy {
   const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'redact', 'server', 'limits', 'classifier', 'tools']);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
-    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'perMinute', 'confirm', 'backup']);
+    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'confirm', 'backup']);
     const args = new Map<string, ArgRule>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const where = `tools.${name}.args.${arg}`;
@@ -159,6 +161,7 @@ export function parsePolicy(text: string): Policy {
       args,
       source: bool(tool.source, `tools.${name}.source`),
       sink: bool(tool.sink, `tools.${name}.sink`),
+      private: bool(tool.private, `tools.${name}.private`),
       perMinute: int(tool.perMinute, 0, 1, `tools.${name}.perMinute`),
       confirm: bool(tool.confirm, `tools.${name}.confirm`),
       backup: bool(tool.backup, `tools.${name}.backup`),

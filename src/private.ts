@@ -1,0 +1,160 @@
+// Remembers what tools marked `private` returned, and recognizes it in the arguments of a tool that sends
+// data out, on this server or another one that shares the state folder. Only fingerprints are kept: hashes of
+// overlapping 32-byte pieces of the text without spaces, punctuation and case (winnowing, so any copied run of
+// 48 bytes is found: about 48 letters, or 16 Korean syllables), and of numbers of nine digits or more.
+// shortcut: a retold, translated or encrypted text, short facts (a name, a date) and pieces sent in separate
+// calls are not recognized; `confirm: true` on the sending tool covers those.
+
+import { createHmac, randomBytes } from 'node:crypto';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { views } from './detect.ts';
+import { type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
+
+const PIECE = 32;
+const WINDOW = 17;
+const MAX_PRINTS = 2_000_000;
+const MAX_FILE = 24 * 1024 * 1024;
+
+export interface PrivateMemory {
+  /** Remembers a result. */
+  add(result: unknown): void;
+  /** Whether the arguments of a call carry something remembered. */
+  carried(args: unknown): boolean;
+}
+
+/** Every string and number with the name it is under; the names themselves come with '' as theirs. */
+function* leaves(v: unknown, key = '-'): Generator<[string, string | number]> {
+  if (typeof v === 'string' || typeof v === 'number') yield [key, v];
+  else if (Array.isArray(v)) for (const x of v) yield* leaves(x, key);
+  else if (typeof v === 'object' && v !== null)
+    for (const [k, x] of Object.entries(v)) {
+      yield ['', k];
+      yield* leaves(x, k);
+    }
+}
+
+/** Every 32-byte piece's hash, or with `winnow` only the smallest of each 17 in a row. */
+export function pieces(text: string, seed: number, winnow: boolean): number[] {
+  const b = Buffer.from(text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), 'utf8');
+  const out: number[] = [];
+  let h1 = 0;
+  let h2 = 0;
+  let p1 = 1;
+  let p2 = 1;
+  for (let i = 0; i < PIECE; i++) (p1 = Math.imul(p1, 0x01000193)), (p2 = Math.imul(p2, 0x5bd1e995));
+  const recent = new Float64Array(WINDOW);
+  let min = -1; // index of the smallest hash in the window
+  let last = -1; // the one kept last
+  for (let i = 0; i < b.length; i++) {
+    h1 = (Math.imul(h1, 0x01000193) + b[i]! + 1) | 0;
+    h2 = (Math.imul(h2, 0x5bd1e995) + b[i]! + 1) | 0;
+    if (i >= PIECE) {
+      h1 = (h1 - Math.imul(p1, b[i - PIECE]! + 1)) | 0;
+      h2 = (h2 - Math.imul(p2, b[i - PIECE]! + 1)) | 0;
+    }
+    if (i < PIECE - 1) continue;
+    let x = Math.imul(h1 ^ (h1 >>> 15) ^ seed, 0x2c1b3c6d);
+    x = Math.imul(x ^ (x >>> 12), 0x297a2d39);
+    const print = ((x ^ (x >>> 15)) >>> 0) * 0x200000 + ((h2 ^ (h2 >>> 13)) >>> 11);
+    if (!winnow) {
+      out.push(print);
+      continue;
+    }
+    const n = i - PIECE + 1;
+    recent[n % WINDOW] = print;
+    if (min >= 0 && min > n - WINDOW) {
+      if (print <= recent[min % WINDOW]!) min = n;
+    } else {
+      min = Math.max(0, n - WINDOW + 1);
+      for (let j = min + 1; j <= n; j++) if (recent[j % WINDOW]! <= recent[min % WINDOW]!) min = j;
+    }
+    if (min !== last && (n >= WINDOW - 1 || i === b.length - 1)) out.push(recent[(last = min) % WINDOW]!);
+  }
+  return out;
+}
+
+const LONG_NUMBER = /(?<![\p{L}\d])\+?\d(?:[ .-]?\d){8,}(?![\p{L}\d])/gu;
+// Dates (20261221...), Unix times and 123456789 are everywhere and say nothing.
+const TIME = /^((19|20)\d\d(0[1-9]|1[0-2])([0-2]\d|3[01])\d*|1[5-9]\d{8}(\d{3}|\d{6})?)$/;
+const numbersIn = (v: string | number) => (String(v).match(LONG_NUMBER) ?? []).map((n) => n.replace(/\D/g, '')).filter((n) => !TIME.test(n) && !'012345678901234567890'.includes(n));
+// A reply has to name the message or thread it answers.
+const ID_KEY = /(^|[_-])ids?$|Ids?$/;
+
+export function createPrivateMemory(key: Buffer, share?: { write(prints: number[]): void; read(): number[] }): PrivateMemory {
+  const known = new Set<number>();
+  const seed = createHmac('sha256', key).update('pieces').digest().readInt32LE(0);
+  const numberPrint = (n: string) => Number(createHmac('sha256', key).update(n).digest().readBigUInt64LE(0) >> 11n);
+  const learn = (prints: Iterable<number>) => {
+    for (const p of prints) known.add(p);
+    // The oldest go first: a Set keeps the order things were added in.
+    for (const p of known) if (known.size <= MAX_PRINTS) break; else known.delete(p);
+  };
+  return {
+    add(result) {
+      const prints = new Set<number>();
+      for (const [, v] of leaves(result)) {
+        if (typeof v === 'string') for (const p of pieces(v, seed, true)) prints.add(p);
+        for (const n of numbersIn(v)) prints.add(numberPrint(n));
+      }
+      const fresh = [...prints].filter((p) => !known.has(p));
+      learn(fresh);
+      if (fresh.length) share?.write(fresh);
+    },
+    carried(args) {
+      if (share) learn(share.read());
+      if (!known.size) return false;
+      const all = [...leaves(args)];
+      const strings = (names: boolean) => all.flatMap(([k, v]) => (typeof v === 'string' && (names || k !== '') ? [v] : []));
+      // The pieces of a text split over several arguments are looked at together too.
+      for (const t of [...strings(true), strings(false).join(' ')]) for (const v of views(t)) if (pieces(v, seed, false).some((p) => known.has(p))) return true;
+      return all.some(([k, v]) => !ID_KEY.test(k) && (typeof v === 'string' ? views(v) : [v]).some((x) => numbersIn(x).some((n) => known.has(numberPrint(n)))));
+    },
+  };
+}
+
+/** The key of the shared fingerprints, kept by the system's keystore where there is one. */
+function sharedKey(file: string, store: Keystore): Buffer {
+  if (!existsSync(file)) {
+    const plain = JSON.stringify({ key: randomBytes(32).toString('base64') });
+    try {
+      writeFileSync(file, seal(file, plain, undefined, store) ?? plain, { mode: 0o600, flag: 'wx' });
+    } catch {
+      // another proxy made it first
+    }
+  }
+  return Buffer.from(JSON.parse(unseal(file, readFileSync(file, 'utf8'), store)).key, 'base64');
+}
+
+/** The memory shared by the proxies of one state folder: what was read since `since`. */
+export function openPrivateMemory(dir: string, since: number, store: Keystore = systemKeystore): PrivateMemory {
+  const file = join(dir, 'private-prints.txt');
+  if (existsSync(file) && statSync(file).mtimeMs < since) rmSync(file, { force: true });
+  let offset = 0;
+  const write = (prints: number[]) => {
+    // shortcut: a full file starts over, so other servers forget what was read long ago; this one keeps it in memory.
+    if (existsSync(file) && statSync(file).size > MAX_FILE) rmSync(file, { force: true });
+    appendFileSync(file, `${Date.now()} ${prints.map((p) => p.toString(36)).join(' ')}\n`, { mode: 0o600 });
+  };
+  const read = () => {
+    if (!existsSync(file)) return [];
+    const size = statSync(file).size;
+    if (size < offset) offset = 0;
+    if (size === offset) return [];
+    const b = Buffer.alloc(size - offset);
+    const fd = openSync(file, 'r');
+    try {
+      readSync(fd, b, 0, b.length, offset);
+    } finally {
+      closeSync(fd);
+    }
+    const text = b.toString('latin1');
+    const end = text.lastIndexOf('\n') + 1; // a line still being written is read next time
+    offset += end;
+    return text.slice(0, end).split('\n').flatMap((l) => {
+      const [at, ...prints] = l.split(' ');
+      return Number(at) >= since ? prints.map((p) => parseInt(p, 36)) : [];
+    });
+  };
+  return createPrivateMemory(sharedKey(join(dir, 'private-key.json'), store), { write, read });
+}

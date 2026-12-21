@@ -23,6 +23,7 @@ import { login, logout, openLoginPage, openTokens } from './oauth.ts';
 import { onboard } from './onboard.ts';
 import { checkPackages } from './packages.ts';
 import { protectPaths } from './paths.ts';
+import { openPrivateMemory } from './private.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { toOtlp } from './otlp.ts';
@@ -397,6 +398,7 @@ async function runProxy() {
         set: () => writeFileSync(taintFile, JSON.stringify({ at: Date.now(), server: setup.server }) + '\n'),
       },
       policy,
+      privateMemory: [...policy.tools.values()].some((r) => r.private) ? openPrivateMemory(setup.dir, since) : undefined,
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
       localAsk: !process.env.VANTGATE_NO_BROWSER && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
       packRules: currentPack(pkgRoot, setup.dir).rules,
@@ -493,9 +495,9 @@ async function runProxy() {
     }
     if (out.ask) {
       // The client cannot ask the user (no elicitation): ask on a page in the local browser instead.
-      const { id, tool, args } = out.ask;
+      const { id, tool, args, note } = out.ask;
       approvals ??= createApprovals({ timeoutMs: Math.max(5, policy.limits.callTimeoutSeconds - 5) * 1000 });
-      void approvals.ask(tool, args).then((yes) => write(gate.answer(id, yes)));
+      void approvals.ask(tool, args, note).then((yes) => write(gate.answer(id, yes)));
       return;
     }
     if (out.toServer !== undefined) toServer(out.toServer);

@@ -203,3 +203,14 @@ not start containers or choose the flags.
   (7 seconds for 80,000).
 - Copied tools: seven real servers (95 tools) sharing one state folder produce no held tool; a test server that copies
   a GitHub tool has it held.
+
+## Private data leaving through another tool (2026-12-21)
+
+- Any run of 48 bytes copied from a remembered text is found, checked at every position of a 3,000-character text,
+  and through capital letters, new line breaks, base64, percent-encoding, hyphens and a split over arguments.
+- Two real servers with one state folder (filesystem reads a file, everything's `echo` stands in for a sending tool):
+  the copied Korean sentence, the account number written with other separators and the base64 form are stopped;
+  a greeting goes through. The file's text is not in the state folder, and the key is sealed with Windows DPAPI.
+- False questions: after remembering 9.6 million characters of MDN, 79 of 22,016 paragraphs from unrelated documents
+  would be asked about, mostly the same links and code samples. Remembering 6 MB takes about 0.4 seconds.
+- Not recognized, by design: a text retold or translated, short facts, encryption, pieces sent in separate calls.

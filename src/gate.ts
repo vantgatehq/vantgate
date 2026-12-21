@@ -4,6 +4,7 @@ import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
+import { createPrivateMemory, type PrivateMemory } from './private.ts';
 import { headerParams } from './xheaders.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
 
@@ -27,6 +28,8 @@ export interface GateOptions {
   now?: () => number;
   /** Taint shared with the other proxies in the same state folder, so one server's untrusted read blocks every server's sink tools. */
   sharedTaint?: { get(): boolean; set(): void };
+  /** What tools marked `private` returned (see private.ts); shared with the other proxies like the taint. */
+  privateMemory?: PrivateMemory;
   /** Tool names other servers in the same state folder already offer (tool shadowing check). */
   otherTools?: ReadonlyMap<string, string>;
   /** The caller can ask the user itself (a page in the local browser) when the client cannot: see Out.ask. */
@@ -43,7 +46,7 @@ export interface Out {
   /** A result the built-in rules passed, for policy.classifier: send toClient if it is judged benign, else `blocked`. */
   classify?: { text: string; method: string; tool?: string; blocked: string };
   /** A call held for the user's yes, which the caller asks for itself; give the answer to gate.answer(id, yes). */
-  ask?: { id: string; tool: string; args: unknown };
+  ask?: { id: string; tool: string; args: unknown; note?: string };
 }
 
 /**
@@ -101,6 +104,8 @@ const SERVER_CHANGED = "the server's name or version changed after it was first 
 const ASKS_FORBIDDEN = 'the server asked the client for something vantgate does not allow';
 const REDACTED = '[redacted by vantgate]';
 const CONFIRM_KEY = 'vantgate_confirm';
+const PRIVATE_REASON = 'carries data read from a private tool';
+const CARRIES = 'This call would send out text or numbers that came from one of your private tools.';
 const NOT_APPROVED = 'the user did not approve this call';
 const LOCAL_ASK = 'vantgate-local-'; // held calls the local browser page answers; a client cannot answer these ids
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
@@ -111,7 +116,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, otherTools = new Map(), localAsk = false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), otherTools = new Map(), localAsk = false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
@@ -235,8 +240,9 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       tool = name;
       const rule = policy.tools.get(name);
       let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (rule?.sink && isTainted() ? TAINTED : undefined);
-      if (!reason && rule?.confirm) {
-        const asked = confirm(rid, name, msg);
+      const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
+      if (!reason && (rule?.confirm || carries)) {
+        const asked = confirm(rid, name, msg, carries);
         if (asked) return asked;
       }
       if (!reason && rule?.perMinute) {
@@ -255,10 +261,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   }
 
   /**
-   * For a tool that needs the user's yes. Returns what to send instead of the call (a question or a
+   * For a tool that needs the user's yes, or a call that `carries` private data out. Returns what to send instead of the call (a question or a
    * refusal), or undefined when the call may go on (msg may have lost vantgate's own answer fields).
    */
-  function confirm(rid: Id, name: string, msg: Json): Out | undefined {
+  function confirm(rid: Id, name: string, msg: Json, carries: boolean): Out | undefined {
     const params = msg.params as Json;
     const fp = createHash('sha256').update(JSON.stringify([name, params.arguments ?? {}])).digest('hex');
     const state = `vantgate:${createHmac('sha256', confirmKey).update(fp).digest('hex')}`;
@@ -283,29 +289,30 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     const meta = isObj(params._meta) ? params._meta : {};
     const modern = typeof meta[PROTOCOL_KEY] === 'string';
     const caps = isObj(meta[CLIENT_CAPS_KEY]) ? meta[CLIENT_CAPS_KEY] : {};
+    const note = carries ? CARRIES : undefined;
     const question = {
       mode: 'form',
-      message: `vantgate: allow the tool "${name}" to run with these arguments?\n${JSON.stringify(params.arguments ?? {}, null, 2).slice(0, 800)}`,
+      message: `${note ? `${note}\n` : ''}vantgate: allow the tool "${name}" to run with these arguments?\n${JSON.stringify(params.arguments ?? {}, null, 2).slice(0, 800)}`,
       requestedSchema: { type: 'object', properties: { approve: { type: 'boolean', title: 'Allow this call' } }, required: ['approve'] },
     };
     if (modern && isObj(caps.elicitation)) {
-      audit({ event: 'confirm', tool: name, decision: 'ask' });
+      audit({ event: 'confirm', tool: name, decision: 'ask', reason: note && PRIVATE_REASON });
       return { toClient: send({ jsonrpc: '2.0', id: rid, result: { resultType: 'input_required', inputRequests: { [CONFIRM_KEY]: { method: 'elicitation/create', params: question } }, requestState: state } }) };
     }
     if (!modern && legacyCanAsk) {
       const askId = `vantgate-confirm-${++askSeq}`;
       asking.set(askId, { rid, forward: send(msg), tool: name });
-      audit({ event: 'confirm', tool: name, decision: 'ask' });
+      audit({ event: 'confirm', tool: name, decision: 'ask', reason: note && PRIVATE_REASON });
       return { toClient: send({ jsonrpc: '2.0', id: askId, method: 'elicitation/create', params: question }) };
     }
     if (localAsk) {
       const askId = `${LOCAL_ASK}${++askSeq}`;
       asking.set(askId, { rid, forward: send(msg), tool: name });
-      audit({ event: 'confirm', tool: name, decision: 'ask', via: 'browser' });
-      return { ask: { id: askId, tool: name, args: params.arguments ?? {} } };
+      audit({ event: 'confirm', tool: name, decision: 'ask', via: 'browser', reason: note && PRIVATE_REASON });
+      return { ask: { id: askId, tool: name, args: params.arguments ?? {}, note } };
     }
     audit({ event: 'confirm', tool: name, decision: 'block', reason: 'client cannot ask the user' });
-    return { toClient: blocked(rid, 'this tool needs the user\'s confirmation, but the client cannot ask for it (no elicitation support)') };
+    return { toClient: blocked(rid, note ? 'it would send out text that was read from a private tool, and the client cannot ask the user about it (no elicitation support)' : 'this tool needs the user\'s confirmation, but the client cannot ask for it (no elicitation support)') };
   }
 
   const shadowLogged = new Set<string>();
@@ -509,6 +516,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       // counts like its tool's; a task vantgate did not see start is treated as untrusted.
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
       if (!viaTool || policy.tools.get(request.tool!)?.source) taint();
+      if (viaTool && policy.tools.get(request.tool!)?.private) privateMemory.add(msg.result ?? msg.error);
       const rules = scan(msg.result ?? msg.error, 'result', packRules);
       if (rules.length) {
         taint();
