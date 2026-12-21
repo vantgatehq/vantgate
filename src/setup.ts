@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { runnerPackages } from './configs.ts';
 import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
 
@@ -19,8 +20,17 @@ export interface Setup {
   commandArgs: string[];
   /** The server command line, or its URL for a remote server; names its pins file. */
   server: string;
+  /** The server without version and arguments, to tell another copy of it from another program. */
+  program: string;
   /** A remote MCP server (Streamable HTTP) instead of a command. */
   url: string | undefined;
+}
+
+/** What runs, without version and arguments: the same program started twice may offer the same tools. */
+function programOf(url: string | undefined, cmd: string[]): string {
+  if (url !== undefined) return url.replace(/[?#].*$/s, '');
+  const packages = runnerPackages(cmd).map((p) => `${p.ecosystem}:${p.ecosystem === 'image' ? p.name.replace(/@.*$|:[^/:]*$/, '') : p.name}`);
+  return packages.join(' ') || [cmd[0], cmd.slice(1).find((a) => !a.startsWith('-'))].join(' ');
 }
 
 export function resolveSetup(options: { policy?: string; dir?: string; url?: string }, positionals: string[]): Setup {
@@ -40,6 +50,7 @@ export function resolveSetup(options: { policy?: string; dir?: string; url?: str
     command,
     commandArgs,
     server,
+    program: programOf(options.url, positionals),
     url: options.url,
   };
 }

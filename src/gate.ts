@@ -311,7 +311,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   const shadowLogged = new Set<string>();
   function checkTool(tool: Json & { name: string }): string | undefined {
     // A tool named like one another server offers can take calls meant for that one (tool shadowing).
-    // shortcut: warned in the audit log and doctor only, not blocked; block when names carry a server prefix.
+    // The name alone is only warned about: many servers have a "search". A copied definition is held (see pins.ts).
     if (otherTools.has(tool.name) && !shadowLogged.has(tool.name)) {
       shadowLogged.add(tool.name);
       audit({ event: 'list', tool: tool.name, decision: 'warn', reason: 'another server in this settings folder has a tool with the same name' });
@@ -327,6 +327,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     }
     const acceptNew = (pins.startSize === 0 && !listSeen) || policy.tools.has(tool.name);
     const state = pins.check(tool, acceptNew);
+    if (state === 'copied') {
+      audit({ event: 'list', tool: tool.name, decision: policy.onToolChange, reason: 'definition copied from another server' });
+      if (policy.onToolChange === 'block') return 'it copies a tool that another server already offers, so calls meant for that one could end up here; approve it with vantgate pins if you want both';
+    }
     if (state === 'added') {
       audit({ event: 'list', tool: tool.name, decision: policy.onToolChange, reason: 'tool added after the list was approved' });
       if (policy.onToolChange === 'block') return 'it appeared after the tool list was first approved; name it in the policy to allow it';

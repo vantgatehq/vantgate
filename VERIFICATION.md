@@ -186,3 +186,19 @@ by running each directly and through Vantgate with `scripts/compat.mjs` (2026-12
 The container is what isolates the server; Vantgate still checks the messages. Vantgate itself does
 not start containers or choose the flags.
 
+
+## Malicious packages, disguised attacks and copied tools (2026-12-21)
+
+- Malware list: `postmark-mcp@1.0.16` and `zotero-mcp-server==0.18.1`, both real hijacked or malicious
+  releases, are found by a live lookup, in 0.5 to 0.7 seconds; nine other releases are not reported.
+  The refusal was tested with a harmless script whose arguments named the malicious package: it did not run.
+  Limits: a release nobody has reported yet passes (with a warning in its first 72 hours), so do
+  dependencies, container images and servers that are not started by a package runner.
+- Disguised attacks: `test/corpus/attacks-disguised.json` (12, used to write the rules) and
+  `attacks-disguised-fresh.json` (20, committed before the rules and not used for them, by the same author): 0 and 1
+  caught before, 12 and 12 now. False alarms: 0 in 57,520 paragraphs of MDN in eight languages, and none from the new
+  rules in 31,851 paragraphs of documentation written for agents (skills, plugins, server READMEs).
+- Slow text: 50,000 characters of one repeated address kept a rule in 0.1.6 busy for minutes. 2,401 pairs of
+  fragments, repeated to 5,000 characters, now take at most 0.1 seconds each.
+- Copied tools: seven real servers (95 tools) sharing one state folder produce no held tool; a test server that copies
+  a GitHub tool has it held.

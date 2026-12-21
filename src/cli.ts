@@ -44,7 +44,7 @@ const USAGE = `usage:
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   vantgate verify-log [--dir <state dir>]
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
-  vantgate pins [--accept <tool>] [--dir <state dir>] -- <server command>   (tools held back because they changed or were added)
+  vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
   vantgate audit [--user] [<project folder>]   (checks the MCP servers in client config files)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
   vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules)
@@ -90,7 +90,7 @@ if (argv[0] === 'feedback') {
 const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -202,17 +202,19 @@ if (sub === 'init') {
   process.stdout.write(JSON.stringify(toOtlp(readFileSync(setup.auditFile, 'utf8'), version)) + '\n');
 } else if (sub === 'pins') {
   if (!existsSync(setup.pinsFile)) fail('no pins for this server yet; run it through vantgate first (give the same command after --)');
-  const pins = openPins(setup.pinsFile, setup.server);
-  const name = args.values.accept;
-  if (name !== undefined) {
-    if (!pins.accept(name)) fail(`"${name}" is not held back`);
-    openAudit(setup.auditFile)({ event: 'policy-change', via: 'pins', tool: name, change: 'accepted' });
-    process.stdout.write(`accepted the current definition of ${name}; restart the client or list tools again to see it\n`);
+  const pins = openPins(setup.pinsFile, setup.server, { program: setup.program });
+  const names = args.values['accept-all'] ? [...pins.pending().keys()] : args.values.accept !== undefined ? [args.values.accept] : [];
+  if (names.length) {
+    for (const name of names) {
+      if (!pins.accept(name)) fail(`"${name}" is not held back`);
+      openAudit(setup.auditFile)({ event: 'policy-change', via: 'pins', tool: name, change: 'accepted' });
+      process.stdout.write(`accepted the current definition of ${name}; restart the client or list tools again to see it\n`);
+    }
   } else {
     const held = pins.pending();
     if (!held.size) process.stdout.write('no tools are held back\n');
-    for (const [n, kind] of held) process.stdout.write(`${n}  ${kind === 'changed' ? 'definition changed after it was approved' : 'added after the tool list was approved'}\n`);
-    if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>\n');
+    for (const [n, kind] of held) process.stdout.write(`${n}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies a tool another server already offers' : 'added after the tool list was approved'}\n`);
+    if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>  (--accept-all approves every one listed)\n');
   }
 } else if (sub === 'verify-log') {
   const check = verifyAudit(setup.auditFile);
@@ -398,7 +400,7 @@ async function runProxy() {
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
       localAsk: !process.env.VANTGATE_NO_BROWSER && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
       packRules: currentPack(pkgRoot, setup.dir).rules,
-      pins: openPins(setup.pinsFile, setup.server),
+      pins: openPins(setup.pinsFile, setup.server, { program: setup.program }),
       // shortcut: read once at start; a server added to the folder later is seen on the next restart.
       otherTools: otherServersTools(setup.dir, setup.pinsFile),
       audit,

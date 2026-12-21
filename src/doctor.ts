@@ -108,7 +108,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   } catch {
     return; // already reported above
   }
-  const pins = openPins(s.pinsFile, s.server, { readOnly: true });
+  const pins = openPins(s.pinsFile, s.server, { readOnly: true, program: s.program });
   const otherTools = otherServersTools(s.dir, s.pinsFile);
   const gate = createGate({ policy, pins, audit: () => {}, otherTools, remote: Boolean(s.url) });
   const replies = new Map<number, { raw: unknown; passed?: string }>();
@@ -174,7 +174,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       const rule = policy.tools.get(name);
       if (!rule && policy.default === 'deny') say('info', `tool ${name}: not in the policy, so blocked and hidden`);
       else if (rule?.action === 'deny') say('info', `tool ${name}: denied by the policy, so hidden`);
-      else if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection, changed since it was pinned, or appeared after the list was approved; see vantgate pins)`);
+      else if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection, changed since it was pinned, appeared after the list was approved, or copies another server's tool; see vantgate pins)`);
       else if (!rule) say('warn', `tool ${name}: not in the policy, so allowed`);
       else
         say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.sink ? ', sends data out' : ''}${rule.perMinute ? `, at most ${rule.perMinute} calls a minute` : ''}`);

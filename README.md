@@ -196,6 +196,8 @@ Setup leaves some servers as they are and says why: remote servers that send the
 
 5. Pin the server package to one exact release (`npx -y name@1.2.3`, `uvx name==1.2.3`, `docker run image@sha256:...`). Without a version, a package runner fetches whatever is newest on every start, so a hijacked release would run on your machine the next time. Vantgate warns when it starts such a server, `vantgate audit` and `doctor` point it out, and `server.requirePinned: true` in the policy makes vantgate refuse to start it. If the server then reports a different name or version than the one pinned on first use, its calls are blocked (`onToolChange`).
 
+   Before it starts such a package, Vantgate also asks the public malware list at osv.dev about it, and refuses to start a release reported as malicious. It warns about a release less than 72 hours old, because a hijacked one may not be reported yet. Only the package's name and version are sent, to osv.dev and to npm or PyPI. If the list cannot be reached, the server starts with a warning. The package's own dependencies are not checked. Turn it off with `server.malwareCheck: false`.
+
 ### Checking the MCP configs on your machine
 
 Some IDEs start the MCP servers named in a project's config file as soon as you open the folder, so a cloned repository can run code on your machine. Check a project before you open it in such an IDE, and check your own client configs with `--user`:
@@ -300,7 +302,7 @@ The server receives only the basic variables it needs to run (such as `PATH`) pl
 - `audit.jsonl`: the decision log. One line per decision with the tool name, allow or block, and the reason. Argument values are never logged. Each line contains the hash of the line before it.
 - `audit.jsonl.head`: the hash of the last line and the line count, so truncation is detected too.
 - `pins-*.json`: hashes of the approved tool definitions and of the server's name and version, and of tools held back because they changed or were added. `vantgate pins -- <server command>` lists the held-back tools; after reading a tool in the server, `vantgate pins --accept <tool> -- <server command>` approves exactly the definition that was held back. A server whose name or version changed is approved by deleting its pins file.
-- If another server in the same state folder already offers a tool with the same name, the audit log and `vantgate doctor` warn about it (tool shadowing: calls meant for one server may reach the other). It is a warning only, so two copies of one server on different folders also trigger it.
+- If another server in the same state folder already offers a tool with the same name, the audit log and `vantgate doctor` warn about it (tool shadowing: calls meant for one server may reach the other). The name alone is only a warning. A new tool whose description also repeats the other server's is held back until you approve it with `vantgate pins --accept`; the same package started twice, or in another version, is not.
 
 To check that the log hasn't been altered:
 
