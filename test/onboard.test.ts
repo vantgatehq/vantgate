@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, parse } from 'node:path';
+import { createInterface } from 'node:readline';
+import { test } from 'node:test';
+import { unwrapConfig, userFiles, wrapConfig } from '../src/configs.ts';
+import { passEnv } from '../src/onboard.ts';
+import { parsePolicy } from '../src/policy.ts';
+import { locationProblems, resolveSetup } from '../src/setup.ts';
+
+const root = join(import.meta.dirname, '..');
+const CLI = process.env.VANTGATE_CLI ?? join(root, 'src/cli.ts');
+const win = process.platform === 'win32';
+
+/** A user account in a temp folder, with `vantgate` installed on its PATH. */
+function account() {
+  const home = mkdtempSync(join(tmpdir(), 'vantgate-home-'));
+  const bin = join(home, 'bin');
+  mkdirSync(bin);
+  if (win) writeFileSync(join(bin, 'vantgate.cmd'), `@"${process.execPath}" "${CLI}" %*\r\n`);
+  else {
+    writeFileSync(join(bin, 'vantgate'), `#!/bin/sh\nexec "${process.execPath}" "${CLI}" "$@"\n`);
+    chmodSync(join(bin, 'vantgate'), 0o755);
+  }
+  const state = join(home, 'state');
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), VANTGATE_HOME: state };
+  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path')!;
+  env[pathKey] = bin + delimiter + env[pathKey];
+  const [claude, desktop, cursor, , windsurf] = userFiles(home, process.platform, env) as [string, string, string, string, string];
+  for (const f of [desktop, cursor, windsurf]) mkdirSync(dirname(f), { recursive: true });
+  const run = (...a: string[]) => {
+    const r = spawnSync(process.execPath, [CLI, ...a], { encoding: 'utf8', cwd: home, env });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+  return { home, state, env, pathKey, claude, desktop, cursor, windsurf, run };
+}
+
+test('setup: wraps every client config, the wrapped server really works, and undo restores the files', async () => {
+  const a = account();
+  const fake = join(root, 'test', 'fake-server.ts');
+  const claude = JSON.stringify({ numStartups: 7, mcpServers: { files: { command: process.execPath, args: [fake], env: { MY_TOKEN: 'value-not-to-print' } } }, projects: { '/p': { mcpServers: { deep: { type: 'http', url: 'https://mcp.example.com/mcp' } } } } }, null, 2);
+  const cursor = '{\n\t"mcpServers": {\n\t\t"old": {\n\t\t\t"url": "https://a.example/sse"\n\t\t},\n\t\t"own": {\n\t\t\t"url": "https://b.example/mcp",\n\t\t\t"headers": {\n\t\t\t\t"Authorization": "Bearer x"\n\t\t\t}\n\t\t}\n\t}\n}\n';
+  const windsurf = JSON.stringify({ mcpServers: { w: { serverUrl: 'https://w.example/mcp' } } }, null, 4) + '\n';
+  writeFileSync(a.claude, claude, { mode: 0o600 });
+  writeFileSync(a.cursor, cursor);
+  writeFileSync(a.windsurf, windsurf);
+  writeFileSync(a.desktop, '{ // mine\n "mcpServers": { "c": { "command": "x" } } }');
+
+  const dry = a.run('setup');
+  assert.equal(dry.code, 0, dry.out);
+  assert.match(dry.out, /files: would be put behind vantgate/);
+  assert.match(dry.out, /old: left as it is, uses the old HTTP\+SSE/);
+  assert.match(dry.out, /own: left as it is, sends its own headers/);
+  assert.match(dry.out, /not changed: the file has comments/);
+  assert.doesNotMatch(dry.out, /value-not-to-print|Bearer x/);
+  assert.equal(readFileSync(a.claude, 'utf8'), claude);
+  assert.ok(!readdirSync(a.home).includes('state'), 'a dry run writes nothing');
+
+  const done = a.run('setup', '--write');
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /vantgate login --url https:\/\/mcp\.example\.com\/mcp/);
+  const policy = parsePolicy(readFileSync(join(a.state, 'policy.yaml'), 'utf8'));
+  assert.deepEqual([policy.default, policy.server.env, policy.learnUntil! > Date.now()], ['deny', ['MY_TOKEN'], true]);
+  assert.equal(readFileSync(a.cursor, 'utf8'), cursor, 'nothing to change, so not rewritten');
+  if (!win) assert.equal(statSync(a.claude).mode & 0o777, 0o600);
+
+  // Start the server the way a client would, from the new config, with the home folder as working folder.
+  const spec = JSON.parse(readFileSync(a.claude, 'utf8')).mcpServers.files;
+  const p = spawn(spec.command, spec.args, { cwd: a.home, env: { ...a.env, ...spec.env }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  const ask = async (id: number, method: string, params: unknown) => (p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'), JSON.parse((await lines.next()).value));
+  await ask(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '0' } });
+  assert.match(JSON.stringify(await ask(2, 'tools/call', { name: 'echo', arguments: { text: 'works' } })), /works/, 'an unlisted tool works while learning');
+  p.stdin.end();
+
+  assert.match(a.run('setup', '--write').out, /nothing to do/);
+  const undo = a.run('setup', '--undo', '--write');
+  assert.equal(undo.code, 0, undo.out);
+  assert.equal(readFileSync(a.claude, 'utf8'), claude);
+  assert.equal(readFileSync(a.windsurf, 'utf8'), windsurf);
+});
+
+test('setup: refuses when clients could not start vantgate, and keeps an existing policy with its comments', () => {
+  const a = account();
+  writeFileSync(a.claude, JSON.stringify({ mcpServers: { s: { command: 'node', args: ['s.js'], env: { NEW_KEY: 'x' } }, home: { command: 'node', args: ['fs.js', a.home] } } }));
+  const saved = a.env[a.pathKey];
+  a.env[a.pathKey] = join(a.home, 'nothing');
+  const no = a.run('setup', '--write');
+  assert.equal(no.code, 1);
+  assert.match(no.out, /npm install -g vantgate/);
+  a.env[a.pathKey] = saved;
+
+  mkdirSync(a.state);
+  writeFileSync(join(a.state, 'policy.yaml'), 'default: deny # mine\nserver:\n  env: [OLD]\ntools:\n  echo: {}\n');
+  const r = a.run('setup', '--write');
+  assert.match(r.out, /home: left as it is, is given a folder that holds vantgate's own settings/);
+  const text = readFileSync(join(a.state, 'policy.yaml'), 'utf8');
+  assert.match(text, /# mine/);
+  assert.deepEqual(parsePolicy(text).server.env, ['OLD', 'NEW_KEY']);
+  assert.equal(parsePolicy(text).learnUntil, undefined, 'learning is never switched on in a policy that exists');
+  assert.equal(passEnv(text, ['OLD']), text);
+});
+
+test('wrap: npm commands on Windows get a shell, and files that would not survive a rewrite are refused', () => {
+  const cfg = (spec: unknown, more = {}) => JSON.stringify({ mcpServers: { s: spec }, ...more });
+  const argsOf = (command: string, platform: NodeJS.Platform) => JSON.parse(wrapConfig(cfg({ command, args: ['-y', 'x@1.0.0'] }), platform).text).mcpServers.s.args;
+  assert.deepEqual(argsOf('npx', 'win32'), ['/c', 'vantgate', '--', 'cmd', '/c', 'npx', '-y', 'x@1.0.0']);
+  assert.deepEqual(argsOf('C:\\nodejs\\npx.cmd', 'win32').slice(3, 6), ['cmd', '/c', 'C:\\nodejs\\npx.cmd']);
+  assert.deepEqual(argsOf('uvx', 'win32'), ['/c', 'vantgate', '--', 'uvx', '-y', 'x@1.0.0']);
+  assert.deepEqual(argsOf('npx', 'linux'), ['--', 'npx', '-y', 'x@1.0.0']);
+  assert.throws(() => wrapConfig('{"id": 12345678901234567890, "mcpServers": {}}', 'linux'), /too long/);
+  assert.doesNotThrow(() => wrapConfig(cfg({ command: 'x' }, { id: ': 12345678901234567890' }), 'linux'));
+  const gemini = join('h', '.gemini', 'settings.json');
+  assert.equal(JSON.parse(unwrapConfig(wrapConfig(cfg({ httpUrl: 'https://g.example/mcp' }), 'linux').text, gemini).text).mcpServers.s.httpUrl, 'https://g.example/mcp');
+});
+
+test('start: the home folder or / as working folder is fine, a project or a server argument that holds the state is not', () => {
+  const home = mkdtempSync(join(tmpdir(), 'vantgate-home-'));
+  const s = resolveSetup({ dir: join(home, 'state') }, ['node', 'server.js']);
+  const at = (cwd: string, args: string[] = []) => locationProblems({ ...s, commandArgs: args, penv: { ...s.penv, home, cwd } }).length;
+  assert.equal(at(home), 0);
+  assert.equal(at(parse(home).root), 0);
+  mkdirSync(join(home, 'state', 'sub'), { recursive: true });
+  assert.ok(at(join(home, 'state')) > 0);
+  assert.ok(at(home, [home]) > 0);
+});

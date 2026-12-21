@@ -20,6 +20,7 @@ import { type Approvals, createApprovals } from './approve.ts';
 import { createGate, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { login, logout, openLoginPage, openTokens } from './oauth.ts';
+import { onboard } from './onboard.ts';
 import { protectPaths } from './paths.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
@@ -28,6 +29,7 @@ import { loadPolicy } from './policy.ts';
 import { childEnv, followLinks, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
 
 const USAGE = `usage:
+  vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini and Windsurf configs behind vantgate; without --write it only shows what it would do)
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
   vantgate login --url <https url> [--client-id <id>] [--port <n>] [--no-open]   (logs in to a remote server in your browser; the token stays with vantgate)
@@ -84,10 +86,10 @@ if (argv[0] === 'feedback') {
   }
   process.exit(0);
 }
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -151,6 +153,17 @@ if (sub === 'init') {
 } else if (sub === 'bug-report') {
   process.stdout.write(await bugReport(setup, version));
   process.stderr.write('\nCopy the text above into a new issue: https://github.com/vantgatehq/vantgate/issues/new/choose\n');
+} else if (sub === 'setup') {
+  const days = args.values.days === undefined ? 7 : Number(args.values.days);
+  if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');
+  try {
+    const r = onboard(setup, { write: Boolean(args.values.write), undo: Boolean(args.values.undo), days });
+    if (r.changed) openAudit(setup.auditFile)(r.event!);
+    process.stdout.write(r.lines.join('\n') + '\n');
+  } catch (e) {
+    console.error(`vantgate: ${(e as Error).message}`);
+    process.exitCode = 1;
+  }
 } else if (sub === 'login' || sub === 'logout') {
   const url = setup.url;
   if (!url) fail(`${sub} needs --url <https url of a remote MCP server>`);

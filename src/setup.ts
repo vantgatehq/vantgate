@@ -75,8 +75,11 @@ export const realPath = (p: string) => {
  * client started us in, and not in any folder named on the server's command line.
  */
 export function locationProblems(s: Setup): string[] {
+  // Clients without a project open start servers in the home folder or in / (Claude Desktop on macOS). Everything
+  // of the user is inside those, vantgate's folder included; that says nothing about what the server was given.
+  const nowhere = isInside(s.penv.home, s.penv.cwd, s.penv.platform);
   const reachable = [
-    s.penv.cwd,
+    ...(nowhere ? [] : [s.penv.cwd]),
     ...s.commandArgs.filter((a) => {
       try {
         return statSync(a).isDirectory();

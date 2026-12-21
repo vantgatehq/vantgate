@@ -77,7 +77,20 @@ You need Node.js 22.18 or newer.
 npm install -g vantgate
 ```
 
+## Quick start
+
+```
+vantgate setup            # shows which servers of your Claude, Cursor, Gemini CLI and Windsurf configs it would put behind Vantgate
+vantgate setup --write    # does it; each old file is kept as <file>.before-vantgate
+```
+
+Close your MCP clients first, and restart them afterwards. If you have no policy yet, setup creates one in learning mode: for 7 days (`--days` changes that) every tool still works and is logged, while all other protections are on. Then `vantgate learn` suggests a policy from the tools you used, and `vantgate learn --write` saves it. The environment variables your configs set for a server are added to `server.env`, so the servers still get them. `vantgate setup --undo --write` takes Vantgate out again.
+
+Setup leaves some servers as they are and says why: remote servers that send their own headers or use the old HTTP+SSE transport, servers given a folder that contains Vantgate's own settings, and files with comments.
+
 ## Usage
+
+`vantgate setup` does steps 1 and 3 for you. By hand:
 
 1. Create a policy file in the state folder. The state folder belongs to your user and sits outside any project.
 
@@ -198,6 +211,8 @@ It exits with 1 when it finds something. It never prints the values of secrets i
 vantgate wrap .mcp.json            # shows the new file, changes nothing
 vantgate wrap .mcp.json --write    # saves it, keeping the old file as .mcp.json.before-vantgate
 ```
+
+This is for one file, such as a project's; `vantgate setup` does your own client configs.
 
 Files with comments (VS Code allows them) are refused, because a rewrite would lose the comments. A remote server that sends its own headers is left as it is: move its token to `secrets.env` and `server.bearer` first.
 

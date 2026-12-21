@@ -49,6 +49,15 @@ npm install -g vantgate
 ```
 
 
+## 빠른 시작
+
+```
+vantgate setup            # Claude, Cursor, Gemini CLI, Windsurf 설정에서 감쌀 서버를 보여 주기만 함
+vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-vantgate로 남음
+```
+
+먼저 MCP 클라이언트를 닫고, 끝난 뒤 다시 켜세요. 정책이 없으면 학습 모드로 새로 만듭니다. 7일 동안(`--days`로 바꿈) 모든 도구가 그대로 동작하면서 기록되고, 다른 보호 기능은 모두 켜져 있습니다. 그 뒤 `vantgate learn`으로 제안을 보고 `vantgate learn --write`로 저장하세요. 되돌리려면 `vantgate setup --undo --write`.
+
 ## 사용
 
 1. 상태 폴더에 정책 파일을 만듭니다. 상태 폴더는 사용자별 폴더이고 프로젝트 밖에 있습니다.

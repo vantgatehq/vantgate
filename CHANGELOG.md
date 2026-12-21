@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `vantgate setup`: puts the servers of your Claude Code, Claude Desktop, Cursor, Gemini CLI and Windsurf configs behind Vantgate in one step, with a policy that starts in learning mode so nothing stops working. Shows its plan until you add `--write`, keeps every old file, passes on the environment variables your servers use, and `--undo` takes it out again.
+- Fixed: on Windows, `vantgate wrap` wrote a command that could not start servers run with `npx`, `npm`, `pnpm` or `yarn` (batch files need `cmd /c`).
+- Fixed: Vantgate refused to start when a client started it in the home folder or in `/`, as Claude Desktop does on macOS. A project folder or a server argument that contains Vantgate's settings is still refused.
+- `vantgate wrap` keeps a file's indentation, and leaves servers on the old HTTP+SSE transport as they are, because Vantgate cannot speak it.
 - MCP 2026-07-28, remote servers: arguments a server marks with `x-mcp-header` are sent as `Mcp-Param-*` headers, which such servers require; until now those calls failed. When the client called without listing the tools first, Vantgate reads the list and sends the refused call once more. A tool whose annotations break the specification is held back.
 - A server's `instructions` (which clients put in front of the model) and the entries of prompt and resource lists are now checked like tool definitions: injected instructions are removed and injected entries are left out. Any other answer or error that looks like an injection is blocked too. Until now these reached the client unchecked.
 - Remote servers: an error without an id, and a response stream that breaks off, now answer the request at once instead of leaving the client waiting until the time limit. Blocked `resources/read` and `prompts/get` answers are errors, not tool results.

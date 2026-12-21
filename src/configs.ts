@@ -103,6 +103,20 @@ export function behindVantgate(spec: Json): { inner: string[]; url?: string } | 
   return { inner: dash >= 0 ? rest.slice(dash + 1) : [] };
 }
 
+// npm installs these on Windows as .cmd files, which only start through a shell.
+const BATCH = /(^|[\\/])(npx|npm|pnpm|pnpx|yarn|corepack)(\.cmd)?$|\.(cmd|bat)$/i;
+
+/** Numbers JSON.parse would round: these files also hold the client's own data, which must come back unchanged. */
+function rewritable(text: string) {
+  if (/[:[,]\s*-?\d{16,}/.test(text.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) throw new Error('the file holds a number too long to rewrite safely; change its servers by hand');
+}
+
+/** JSON with the indentation and final newline the file had. */
+function formatLike(text: string, data: unknown): string {
+  const indent = /^\s*\{\r?\n([ \t]+)/.exec(text)?.[1];
+  return JSON.stringify(data, null, indent ?? 2) + (indent === undefined || /\n$/.test(text) ? '\n' : '');
+}
+
 const EXACT = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 // docker/podman run options that take the next word as their value.
 const DOCKER_VALUE = new Set(['-e', '--env', '--env-file', '-v', '--volume', '--mount', '--name', '-p', '--publish', '--network', '--net', '-w', '--workdir', '-u', '--user', '--entrypoint', '-l', '--label', '--platform', '-m', '--memory', '--cpus', '--add-host', '--hostname', '-h', '--device', '--cap-add', '--cap-drop', '--security-opt', '--tmpfs', '--ulimit', '--pull', '--restart', '--log-driver', '--ipc', '--pid']);
@@ -230,9 +244,10 @@ export function audit(root: string, user?: { home: string; platform: NodeJS.Plat
  * Puts every server in a config behind vantgate. Returns the new text, the servers changed and
  * those left alone. Comments cannot survive a JSON rewrite, so a file that has them is refused.
  */
-export function wrapConfig(text: string, platform: NodeJS.Platform): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
+export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
   const { data, hadComments } = parseConfig(text);
   if (hadComments) throw new Error('the file has comments, which a rewrite would lose; wrap its servers by hand');
+  rewritable(text);
   const wrapped: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
   // npm puts vantgate on PATH as a .cmd file on Windows, which only starts through a shell.
@@ -241,7 +256,16 @@ export function wrapConfig(text: string, platform: NodeJS.Platform): { text: str
     if (behindVantgate(spec)) continue;
     const url = remoteUrl(spec);
     const cmd = words(spec);
+    const no = cmd.length ? refuse(cmd) : undefined;
+    if (no) {
+      skipped.push({ name, reason: no });
+      continue;
+    }
     if (!cmd.length && url) {
+      if (spec.type === 'sse' || (URL.canParse(url) && /\/sse\/?$/.test(new URL(url).pathname))) {
+        skipped.push({ name, reason: 'uses the old HTTP+SSE transport, which vantgate does not speak; use the server\'s Streamable HTTP address (often /mcp)' });
+        continue;
+      }
       if (isObj(spec.headers) && Object.keys(spec.headers).length) {
         skipped.push({ name, reason: 'sends its own headers; put the token in secrets.env, name it in server.bearer, then wrap it by hand' });
         continue;
@@ -250,12 +274,32 @@ export function wrapConfig(text: string, platform: NodeJS.Platform): { text: str
       if ('type' in spec) spec.type = 'stdio';
       Object.assign(spec, launcher(['--url', url]));
     } else if (cmd.length) {
-      Object.assign(spec, launcher(['--', ...cmd]));
+      Object.assign(spec, launcher(['--', ...(platform === 'win32' && BATCH.test(cmd[0]!) ? ['cmd', '/c'] : []), ...cmd]));
     } else {
       skipped.push({ name, reason: 'has neither a command nor a URL' });
       continue;
     }
     wrapped.push(name);
   }
-  return { text: JSON.stringify(data, null, 2) + '\n', wrapped, skipped };
+  return { text: formatLike(text, data), wrapped, skipped };
+}
+
+/** Takes every server out from behind vantgate again. `file` tells which name the client uses for a server's URL. */
+export function unwrapConfig(text: string, file: string): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
+  const { data, hadComments } = parseConfig(text);
+  if (hadComments) throw new Error('the file has comments, which a rewrite would lose; change its servers by hand');
+  rewritable(text);
+  const wrapped: string[] = [];
+  for (const { name, spec } of serversIn(data)) {
+    const v = behindVantgate(spec);
+    if (!v || (!v.url && !v.inner.length)) continue;
+    if (v.url) {
+      delete spec.command;
+      delete spec.args;
+      if ('type' in spec) spec.type = 'http';
+      spec[/[\\/]\.gemini[\\/]/.test(file) ? 'httpUrl' : /[\\/]windsurf[\\/]/.test(file) ? 'serverUrl' : 'url'] = v.url;
+    } else Object.assign(spec, { command: v.inner[0], args: v.inner.slice(1) });
+    wrapped.push(name);
+  }
+  return { text: formatLike(text, data), wrapped, skipped: [] };
 }
