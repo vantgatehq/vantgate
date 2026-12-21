@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { runnerPackages } from './configs.ts';
 import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
+import { type Launch, sandboxed } from './sandbox.ts';
 
 /** Where everything lives for one proxied server. Shared by the proxy and `vantgate doctor`. */
 export interface Setup {
@@ -133,6 +134,14 @@ const BASE_ENV: Record<string, string[]> = {
     'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'USERNAME'],
   other: ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TZ'],
 };
+
+/** How to start the server: as given, or inside the sandbox when the policy asks for it. */
+export function launch(s: Setup, policy: Policy, env: Record<string, string>): Launch {
+  const plain = { command: s.command!, args: s.commandArgs, env };
+  if (!policy.server.sandbox) return plain;
+  const privateHome = join(s.dir, 'sandbox', basename(s.pinsFile, '.json'));
+  return sandboxed(policy.server.sandbox, plain, { platform: s.penv.platform, home: s.penv.home, cwd: s.penv.cwd, own: [s.dir, s.policyFile], privateHome });
+}
 
 /** The server's environment: a small base, the names the policy passes, and the brokered secrets. */
 export function childEnv(policy: Policy, secrets: Map<string, string>, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {

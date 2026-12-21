@@ -23,7 +23,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # Ubuntu 24.04 lets no program make user namespaces unless AppArmor is told so; bubblewrap needs them.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y -q bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm test
+        env:
+          VANTGATE_TEST_SANDBOX: '1'
+      # A real server, fetched and run by npx inside the sandbox.
+      - if: runner.os != 'Windows' && matrix.node == '24'
+        run: |
+          mkdir -p "$HOME/sbx/data" "$HOME/sbx-state"
+          printf 'default: allow\nserver:\n  sandbox: { read: ["%s"], network: true }\n' "$HOME/sbx/data" > "$HOME/sbx-state/policy.yaml"
+          node src/cli.ts doctor --dir "$HOME/sbx-state" -- npx -y @modelcontextprotocol/server-filesystem@2.5.0 "$HOME/sbx/data" | tee doctor.txt
+          grep -q 'tool read_text_file' doctor.txt
       - run: npm run test:dist
 
   # Real MCP servers, run directly and through vantgate: nothing hidden, blocked or changed.

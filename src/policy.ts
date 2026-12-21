@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { parse } from 'yaml';
+import type { Sandbox } from './sandbox.ts';
 import { PERSONAL_KINDS, type PersonalKind } from './privacy.ts';
 
 export type Mode = 'block' | 'warn';
@@ -60,6 +61,8 @@ export interface Policy {
     requirePinned: boolean;
     /** Ask the public malware list about a package runner's package before starting it. Sends its name and version. */
     malwareCheck: boolean;
+    /** Run the server in the system's sandbox (see sandbox.ts). */
+    sandbox: Sandbox | undefined;
   };
   limits: { maxMessageBytes: number; maxDepth: number; callTimeoutSeconds: number };
   /** An outside program that judges tool results after the built-in rules pass them (see classifier.ts). */
@@ -124,6 +127,17 @@ function bearer(v: unknown, secrets: string[]): string | undefined {
   return v;
 }
 
+function sandbox(v: unknown): Sandbox | undefined {
+  if (v === undefined || v === false) return undefined;
+  const s = rec(v === true ? {} : v, 'server.sandbox', ['read', 'write', 'network']);
+  const folders = (list: unknown, where: string): string[] => {
+    if (list === undefined) return [];
+    if (!Array.isArray(list) || !list.every((d) => typeof d === 'string' && isAbsolutePath(d))) throw new Error(`policy: ${where} must be a list of absolute paths`);
+    return list;
+  };
+  return { read: folders(s.read, 'server.sandbox.read'), write: folders(s.write, 'server.sandbox.write'), network: bool(s.network, 'server.sandbox.network') };
+}
+
 export function parsePolicy(text: string): Policy {
   const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'redact', 'server', 'limits', 'classifier', 'tools']);
   const tools: Policy['tools'] = new Map();
@@ -167,7 +181,7 @@ export function parsePolicy(text: string): Policy {
       backup: bool(tool.backup, `tools.${name}.backup`),
     });
   }
-  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck']);
+  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck', 'sandbox']);
   const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
@@ -184,6 +198,7 @@ export function parsePolicy(text: string): Policy {
       allowPrivateNetwork: bool(server.allowPrivateNetwork, 'server.allowPrivateNetwork'),
       requirePinned: bool(server.requirePinned, 'server.requirePinned'),
       malwareCheck: bool(server.malwareCheck ?? true, 'server.malwareCheck'),
+      sandbox: sandbox(server.sandbox),
     },
     limits: {
       maxMessageBytes: int(limits.maxMessageBytes, 4 * 1024 * 1024, 1024, 'limits.maxMessageBytes'),

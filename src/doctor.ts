@@ -8,9 +8,10 @@ import { loadPolicy, type Policy } from './policy.ts';
 import { unpinnedPackage } from './configs.ts';
 import { checkPackages } from './packages.ts';
 import { LineReader } from './lines.ts';
+import { hiddenArguments } from './sandbox.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { openTokens } from './oauth.ts';
-import { childEnv, loadSecrets, locationProblems, type Setup } from './setup.ts';
+import { childEnv, launch, loadSecrets, locationProblems, type Setup } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
 const MARK: Record<Level, string> = { ok: '[ ok ]', warn: '[warn]', fail: '[FAIL]', info: '[info]' };
@@ -81,6 +82,11 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
     say(bad ? 'fail' : 'ok', bad ? `--url: ${bad}` : `remote server: ${new URL(s.url).origin}`);
     if (policy && !bad) await probe(s, policy, say);
   } else if (s.command) {
+    const box = policy?.server.sandbox;
+    if (box) {
+      say('info', `sandbox: ${box.network ? 'network allowed' : 'no network'}; reads ${[...box.read, ...box.write].join(', ') || 'no folder of yours'}; writes ${box.write.join(', ') || 'none'}`);
+      for (const p of hiddenArguments(box, s.commandArgs, s.penv.home)) say('warn', `the server is given ${p}, which the sandbox hides; add it to server.sandbox.read or write`);
+    }
     // A package runner fetches whatever version is newest today unless the version is written down.
     const pkg = unpinnedPackage([s.command, ...s.commandArgs]);
     if (pkg) say('warn', `the server package "${pkg}" is not pinned to one exact release; write an exact version (name@1.2.3, name==1.2.3, image@sha256:...) so a new or hijacked release cannot slip in`);
@@ -132,7 +138,13 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     sendLine = up.send;
     stop = () => void up.close();
   } else {
-    const child = spawn(s.command!, s.commandArgs, { stdio: ['pipe', 'pipe', 'ignore'], env });
+    let start;
+    try {
+      start = launch(s, policy, env);
+    } catch (e) {
+      return say('fail', (e as Error).message);
+    }
+    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'ignore'], env: start.env });
     child.on('error', () => {});
     new LineReader(child.stdout, policy.limits.maxMessageBytes, () => {}).on('line', onLine);
     sendLine = (line) => child.stdin.write(line + '\n');

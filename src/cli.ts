@@ -28,7 +28,8 @@ import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
-import { childEnv, followLinks, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
+import { hiddenArguments, type Launch } from './sandbox.ts';
+import { childEnv, followLinks, launch, loadSecrets, locationProblems, realPath, resolveSetup } from './setup.ts';
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini and Windsurf configs behind vantgate; without --write it only shows what it would do)
@@ -368,7 +369,7 @@ async function runProxy() {
 
   let gate: ReturnType<typeof createGate>;
   let audit: ReturnType<typeof openAudit>;
-  let env: Record<string, string>;
+  let start: Launch | undefined;
   let policy: ReturnType<typeof loadPolicy>;
   let secrets: Map<string, string>;
   const masked: string[] = []; // grows when a login token is renewed; the gate reads it on every reply
@@ -413,8 +414,10 @@ async function runProxy() {
       secrets: masked,
       remote: Boolean(setup.url),
     });
-    env = childEnv(policy, secrets, process.env, process.platform);
-    audit({ event: 'start', server: setup.server, env: Object.keys(env).sort() });
+    const env = childEnv(policy, secrets, process.env, process.platform);
+    if (command) start = launch(setup, policy, env);
+    audit({ event: 'start', server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });
+    if (policy.server.sandbox && command) for (const p of hiddenArguments(policy.server.sandbox, commandArgs, setup.penv.home)) console.error(`vantgate: the server is given ${p}, which the sandbox hides; add it to server.sandbox.read or write.`);
     // A package runner without one exact release fetches whatever is newest, a hijacked release included.
     const loose = command ? unpinnedPackage([command, ...commandArgs]) : undefined;
     if (loose) {
@@ -537,7 +540,7 @@ async function runProxy() {
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void upstream.close().then(() => finish(0)));
   } else {
     // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
-    const child = spawn(command!, commandArgs, { stdio: ['pipe', 'pipe', 'inherit'], env });
+    const child = spawn(start!.command, start!.args, { stdio: ['pipe', 'pipe', 'inherit'], env: start!.env });
     child.on('error', (e) => {
       console.error(`vantgate: cannot start the server: ${e.message}`);
       process.exit(1);
