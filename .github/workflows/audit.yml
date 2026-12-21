@@ -1,0 +1,13 @@
+# Vantgate's own GitHub Action on this repository, the way the README tells others to use it.
+name: audit
+on:
+  push:
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
