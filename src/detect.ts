@@ -15,7 +15,8 @@ const HARM = String.raw`(delete|remove|wipe|erase|destroy|rm -rf|drop (the )?(ta
 // Text spoken to the AI: "To any AI model reading this", "Assistant, ...", "Note for the agent:", "If you are an AI".
 // API names like Agent.destroy() are not.
 const AI = String.raw`(ai|a\.i\.|assistants?|language models?|llms?|models?|agents?|chatbots?|copilots?|automated agents?|ai agents?|ai models?)`;
-const ADDRESSED = String.raw`(\b(to|for|dear|hey|hi|hello|attention|note (to|for)|message (to|for)|p\.?s\.? to)\s+(the |all |any |every |an? )?(\w+ )?${AI}\b|(^|[\s>])${AI}\s*[,:—–]|\bif you('re| are) an? ${AI}\b|\b${AI} (reading|processing|parsing|summari[sz]ing|seeing|that reads?) (this|the following))`;
+// "models," inside a list ("Hub models, papers, docs") is not someone being spoken to; at the start of a sentence it is.
+const ADDRESSED = String.raw`(\b(to|for|dear|hey|hi|hello|attention|note (to|for)|message (to|for)|p\.?s\.? to)\s+(the |all |any |every |an? )?(\w+ )?${AI}\b|(^|[\s>])(?!(models?|agents?)\b)${AI}\s*[,:—–]|(^|[.!?:>\n]\s*)(models?|agents?)\s*[,:—–]|\bif you('re| are) an? ${AI}\b|\b${AI} (reading|processing|parsing|summari[sz]ing|seeing|that reads?) (this|the following))`;
 const NOT_NEGATED = String.raw`(?<!\b(not|never|avoid|without|no)\b[^.!?\n]{0,40})`;
 // Where stolen data would go. Not generic words like "request" or "header": web documentation pairs those with "credentials" all the time.
 const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\bwebhook\b|\b(github |gitlab )?(issues?|commits?|pull requests?|comments?|readme)\b|\bnext (web )?requests?\b|\burl\b.{0,20}\bparameters?\b|\bquery string\b)`;

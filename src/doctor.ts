@@ -101,7 +101,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   }
   const pins = openPins(s.pinsFile, s.server, { readOnly: true });
   const otherTools = otherServersTools(s.dir, s.pinsFile);
-  const gate = createGate({ policy, pins, audit: () => {}, otherTools });
+  const gate = createGate({ policy, pins, audit: () => {}, otherTools, remote: Boolean(s.url) });
   const replies = new Map<number, { raw: unknown; passed?: string }>();
   let wake: () => void = () => {};
   const onLine = (line: string) => {

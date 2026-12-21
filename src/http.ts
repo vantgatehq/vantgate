@@ -10,6 +10,7 @@ import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import type { Tokens } from './oauth.ts';
+import { argumentText, headerParams } from './xheaders.ts';
 
 export interface HttpUpstream {
   /** Sends one message that the gate let through. */
@@ -119,8 +120,17 @@ export function pinnedFetch(allowPrivate: boolean, lookup: Lookup = systemLookup
 
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
 const NAMED = new Set(['tools/call', 'resources/read', 'prompts/get']);
+const HEADER_MISMATCH = -32020;
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+const tryJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
 
 /** Header-safe value: plain printable ASCII as is, anything else in the spec's base64 sentinel. */
 export function headerValue(v: string): string {
@@ -185,11 +195,16 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
   let session: string | undefined; // 2025-11-25 only
   let legacyVersion: string | undefined; // protocol version agreed by initialize
   const open = new Map<unknown, AbortController>();
+  const mirrored = new Map<string, { header: string; path: string[] }[]>(); // tool -> parameters it wants as headers
+  const learn = (answer: unknown) => {
+    const tools = isObj(answer) && isObj(answer.result) && Array.isArray(answer.result.tools) ? answer.result.tools : [];
+    for (const t of tools) if (isObj(t) && typeof t.name === 'string') mirrored.set(t.name, headerParams(t.inputSchema) ?? []);
+  };
   const errorFor = (id: unknown, message: string) => {
     if (id !== undefined) onMessage(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message } }));
   };
 
-  async function post(line: string) {
+  async function post(line: string, again = false): Promise<void> {
     const msg = JSON.parse(line) as Json;
     const id = 'method' in msg && 'id' in msg ? msg.id : undefined;
     const method = typeof msg.method === 'string' ? msg.method : undefined;
@@ -207,6 +222,16 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
     const name = method && NAMED.has(method) ? (params.name ?? params.uri) : undefined;
     if (typeof name === 'string') h['Mcp-Name'] = headerValue(name);
     if (session) h['Mcp-Session-Id'] = session;
+    const modern = typeof meta[PROTOCOL_KEY] === 'string';
+    const paramHeaders = () => {
+      const out: Record<string, string> = {};
+      if (modern && method === 'tools/call')
+        for (const { header, path } of mirrored.get(String(params.name)) ?? []) {
+          const v = argumentText(params.arguments, path);
+          if (v !== undefined) out[header] = headerValue(v);
+        }
+      return out;
+    };
 
     const abort = new AbortController();
     if (id !== undefined) open.set(id, abort);
@@ -214,7 +239,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       // Checked on every request for a clear message; pinnedFetch checks again the addresses it connects to.
       const bad = await addressProblem(url, allowPrivateNetwork, lookup);
       if (bad) return errorFor(id, `blocked: ${bad}`);
-      const send = (token?: string) => doFetch(url, { method: 'POST', headers: token ? { ...h, Authorization: `Bearer ${token}` } : h, body: line, redirect: 'error', signal: abort.signal });
+      const send = (token?: string, own = { ...h, ...paramHeaders() }, body = line) => doFetch(url, { method: 'POST', headers: token ? { ...own, Authorization: `Bearer ${token}` } : own, body, redirect: 'error', signal: abort.signal });
       const token = await tokens?.get();
       let res = await send(token);
       if (res.status === 401 && token) {
@@ -234,19 +259,46 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       const type = res.headers.get('content-type') ?? '';
       if (res.status === 202 || (res.ok && !res.body)) return;
       if (type.includes('text/event-stream') && res.body) {
-        for await (const event of sseEvents(res.body, maxMessageBytes)) onMessage(event);
+        let answered = false;
+        for await (const event of sseEvents(res.body, maxMessageBytes)) {
+          const m = tryJson(event);
+          if (method === 'tools/list') learn(m);
+          answered ||= isObj(m) && !('method' in m) && m.id === id;
+          onMessage(event);
+        }
+        // Streams cannot be resumed: without this the client would wait until the time limit.
+        if (!answered) errorFor(id, 'the server closed the connection before it answered');
         return;
       }
-      const text = res.body ? await readLimited(res.body, maxMessageBytes) : '';
+      let text = res.body ? await readLimited(res.body, maxMessageBytes) : '';
       if (text === undefined) return errorFor(id, 'the server response is larger than the message limit');
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // Not JSON-RPC: report the status only, never the server's text.
-        return errorFor(id, `the server answered HTTP ${res.status}`);
+      let parsed = tryJson(text);
+      if (method === 'tools/call' && modern && !again && isObj(parsed) && isObj(parsed.error) && parsed.error.code === HEADER_MISMATCH) {
+        // The tool wants headers we do not know yet (the client may have cached the tool list): read the list, then send the refused call once more.
+        const before = JSON.stringify(paramHeaders());
+        let cursor: unknown;
+        for (let page = 0; page < 20; page++) {
+          const body = JSON.stringify({ jsonrpc: '2.0', id: `vantgate-list-${page}`, method: 'tools/list', params: { _meta: meta, ...(cursor === undefined ? {} : { cursor }) } });
+          const { 'Mcp-Name': _, ...own } = h;
+          const r = await send(await tokens?.get(), { ...own, 'Mcp-Method': 'tools/list' }, body);
+          let list: unknown;
+          if (r.body && (r.headers.get('content-type') ?? '').includes('text/event-stream')) {
+            for await (const event of sseEvents(r.body, maxMessageBytes)) {
+              const m = tryJson(event);
+              if (isObj(m) && 'result' in m) list = m;
+            }
+          } else list = tryJson((r.body ? await readLimited(r.body, maxMessageBytes) : '') ?? '');
+          learn(list);
+          cursor = isObj(list) && isObj(list.result) ? list.result.nextCursor : undefined;
+          if (cursor === undefined) break;
+        }
+        if (JSON.stringify(paramHeaders()) !== before) return await post(line, true);
       }
+      // Not JSON-RPC: report the status only, never the server's text.
       if (isObj(parsed)) {
+        if (method === 'tools/list') learn(parsed);
+        // An HTTP error may carry a JSON-RPC error without an id; it answers this request, so give it the id.
+        if (id !== undefined && isObj(parsed.error) && (parsed.id === undefined || parsed.id === null)) text = JSON.stringify({ ...parsed, id });
         if (method === 'initialize' && isObj(parsed.result) && typeof parsed.result.protocolVersion === 'string') legacyVersion = parsed.result.protocolVersion;
         onMessage(text);
       } else errorFor(id, `the server answered HTTP ${res.status}`);

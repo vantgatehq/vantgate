@@ -393,6 +393,7 @@ async function runProxy() {
       // server, and not for one run in a container, whose paths are the container's.
       realpath: setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : followLinks,
       secrets: masked,
+      remote: Boolean(setup.url),
     });
     env = childEnv(policy, secrets, process.env, process.platform);
     audit({ event: 'start', server: setup.server, env: Object.keys(env).sort() });

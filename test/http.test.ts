@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { checkServerUrl, headerValue } from '../src/http.ts';
+import { checkServerUrl, createHttpUpstream, headerValue } from '../src/http.ts';
 
 const root = join(import.meta.dirname, '..');
 const CLI = process.env.VANTGATE_CLI ?? join(root, 'src/cli.ts');
@@ -236,4 +236,62 @@ test('http: an oversized line from the client or an oversized response body is d
   await once(proxy, 'close');
   server.close();
   assert.match(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), /"from":"client".*larger than limits.maxMessageBytes/);
+});
+
+/** Answers each request with `reply` and lets the test read what came back, through the upstream alone. */
+async function direct(reply: (msg: any, headers: IncomingMessage['headers']) => { status?: number; type?: string; body: string }) {
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    const r = reply(JSON.parse(body), req.headers);
+    res.writeHead(r.status ?? 200, { 'content-type': r.type ?? 'application/json' }).end(r.body);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const waiting = new Map<unknown, (m: any) => void>();
+  const up = createHttpUpstream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, maxMessageBytes: 1e6, onMessage: (t) => { const m = JSON.parse(t); waiting.get(m.id)?.(m); } });
+  const ask = (id: number, method: string, params = {}) => new Promise<any>((ok) => (waiting.set(id, ok), up.send(JSON.stringify({ jsonrpc: '2.0', id, method, params: { _meta: META, ...params } }))));
+  return { ask, close: () => (server.closeAllConnections(), server.close()) };
+}
+
+test('http: tool parameters marked x-mcp-header are sent as headers, also when the client never listed the tools', async () => {
+  const props = { region: { type: 'string', 'x-mcp-header': 'Region' }, opt: { type: 'object', properties: { n: { type: 'integer', 'x-mcp-header': 'N' }, dry: { type: 'boolean', 'x-mcp-header': 'Dry' } } }, q: { type: 'string' } };
+  const seen: string[] = [];
+  const decode = (v: unknown) => (typeof v === 'string' ? v.replace(/^=\?base64\?(.*)\?=$/, (_, b) => Buffer.from(b, 'base64').toString()) : undefined);
+  const s = await direct((m, h) => {
+    seen.push(m.method);
+    const answer = (x: unknown, status = 200) => ({ status, body: JSON.stringify({ jsonrpc: '2.0', id: m.id, ...(x as object) }) });
+    assert.equal(h['mcp-method'], m.method);
+    // Two pages, so the search has to follow the cursor.
+    if (m.method === 'tools/list') return answer({ result: m.params.cursor ? { tools: [{ name: 'sql', inputSchema: { type: 'object', properties: props } }] } : { tools: [], nextCursor: 'p2' } });
+    const a = m.params.arguments;
+    const same = decode(h['mcp-param-region']) === a.region && h['mcp-param-n'] === (a.opt?.n === undefined ? undefined : String(a.opt.n)) && h['mcp-param-dry'] === (a.opt?.dry === undefined ? undefined : String(a.opt.dry));
+    return same ? answer({ result: { content: [] } }) : answer({ error: { code: -32020, message: 'Header mismatch' } }, 400);
+  });
+  assert.ok((await s.ask(1, 'tools/call', { name: 'sql', arguments: { region: '서울\r\nX: 1', opt: { n: 7, dry: false }, q: 'x' } })).result);
+  assert.deepEqual(seen, ['tools/call', 'tools/list', 'tools/list', 'tools/call']);
+  assert.ok((await s.ask(2, 'tools/call', { name: 'sql', arguments: { region: 'us-west1' } })).result);
+  assert.equal(seen.length, 5, 'known after the first time');
+  s.close();
+});
+
+test('http: a mismatch that headers cannot fix is reported once, not retried forever', async () => {
+  let calls = 0;
+  const s = await direct((m) => {
+    if (m.method === 'tools/call') calls++;
+    return m.method === 'tools/list' ? { body: JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { tools: [] } }) } : { status: 400, body: JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32020, message: 'x' } }) };
+  });
+  assert.equal((await s.ask(1, 'tools/call', { name: 'a', arguments: {} })).error.code, -32020);
+  assert.equal(calls, 1);
+  s.close();
+});
+
+test('http: an error without an id and a stream that breaks off both answer the request at once', async () => {
+  const s = await direct((m) =>
+    m.method === 'server/discover'
+      ? { status: 400, body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: ['2025-11-25'] } } }) }
+      : { type: 'text/event-stream', body: `: keep-alive\n\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: {} })}\n\n` });
+  assert.deepEqual((await s.ask(1, 'server/discover')).error.data.supported, ['2025-11-25']);
+  assert.match((await s.ask(2, 'tools/call', { name: 'a', arguments: {} })).error.message, /closed the connection/);
+  s.close();
 });

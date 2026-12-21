@@ -4,6 +4,7 @@ import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
+import { headerParams } from './xheaders.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
 
 type Json = Record<string, unknown>;
@@ -30,6 +31,8 @@ export interface GateOptions {
   otherTools?: ReadonlyMap<string, string>;
   /** The caller can ask the user itself (a page in the local browser) when the client cannot: see Out.ask. */
   localAsk?: boolean;
+  /** The server is reached over HTTP: tools with invalid x-mcp-header annotations are held back. */
+  remote?: boolean;
 }
 
 export interface Out {
@@ -75,6 +78,8 @@ const LONG_LIVED = new Set(['initialize', 'subscriptions/listen']);
 const MAY_ASK = new Set(['tools/call', 'prompts/get', 'resources/read', 'tasks/get']);
 /** Requests whose result carries content from outside: scanned, and they taint the session. */
 const CONTENT = new Set(['tools/call', 'resources/read', 'prompts/get', 'tasks/get']);
+/** Lists other than tools whose entries carry text for the model, and the field they are in. */
+const LISTS: Record<string, string> = { 'prompts/list': 'prompts', 'resources/list': 'resources', 'resources/templates/list': 'resourceTemplates' };
 const RESULT_TYPES = new Set(['complete', 'input_required', 'task']);
 const SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 const isNotification = (method: string) => method.startsWith('notifications/');
@@ -106,7 +111,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, otherTools = new Map(), localAsk = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, otherTools = new Map(), localAsk = false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const fromServerPending = new Set<Id>();
@@ -311,6 +316,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       shadowLogged.add(tool.name);
       audit({ event: 'list', tool: tool.name, decision: 'warn', reason: 'another server in this settings folder has a tool with the same name' });
     }
+    if (remote && !headerParams(tool.inputSchema)) {
+      audit({ event: 'list', tool: tool.name, decision: 'block', reason: 'invalid x-mcp-header' });
+      return 'its x-mcp-header annotations break the MCP specification';
+    }
     const rules = scan(tool, 'definition', packRules);
     if (rules.length) {
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, rules });
@@ -464,7 +473,34 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       return { toClient: send(msg) };
     }
 
+    // Text a client puts in front of the model without anyone calling a tool: the server's own
+    // instructions, and the descriptions of prompts and resources. Held to the same rules as tool definitions.
+    if (isObj(result) && typeof result.instructions === 'string') {
+      const rules = scan(result.instructions, 'definition', packRules);
+      if (rules.length) {
+        audit({ event: 'server', decision: policy.onInjection, reason: 'instructions look like a prompt injection', rules });
+        if (policy.onInjection === 'block') delete result.instructions;
+      }
+    }
+    const listKey = LISTS[request.method];
+    if (listKey && isObj(result) && Array.isArray(result[listKey])) {
+      result[listKey] = (result[listKey] as unknown[]).filter((item) => {
+        const rules = scan(item, 'definition', packRules);
+        if (rules.length) audit({ event: 'list', method: request.method, decision: policy.onInjection, rules });
+        return !rules.length || policy.onInjection !== 'block';
+      });
+    }
+    if (!CONTENT.has(request.method)) {
+      const rules = scan(msg.result ?? msg.error, 'result', packRules);
+      if (rules.length) {
+        audit({ event: 'result', method: request.method, decision: policy.onInjection, rules });
+        if (policy.onInjection === 'block') return { toClient: error(id, -32603, `Blocked: the response looks like a prompt injection (${rules.join(', ')}).`) };
+      }
+    }
+
     if (CONTENT.has(request.method)) {
+      // Only tool calls have a result shape that can carry our refusal; the others get an error.
+      const withhold = (why: string) => (request.method === 'tools/call' || request.method === 'tasks/get' ? blocked(id, why) : error(id, -32603, `Blocked: ${why}.`));
       // Web pages, files and prompts all count as untrusted input once read. A task's result
       // counts like its tool's; a task vantgate did not see start is treated as untrusted.
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
@@ -474,13 +510,13 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
         taint();
         audit({ event: 'result', method: request.method, tool: request.tool, decision: policy.onInjection, rules });
         if (policy.onInjection === 'block')
-          return { toClient: blocked(id, `the response was withheld because it looks like a prompt injection (${rules.join(', ')})`) };
+          return { toClient: withhold(`the response was withheld because it looks like a prompt injection (${rules.join(', ')})`) };
       } else if (policy.classifier && msg.result !== undefined) {
         const text = [...readableText(msg.result)].join('\n');
         if (text.trim())
           return {
             toClient: send(msg),
-            classify: { text, method: request.method, tool: request.tool, blocked: blocked(id, 'the response was withheld because the classifier judged it a prompt injection, or did not answer') },
+            classify: { text, method: request.method, tool: request.tool, blocked: withhold('the response was withheld because the classifier judged it a prompt injection, or did not answer') },
           };
       }
     }
