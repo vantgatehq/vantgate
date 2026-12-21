@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.8 (beta, 2026-12-22)
 
+- Fixed: a tool result with a very long run of spaces or empty lines could keep the masking of keys busy for minutes, and Vantgate stopped answering; with email masking on, a long run of letters did the same. 0.1.7 has this problem too.
 - `vantgate audit --sarif` and a GitHub Action (`uses: vantgatehq/vantgate`) show the findings under GitHub's code scanning.
 - `vantgate audit` also checks skills, agents, commands and rule files (`SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `.cursor/rules` and the like, with the scripts next to them) for invisible text, instructions in hidden comments, scripts downloaded and run at once, commands that hide what they run, and keys.
 - `vantgate explain <tool> '<arguments>'` says whether your policy would allow, ask about or block a call, and why, without running it.
 - `askFor: destructive` or `changes` asks before tools the policy does not list, going by the server's own read-only and destructive marks. Off by default; also a switch on the settings page.
 - New default: you are asked before a call that carries a key or password (also encoded or cut into pieces), names a file where keys are kept (`.env`, `.ssh`, `.aws/credentials` and the like) or hides what its command runs. The same call is asked about once per session; without a way to ask, it is blocked. `onRiskyCall: block` or `warn` changes that, `risky: true` lifts it for one tool.
-- Fixed: a tool result with a very long run of spaces or empty lines could keep the masking of keys busy for minutes, and Vantgate stopped answering; with email masking on, a long run of letters did the same. 0.1.7 has this problem too.
 - Tools whose name is written with look-alike or invisible letters are held back, instructions a server puts next to its tool list are checked, and more descriptions that ask for keys, notes or whole messages are recognized.
 - A key encoded in base64 right after `name=` is masked too. Names like `sk-learn-...` are no longer taken for a key.
 - CI runs the 93 MCP cases of the public agent-egress-bench through a real proxy (`scripts/egress-bench.mjs`); results in VERIFICATION.md.

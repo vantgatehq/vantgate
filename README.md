@@ -8,7 +8,7 @@ Vantgate speaks both protocol eras: servers that start with `initialize` (2025-1
 
 [한국어 README](README.ko.md)
 
-**New in 0.1.7:** one-step setup for the servers you already use (`vantgate setup`), a check against known malicious packages before a server starts, `private: true` for tools that read your own data, a sandbox on Linux and macOS, and OAuth login to remote servers (`vantgate login`). See [CHANGELOG.md](CHANGELOG.md).
+**New in 0.1.8:** you are asked before a call that carries a key, opens a file where keys are kept or hides what it runs; `vantgate stop` halts every tool at once; `vantgate explain` says whether a call would be blocked; `vantgate activity` shows what was stopped and why; `vantgate audit` also checks skills and rule files. It also fixes a hang on results with very long runs of blanks, so please update. All changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Why you might want it
 
@@ -239,7 +239,7 @@ vantgate audit --user
 
 It also reads the files your AI client takes instructions from: skills with their scripts, agents, commands, `AGENTS.md`, `CLAUDE.md`, Cursor rules and similar. It reports invisible text, instructions in hidden comments, scripts that are downloaded and run at once, commands that hide what they run, and keys. Instructions written openly are not judged: read a skill before you install it.
 
-On GitHub, this shows the findings under Security > Code scanning, from the first release after 0.1.7:
+On GitHub, this shows the findings under Security > Code scanning (since 0.1.8):
 
 ```yaml
 permissions:
@@ -247,7 +247,7 @@ permissions:
   security-events: write
 steps:
   - uses: actions/checkout@v4
-  - uses: vantgatehq/vantgate@main   # better: the commit of a release
+  - uses: vantgatehq/vantgate@v0.1.8
 ```
 
 `vantgate audit --sarif` writes the same as a file for other tools. `audit` exits with 1 when it finds something; with `--sarif`, only for the dangerous findings. It never prints the values of secrets it finds. To put every server in a config file behind Vantgate:

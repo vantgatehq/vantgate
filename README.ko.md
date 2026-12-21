@@ -2,7 +2,7 @@
 
 [English README](README.md)
 
-**0.1.7 새 기능:** 이미 쓰는 서버를 한 번에 설정(`vantgate setup`), 서버 시작 전 악성 패키지 확인, 내 데이터를 읽는 도구 표시(`private: true`), Linux와 macOS에서 서버 격리, 원격 서버 OAuth 로그인(`vantgate login`). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md)(영어).
+**0.1.8 새 기능:** 키를 내보내거나 비밀 파일을 열거나 명령을 숨긴 호출은 먼저 물어보기, 모든 도구를 한 번에 멈추기(`vantgate stop`), 막힐지 미리 보기(`vantgate explain`), 무엇을 왜 막았는지 보기(`vantgate activity`), 스킬·규칙 파일 점검(`vantgate audit`). 빈칸이 아주 긴 응답에서 멈추던 버그도 고쳤으니 업데이트하세요. 전체 내용은 [CHANGELOG.md](CHANGELOG.md).
 
 **베타(0.1.5)** MCP 서버 앞에 두는 보안 프록시입니다. stdio로 실행하는 로컬 서버와 HTTP로 접속하는 원격 서버 모두에 쓸 수 있습니다. 에이전트(Claude Code 등)와 MCP 서버 사이에 끼어서, 어떤 도구를 어떤 인자로 부를 수 있는지 정책으로 정하고, 도구 설명과 응답에 숨은 지시문을 걸러내고, 비밀값이 모델에게 새지 않게 하고, 모든 결정을 위조가 드러나는 로그로 남깁니다. 서버와 클라이언트 코드는 고치지 않습니다.
 
