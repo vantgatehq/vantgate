@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, parse } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -122,6 +122,9 @@ test('start: the home folder or / as working folder is fine, a project or a serv
   const at = (cwd: string, args: string[] = []) => locationProblems({ ...s, commandArgs: args, penv: { ...s.penv, home, cwd } }).length;
   assert.equal(at(home), 0);
   assert.equal(at(parse(home).root), 0);
+  const link = `${home}-link`; // the system reports the real working folder, while HOME may name a link to it
+  symlinkSync(home, link, 'junction');
+  assert.equal(locationProblems({ ...s, commandArgs: [], penv: { ...s.penv, home: link, cwd: home } }).length, 0);
   mkdirSync(join(home, 'state', 'sub'), { recursive: true });
   assert.ok(at(join(home, 'state')) > 0);
   assert.ok(at(home, [home]) > 0);
