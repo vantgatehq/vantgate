@@ -65,3 +65,11 @@ jobs:
           NODE_SERVERS: ${{ runner.temp }}/servers/node_modules
           PY_BIN: ${{ runner.temp }}/py/bin
           REPO: ${{ github.workspace }}
+      # The MCP cases of a public benchmark, at a fixed commit, through a real proxy.
+      - uses: actions/checkout@v4
+        with:
+          repository: pipelab-org/agent-egress-bench
+          ref: 1dedd25ae7f7c0a4a941658d023c09343480787f
+          path: agent-egress-bench
+          persist-credentials: false
+      - run: node scripts/egress-bench.mjs agent-egress-bench
