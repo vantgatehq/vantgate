@@ -13,6 +13,7 @@ import { feedbackUrl } from './feedback.ts';
 import { startClassifier } from './classifier.ts';
 import { LineReader } from './lines.ts';
 import { startUi } from './ui.ts';
+import { activityText, summarize } from './activity.ts';
 import { setLearning, suggest } from './learn.ts';
 import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
@@ -44,6 +45,7 @@ const USAGE = `usage:
   vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
   vantgate bugs send [--dir <state dir>]
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
+  vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
   vantgate verify-log [--dir <state dir>]
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
@@ -89,7 +91,7 @@ if (argv[0] === 'feedback') {
   }
   process.exit(0);
 }
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
@@ -308,6 +310,16 @@ if (sub === 'init') {
     process.stderr.write(args.values.write ? `Rolled back session ${m.session}.\n` : `Nothing was changed. Add --write to roll back session ${m.session}.\n`);
     if (args.values.write) openAudit(setup.auditFile)({ event: 'rollback', session: m.session, files: steps.filter((s) => s.action !== 'skip').length });
   }
+} else if (sub === 'activity') {
+  const days = args.values.days === undefined ? 7 : Number(args.values.days);
+  if (!Number.isInteger(days) || days < 1 || days > 365) fail('--days must be a whole number from 1 to 365');
+  if (!existsSync(setup.auditFile)) {
+    process.stdout.write(`Nothing recorded yet in ${setup.dir}. The log starts once a client runs a server through vantgate; "vantgate setup" puts your servers behind it.\n`);
+    process.exit(0);
+  }
+  process.stdout.write(activityText(summarize(readFileSync(setup.auditFile, 'utf8'), Date.now() - days * 864e5), days));
+  const check = verifyAudit(setup.auditFile);
+  if (!check.ok) process.stdout.write(`\nThe audit log was changed by something else (${check.reason}), so this may not be complete. See: vantgate verify-log\n`);
 } else if (sub === 'learn') {
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');

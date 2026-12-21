@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { activityText, plain, summarize } from '../src/activity.ts';
+import { resolveSetup } from '../src/setup.ts';
+import { startUi } from '../src/ui.ts';
+
+const NOW = Date.now();
+const line = (e: object, hoursAgo = 1) => JSON.stringify({ ts: new Date(NOW - hoursAgo * 36e5).toISOString(), ...e, prev: 'x' });
+const LOG = [
+  line({ event: 'call', tool: 'old', decision: 'block', reason: 'this tool is not listed in the policy' }, 24 * 9),
+  line({ event: 'call', tool: 'read_file', decision: 'allow' }),
+  line({ event: 'call', tool: 'send', decision: 'block', reason: 'this tool is not listed in the policy' }),
+  line({ event: 'call', tool: 'send', decision: 'block', reason: 'this tool is not listed in the policy' }),
+  line({ event: 'call', tool: 'read_file', decision: 'block', reason: 'argument "path" is not inside the folders the policy allows' }),
+  line({ event: 'result', tool: 'fetch', decision: 'block', rules: ['override'] }),
+  line({ event: 'list', tool: 'rm', decision: 'block', reason: 'denied by the policy' }),
+  line({ event: 'list', tool: 'rm', decision: 'block', reason: 'denied by the policy' }),
+  line({ event: 'server', decision: 'warn', reason: 'server package not pinned to an exact release' }),
+  line({ event: 'confirm', tool: 'send', decision: 'ask' }),
+  line({ event: 'confirm', tool: 'send', decision: 'allow' }),
+  line({ event: 'confirm', tool: 'send', decision: 'block' }),
+  line({ event: 'confirm', tool: 'send', decision: 'block', reason: 'client cannot ask the user' }),
+  line({ event: 'redact', from: 'server', count: 3 }),
+  line({ event: 'call', tool: 'a\u001b[2J\u202e\nStopped nothing', decision: 'block', reason: 'this tool is denied by the policy' }),
+  'half a li',
+  'null',
+  '7',
+  '{"event":"call"}',
+].join('\n');
+
+test('activity: counts, reasons and what to do, attacks first', () => {
+  const a = summarize(LOG, NOW - 7 * 864e5);
+  assert.equal(a.calls, 5);
+  assert.deepEqual(a.asked, { allowed: 1, denied: 1, notPossible: 1 });
+  assert.equal(a.masked, 3);
+  assert.equal(a.hidden, 1);
+  assert.deepEqual(a.groups.map((g) => [g.stopped, g.count, g.names[0]?.name.slice(0, 9)]), [[true, 1, 'fetch'], [true, 2, 'send'], [true, 1, 'read_file'], [true, 1, 'a\\u{1b}[2'], [false, 1, undefined]]);
+  const text = activityText(a, 7);
+  assert.match(text, /2 {2}Tools that are not in your policy: send \(2\)\n.*vantgate learn/);
+  assert.doesNotMatch(text, /[^\n\P{C}]/u, 'no control characters from tool names');
+  assert.match(activityText(summarize('', 0), 1), /Last 1 day: 0 tool calls[^]*Nothing was stopped/);
+  assert.equal(plain('x'.repeat(100)).length, 60);
+  assert.equal(plain('파일 읽기'), '파일 읽기');
+});
+
+test('activity: the settings page shows it, only with its token', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-activity-'));
+  const setup = resolveSetup({ dir }, []);
+  const ui = await startUi(setup);
+  try {
+    const url = new URL(ui.url);
+    const get = (token: string) => fetch(`${url.origin}/api/activity`, { headers: { 'x-vantgate-token': token } });
+    const token = url.hash.slice(3);
+    assert.equal((await get('x')).status, 403);
+    assert.equal(((await (await get(token)).json()) as { activity: { calls: number } }).activity.calls, 0, 'no log yet');
+    writeFileSync(setup.auditFile, LOG);
+    const { activity } = (await (await get(token)).json()) as { activity: { calls: number; groups: { list: string }[] } };
+    assert.equal(activity.calls, 5);
+    assert.equal(activity.groups[1]!.list, 'send (2)');
+  } finally {
+    ui.close();
+  }
+});

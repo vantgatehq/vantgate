@@ -31,6 +31,7 @@ MCP 클라이언트
 │ sandbox.ts 서버 격리 (bwrap, sandbox-exec)│
 │ doctor.ts 설정 점검 (vantgate doctor)   │
 │ audit.ts  해시 체인 감사 로그            │
+│ activity.ts 막은 일 요약 (vantgate activity)│
 │ bugs.ts   내부 오류 기록 (bugs.sqlite)   │
 │ bugshare.ts 버그 공유 (켰을 때만)        │
 │   │                                      │

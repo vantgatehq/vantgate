@@ -8,6 +8,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 import { openAudit } from './audit.ts';
+import { nameList, summarize } from './activity.ts';
 import { parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
 import type { Setup } from './setup.ts';
@@ -168,6 +169,8 @@ export function applySwitch(text: string, id: string, on: boolean): string {
   return next;
 }
 
+const ACTIVITY_DAYS = 7;
+
 const PAGE = (nonce: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vantgate settings</title>
@@ -184,16 +187,29 @@ input[type=checkbox]{width:2.6rem;height:1.4rem;margin-top:.15rem;accent-color:#
 <h1>Vantgate settings</h1>
 <p class="note" id="file"></p>
 <p class="note">Changes are saved to the policy file and recorded in the audit log. Restart your MCP client so running proxies pick them up. Message size limits, strict message checks, path checks, cloud metadata blocking and the audit log are always on.</p>
-<div id="status"></div><div id="list"></div>
+<div id="status"></div><section id="activity"></section><div id="list"></div>
 <script nonce="${nonce}">
 const token = new URLSearchParams(location.hash.slice(1)).get('t');
 const titles = { general: 'Protections', masking: 'Hide data from the model', tools: 'Tools in your policy' };
 const status = (cls, text) => { const s = document.getElementById('status'); s.className = cls; s.textContent = text; };
-async function call(method, body) {
-  const res = await fetch('/api/switches', { method, headers: { 'content-type': 'application/json', 'x-vantgate-token': token }, body: body && JSON.stringify(body) });
+async function call(method, body, path = '/api/switches') {
+  const res = await fetch(path, { method, headers: { 'content-type': 'application/json', 'x-vantgate-token': token }, body: body && JSON.stringify(body) });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error);
   return data;
+}
+function add(parent, tag, text, cls) { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; parent.append(n); return n; }
+function showActivity({ days, activity: a }) {
+  const box = document.getElementById('activity');
+  add(box, 'h2', 'Last ' + days + ' days');
+  add(box, 'p', a.calls + ' tool calls, ' + a.masked + ' secrets or personal details masked.' + (a.asked.allowed + a.asked.denied ? ' You allowed ' + a.asked.allowed + ' and refused ' + a.asked.denied + ' of the calls you were asked about.' : '') + (a.hidden ? ' Your policy hides ' + a.hidden + ' tools from the AI.' : ''), 'note');
+  if (!a.groups.length) add(box, 'p', 'Nothing was stopped.', 'note');
+  for (const g of a.groups) {
+    const text = add(add(box, 'div', '', 'row' + (g.stopped ? '' : ' off')), 'div');
+    add(text, 'b', g.what + ': ' + g.count + (g.stopped ? ' stopped' : ' warned about'));
+    if (g.list) add(text, 'div', g.list);
+    add(text, 'small', 'Last ' + new Date(g.last).toLocaleString() + '. ' + g.advice);
+  }
 }
 function render({ file, switches }) {
   document.getElementById('file').textContent = 'Policy file: ' + file;
@@ -219,6 +235,7 @@ function render({ file, switches }) {
   }
 }
 call('GET').then(render, (e) => status('err', e.message));
+call('GET', undefined, '/api/activity').then(showActivity, () => {});
 </script></body></html>`;
 
 /** Starts the settings page and resolves with its address once it listens. */
@@ -247,8 +264,13 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
         })
         .end(PAGE(nonce));
     }
-    if (path !== '/api/switches') return json(res, 404, { error: 'not found' });
+    if (path !== '/api/switches' && path !== '/api/activity') return json(res, 404, { error: 'not found' });
     if (!tokenOk(req)) return json(res, 403, { error: 'this page is out of date; open the address vantgate ui printed' });
+    if (path === '/api/activity') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
+      const activity = summarize(existsSync(setup.auditFile) ? readFileSync(setup.auditFile, 'utf8') : '', Date.now() - ACTIVITY_DAYS * 864e5);
+      return json(res, 200, { days: ACTIVITY_DAYS, activity: { ...activity, groups: activity.groups.map((g) => ({ ...g, names: undefined, list: nameList(g.names) })) } });
+    }
     if (!existsSync(setup.policyFile)) return json(res, 409, { error: `no policy file at ${setup.policyFile}; run "vantgate init" first` });
     try {
       if (req.method === 'GET') return json(res, 200, state());

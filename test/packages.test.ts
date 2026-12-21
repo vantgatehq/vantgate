@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runnerPackages, unpinnedPackage } from '../src/configs.ts';
-import { checkPackages } from '../src/packages.ts';
+import { checkPackages, compiled } from '../src/packages.ts';
 import { parsePolicy } from '../src/policy.ts';
 
 const names = (...cmd: string[]) => runnerPackages(cmd).map((p) => `${p.ecosystem} ${p.name} ${p.version ?? '-'}`);
@@ -34,6 +34,10 @@ test('packages: what each runner would fetch', () => {
   assert.deepEqual(names('npx', '--loglevel', 'error', 'pkg@1.0.0'), ['npm pkg 1.0.0']);
   assert.deepEqual(names('node', '/usr/lib/node_modules/npm/bin/npx-cli.js', '-y', 'pkg@1.0.0'), ['npm pkg 1.0.0']);
   assert.deepEqual(names('sh', '-c', 'x=`npx \\\n pkg@1.0.0`'), ['npm pkg 1.0.0']);
+  assert.deepEqual(names('npm', 'init', 'foo@1.0.0', '--', '--x'), ['npm create-foo 1.0.0']);
+  assert.deepEqual(names('npm', 'create', '@me/foo'), ['npm @me/create-foo -']);
+  assert.deepEqual(names('yarn', 'create', '@me'), ['npm @me/create -']);
+  assert.deepEqual(names('npm', 'init', '-y'), []);
   assert.deepEqual(names('npm', 'run', 'exec'), []);
   assert.deepEqual(names('npm', 'start'), []);
   assert.deepEqual(names('bash', '-c', 'node server.js --mode x'), []);
@@ -106,6 +110,12 @@ test('packages: a release on the malware list is found, pinned or not; ordinary 
   }
   assert.deepEqual(await checkPackages(['npx', 'evil@1.0.0'], { doFetch, now, plan, cache }), [{ what: 'evil@1.0.0', malware: [] }]);
   assert.deepEqual(await checkPackages(['node', 'server.js'], { doFetch, now, plan, cache }), []);
+});
+
+test('packages: the list uv prints', () => {
+  const text = 'mcp==1.2.0\n    # from https://pypi.org/simple\npywin32==311 ; sys_platform == \'win32\'\n    # from https://pypi.org/simple/\nours==1.0\n    # from https://pypi.corp.example/simple\nbare==2.0\n';
+  assert.deepEqual(compiled(text), [{ name: 'mcp', version: '1.2.0' }, { name: 'pywin32', version: '311' }]);
+  assert.deepEqual(compiled(text.replaceAll('\n', '\r\n')).length, 2);
 });
 
 test('packages: a release from the last three days is reported, and no answer is said, not guessed', async () => {

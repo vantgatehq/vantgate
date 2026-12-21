@@ -8,7 +8,7 @@ Vantgate speaks both protocol eras: servers that start with `initialize` (2025-1
 
 [한국어 README](README.ko.md)
 
-**New in 0.1.5:** learning mode that drafts your policy from real use (`vantgate learn`), backups and one-command rollback of files the AI changed (`vantgate rollback`), and signed policy packs (`vantgate pack`). **0.1.4:** a settings page (`vantgate ui`). **0.1.2:** `vantgate audit` and `vantgate wrap` for the MCP config files in your projects, masking of well-known credential formats by default, path traversal (`../`) blocking, SSRF blocking for remote servers, and size limits enforced while a message is still arriving. See [CHANGELOG.md](CHANGELOG.md).
+**New in 0.1.7:** one-step setup for the servers you already use (`vantgate setup`), a check against known malicious packages before a server starts, `private: true` for tools that read your own data, a sandbox on Linux and macOS, and OAuth login to remote servers (`vantgate login`). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Why you might want it
 
@@ -197,7 +197,7 @@ Setup leaves some servers as they are and says why: remote servers that send the
 
 5. Pin the server package to one exact release (`npx -y name@1.2.3`, `uvx name==1.2.3`, `docker run image@sha256:...`). Without a version, a package runner fetches whatever is newest on every start, so a hijacked release would run on your machine the next time. Vantgate warns when it starts such a server, `vantgate audit` and `doctor` point it out, and `server.requirePinned: true` in the policy makes vantgate refuse to start it. If the server then reports a different name or version than the one pinned on first use, its calls are blocked (`onToolChange`).
 
-   Before it starts such a package, Vantgate also asks the public malware list at osv.dev about it, and refuses to start a release reported as malicious. It warns about a release less than 72 hours old, because a hijacked one may not be reported yet. The packages it depends on are looked up as well: for npm the versions that were or would be installed (npm works them out without installing, which can add a few seconds to a first start), for PyPI the versions deps.dev lists, which is missing for many recent releases. `vantgate doctor` says how many were checked. Only names and versions of public packages are sent, to osv.dev, deps.dev and npm or PyPI. If the list cannot be reached, the server starts with a warning. Turn it off with `server.malwareCheck: false`.
+   Before it starts such a package, Vantgate also asks the public malware list at osv.dev about it, and refuses to start a release reported as malicious. It warns about a release less than 72 hours old, because a hijacked one may not be reported yet. The packages it depends on are looked up as well: for npm the versions that were or would be installed (worked out without installing anything, which can add a few seconds to a first start), for PyPI the same with `uv` when it is installed, else the versions deps.dev lists, which is missing for many recent releases. `vantgate doctor` says how many were checked. Only names and versions of public packages are sent, to osv.dev, deps.dev and npm or PyPI. If the list cannot be reached, the server starts with a warning. Turn it off with `server.malwareCheck: false`.
 
 6. On Linux and macOS, run the server in a sandbox. Vantgate sees what a server says, not what its program does by itself; the sandbox limits that:
 
@@ -231,13 +231,21 @@ This is for one file, such as a project's; `vantgate setup` does your own client
 
 Files with comments (VS Code allows them) are refused, because a rewrite would lose the comments. A remote server that sends its own headers is left as it is: move its token to `secrets.env` and `server.bearer` first.
 
+### What was stopped, and why
+
+```
+vantgate activity              # the last 7 days (--days <n>)
+```
+
+lists what Vantgate stopped or warned about, from the audit log: signs of an attack first, then calls your policy did not allow, each with the tools it was about and what to do if it was wrong. `vantgate ui` shows the same at the top of its page. Nothing leaves your computer.
+
 ### Switching protections on and off
 
 ```
 vantgate ui
 ```
 
-opens a page in your browser with a switch for each protection: blocking unlisted tools, hidden instructions and changed tools, private network addresses, each kind of data masking, and for every tool in your policy, blocking it or asking you before it runs. Turning a protection off asks you to confirm. Each change is saved to `policy.yaml` (its comments are kept, and an invalid result is never written) and recorded in the audit log. Restart your MCP client to apply it. The page listens on `127.0.0.1` only and needs a token that changes every run; `--no-open` prints the address without opening a browser.
+opens a page in your browser with a switch for each protection: blocking unlisted tools, hidden instructions and changed tools, private network addresses, each kind of data masking, starting only servers with a fixed version and none that are known to be malicious, and for every tool in your policy, blocking it, asking you before it runs, and marking what it does with data (reads your own, reads from strangers, sends out). Turning a protection off asks you to confirm. Each change is saved to `policy.yaml` (its comments are kept, and an invalid result is never written) and recorded in the audit log. Restart your MCP client to apply it. The page listens on `127.0.0.1` only and needs a token that changes every run; `--no-open` prints the address without opening a browser.
 
 ### Asking the user before a call
 

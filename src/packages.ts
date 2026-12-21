@@ -3,8 +3,8 @@
 // moment the server starts, before any message Vantgate could check. Also warns about a release so new that
 // nobody may have reported it yet. Only the package's name and version are sent.
 // What the package depends on is checked too: the exact tree npx installed before, or, before the first
-// install, the one npm works out without installing anything; otherwise the tree deps.dev lists for the release.
-// shortcut: for PyPI only deps.dev, which lacks many recent releases; ask uv for the tree when that matters.
+// install, the one npm or uv works out without installing anything; otherwise the tree deps.dev lists for the
+// release, which it lacks for many recent ones.
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -32,6 +32,8 @@ interface Pkg {
 }
 
 const NEW_HOURS = 72;
+// PyPI takes mcp_server.git and MCP-Server-Git for one name; npm names have only one spelling anyway.
+const plainName = (n: string) => n.toLowerCase().replace(/[-_.]+/g, '-');
 const NAME = { npm: /^(?:@[a-z0-9~_.-]+\/)?[a-z0-9~_.-]+$/i, PyPI: /^[a-z0-9][a-z0-9._-]*$/i };
 
 type Json = Record<string, unknown>;
@@ -82,8 +84,34 @@ function npmProgram(): string | undefined {
   return undefined;
 }
 
-/** The tree npm would install for a release. Only package descriptions are fetched; nothing is installed or run. */
-export async function planned({ name, version }: Pkg, timeoutMs = 15_000): Promise<Pkg[] | undefined> {
+/** The pinned list `uv pip compile` prints, packages from pypi.org only: other names stay on this computer. */
+export function compiled(text: string): Pkg[] {
+  return [...text.matchAll(/^([A-Za-z0-9][\w.-]*)==([^\s;]+)[^\n]*\n\s+# from https:\/\/pypi\.org\/simple\/?\s*$/gm)].map((m) => ({ name: m[1]!, version: m[2]! }));
+}
+
+/** The tree uv would install. --no-build: working out a source package's needs would run its code. */
+async function plannedPython({ name, version }: Pkg, timeoutMs: number): Promise<Pkg[] | undefined> {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-tree-'));
+  try {
+    const text = await new Promise<string>((done) => {
+      const child = spawn('uv', ['pip', 'compile', '--quiet', '--no-header', '--no-annotate', '--emit-index-annotation', '--no-build', '-'], { cwd: dir, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, timeout: timeoutMs, env: { ...process.env, UV_PYTHON_DOWNLOADS: 'never', NO_COLOR: '1' } });
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      child.on('error', () => done(''));
+      child.on('close', (code) => done(code === 0 ? out : ''));
+      child.stdin.on('error', () => {}); // uv is not there or ended early
+      child.stdin.end(`${name}==${version}\n`);
+    });
+    const list = compiled(text);
+    return list.length ? list : undefined;
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/** The tree npm or uv would install for a release. Only package descriptions are fetched; nothing is installed or run. */
+export async function planned(ecosystem: 'npm' | 'PyPI', { name, version }: Pkg, timeoutMs = 15_000): Promise<Pkg[] | undefined> {
+  if (ecosystem === 'PyPI') return plannedPython({ name, version }, timeoutMs);
   const npm = npmProgram();
   if (!npm) return undefined;
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-tree-'));
@@ -168,11 +196,11 @@ export async function checkPackages(cmd: string[], { doFetch = fetch, timeoutMs 
         if (version === undefined) return [{ ...verdict, unknown: true as const }];
         const bad: PackageVerdict[] = [];
         const fromList = () => listed(doFetch, p.ecosystem, { name, version }, AbortSignal.timeout(timeoutMs)).catch(() => undefined);
-        const graph = p.ecosystem === 'npm' && !before.length ? plan({ name, version }).then((t) => t ?? fromList()) : fromList();
+        const graph = p.ecosystem === 'PyPI' || !before.length ? plan(p.ecosystem, { name, version }).then((t) => t ?? fromList()) : fromList();
         try {
           verdict.malware = await ask(version);
           const all = new Map([...(p.ecosystem === 'npm' ? before : []), ...((await graph) ?? [])].map((d) => [`${d.name}@${d.version}`, d]));
-          all.delete(verdict.what);
+          for (const [k, d] of all) if (d.version === version && plainName(d.name) === plainName(name)) all.delete(k);
           const later = AbortSignal.timeout(timeoutMs); // working out the tree may have used up the first one
           for (const d of await suspects(doFetch, p.ecosystem, [...all.values()], later)) {
             const malware = await ask(d.version, d.name, later);

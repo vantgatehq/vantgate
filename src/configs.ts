@@ -159,7 +159,7 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
     while (words[k]?.startsWith('-')) k += RUNNER_VALUE.test(words[k]!) ? 2 : 1;
     return k;
   };
-  const RUN: Record<string, RegExp> = { pnpm: /^dlx$/, yarn: /^dlx$/, npm: /^(exec|x)$/, pipx: /^run$/, uv: /^run$/, bun: /^x$/, docker: /^run$/, podman: /^run$/, nerdctl: /^run$/ };
+  const RUN: Record<string, RegExp> = { pnpm: /^(dlx|create)$/, yarn: /^(dlx|create)$/, npm: /^(exec|x|init|innit|create)$/, pipx: /^run$/, uv: /^run$/, bun: /^(x|create)$/, docker: /^run$/, podman: /^run$/, nerdctl: /^run$/ };
   let start = 0; // where the runner's arguments start
   let local = false; // uv run: runs a file or command of the project; only --with fetches
   const at = words.findIndex((w, i) => {
@@ -206,7 +206,10 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
       break; // the rest are the server's own arguments
     }
   }
-  return [...(local ? [] : main), ...added].map((spec) => {
+  // npm init foo runs the package create-foo, npm init @me/foo @me/create-foo, npm init @me @me/create.
+  const create = !python && /^(init|innit|create)$/.test(words[start - 1]!);
+  const real = (spec: string) => (create ? spec.replace(/^(@[^/@]+)(?:\/([^@]+))?|^[^@]+/, (w, scope?: string, name?: string) => (scope ? `${scope}/create${name ? `-${name}` : ''}` : `create-${w}`)) : spec);
+  return [...(local ? [] : main.map(real)), ...added].map((spec) => {
     const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)\s*([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec.replace(/^.+@npm:/, '')) ?? [undefined, spec, undefined];
     return { ecosystem: python ? 'PyPI' : 'npm', spec, name: name!, ...(version ? { version: version.trim() } : {}), exact: version !== undefined && (python ? /^\d[\w.!+-]*$/ : EXACT).test(version.trim()) };
   });

@@ -2,7 +2,7 @@
 
 [English README](README.md)
 
-**0.1.5 새 기능:** 실제 사용을 보고 정책 초안을 만드는 학습 모드(`vantgate learn`), AI가 바꾼 파일 백업과 한 번에 되돌리기(`vantgate rollback`), 서명된 정책 팩(`vantgate pack`). **0.1.4:** 설정 화면(`vantgate ui`). **0.1.2 새 기능:** 프로젝트 MCP 설정 점검(`vantgate audit`)과 감싸기(`vantgate wrap`), 알려진 자격 증명 형식 기본 가리기, `../` 경로 우회 차단, 원격 서버 SSRF 차단, 메시지 크기를 다 읽기 전에 검사. 자세한 내용은 [CHANGELOG.md](CHANGELOG.md)(영어).
+**0.1.7 새 기능:** 이미 쓰는 서버를 한 번에 설정(`vantgate setup`), 서버 시작 전 악성 패키지 확인, 내 데이터를 읽는 도구 표시(`private: true`), Linux와 macOS에서 서버 격리, 원격 서버 OAuth 로그인(`vantgate login`). 자세한 내용은 [CHANGELOG.md](CHANGELOG.md)(영어).
 
 **베타(0.1.5)** MCP 서버 앞에 두는 보안 프록시입니다. stdio로 실행하는 로컬 서버와 HTTP로 접속하는 원격 서버 모두에 쓸 수 있습니다. 에이전트(Claude Code 등)와 MCP 서버 사이에 끼어서, 어떤 도구를 어떤 인자로 부를 수 있는지 정책으로 정하고, 도구 설명과 응답에 숨은 지시문을 걸러내고, 비밀값이 모델에게 새지 않게 하고, 모든 결정을 위조가 드러나는 로그로 남깁니다. 서버와 클라이언트 코드는 고치지 않습니다.
 
@@ -111,7 +111,7 @@ vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-v
 4. 원격 서버는 명령 대신 `--url`로 주소를 줍니다. 클라이언트와는 그대로 stdio로 말하고, 서버에는 Streamable HTTP(2026-07-28, 또는 세션을 쓰는 2025-11-25 방식)로 보냅니다. `localhost`가 아니면 `https`만 받습니다. 사설망(`10.x`, `192.168.x` 등)에 있는 서버는 정책에 `server.allowPrivateNetwork: true`를 적어야 하고, 클라우드 메타데이터 주소는 항상 거부합니다.
 5. 서버 패키지는 정확한 버전 하나로 고정하세요(`npx -y 이름@1.2.3`, `uvx 이름==1.2.3`, `docker run 이미지@sha256:...`). 버전이 없으면 실행할 때마다 최신판을 받아 오므로, 해킹된 배포판이 나오면 다음 실행 때 내 PC에서 돌아갑니다. Vantgate는 이런 서버를 시작할 때 경고하고, `vantgate audit`과 `doctor`도 알려 줍니다. 정책에 `server.requirePinned: true`를 적으면 아예 시작하지 않습니다. 처음 기록한 서버 이름이나 버전과 다르게 응답하면 호출을 막습니다(`onToolChange`).
 
-   Vantgate는 이런 패키지를 시작하기 전에 공개 악성코드 목록(osv.dev)에 조회하고, 악성으로 신고된 버전이면 시작하지 않습니다. 나온 지 72시간이 안 된 버전은 아직 신고되지 않았을 수 있어 경고합니다. 그 패키지가 쓰는 하위 패키지도 함께 확인합니다. npm은 실제로 설치됐거나 설치될 버전을 확인하고(설치 없이 계산하며, 첫 시작이 몇 초 늦어질 수 있음), PyPI는 deps.dev에 올라온 목록을 쓰는데 최신 버전은 빠져 있을 때가 많습니다. 몇 개를 확인했는지는 `vantgate doctor`가 알려 줍니다. 공개 패키지의 이름과 버전만 osv.dev, deps.dev와 npm 또는 PyPI로 전송됩니다. 목록에 연결할 수 없으면 경고하고 시작합니다. 끄려면 `server.malwareCheck: false`를 쓰세요.
+   Vantgate는 이런 패키지를 시작하기 전에 공개 악성코드 목록(osv.dev)에 조회하고, 악성으로 신고된 버전이면 시작하지 않습니다. 나온 지 72시간이 안 된 버전은 아직 신고되지 않았을 수 있어 경고합니다. 그 패키지가 쓰는 하위 패키지도 함께 확인합니다. npm은 실제로 설치됐거나 설치될 버전을 확인하고(설치 없이 계산하며, 첫 시작이 몇 초 늦어질 수 있음), PyPI도 `uv`가 있으면 같은 방식으로 확인하고, 없으면 deps.dev에 올라온 목록을 쓰는데 최신 버전은 빠져 있을 때가 많습니다. 몇 개를 확인했는지는 `vantgate doctor`가 알려 줍니다. 공개 패키지의 이름과 버전만 osv.dev, deps.dev와 npm 또는 PyPI로 전송됩니다. 목록에 연결할 수 없으면 경고하고 시작합니다. 끄려면 `server.malwareCheck: false`를 쓰세요.
 6. Linux와 macOS에서는 서버를 격리해서 실행할 수 있습니다. 정책에 `server.sandbox: { read: [폴더], write: [폴더], network: false }`를 적으면 서버는 시스템 프로그램, 적어 준 폴더, 자기 전용 홈 폴더만 볼 수 있고 네트워크에 접속하지 못합니다. npx나 uvx로 받아 오는 서버는 `network: true`가 필요하며, 이때는 내부망을 포함한 모든 주소에 접속할 수 있습니다. Linux에는 `bubblewrap` 패키지가 필요합니다. 격리할 수 없으면 서버를 시작하지 않습니다. Windows에서는 아직 지원하지 않으니 `docker run`으로 서버를 실행하세요.
 
 5. 프로젝트를 IDE로 열기 전에 그 안의 MCP 설정을 점검하세요. 일부 IDE는 폴더를 여는 순간 설정에 적힌 서버를 실행합니다. `vantgate audit <프로젝트 폴더>`, 내 클라이언트 설정까지 보려면 `vantgate audit --user`. 문제가 있으면 1로 끝나고, 찾은 비밀값은 출력하지 않습니다. `vantgate wrap .mcp.json`은 바뀔 내용만 보여 주고, `--write`를 붙이면 원래 파일을 `.mcp.json.before-vantgate`로 남기고 저장합니다.
@@ -124,6 +124,10 @@ vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-v
    로그인(OAuth)이 필요한 서버는 `vantgate login --url https://mcp.example.com/mcp`로 한 번 로그인하세요. 어느 로그인 서버로 보내는지와 요청하는 권한을 내 PC의 화면에 먼저 보여 주고, 토큰은 Vantgate 상태 폴더에만 두며 그 서버 주소에만 보냅니다. 클라이언트와 모델은 토큰을 볼 수 없습니다. 나중에 로그인 서버가 바뀌면 거부합니다. 토큰 파일은 암호화하고 열쇠는 운영체제 보관함(Windows 데이터 보호, macOS 키체인, Linux 키링)에 둡니다. 파일만 복사하거나 읽어서는 토큰을 얻을 수 없지만, 내 계정으로 실행된 프로그램은 운영체제에 열쇠를 요청할 수 있습니다. 키링이 없는 Linux에서는 평문 파일로 저장하고 로그인할 때 알려 줍니다. 로그아웃은 `vantgate logout --url ...`입니다.
 
    고정 토큰을 쓰는 서버면 `secrets.env`에 두고 정책에 `server.secrets: [REMOTE_TOKEN]`, `server.bearer: REMOTE_TOKEN`으로 적으세요. `Authorization: Bearer` 헤더로만 보내고 주소에는 넣지 않습니다.
+
+## 무엇을 왜 막았는지 보기
+
+`vantgate activity`를 실행하면 최근 7일(`--days`로 바꿈) 동안 막거나 경고한 일을 보여 줍니다. 공격 징후가 먼저 나오고, 항목마다 관련 도구와 잘못 막았을 때 할 일이 적혀 있습니다. 같은 내용이 `vantgate ui` 화면 위쪽에도 나옵니다. 이 내용은 컴퓨터 밖으로 나가지 않습니다.
 
 ## 설정 화면
 
