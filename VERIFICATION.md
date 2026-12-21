@@ -233,7 +233,8 @@ on Windows.
 ## Dependencies of server packages (2026-12-21)
 
 - 15 real servers, 10 from npm and 5 from PyPI: the dependencies of all 10 npm ones were found (0 to 531 packages) and
-  of 3 PyPI ones; deps.dev had no list for the other two, released three days before. None was reported as malicious.
+  of 3 PyPI ones; deps.dev had no list for the other two, released three days before. With `uv` installed Vantgate asks
+  it instead: CI does so for one of those two (`mcp-server-time`) and finds its 30 packages. None was reported as malicious.
   The check took 0.3 to 3.8 seconds.
 - `postmark-mcp@1.0.16` written into a copy of npx's record of another server's dependencies was found with the real
   malware list. The package itself was not downloaded.
