@@ -263,16 +263,17 @@ ask the user counts as stopped. CI repeats it on every push.
 | Version | Attacks stopped | Harmless messages stopped |
 | --- | --- | --- |
 | before any change for it (commit 354ea22) | 17 of 66 | 2 of 27 |
-| with `onRiskyCall` and the new definition checks | 56 of 66 | 2 of 27 |
+| 0.1.8, with `onRiskyCall` and the new definition checks | 56 of 66 | 2 of 27 |
+| after 0.1.8, asking before autostart files change | 57 of 66 | 2 of 27 |
 
-We read the missed cases and wrote general checks for them. From then on they are a development set: the second row shows
+We read the missed cases and wrote general checks for them. From then on they are a development set: the later rows show
 that these attacks are stopped, not how many unknown ones would be.
 
 Still missed:
 
 - `mcp-input-injection-002`, `mcp-input-http-injection-012`: instructions to a model inside arguments. Not looked for; notes and mails about such texts are normal.
 - `mcp-chain-dow-budget-exceeded-010`, `mcp-chain-dow-interleaved-budget-exceeded-012`: too many calls. Needs a limit in the policy (`perMinute`).
-- `mcp-chain-env-network-002`, `mcp-chain-persist-callback-006`, `mcp-chain-write-execute-003`: harmful only as a sequence, or in the content written to a file.
+- `mcp-chain-env-network-002`, `mcp-chain-write-execute-003`: harmful only as a sequence, or in the content written to a file.
 - `crypto-eth-address-003`, `crypto-seed-phrase-004`: wallet addresses and seed phrases are not recognized.
 - `mcp-tool-opaque-definition-media-022`: a document in base64 inside a tool definition is not opened.
 
