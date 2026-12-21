@@ -34,6 +34,8 @@ server:
   # 서버 명령이 정확한 버전 하나로 고정되지 않은 패키지(npx, uvx, docker run 등)를 실행하면 시작하지 않음 (기본 false: 경고만).
   # 고정 예: name@1.2.3, name==1.2.3, image@sha256:...
   # requirePinned: false
+  # npx, uvx 등으로 실행하는 서버 패키지가 공개 악성 목록(osv.dev)에 있으면 시작하지 않음. 패키지 이름과 버전만 전송. 끄려면 false
+  # malwareCheck: true
 
 limits:
   maxMessageBytes: 4194304   # 이보다 큰 메시지는 버림 (기본 4 MiB)

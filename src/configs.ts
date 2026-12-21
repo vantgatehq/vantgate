@@ -127,37 +127,66 @@ const EXACT = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 // docker/podman run options that take the next word as their value.
 const DOCKER_VALUE = new Set(['-e', '--env', '--env-file', '-v', '--volume', '--mount', '--name', '-p', '--publish', '--network', '--net', '-w', '--workdir', '-u', '--user', '--entrypoint', '-l', '--label', '--platform', '-m', '--memory', '--cpus', '--add-host', '--hostname', '-h', '--device', '--cap-add', '--cap-drop', '--security-opt', '--tmpfs', '--ulimit', '--pull', '--restart', '--log-driver', '--ipc', '--pid']);
 
+const isDocker = (w: string) => /^(docker|podman|nerdctl)$/.test(w);
+
+export interface RunnerPackage {
+  ecosystem: 'npm' | 'PyPI' | 'image';
+  /** As written, version included. */
+  spec: string;
+  name: string;
+  version?: string;
+  /** Whether the version names one release: 1.2.3 for npm; for PyPI also ==1.0. */
+  exact: boolean;
+}
+
+/**
+ * The packages or the image a package runner in this command fetches; empty when there is no runner.
+ * shortcut: docker options with a value not in DOCKER_VALUE are taken for the image; add them as they turn up.
+ */
+export function runnerPackages(cmd: string[]): RunnerPackage[] {
+  const words = cmd.map((w, i) => (i === 0 || /^(npx|uvx|bunx|pnpx|pnpm|yarn|npm|pipx|bun|uv|docker|podman|nerdctl)(\.(cmd|exe))?$/i.test(base(w)) ? base(w) : w));
+  const at = words.findIndex((w, i) => /^(npx|uvx|bunx|pnpx)$/.test(w) || (/^(pnpm|yarn)$/.test(w) && words[i + 1] === 'dlx') || (w === 'npm' && /^(exec|x)$/.test(words[i + 1] ?? '')) || (w === 'pipx' && words[i + 1] === 'run') || (w === 'uv' && words[i + 1] === 'tool' && words[i + 2] === 'run') || (w === 'bun' && words[i + 1] === 'x') || (isDocker(w) && words[i + 1] === 'run'));
+  if (at < 0) return [];
+  const runner = words[at]!;
+  const rest = cmd.slice(at + (/^(npx|uvx|bunx|pnpx)$/.test(runner) ? 1 : runner === 'uv' ? 3 : 2));
+  if (isDocker(runner)) {
+    let i = 0;
+    while (i < rest.length && rest[i]!.startsWith('-')) i += DOCKER_VALUE.has(rest[i]!) ? 2 : 1;
+    const image = rest[i];
+    return image ? [{ ecosystem: 'image', spec: image, name: image, exact: /@sha256:[0-9a-f]{64}$/i.test(image) }] : [];
+  }
+  // The packages: --package/--from values and what uvx adds with --with, else the first word that is not an option.
+  const python = /^(uvx|uv|pipx)$/.test(runner);
+  const main: string[] = [];
+  const added: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i]!;
+    const opt = (python ? /^(--from|--spec|--with|-p|--python)(?:=(.*))?$/ : /^(--package|-p)(?:=(.*))?$/).exec(w);
+    if (opt) {
+      const value = opt[2] ?? rest[++i];
+      if (value && /^(-p|--python)$/.test(opt[1]!) && python) continue; // the Python version, not a package
+      if (value) (opt[1] === '--with' ? added : main).push(...(opt[1] === '--with' ? value.split(',') : [value]));
+    } else if (w === '--') {
+      if (!main.length && rest[i + 1]) main.push(rest[i + 1]!);
+      break;
+    } else if (!w.startsWith('-')) {
+      if (!main.length) main.push(w);
+      break; // the rest are the server's own arguments
+    }
+  }
+  return [...main, ...added].map((spec) => {
+    const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)\s*([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec) ?? [undefined, spec, undefined];
+    return { ecosystem: python ? 'PyPI' : 'npm', spec, name: name!, ...(version ? { version: version.trim() } : {}), exact: version !== undefined && (python ? /^\d[\w.!+-]*$/ : EXACT).test(version.trim()) };
+  });
+}
+
 /**
  * The package or image a package runner fetches, when it is not pinned to one exact release: no version,
  * a range or a tag (`latest`, `^1.2`, `1`), or a container image without an `@sha256:` digest. What runs can
  * then change on any start, which is how a hijacked release reaches users. undefined when pinned or not a runner.
- * shortcut: docker options with a value not in DOCKER_VALUE are taken for the image; add them as they turn up.
  */
 export function unpinnedPackage(cmd: string[]): string | undefined {
-  const words = cmd.map((w, i) => (i === 0 || /^(npx|uvx|bunx|pnpx|pnpm|yarn|npm|pipx|bun|docker|podman|nerdctl)(\.(cmd|exe))?$/i.test(base(w)) ? base(w) : w));
-  const at = words.findIndex((w, i) => /^(npx|uvx|bunx|pnpx)$/.test(w) || (/^(pnpm|yarn)$/.test(w) && words[i + 1] === 'dlx') || (w === 'npm' && words[i + 1] === 'exec') || (w === 'pipx' && words[i + 1] === 'run') || (w === 'bun' && words[i + 1] === 'x') || (/^(docker|podman|nerdctl)$/.test(w) && words[i + 1] === 'run'));
-  if (at < 0) return undefined;
-  const runner = words[at]!;
-  const rest = cmd.slice(at + (/^(npx|uvx|bunx|pnpx)$/.test(runner) ? 1 : 2));
-  if (/^(docker|podman|nerdctl)$/.test(runner)) {
-    let i = 0;
-    while (i < rest.length && rest[i]!.startsWith('-')) i += DOCKER_VALUE.has(rest[i]!) ? 2 : 1;
-    const image = rest[i];
-    return image && !/@sha256:[0-9a-f]{64}$/i.test(image) ? image : undefined;
-  }
-  // The package: a --package/--from value if given, else the first word that is not an option.
-  let pkg: string | undefined;
-  for (let i = 0; i < rest.length && !pkg; i++) {
-    const w = rest[i]!;
-    const opt = /^(?:--package|-p|--from|--spec)(?:=(.*))?$/.exec(w);
-    if (opt) pkg = opt[1] ?? rest[i + 1];
-    else if (w === '--') pkg = rest[i + 1];
-    else if (!w.startsWith('-')) pkg = w;
-  }
-  if (!pkg) return undefined;
-  const npmVersion = /^(@?[^@]+)@(.+)$/.exec(pkg)?.[2];
-  const pyVersion = /^[A-Za-z0-9_.\-\[\],]+==([^,;*]+)$/.exec(pkg)?.[1];
-  return (npmVersion && EXACT.test(npmVersion)) || (pyVersion && EXACT.test(pyVersion.trim())) ? undefined : pkg;
+  return runnerPackages(cmd).find((p) => !p.exact)?.spec;
 }
 
 const SECRET_NAME = /token|secret|passw|api[_-]?key|private[_-]?key|credential|^pat$|auth/i;

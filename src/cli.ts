@@ -21,6 +21,7 @@ import { createGate, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { login, logout, openLoginPage, openTokens } from './oauth.ts';
 import { onboard } from './onboard.ts';
+import { checkPackages } from './packages.ts';
 import { protectPaths } from './paths.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
@@ -416,6 +417,17 @@ async function runProxy() {
       audit({ event: 'server', decision: policy.server.requirePinned ? 'block' : 'warn', reason: 'server package not pinned to an exact release' });
       if (policy.server.requirePinned) throw new Error(`the server package "${loose}" is not pinned to one exact release and the policy sets server.requirePinned; write an exact version (name@1.2.3, name==1.2.3, image@sha256:...)`);
       console.error(`vantgate: the server package "${loose}" is not pinned to one exact release; a new or hijacked release would run on the next start. Write an exact version, or set server.requirePinned: true to refuse.`);
+    }
+    if (command && policy.server.malwareCheck) {
+      for (const p of await checkPackages([command, ...commandArgs])) {
+        if (p.malware.length) {
+          audit({ event: 'server', decision: 'block', reason: 'known malicious package', package: p.what, reports: p.malware });
+          throw new Error(`the server package ${p.what} is reported as malicious (${p.malware.join(', ')}; https://osv.dev/${p.malware[0]}), so it was not started. If it ran before, treat this computer's keys and passwords as stolen.`);
+        }
+        if (p.newHours !== undefined) console.error(`vantgate: the server package ${p.what} was published ${p.newHours} hours ago. Hijacked releases are usually found within days; consider an older version.`);
+        if (p.unknown) console.error(`vantgate: could not ask the malware list about ${p.what}; starting it anyway.`);
+        if (p.unknown || p.newHours !== undefined) audit({ event: 'server', decision: 'warn', reason: p.unknown ? 'malware list not reachable' : 'server package published less than 72 hours ago', package: p.what });
+      }
     }
   } catch (e) {
     fail((e as Error).message);

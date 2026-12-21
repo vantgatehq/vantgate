@@ -6,6 +6,7 @@ import { createGate } from './gate.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { unpinnedPackage } from './configs.ts';
+import { checkPackages } from './packages.ts';
 import { LineReader } from './lines.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { openTokens } from './oauth.ts';
@@ -83,7 +84,15 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
     // A package runner fetches whatever version is newest today unless the version is written down.
     const pkg = unpinnedPackage([s.command, ...s.commandArgs]);
     if (pkg) say('warn', `the server package "${pkg}" is not pinned to one exact release; write an exact version (name@1.2.3, name==1.2.3, image@sha256:...) so a new or hijacked release cannot slip in`);
-    if (policy) await probe(s, policy, say);
+    let malicious = false;
+    for (const p of policy?.server.malwareCheck === false ? [] : await checkPackages([s.command, ...s.commandArgs])) {
+      malicious ||= p.malware.length > 0;
+      if (p.malware.length) say('fail', `the server package ${p.what} is reported as malicious: ${p.malware.join(', ')}; it was not started`);
+      else if (p.unknown) say('warn', `could not ask the malware list about ${p.what}`);
+      else say('ok', `${p.what} is not on the malware list`);
+      if (p.newHours !== undefined) say('warn', `${p.what} was published ${p.newHours} hours ago; hijacked releases are usually found within days`);
+    }
+    if (policy && !malicious) await probe(s, policy, say);
   } else {
     say('info', 'add "-- <server command>" to also check which tools the server would offer');
   }

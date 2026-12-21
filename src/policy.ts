@@ -56,6 +56,8 @@ export interface Policy {
     allowPrivateNetwork: boolean;
     /** Refuse to start a package runner (npx, uvx, docker run, ...) whose package is not pinned to one exact release. */
     requirePinned: boolean;
+    /** Ask the public malware list about a package runner's package before starting it. Sends its name and version. */
+    malwareCheck: boolean;
   };
   limits: { maxMessageBytes: number; maxDepth: number; callTimeoutSeconds: number };
   /** An outside program that judges tool results after the built-in rules pass them (see classifier.ts). */
@@ -162,7 +164,7 @@ export function parsePolicy(text: string): Policy {
       backup: bool(tool.backup, `tools.${name}.backup`),
     });
   }
-  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned']);
+  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck']);
   const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
@@ -178,6 +180,7 @@ export function parsePolicy(text: string): Policy {
       bearer: bearer(server.bearer, names(server.secrets, 'server.secrets')),
       allowPrivateNetwork: bool(server.allowPrivateNetwork, 'server.allowPrivateNetwork'),
       requirePinned: bool(server.requirePinned, 'server.requirePinned'),
+      malwareCheck: bool(server.malwareCheck ?? true, 'server.malwareCheck'),
     },
     limits: {
       maxMessageBytes: int(limits.maxMessageBytes, 4 * 1024 * 1024, 1024, 'limits.maxMessageBytes'),
