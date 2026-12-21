@@ -394,6 +394,15 @@ To check that the log hasn't been altered:
 vantgate verify-log
 ```
 
+This shows careless changes. A program that may write to the state folder could rebuild the whole log so that it fits again. To notice that, make a signed receipt now and then and keep it somewhere else:
+
+```
+vantgate verify-log --sign > receipt.json      # keep this off this computer
+vantgate verify-log --against receipt.json     # was anything up to that moment changed?
+```
+
+The receipt holds the time, the number of lines, a hash and a signature, nothing from the log itself. The signing key (`log-key.json`) is encrypted by the system where it can be. What was written after the latest receipt is not covered.
+
 The audit log is always on. To send it to a log system, `vantgate export-log` prints it as OpenTelemetry logs in the OTLP/JSON encoding, one record per line, which an OpenTelemetry Collector accepts at `/v1/logs`.
 
 Vantgate won't start if the policy file or the state folder is inside the project folder (where Vantgate was started) or inside a folder named in the server command, because the server could then edit them and switch the checks off.

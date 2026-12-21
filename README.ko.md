@@ -207,6 +207,15 @@ server:
 vantgate verify-log
 ```
 
+상태 폴더에 쓸 수 있는 프로그램이 로그 전체를 앞뒤가 맞게 새로 만들면 이것만으로는 알 수 없습니다. 가끔 서명된 확인서를 만들어 다른 곳에 두세요.
+
+```
+vantgate verify-log --sign > receipt.json      # 이 컴퓨터가 아닌 곳에 보관
+vantgate verify-log --against receipt.json     # 그 시점까지의 기록이 바뀌었는지 확인
+```
+
+확인서에는 시각, 줄 수, 해시, 서명만 들어 있습니다. 마지막 확인서 뒤에 쓰인 기록은 확인하지 못합니다.
+
 감사 로그는 항상 켜져 있습니다. 로그 시스템으로 보내려면 `vantgate export-log`가 OpenTelemetry 로그(OTLP/JSON 형식)로 출력합니다. OpenTelemetry Collector의 `/v1/logs`에 그대로 보낼 수 있습니다.
 
 정책 파일과 상태 폴더가 프로젝트 폴더(vantgate을 실행한 폴더)나 서버 명령에 적은 폴더 안에 있으면 시작하지 않습니다. 서버가 그 파일을 고쳐서 검사를 끌 수 있기 때문입니다.

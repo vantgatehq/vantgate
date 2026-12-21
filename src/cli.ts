@@ -14,6 +14,7 @@ import { feedbackUrl } from './feedback.ts';
 import { startClassifier } from './classifier.ts';
 import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
+import { fingerprint, type Receipt, readReceipt, receiptText, signReceipt } from './receipt.ts';
 import { toSarif } from './sarif.ts';
 import { auditSkills } from './skills.ts';
 import { startUi } from './ui.ts';
@@ -52,7 +53,7 @@ const USAGE = `usage:
   vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
   vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
-  vantgate verify-log [--dir <state dir>]
+  vantgate verify-log [--sign | --against <receipt>] [--dir <state dir>]   (--sign prints a signed receipt to keep elsewhere; --against checks the log with it)
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
   vantgate audit [--user] [--sarif] [<project folder>]   (checks the MCP servers in client config files, and skills and rule files for hidden instructions)
@@ -100,7 +101,7 @@ if (argv[0] === 'feedback') {
 const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -228,7 +229,30 @@ if (sub === 'init') {
     if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>  (--accept-all approves every one listed)\n');
   }
 } else if (sub === 'verify-log') {
-  const check = verifyAudit(setup.auditFile);
+  let receipt: Receipt | undefined;
+  if (args.values.against !== undefined) {
+    try {
+      receipt = readReceipt(receiptText(readFileSync(args.values.against)));
+    } catch (e) {
+      fail(`${args.values.against}: ${(e as Error).message}`);
+    }
+  }
+  const check = verifyAudit(setup.auditFile, receipt?.last);
+  if (args.values.sign && check.ok) {
+    if (!check.last) fail('the log is empty, so there is nothing to sign');
+    const made = signReceipt(join(setup.dir, 'log-key.json'), check.lines, check.last);
+    process.stdout.write(JSON.stringify(made, null, 2) + '\n');
+    process.stderr.write(`Keep this outside this computer. Later: vantgate verify-log --against <file>\nsigned with key ${fingerprint(made.key)}\n`);
+    process.exit(0);
+  }
+  if (check.ok && receipt) {
+    process.stdout.write(
+      check.found
+        ? `ok: nothing recorded up to ${receipt.at} was changed since the receipt (${check.lines} lines now, ${receipt.lines} then; key ${fingerprint(receipt.key)})\n`
+        : `BROKEN: the log does not hold the line this receipt ends with. It was rewritten or replaced after ${receipt.at}, that part was moved away, or the receipt is from another log\n`,
+    );
+    process.exit(check.found ? 0 : 1);
+  }
   process.stdout.write(
     check.ok
       ? `ok: ${setup.auditFile} has ${check.lines} lines and the hash chain is intact${check.missing ? ` (the ${check.missing} oldest file(s) were moved or deleted)` : ''}\n`

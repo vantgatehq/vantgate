@@ -121,9 +121,15 @@ export interface AuditCheck {
   file?: string;
   /** Files that came before the oldest one here and are gone. */
   missing?: number;
+  /** The hash of the last line. */
+  last?: string;
+  /** Whether a line with the hash asked for is in the log. */
+  found?: boolean;
 }
 
-export function verifyAudit(file: string): AuditCheck {
+/** With `expect`, also whether the chain runs through the line with that hash. */
+export function verifyAudit(file: string, expect?: string): AuditCheck {
+  let found = false;
   const before = older(file);
   let total = 0;
   let prev: string | undefined = GENESIS;
@@ -146,6 +152,7 @@ export function verifyAudit(file: string): AuditCheck {
       }
       if (prev !== undefined && entry.prev !== prev) return { ok: false, lines: total + lines.length, brokenAt: i + 1, reason: 'hash chain broken (a line was changed, removed or inserted)', ...where };
       prev = sha(line);
+      if (prev === expect) found = true;
     }
     total += lines.length;
     count = lines.length;
@@ -157,5 +164,5 @@ export function verifyAudit(file: string): AuditCheck {
     const head = JSON.parse(readFileSync(headFile, 'utf8'));
     if (head.lines !== count || head.last !== prev) return { ok: false, lines: total, brokenAt: 0, reason: 'the log does not end where the head file says (lines cut off the end?)', ...missing };
   }
-  return { ok: true, lines: total, ...missing };
+  return { ok: true, lines: total, ...(total ? { last: prev } : {}), ...(expect === undefined ? {} : { found }), ...missing };
 }

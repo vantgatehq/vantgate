@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vantgate verify-log --sign` prints a signed receipt (Ed25519) of where the audit log ends; `--against <receipt>` later shows whether anything before that was changed, also when the whole log was rebuilt.
 - After a tool read a file where keys are kept, a later call that carries one of its secret values is asked about, whatever format the value has and also when another server would send it. Only keyed hashes are kept (`key-prints.txt` in the state folder, dropped like the other session files).
 - You are also asked before a call that changes a file which is run or obeyed by itself later: shell profiles, git hooks, cron and startup folders, `authorized_keys`, and the settings of AI clients. `onRiskyCall` and `risky: true` apply to both.
 

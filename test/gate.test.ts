@@ -492,7 +492,7 @@ test('audit: the hash chain catches edited, removed and cut-off lines', () => {
   write({ event: 'b' });
   write = openAudit(file); // a restart continues the same chain
   write({ event: 'c' });
-  assert.deepEqual(verifyAudit(file), { ok: true, lines: 3 });
+  assert.partialDeepStrictEqual(verifyAudit(file), { ok: true, lines: 3 });
 
   const original = readFileSync(file, 'utf8');
   writeFileSync(file, original.replace('"event":"b"', '"event":"x"'));
@@ -537,7 +537,7 @@ test('audit: a long log goes on in a new file, with one chain over all of them',
   for (let i = 0; i < 60; i++) write({ event: 'x', i });
   const files = readdirSync(dir).filter((f) => /^audit\.\d+\.jsonl$/.test(f));
   assert.ok(files.length >= 5, String(files));
-  assert.deepEqual(verifyAudit(file), { ok: true, lines: 60 });
+  assert.partialDeepStrictEqual(verifyAudit(file), { ok: true, lines: 60 });
   assert.deepEqual(readAudit(file).trim().split('\n').map((l) => JSON.parse(l).i), Array.from({ length: 60 }, (_, i) => i), 'in order, 10 after 9');
   const old = join(dir, 'audit.2.jsonl');
   const text = readFileSync(old, 'utf8');
@@ -564,7 +564,7 @@ test('audit: several processes writing one log keep one valid chain', async () =
   a({ event: 'a' });
   b({ event: 'b' });
   a({ event: 'c' });
-  assert.deepEqual(verifyAudit(file), { ok: true, lines: 3 });
+  assert.partialDeepStrictEqual(verifyAudit(file), { ok: true, lines: 3 });
 
   const src = new URL('../src/audit.ts', import.meta.url).href;
   const writer = `const { openAudit } = await import(${JSON.stringify(src)}); const w = openAudit(process.argv[1]); for (let i = 0; i < 150; i++) w({ event: 'x', i });`;
@@ -577,7 +577,7 @@ test('audit: several processes writing one log keep one valid chain', async () =
         ),
     ),
   );
-  assert.deepEqual(verifyAudit(file), { ok: true, lines: 603 });
+  assert.partialDeepStrictEqual(verifyAudit(file), { ok: true, lines: 603 });
 });
 
 test('pins: a server whose name or version changes is refused', () => {
