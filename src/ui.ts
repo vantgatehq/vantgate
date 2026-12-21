@@ -71,6 +71,22 @@ const GENERAL: Def[] = [
     get: (p) => !p.server.allowPrivateNetwork,
     set: (d, _p, on) => (on ? d.deleteIn(['server', 'allowPrivateNetwork']) : d.setIn(['server', 'allowPrivateNetwork'], true)),
   },
+  {
+    id: 'malware-check',
+    group: 'general',
+    label: 'Refuse known malicious packages',
+    help: 'Before a server run with npx, uvx and the like starts, its package and what that depends on are looked up in the public malware list. Only names and versions are sent.',
+    get: (p) => p.server.malwareCheck,
+    set: (d, _p, on) => (on ? d.deleteIn(['server', 'malwareCheck']) : d.setIn(['server', 'malwareCheck'], false)),
+  },
+  {
+    id: 'require-pinned',
+    group: 'general',
+    label: 'Start only servers with a fixed version',
+    help: 'A server package without one exact version is refused, so a new or hijacked release cannot slip in. Off only warns.',
+    get: (p) => p.server.requirePinned,
+    set: (d, _p, on) => (on ? d.setIn(['server', 'requirePinned'], true) : d.deleteIn(['server', 'requirePinned'])),
+  },
   ...MASKS.map(([kind, label, help]): Def => ({
     id: `mask-${kind}`,
     group: 'masking',
@@ -82,6 +98,12 @@ const GENERAL: Def[] = [
       d.set('redact', d.createNode(next, { flow: true }));
     },
   })),
+];
+
+const MARKS: ['private' | 'source' | 'sink', string, string][] = [
+  ['private', 'reads my own data', 'When a tool that sends data out would send a piece of it, you are asked first.'],
+  ['source', 'reads content from strangers', 'After it ran, tools that send data out are blocked for the rest of the session.'],
+  ['sink', 'sends data out', 'Blocked after content from strangers was read; asks first when it carries your own data.'],
 ];
 
 function toolDefs(p: Policy): Def[] {
@@ -112,6 +134,14 @@ function toolDefs(p: Policy): Def[] {
         get: (q) => q.tools.get(name)!.confirm,
         set: (d, _q, on) => (on ? (ensure(d), d.setIn(at('confirm'), true)) : unset(d, 'confirm')),
       },
+      ...MARKS.map(([key, label, help]): Def => ({
+        id: `tool-${key}:${name}`,
+        group: 'tools',
+        label: `${name} ${label}`,
+        help,
+        get: (q) => q.tools.get(name)![key],
+        set: (d, _q, on) => (on ? (ensure(d), d.setIn(at(key), true)) : unset(d, key)),
+      })),
     );
   }
   return defs;

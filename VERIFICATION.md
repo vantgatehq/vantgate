@@ -229,3 +229,13 @@ What it does not do: hosts cannot be limited one by one, a Unix socket inside an
 Linux, world-readable system files (/etc, /opt) can be read, and a hole in the kernel or in sandbox-exec, which Apple
 calls deprecated, is outside its reach. Whether the macOS keychain is out of reach has not been tested. Not available
 on Windows.
+
+## Dependencies of server packages (2026-12-21)
+
+- 15 real servers, 10 from npm and 5 from PyPI: the dependencies of all 10 npm ones were found (0 to 531 packages) and
+  of 3 PyPI ones; deps.dev had no list for the other two, released three days before. None was reported as malicious.
+  The check took 0.3 to 3.8 seconds.
+- `postmark-mcp@1.0.16` written into a copy of npx's record of another server's dependencies was found with the real
+  malware list. The package itself was not downloaded.
+- Not covered: a malicious release nobody has reported yet, container images, and packages from private registries,
+  whose names are not sent anywhere.

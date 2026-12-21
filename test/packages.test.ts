@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { runnerPackages, unpinnedPackage } from '../src/configs.ts';
 import { checkPackages } from '../src/packages.ts';
@@ -20,15 +23,33 @@ test('packages: what each runner would fetch', () => {
   assert.deepEqual(names('uvx', '--index-url', 'https://r.example', 'srv==1.0'), ['PyPI srv 1.0']);
   assert.deepEqual(names('uv', 'run', '--with', 'mcp==1.2.0', 'mcp', 'run', 'server.py'), ['PyPI mcp 1.2.0']);
   assert.deepEqual(names('uv', '--directory', '/x', 'run', 'server.py'), []);
+  assert.deepEqual(names('pnpm', '--silent', 'dlx', 'pkg@1.0.0'), ['npm pkg 1.0.0']);
+  assert.deepEqual(names('npm', '--prefix', '/x', 'exec', '--', 'pkg@1.0.0'), ['npm pkg 1.0.0']);
+  assert.deepEqual(names('uv', '--directory', '/x', 'tool', 'run', 'srv==1.0'), ['PyPI srv 1.0']);
+  assert.deepEqual(names('bash', '-lc', 'cd /srv && KEY="a b" npx -y "@a/b@1.2.3" /dir; echo done'), ['npm @a/b 1.2.3']);
+  assert.deepEqual(names('cmd', '/c', 'npx -y pkg@1.0.0'), ['npm pkg 1.0.0']);
+  assert.deepEqual(names('powershell', '-NoProfile', '-Command', 'uvx srv==1.0'), ['PyPI srv 1.0']);
+  assert.deepEqual(names('deno', 'run', '-A', 'npm:@a/b@1.0.0/server', '/dir'), ['npm @a/b 1.0.0']);
+  assert.deepEqual(names('npm', 'run', 'exec'), []);
+  assert.deepEqual(names('npm', 'start'), []);
+  assert.deepEqual(names('bash', '-c', 'node server.js --mode x'), []);
   assert.equal(unpinnedPackage(['uvx', 'srv==1.0']), undefined, 'two numbers are one release on PyPI');
   assert.equal(unpinnedPackage(['uvx', 'srv==1.*']), 'srv==1.*');
   assert.equal(unpinnedPackage(['npx', '-p', 'one@1.0.0', '-p', 'two', 'bin']), 'two');
 });
 
 /** Answers like OSV and the registries; `asked` collects what was sent. */
-const world = (malicious: string[], published: string, asked: string[] = []) =>
+const world = (malicious: string[], published: string, asked: string[] = [], needs: Record<string, string[]> = {}) =>
   (async (url: string, init?: { body?: string }) => {
     asked.push(url + (init?.body ?? ''));
+    if (url === 'https://api.osv.dev/v1/querybatch')
+      return Response.json({ results: JSON.parse(init!.body!).queries.map((q: { package: { name: string }; version: string }) => (malicious.includes(`${q.package.name}@${q.version}`) || q.package.name === 'withdrawn' ? { vulns: [{ id: 'MAL-2026-21771' }] } : {})) });
+    if (url.startsWith('https://api.deps.dev/')) {
+      const [, name, version] = /packages\/([^/]+)\/versions\/([^/]+):dependencies$/.exec(url)!;
+      const list = needs[`${decodeURIComponent(name!)}@${version}`];
+      const node = (p: string, relation: string) => ({ versionKey: { name: p.slice(0, p.lastIndexOf('@')), version: p.slice(p.lastIndexOf('@') + 1) }, relation });
+      return list ? Response.json({ nodes: [node(`${decodeURIComponent(name!)}@${version}`, 'SELF'), ...list.map((p) => node(p, 'INDIRECT'))] }) : new Response('', { status: 404 });
+    }
     if (url.startsWith('https://api.osv.dev/')) {
       const q = JSON.parse(init!.body!);
       const bad = malicious.includes(`${q.package.name}@${q.version}`);
@@ -38,38 +59,72 @@ const world = (malicious: string[], published: string, asked: string[] = []) =>
     return Response.json({ info: { version: '2.0.0' }, urls: [{ upload_time_iso_8601: published }] });
   }) as unknown as typeof fetch;
 const now = Date.parse('2026-12-21T00:00:00Z');
+// npm itself is not asked in these tests.
+const plan = async () => undefined;
+const cache = mkdtempSync(join(tmpdir(), 'vantgate-npm-'));
+
+test('packages: what the package depends on is looked up too', async () => {
+  const doFetch = world(['evil@1.0.0'], '2026-12-01T00:00:00Z', [], { 'srv@2.0.0': ['fine@1.0.0', 'evil@1.0.0', 'withdrawn@1.0.0'], 'srv@1.0.0': ['fine@1.0.0'], 'alone@1.0.0': [] });
+  const look = (...cmd: string[]) => checkPackages(cmd, { doFetch, now, plan, cache });
+  assert.deepEqual(await look('npx', 'srv'), [{ what: 'srv@2.0.0', malware: [], dependencies: 3 }, { what: 'evil@1.0.0 (needed by srv@2.0.0)', malware: ['MAL-2026-21771'] }]);
+  assert.deepEqual((await look('uvx', 'srv==2.0.0'))[1]!.malware, ['MAL-2026-21771']);
+  assert.deepEqual(await look('npx', 'srv@1.0.0'), [{ what: 'srv@1.0.0', malware: [], dependencies: 1 }]);
+  assert.deepEqual(await look('npx', 'alone@1.0.0'), [{ what: 'alone@1.0.0', malware: [], dependencies: 0 }]);
+  assert.deepEqual(await look('npx', 'unlisted@1.0.0'), [{ what: 'unlisted@1.0.0', malware: [] }]);
+  // npm's own answer comes first; the public list only when there is none.
+  const tree = async () => [{ name: 'srv', version: '1.0.0' }, { name: 'evil', version: '1.0.0' }];
+  assert.equal((await checkPackages(['npx', 'srv@1.0.0'], { doFetch, now, cache, plan: tree }))[1]!.what, 'evil@1.0.0 (needed by srv@1.0.0)');
+});
+
+test('packages: the tree npx installed before is looked up, without names from other registries', async () => {
+  const own = mkdtempSync(join(tmpdir(), 'vantgate-npm-'));
+  const put = (folder: string, packages: string[], lock: unknown) => {
+    mkdirSync(join(own, '_npx', folder, 'node_modules'), { recursive: true });
+    writeFileSync(join(own, '_npx', folder, 'package.json'), JSON.stringify({ _npx: { packages } }));
+    writeFileSync(join(own, '_npx', folder, 'node_modules', '.package-lock.json'), typeof lock === 'string' ? lock : JSON.stringify({ packages: lock }));
+  };
+  const from = (name: string, version: string, host = 'registry.npmjs.org') => ({ version, resolved: `https://${host}/${name}/-/x.tgz` });
+  put('a', ['srv@1.0.0'], { 'node_modules/srv': from('srv', '1.0.0'), 'node_modules/x/node_modules/@b/evil': from('@b/evil', '1.0.0'), 'node_modules/ours': from('ours', '1.0.0', 'npm.corp.example'), 'node_modules/nick': { name: 'real', ...from('real', '1.0.0') } });
+  put('b', ['other@1.0.0'], { 'node_modules/unrelated': from('unrelated', '1.0.0') });
+  put('c', ['srv@1.0.0'], '{half');
+  const asked: string[] = [];
+  const v = await checkPackages(['npx', '-y', 'srv@1.0.0'], { doFetch: world(['@b/evil@1.0.0'], '2026-12-01T00:00:00Z', asked), now, plan, cache: own });
+  assert.deepEqual(v, [{ what: 'srv@1.0.0', malware: [], dependencies: 2 }, { what: '@b/evil@1.0.0 (needed by srv@1.0.0)', malware: ['MAL-2026-21771'] }]);
+  assert.match(asked.join(), /"real"/);
+  assert.doesNotMatch(asked.join(), /ours|corp|nick|unrelated/);
+});
 
 test('packages: a release on the malware list is found, pinned or not; ordinary advisories and withdrawn reports do not count', async () => {
   const doFetch = world(['evil@2.0.0'], '2026-12-01T00:00:00Z');
   for (const cmd of [['npx', '-y', 'evil'], ['npx', 'evil@latest'], ['npx', 'evil@2.0.0'], ['uvx', 'evil'], ['uvx', 'evil==2.0.0'], ['npx', '-p', 'fine@1.0.0', '-p', 'evil', 'x']]) {
-    const v = await checkPackages(cmd, { doFetch, now });
+    const v = await checkPackages(cmd, { doFetch, now, plan, cache });
     assert.deepEqual(v.at(-1), { what: 'evil@2.0.0', malware: ['MAL-2026-21771'] }, cmd.join(' '));
   }
-  assert.deepEqual(await checkPackages(['npx', 'evil@1.0.0'], { doFetch, now }), [{ what: 'evil@1.0.0', malware: [] }]);
-  assert.deepEqual(await checkPackages(['node', 'server.js'], { doFetch, now }), []);
+  assert.deepEqual(await checkPackages(['npx', 'evil@1.0.0'], { doFetch, now, plan, cache }), [{ what: 'evil@1.0.0', malware: [] }]);
+  assert.deepEqual(await checkPackages(['node', 'server.js'], { doFetch, now, plan, cache }), []);
 });
 
 test('packages: a release from the last three days is reported, and no answer is said, not guessed', async () => {
-  assert.equal((await checkPackages(['npx', 'a'], { doFetch: world([], '2026-12-20T14:00:00Z'), now }))[0]!.newHours, 10);
-  assert.equal((await checkPackages(['npx', 'a@1.0.0'], { doFetch: world([], '2026-12-20T14:00:00Z'), now }))[0]!.newHours, undefined);
+  assert.equal((await checkPackages(['npx', 'a'], { doFetch: world([], '2026-12-20T14:00:00Z'), now, plan, cache }))[0]!.newHours, 10);
+  assert.equal((await checkPackages(['npx', 'a@1.0.0'], { doFetch: world([], '2026-12-20T14:00:00Z'), now, plan, cache }))[0]!.newHours, undefined);
   const down = (async () => new Response('no', { status: 503 })) as unknown as typeof fetch;
-  assert.deepEqual(await checkPackages(['npx', 'a@1.0.0'], { doFetch: down, now }), [{ what: 'a@1.0.0', malware: [], unknown: true }]);
-  assert.equal((await checkPackages(['npx', 'a'], { doFetch: down, now }))[0]!.unknown, true);
+  assert.deepEqual(await checkPackages(['npx', 'a@1.0.0'], { doFetch: down, now, plan, cache }), [{ what: 'a@1.0.0', malware: [], unknown: true }]);
+  assert.equal((await checkPackages(['npx', 'a'], { doFetch: down, now, plan, cache }))[0]!.unknown, true);
   const hangs = ((_: string, i: RequestInit) => new Promise((_ok, no) => i.signal!.addEventListener('abort', () => no(new Error('t'))))) as unknown as typeof fetch;
   // A real request keeps the process alive while it waits; this stand-in needs a timer for that.
   const alive = setTimeout(() => {}, 5000);
-  assert.equal((await checkPackages(['npx', 'a@1.0.0'], { doFetch: hangs, now, timeoutMs: 50 }))[0]!.unknown, true);
+  assert.equal((await checkPackages(['npx', 'a@1.0.0'], { doFetch: hangs, now, plan, cache, timeoutMs: 50 }))[0]!.unknown, true);
   clearTimeout(alive);
 });
 
 test('packages: only name and version leave the machine, and nothing that is not a registry name', async () => {
   const asked: string[] = [];
   const doFetch = world([], '2026-12-01T00:00:00Z', asked);
-  await checkPackages(['npx', '-y', '@me/srv@1.0.0', '/home/me/private', '--token=SECRET'], { doFetch, now });
-  assert.equal(asked.length, 2);
+  await checkPackages(['npx', '-y', '@me/srv@1.0.0', '/home/me/private', '--token=SECRET'], { doFetch, now, plan, cache });
+  assert.equal(asked.length, 3);
   assert.doesNotMatch(asked.join(), /private|SECRET/);
   asked.length = 0;
-  for (const spec of ['git+https://u:SECRET@h.example/r', './local', 'https://h.example/x.tgz?SECRET', '../../v1/x', 'C:\\x\\y']) await checkPackages(['npx', spec], { doFetch, now });
+  for (const spec of ['git+https://u:SECRET@h.example/r', './local', 'https://h.example/x.tgz?SECRET', '../../v1/x', 'C:\\x\\y']) await checkPackages(['npx', spec], { doFetch, now, plan, cache });
   assert.deepEqual(asked, []);
   assert.equal(parsePolicy('default: deny').server.malwareCheck, true);
   assert.equal(parsePolicy('server: { malwareCheck: false }').server.malwareCheck, false);

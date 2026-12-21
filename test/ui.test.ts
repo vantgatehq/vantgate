@@ -42,6 +42,15 @@ test('ui: switches read the policy and a change keeps the comments and stays val
   t = applySwitch(applySwitch(t, 'tool-deny:fetch', false), 'private-network', true);
   assert.equal(parsePolicy(t).tools.get('fetch')!.action, 'allow');
   assert.equal(parsePolicy(t).server.allowPrivateNetwork, false);
+  assert.equal(on(t, 'malware-check'), true);
+  t = applySwitch(applySwitch(t, 'malware-check', false), 'require-pinned', true);
+  assert.deepEqual([parsePolicy(t).server.malwareCheck, parsePolicy(t).server.requirePinned], [false, true]);
+  t = applySwitch(applySwitch(t, 'malware-check', true), 'require-pinned', false);
+  assert.deepEqual([parsePolicy(t).server.malwareCheck, parsePolicy(t).server.requirePinned], [true, false]);
+  t = applySwitch(applySwitch(t, 'tool-private:fetch', true), 'tool-source:fetch', true);
+  assert.deepEqual([parsePolicy(t).tools.get('fetch')!.private, parsePolicy(t).tools.get('fetch')!.source], [true, true]);
+  t = applySwitch(t, 'tool-sink:send_email', false);
+  assert.equal(parsePolicy(t).tools.get('send_email')!.sink, false);
   assert.throws(() => applySwitch(POLICY, 'tool-deny:not_in_policy', true), /unknown switch/);
 });
 

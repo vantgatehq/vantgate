@@ -2,8 +2,14 @@
 // the OpenSSF malicious-packages reports) whether that release is known to be malicious. Such code runs the
 // moment the server starts, before any message Vantgate could check. Also warns about a release so new that
 // nobody may have reported it yet. Only the package's name and version are sent.
-// shortcut: the package itself only, not what it depends on; scan a lock file when that is needed.
+// What the package depends on is checked too: the exact tree npx installed before, or, before the first
+// install, the one npm works out without installing anything; otherwise the tree deps.dev lists for the release.
+// shortcut: for PyPI only deps.dev, which lacks many recent releases; ask uv for the tree when that matters.
 
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { type RunnerPackage, runnerPackages } from './configs.ts';
 import { readLimited } from './http.ts';
 
@@ -16,6 +22,13 @@ export interface PackageVerdict {
   newHours?: number;
   /** The malware list could not be asked. */
   unknown?: true;
+  /** How many packages it depends on were looked up; undefined when no list of them was found. */
+  dependencies?: number;
+}
+
+interface Pkg {
+  name: string;
+  version: string;
 }
 
 const NEW_HOURS = 72;
@@ -45,31 +58,134 @@ async function release(doFetch: typeof fetch, { ecosystem, name, version: wanted
   return { version: String(obj(d.info).version), at: Date.parse(String(file.upload_time_iso_8601)) };
 }
 
-/** Looks up every package a server command would fetch. Empty when the command is not a package runner. */
-export async function checkPackages(cmd: string[], { doFetch = fetch, timeoutMs = 5000, now = Date.now() }: { doFetch?: typeof fetch; timeoutMs?: number; now?: number } = {}): Promise<PackageVerdict[]> {
-  return Promise.all(
-    runnerPackages(cmd)
-      .filter((p) => p.ecosystem !== 'image' && NAME[p.ecosystem].test(p.name))
+/** npm's cache folder, whose _npx folder holds what npx installed. shortcut: one moved in .npmrc is not found. */
+export function npmCache(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  return env.npm_config_cache || env.NPM_CONFIG_CACHE || (platform === 'win32' ? join(env.LOCALAPPDATA ?? '', 'npm-cache') : join(env.HOME ?? '', '.npm'));
+}
+
+/** The packages in a lock file, from the public registry only: other names stay on this computer. */
+function locked(file: string): Pkg[] {
+  return Object.entries(obj(obj(JSON.parse(readFileSync(file, 'utf8'))).packages)).flatMap(([path, entry]) => {
+    const { name = path.split('node_modules/').at(-1), version, resolved } = obj(entry);
+    return typeof name === 'string' && NAME.npm.test(name) && typeof version === 'string' && String(resolved).startsWith('https://registry.npmjs.org/') ? [{ name, version }] : [];
+  });
+}
+
+/** npm's own program, next to node or on the PATH. */
+function npmProgram(): string | undefined {
+  for (const dir of [dirname(process.execPath), ...(process.env.PATH ?? '').split(delimiter).filter(Boolean)]) {
+    const beside = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (existsSync(beside)) return beside;
+    const link = join(dir, 'npm');
+    if (existsSync(link) && basename(realpathSync(link)) === 'npm-cli.js') return realpathSync(link);
+  }
+  return undefined;
+}
+
+/** The tree npm would install for a release. Only package descriptions are fetched; nothing is installed or run. */
+export async function planned({ name, version }: Pkg, timeoutMs = 15_000): Promise<Pkg[] | undefined> {
+  const npm = npmProgram();
+  if (!npm) return undefined;
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-tree-'));
+  try {
+    await new Promise<void>((done) => {
+      const child = spawn(process.execPath, [npm, 'install', '--prefix', dir, '--package-lock-only', '--ignore-scripts', '--allow-git=none', '--no-audit', '--no-fund', '--', `${name}@${version}`], { cwd: dir, stdio: 'ignore', windowsHide: true, timeout: timeoutMs });
+      child.on('error', () => done());
+      child.on('close', () => done());
+    });
+    return locked(join(dir, 'package-lock.json'));
+  } catch {
+    return undefined;
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/** What npx installed before for these packages. */
+function installed(cache: string, specs: string[]): Pkg[] {
+  const found = new Map<string, Pkg>();
+  let folders: string[] = [];
+  try {
+    folders = readdirSync(join(cache, '_npx'));
+  } catch {
+    // npx was not used yet
+  }
+  for (const folder of folders) {
+    try {
+      const at = join(cache, '_npx', folder);
+      const kept = obj(obj(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')))._npx).packages;
+      if (!Array.isArray(kept) || !specs.every((s) => kept.includes(s))) continue;
+      for (const p of locked(join(at, 'node_modules', '.package-lock.json'))) found.set(`${p.name}@${p.version}`, p);
+    } catch {
+      // half written or of another npm version
+    }
+  }
+  return [...found.values()];
+}
+
+/** The dependencies of a release, as deps.dev resolved them. */
+async function listed(doFetch: typeof fetch, ecosystem: 'npm' | 'PyPI', { name, version }: Pkg, signal: AbortSignal): Promise<Pkg[]> {
+  const d = await getJson(doFetch, `https://api.deps.dev/v3/systems/${ecosystem.toLowerCase()}/packages/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}:dependencies`, undefined, signal);
+  return (Array.isArray(d.nodes) ? d.nodes : []).filter((n) => obj(n).relation !== 'SELF').flatMap((n) => {
+    const k = obj(obj(n).versionKey);
+    return typeof k.name === 'string' && typeof k.version === 'string' ? [{ name: k.name, version: k.version }] : [];
+  });
+}
+
+/** Those of the packages that have a malware report, withdrawn ones included. */
+async function suspects(doFetch: typeof fetch, ecosystem: string, all: Pkg[], signal: AbortSignal): Promise<Pkg[]> {
+  const out: Pkg[] = [];
+  for (let i = 0; i < all.length; i += 1000) {
+    const part = all.slice(i, i + 1000);
+    const { results } = await getJson(doFetch, 'https://api.osv.dev/v1/querybatch', { queries: part.map(({ name, version }) => ({ package: { ecosystem, name }, version })) }, signal);
+    if (!Array.isArray(results) || results.length !== part.length) throw new Error('no answer');
+    part.forEach((p, k) => {
+      const { vulns, next_page_token: more } = obj(results[k]);
+      if (more || (Array.isArray(vulns) && vulns.some((v) => String(obj(v).id).startsWith('MAL-')))) out.push(p);
+    });
+  }
+  return out;
+}
+
+/** Looks up every package a server command would fetch, and what those depend on. Empty when the command is not a package runner. */
+export async function checkPackages(cmd: string[], { doFetch = fetch, timeoutMs = 5000, now = Date.now(), cache = npmCache(), plan = planned }: { doFetch?: typeof fetch; timeoutMs?: number; now?: number; cache?: string; plan?: typeof planned } = {}): Promise<PackageVerdict[]> {
+  const packages = runnerPackages(cmd);
+  const before = packages.some((p) => p.ecosystem === 'npm') ? installed(cache, packages.map((p) => p.spec)) : [];
+  const verdicts = await Promise.all(
+    packages
+      .filter((p): p is RunnerPackage & { ecosystem: 'npm' | 'PyPI' } => p.ecosystem !== 'image' && NAME[p.ecosystem].test(p.name))
       .map(async (p) => {
         const { name } = p;
         const signal = AbortSignal.timeout(timeoutMs);
         // An exact version is looked up at once; the registry is then only asked for its age.
-        const ask = async (version: string | undefined): Promise<string[]> => {
-          const vulns = (await getJson(doFetch, 'https://api.osv.dev/v1/query', { package: { ecosystem: p.ecosystem, name }, version }, signal)).vulns;
+        const ask = async (version: string, of = name, by = signal): Promise<string[]> => {
+          const vulns = (await getJson(doFetch, 'https://api.osv.dev/v1/query', { package: { ecosystem: p.ecosystem, name: of }, version }, by)).vulns;
           return (Array.isArray(vulns) ? vulns.map(obj) : []).filter((v) => !v.withdrawn).flatMap((v) => [v.id, ...(Array.isArray(v.aliases) ? v.aliases : [])].filter((id): id is string => typeof id === 'string' && /^MAL-[\d-]+$/.test(id)).slice(0, 1));
         };
         const known = release(doFetch, p, signal).catch((): { version?: string; at?: number } => ({}));
         const version = p.exact ? p.version!.replace(/^v/, '') : (await known).version;
         const verdict: PackageVerdict = { what: version ? `${name}@${version}` : name, malware: [] };
-        if (version === undefined) return { ...verdict, unknown: true as const };
+        if (version === undefined) return [{ ...verdict, unknown: true as const }];
+        const bad: PackageVerdict[] = [];
+        const fromList = () => listed(doFetch, p.ecosystem, { name, version }, AbortSignal.timeout(timeoutMs)).catch(() => undefined);
+        const graph = p.ecosystem === 'npm' && !before.length ? plan({ name, version }).then((t) => t ?? fromList()) : fromList();
         try {
           verdict.malware = await ask(version);
+          const all = new Map([...(p.ecosystem === 'npm' ? before : []), ...((await graph) ?? [])].map((d) => [`${d.name}@${d.version}`, d]));
+          all.delete(verdict.what);
+          const later = AbortSignal.timeout(timeoutMs); // working out the tree may have used up the first one
+          for (const d of await suspects(doFetch, p.ecosystem, [...all.values()], later)) {
+            const malware = await ask(d.version, d.name, later);
+            if (malware.length) bad.push({ what: `${d.name}@${d.version} (needed by ${verdict.what})`, malware });
+          }
+          if ((await graph) || all.size) verdict.dependencies = all.size;
         } catch {
           verdict.unknown = true;
         }
         const hours = (now - ((await known).at ?? NaN)) / 36e5;
         if (hours < NEW_HOURS) verdict.newHours = Math.max(0, Math.floor(hours));
-        return verdict;
+        return [verdict, ...bad];
       }),
   );
+  return verdicts.flat();
 }

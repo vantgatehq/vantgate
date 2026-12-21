@@ -144,15 +144,40 @@ export interface RunnerPackage {
 /**
  * The packages or the image a package runner in this command fetches; empty when there is no runner.
  * shortcut: docker options with a value not in DOCKER_VALUE are taken for the image, and runner options not in
- * RUNNER_VALUE for the package; add them as they turn up.
+ * RUNNER_VALUE for the package; add them as they turn up. Variables in shell text are not filled in.
  */
 export function runnerPackages(cmd: string[]): RunnerPackage[] {
+  // bash -c "cd x && npx -y pkg": the runner is inside the shell's text.
+  const shell = cmd.findIndex((w) => /^(sh|bash|zsh|dash|cmd|powershell|pwsh)$/.test(base(w)));
+  const flag = shell < 0 ? -1 : cmd.findIndex((w, i) => i > shell && /^(-[a-z]*c|\/[ck]|-command)$/i.test(w));
+  const script = flag < 0 ? undefined : cmd[flag + 1];
+  if (script && /\s/.test(script)) return script.split(/[;|&\n()]+/).flatMap((part) => runnerPackages((part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^(["'])(.*)\1$/, '$2'))));
   const words = cmd.map((w, i) => (i === 0 || /^(npx|uvx|bunx|pnpx|pnpm|yarn|npm|pipx|bun|uv|docker|podman|nerdctl)(\.(cmd|exe))?$/i.test(base(w)) ? base(w) : w));
-  const at = words.findIndex((w, i) => /^(npx|uvx|bunx|pnpx)$/.test(w) || (/^(pnpm|yarn)$/.test(w) && words[i + 1] === 'dlx') || (w === 'npm' && /^(exec|x)$/.test(words[i + 1] ?? '')) || (w === 'pipx' && words[i + 1] === 'run') || (w === 'uv' && words[i + 1] === 'tool' && words[i + 2] === 'run') || (w === 'uv' && words[i + 1] === 'run') || (w === 'bun' && words[i + 1] === 'x') || (isDocker(w) && words[i + 1] === 'run'));
-  if (at < 0) return [];
+  // The runner's own command comes after its general options: pnpm --silent dlx, npm --prefix x exec.
+  const next = (i: number) => {
+    let k = i + 1;
+    while (words[k]?.startsWith('-')) k += RUNNER_VALUE.test(words[k]!) ? 2 : 1;
+    return k;
+  };
+  const RUN: Record<string, RegExp> = { pnpm: /^dlx$/, yarn: /^dlx$/, npm: /^(exec|x)$/, pipx: /^run$/, uv: /^run$/, bun: /^x$/, docker: /^run$/, podman: /^run$/, nerdctl: /^run$/ };
+  let start = 0; // where the runner's arguments start
+  let local = false; // uv run: runs a file or command of the project; only --with fetches
+  const at = words.findIndex((w, i) => {
+    if (/^(npx|uvx|bunx|pnpx)$/.test(w)) return (start = i + 1) > 0;
+    if (!Object.hasOwn(RUN, w)) return false;
+    const k = next(i);
+    const tool = w === 'uv' && words[k] === 'tool';
+    const sub = tool ? next(k) : k;
+    local = w === 'uv' && !tool;
+    start = sub + 1;
+    return RUN[w]!.test(words[sub] ?? '');
+  });
+  if (at < 0) {
+    // deno fetches what is written as npm:name@version
+    return words.some((w) => base(w) === 'deno') ? cmd.filter((w) => /^npm:[^/]/.test(w)).flatMap((w) => runnerPackages(['npx', /^(@[^/]+\/)?[^/]+/.exec(w.slice(4))![0]])) : [];
+  }
   const runner = words[at]!;
-  const rest = cmd.slice(at + (/^(npx|uvx|bunx|pnpx)$/.test(runner) ? 1 : runner === 'uv' && words[at + 1] === 'tool' ? 3 : 2));
-  const local = runner === 'uv' && words[at + 1] === 'run'; // runs a file or command of the project; only --with fetches
+  const rest = cmd.slice(start);
   if (isDocker(runner)) {
     let i = 0;
     while (i < rest.length && rest[i]!.startsWith('-')) i += DOCKER_VALUE.has(rest[i]!) ? 2 : 1;

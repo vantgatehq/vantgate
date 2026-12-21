@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The malware check also covers what a server package depends on: a known malicious dependency keeps the server from starting. For npm it looks at the versions npx installed before, or that npm would install now; for PyPI at the list of deps.dev, which lacks many recent releases. Names and versions of public packages are now also sent to deps.dev.
+- The package checks find a runner inside shell text (`bash -c "cd x && npx -y name"`), behind options (`pnpm --silent dlx`, `npm --prefix x exec`) and in `deno run npm:name`.
+- `vantgate ui` has switches for the malware check, for refusing servers without a fixed version, and for marking a tool as reading your own data, reading content from strangers or sending data out.
+
 ## 0.1.7 (beta, 2026-12-21)
 
 - `vantgate wrap` leaves servers alone whose address Vantgate would refuse (plain http, credentials in the URL), instead of writing a config that cannot start. Config files with a byte order mark work, and messages about a broken config no longer quote its contents.

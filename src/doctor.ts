@@ -95,7 +95,8 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
       malicious ||= p.malware.length > 0;
       if (p.malware.length) say('fail', `the server package ${p.what} is reported as malicious: ${p.malware.join(', ')}; it was not started`);
       else if (p.unknown) say('warn', `could not ask the malware list about ${p.what}`);
-      else say('ok', `${p.what} is not on the malware list`);
+      else say('ok', `${p.what} is not on the malware list${p.dependencies ? `, nor are the ${p.dependencies} packages it depends on` : ''}`);
+      if (!p.malware.length && !p.unknown && p.dependencies === undefined) say('info', `no list of what ${p.what} depends on was found, so only the package itself was checked`);
       if (p.newHours !== undefined) say('warn', `${p.what} was published ${p.newHours} hours ago; hijacked releases are usually found within days`);
     }
     if (policy && !malicious) await probe(s, policy, say);
