@@ -199,6 +199,18 @@ Setup leaves some servers as they are and says why: remote servers that send the
 
    Before it starts such a package, Vantgate also asks the public malware list at osv.dev about it, and refuses to start a release reported as malicious. It warns about a release less than 72 hours old, because a hijacked one may not be reported yet. Only the package's name and version are sent, to osv.dev and to npm or PyPI. If the list cannot be reached, the server starts with a warning. The package's own dependencies are not checked. Turn it off with `server.malwareCheck: false`.
 
+6. On Linux and macOS, run the server in a sandbox. Vantgate sees what a server says, not what its program does by itself; the sandbox limits that:
+
+   ```yaml
+   server:
+     sandbox:
+       read: [/home/me/project]
+       write: [/home/me/project/out]
+       network: false      # true for servers fetched by npx or uvx, or that use the internet
+   ```
+
+   The server sees the system's programs, these folders and a home folder of its own, which starts empty. It cannot read the rest of your home folder, Vantgate's settings, or reach Docker and SSH agents. Linux needs the package `bubblewrap`; macOS needs nothing. If the sandbox cannot be set up, the server does not start. With `network: true` it can reach every host, your local network included. The policy applies to every server that uses it; give servers with different needs their own `--policy`. On Windows, run the server with `docker run` instead: Vantgate refuses to start it with `sandbox` set.
+
 ### Checking the MCP configs on your machine
 
 Some IDEs start the MCP servers named in a project's config file as soon as you open the folder, so a cloned repository can run code on your machine. Check a project before you open it in such an IDE, and check your own client configs with `--user`:

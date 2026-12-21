@@ -540,7 +540,7 @@ async function runProxy() {
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void upstream.close().then(() => finish(0)));
   } else {
     // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
-    const child = spawn(start!.command, start!.args, { stdio: ['pipe', 'pipe', 'inherit'], env: start!.env });
+    const child = spawn(start!.command, start!.args, { stdio: ['pipe', 'pipe', 'inherit'], env: start!.env, cwd: start!.cwd });
     child.on('error', (e) => {
       console.error(`vantgate: cannot start the server: ${e.message}`);
       process.exit(1);

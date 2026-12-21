@@ -144,7 +144,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     } catch (e) {
       return say('fail', (e as Error).message);
     }
-    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'ignore'], env: start.env });
+    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'ignore'], env: start.env, cwd: start.cwd });
     child.on('error', () => {});
     new LineReader(child.stdout, policy.limits.maxMessageBytes, () => {}).on('line', onLine);
     sendLine = (line) => child.stdin.write(line + '\n');

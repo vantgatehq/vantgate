@@ -36,6 +36,13 @@ server:
   # requirePinned: false
   # npx, uvx 등으로 실행하는 서버 패키지가 공개 악성 목록(osv.dev)에 있으면 시작하지 않음. 패키지 이름과 버전만 전송. 끄려면 false
   # malwareCheck: true
+  # 서버를 운영체제의 격리 환경에서 실행 (Linux는 bubblewrap 설치 필요, macOS는 그대로 됨. Windows는 아직 안 되며 켜면 시작하지 않음).
+  # 적은 폴더와 시스템 프로그램, 서버 전용 홈 폴더만 보이고, network: true가 없으면 인터넷과 내부망에 접속하지 못합니다.
+  # npx나 uvx로 받아 오는 서버는 network: true가 필요합니다. 서버마다 다르게 하려면 --policy로 정책 파일을 나누세요.
+  # sandbox:
+  #   read: [/home/me/project]
+  #   write: [/home/me/project/out]
+  #   network: false
 
 limits:
   maxMessageBytes: 4194304   # 이보다 큰 메시지는 버림 (기본 4 MiB)

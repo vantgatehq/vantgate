@@ -20,6 +20,8 @@ export interface Launch {
   command: string;
   args: string[];
   env: Record<string, string>;
+  /** Where to start it, when that is not vantgate's own folder. */
+  cwd?: string;
 }
 
 interface Host {
@@ -62,6 +64,9 @@ function programFolders(command: string, env: Record<string, string>, home: stri
 const folders = (box: Sandbox, programs: string[]) =>
   [...[...programs, ...box.read].map((path) => ({ path, write: false })), ...box.write.map((path) => ({ path, write: true }))].sort((a, b) => a.path.length - b.path.length);
 
+/** The folder the client started us in, when the server may see it, else its private home: a program in a folder it cannot read fails at once. */
+const startIn = (box: Sandbox, host: Host, home: string) => ([...box.write, ...box.read].some((p) => inside(host.cwd, p)) ? host.cwd : home);
+
 function bubblewrap(box: Sandbox, launch: Launch, host: Host, programs: string[]): Launch {
   const hide = (p: string) => (!existsSync(p) ? [] : statSync(p).isDirectory() ? ['--tmpfs', p] : ['--ro-bind', '/dev/null', p]);
   const hidden = ['/tmp', '/var/tmp', '/run', '/mnt', '/media', '/home', '/root'];
@@ -76,7 +81,7 @@ function bubblewrap(box: Sandbox, launch: Launch, host: Host, programs: string[]
   for (const { path, write } of shown) a.push(write ? '--bind' : '--ro-bind', path, path);
   // Only where something above showed them again: the mount would otherwise leave an empty folder in the private home.
   for (const p of host.own) if (shown.some(({ path }) => inside(p, path)) || ![...hidden, host.home].some((d) => inside(p, d))) a.push(...hide(p));
-  a.push('--chdir', [...box.write, ...box.read].some((p) => inside(host.cwd, p)) ? host.cwd : host.home, '--', launch.command, ...launch.args);
+  a.push('--chdir', startIn(box, host, host.home), '--', launch.command, ...launch.args);
   const { TMPDIR: _, ...env } = launch.env; // /tmp is empty and private in there
   return { command: 'bwrap', args: a, env };
 }
@@ -109,7 +114,7 @@ function seatbelt(box: Sandbox, launch: Launch, host: Host, programs: string[]):
     '(deny appleevent-send)',
     '(deny job-creation)',
   ].join('\n');
-  return { command: '/usr/bin/sandbox-exec', args: ['-p', profile, launch.command, ...launch.args], env: { ...launch.env, HOME: host.privateHome, TMPDIR: temp } };
+  return { command: '/usr/bin/sandbox-exec', args: ['-p', profile, launch.command, ...launch.args], env: { ...launch.env, HOME: host.privateHome, TMPDIR: temp }, cwd: startIn(box, host, host.privateHome) };
 }
 
 /** The command that starts the server inside the sandbox. Throws when that is not possible here. */

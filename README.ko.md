@@ -112,6 +112,7 @@ vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-v
 5. 서버 패키지는 정확한 버전 하나로 고정하세요(`npx -y 이름@1.2.3`, `uvx 이름==1.2.3`, `docker run 이미지@sha256:...`). 버전이 없으면 실행할 때마다 최신판을 받아 오므로, 해킹된 배포판이 나오면 다음 실행 때 내 PC에서 돌아갑니다. Vantgate는 이런 서버를 시작할 때 경고하고, `vantgate audit`과 `doctor`도 알려 줍니다. 정책에 `server.requirePinned: true`를 적으면 아예 시작하지 않습니다. 처음 기록한 서버 이름이나 버전과 다르게 응답하면 호출을 막습니다(`onToolChange`).
 
    Vantgate는 이런 패키지를 시작하기 전에 공개 악성코드 목록(osv.dev)에 조회하고, 악성으로 신고된 버전이면 시작하지 않습니다. 나온 지 72시간이 안 된 버전은 아직 신고되지 않았을 수 있어 경고합니다. 패키지 이름과 버전만 osv.dev와 npm 또는 PyPI로 전송됩니다. 목록에 연결할 수 없으면 경고하고 시작합니다. 패키지가 쓰는 다른 패키지까지는 확인하지 않습니다. 끄려면 `server.malwareCheck: false`를 쓰세요.
+6. Linux와 macOS에서는 서버를 격리해서 실행할 수 있습니다. 정책에 `server.sandbox: { read: [폴더], write: [폴더], network: false }`를 적으면 서버는 시스템 프로그램, 적어 준 폴더, 자기 전용 홈 폴더만 볼 수 있고 네트워크에 접속하지 못합니다. npx나 uvx로 받아 오는 서버는 `network: true`가 필요하며, 이때는 내부망을 포함한 모든 주소에 접속할 수 있습니다. Linux에는 `bubblewrap` 패키지가 필요합니다. 격리할 수 없으면 서버를 시작하지 않습니다. Windows에서는 아직 지원하지 않으니 `docker run`으로 서버를 실행하세요.
 
 5. 프로젝트를 IDE로 열기 전에 그 안의 MCP 설정을 점검하세요. 일부 IDE는 폴더를 여는 순간 설정에 적힌 서버를 실행합니다. `vantgate audit <프로젝트 폴더>`, 내 클라이언트 설정까지 보려면 `vantgate audit --user`. 문제가 있으면 1로 끝나고, 찾은 비밀값은 출력하지 않습니다. `vantgate wrap .mcp.json`은 바뀔 내용만 보여 주고, `--write`를 붙이면 원래 파일을 `.mcp.json.before-vantgate`로 남기고 저장합니다.
 

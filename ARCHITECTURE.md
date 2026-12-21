@@ -28,6 +28,7 @@ MCP 클라이언트
 ┌─────────────── vantgate ───────────────┐
 │ cli.ts    입출력, 서버 실행, 하위 명령   │
 │ setup.ts  경로·비밀값·서버 환경 준비     │
+│ sandbox.ts 서버 격리 (bwrap, sandbox-exec)│
 │ doctor.ts 설정 점검 (vantgate doctor)   │
 │ audit.ts  해시 체인 감사 로그            │
 │ bugs.ts   내부 오류 기록 (bugs.sqlite)   │

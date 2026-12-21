@@ -35,7 +35,9 @@ jobs:
           mkdir -p "$HOME/sbx/data" "$HOME/sbx-state"
           printf 'default: allow\nserver:\n  sandbox: { read: ["%s"], network: true }\n' "$HOME/sbx/data" > "$HOME/sbx-state/policy.yaml"
           node src/cli.ts doctor --dir "$HOME/sbx-state" -- npx -y @modelcontextprotocol/server-filesystem@2.5.0 "$HOME/sbx/data" | tee doctor.txt
-          grep -q 'tool read_text_file' doctor.txt
+          grep -q 'tool read_text_file' doctor.txt && exit 0
+          (echo '{"jsonrpc":"2.0","id":1,"method":"ping"}'; sleep 20) | node src/cli.ts --dir "$HOME/sbx-state" -- npx -y --loglevel verbose @modelcontextprotocol/server-filesystem@2.5.0 "$HOME/sbx/data"
+          exit 1
       - run: npm run test:dist
 
   # Real MCP servers, run directly and through vantgate: nothing hidden, blocked or changed.

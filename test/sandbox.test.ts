@@ -78,7 +78,7 @@ test('sandbox: what a server in it can reach', { skip }, async () => {
   const ask = (network: boolean) =>
     new Promise<Record<string, boolean>>((ok, no) => {
       writeFileSync(join(work, 'policy.yaml'), JSON.stringify({ server: { sandbox: { read: [work, app, join(out, 'fixed')], write: [out], network } } }));
-      const p = spawn(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), '--policy', join(work, 'policy.yaml'), '--dir', state, '--', process.execPath, join(app, 'probe.cjs'), JSON.stringify(spec)], { cwd: '/' });
+      const p = spawn(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), '--policy', join(work, 'policy.yaml'), '--dir', state, '--', process.execPath, join(app, 'probe.cjs'), JSON.stringify(spec)], { cwd: homedir() });
       let text = '';
       let err = '';
       p.stderr.on('data', (d) => (err += d));

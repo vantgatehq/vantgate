@@ -214,3 +214,16 @@ not start containers or choose the flags.
 - False questions: after remembering 9.6 million characters of MDN, 79 of 22,016 paragraphs from unrelated documents
   would be asked about, mostly the same links and code samples. Remembering 6 MB takes about 0.4 seconds.
 - Not recognized, by design: a text retold or translated, short facts, encryption, pieces sent in separate calls.
+
+## Sandbox (2026-12-21)
+
+`test/sandbox.test.ts` runs a server that tries to get out, in CI on real macOS and Ubuntu machines with Node 22 and
+24: reading a file in the home folder (itself and through a child process), files outside, Vantgate's policy and
+secrets (placed inside an allowed folder on purpose), writing outside the writable folder and into a read-only folder
+within it, and connecting to a local port and a Unix socket. None works without network; with `network: true` only
+the port does. The same job starts a real server through npx inside the sandbox and lists its tools.
+
+What it does not do: hosts cannot be limited one by one, a Unix socket inside an allowed folder stays reachable on
+Linux, world-readable system files (/etc, /opt) can be read, and a hole in the kernel or in sandbox-exec, which Apple
+calls deprecated, is outside its reach. Whether the macOS keychain is out of reach has not been tested. Not available
+on Windows.
