@@ -6,7 +6,7 @@
 
 **0.1.9:** AI가 지어낸 패키지 이름은 설치 전에 막습니다. `vantgate login`이 쓸 때만 로그인을 요구하는 서버, 클라이언트 비밀값이 필요한 서버, 나중에 권한을 더 요구하는 서버에서도 됩니다. 서버에 전달되지 않은 네트워크 프록시를 알려 주고 고치는 방법을 안내합니다. 학습 모드가 끝나기 전에 미리 알립니다. 설치 전에도 `npx vantgate setup`으로 미리 볼 수 있습니다. 전체 변경: [CHANGELOG.md](CHANGELOG.md).
 
-**베타(0.1.5)** MCP 서버 앞에 두는 보안 프록시입니다. stdio로 실행하는 로컬 서버와 HTTP로 접속하는 원격 서버 모두에 쓸 수 있습니다. 에이전트(Claude Code 등)와 MCP 서버 사이에 끼어서, 어떤 도구를 어떤 인자로 부를 수 있는지 정책으로 정하고, 도구 설명과 응답에 숨은 지시문을 걸러내고, 비밀값이 모델에게 새지 않게 하고, 모든 결정을 위조가 드러나는 로그로 남깁니다. 서버와 클라이언트 코드는 고치지 않습니다.
+**베타.** MCP 서버 앞에 두는 보안 프록시입니다. stdio로 실행하는 로컬 서버와 HTTP로 접속하는 원격 서버 모두에 쓸 수 있습니다. 에이전트(Claude Code 등)와 MCP 서버 사이에 끼어서, 어떤 도구를 어떤 인자로 부를 수 있는지 정책으로 정하고, 도구 설명과 응답에 숨은 지시문을 걸러내고, 비밀값이 모델에게 새지 않게 하고, 모든 결정을 위조가 드러나는 로그로 남깁니다. 서버와 클라이언트 코드는 고치지 않습니다.
 
 베타 버전입니다. 정식 출시는 1.0.0입니다. 탐지는 규칙 기반이라 우회될 수 있습니다. 한계는 [ARCHITECTURE.ko.md](ARCHITECTURE.ko.md) 6장에 있습니다.
 
@@ -284,12 +284,12 @@ npm test           # 단위·공격 회귀·퍼징·종단 테스트
 npm run test:dist  # 빌드한 dist/로 종단 테스트
 npm run typecheck
 ADMIN_TOKEN=<24자 이상> node server/main.ts --port 8787 --db collected.sqlite   # 버그 수집 서버
-npm pack           # 배포 파일 만들기 (dist/와 예시 정책만 들어감)
+npm pack           # 배포 파일 만들기 (들어가는 파일은 package.json의 "files")
 ```
 
 ## 라이선스
 
-다음 버전부터 Vantgate는 [Functional Source License 1.1, MIT Future License](LICENSE.md)(FSL-1.1-MIT)를 따릅니다.
+0.1.7부터 Vantgate는 [Functional Source License 1.1, MIT Future License](LICENSE.md)(FSL-1.1-MIT)를 따릅니다.
 
 - 경쟁 상용 제품이나 서비스로 제공하는 것만 빼고, 어떤 목적으로든 쓰고 복사하고 고칠 수 있습니다. 회사 안에서 쓰기, 개인 업무, 연구, 교육은 모두 허용됩니다.
 - 각 버전은 나온 지 2년이 지나면 MIT 라이선스로 바뀝니다.

@@ -107,6 +107,7 @@ MCP 서버 (자식 프로세스)
 
 `vantgate.example.ko.yaml`에 주석과 함께 있습니다.
 
+- `version`: 파일 형식 번호, 지금은 `1`. 이 줄이 없는 파일도 그대로 읽고, 더 새로운 형식의 파일은 업데이트하라는 안내와 함께 거부
 - `default`: 정책에 없는 도구를 `allow`할지 `deny`할지
 - `onInjection`: 지시문 의심 시 `block` 또는 `warn`
 - `onToolChange`: 도구 정의나 서버 이름·버전 변경 시 `block` 또는 `warn`
@@ -121,7 +122,7 @@ MCP 서버 (자식 프로세스)
 - `tools.<이름>.backup`: 부르기 전에 인자에 적힌 파일(`path`, `source`, `destination` 등 맨 위 인자)을 상태 폴더의 `changes/<세션>/`에 복사. 복사 실패 시 호출 차단
 - `server.allowPrivateNetwork`: 원격 서버 주소가 사설망 주소로 풀려도 되는지(기본 false). 메타데이터·링크 로컬 주소는 항상 거부, 이 PC 주소는 `localhost`·`127.x`로 직접 적었을 때만 허용
 - `limits.maxMessageBytes`, `limits.maxDepth`, `limits.callTimeoutSeconds`
-- `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `args.<인자>.under`(이 폴더들 안의 절대 경로만, `..` 정리 후), `args.<인자>.hosts`(이 호스트의 http(s) URL만, `*.도메인`은 하위 도메인), `source`, `sink`, `perMinute`(60초 안의 최대 호출 수), `confirm`(호출마다 사용자 확인)
+- `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `args.<인자>.under`(이 폴더들 안의 절대 경로만, `..` 정리 후), `args.<인자>.hosts`(이 호스트의 http(s) URL만, `*.도메인`은 하위 도메인), `args.<인자>.options`(`-`로 시작하는 값 허용. 경로·브랜치·이름 인자에서는 기본으로 막음), `source`, `sink`, `perMinute`(60초 안의 최대 호출 수), `confirm`(호출마다 사용자 확인)
 
 ## 6. 지금 버전의 한계
 

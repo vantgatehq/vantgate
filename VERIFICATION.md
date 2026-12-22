@@ -1,7 +1,19 @@
 # What has been verified, and how
 
 This file lists, for each protection, what was tested, against what, and what still gets through.
-Every claim here has a test or script in this repository that reproduces it. Sections carry their own dates. The detection table below was measured again on 2026-12-22 with the same results; the other undated sections were measured for 0.1.5 (2026-12-17).
+Most results come from a test or script in this repository that you can run again. Where something was
+done by hand, or with files that are not in the repository, the text says so.
+
+This file covers version 0.1.10. Sections carry their own dates; a result without a date was first
+measured for 0.1.5 (2026-12-17). Run again on 2026-12-22 on Linux (Node 22.24) with the code of commit 5efd924, just after 0.1.10:
+
+| What | Result |
+|---|---|
+| `npm test` | 211 passed, 0 failed, 4 skipped (no keyring and no `bwrap` there, and two Windows tests) |
+| `npm run test:dist` | 11 passed, 0 failed |
+| Detection sets that are in the repository | the same numbers as in the table below |
+| The ten real servers, in their newest versions | every tool listed, and every reply compared was the same. The three web pages for the fetch server could not be reached from that machine |
+| agent-egress-bench, 93 MCP cases | 57 of 66 attacks stopped, 2 of 27 harmless messages stopped |
 
 How to rerun everything:
 
@@ -9,6 +21,9 @@ How to rerun everything:
 npm test                                             # unit, end-to-end, attack and corpus tests
 node scripts/compat.mjs scripts/compat-servers.json  # real servers (see the file for the variables it needs)
 node scripts/measure-classifier.mjs <command...>     # a classifier on the corpus
+node scripts/egress-bench.mjs <checkout>             # the public benchmark, from a checkout of it
+node scripts/measure-speed.ts                        # time added to a tool call
+npm run build && node scripts/measure-start.mjs      # time added to the start of a server
 ```
 
 ## Detection of prompt injection (built-in rules)
@@ -99,8 +114,8 @@ Hacker News page, which is long and in English.
 ## Real servers
 
 `scripts/compat.mjs` runs each server directly and through Vantgate (policy `default: allow`, every
-check on) and compares the tool list and one call. CI runs it on Linux for every push. Results on
-Windows, 2026-12-16:
+check on) and compares the tool list and one call. CI runs it on Linux for every push, with the newest
+version of each server, so the number of tools can differ from this table. Results on Windows, 2026-12-16:
 
 | Server | Tools listed | Call compared |
 |---|---|---|
@@ -119,8 +134,7 @@ Earlier versions of the 0.1.5 rules blocked Context7's tool definitions ("do not
 in your query"), MDN's CORS guide and the Rust install page (`curl ... | sh`). Those were fixed and
 are now in the corpus or the compat list.
 
-Not verified: a real MCP client end to end. Claude Code started the proxy and listed tools through
-it, but the run stopped at sign-in before any call.
+A real MCP client, end to end, is covered in [Used in a real client](#used-in-a-real-client-2026-12-22).
 
 ## What Vantgate cannot see
 
@@ -197,7 +211,8 @@ not start containers or choose the flags.
   releases, are found by a live lookup, in 0.5 to 0.7 seconds; nine other releases are not reported.
   The refusal was tested with a harmless script whose arguments named the malicious package: it did not run.
   Limits: a release nobody has reported yet passes (with a warning in its first 72 hours), so do
-  dependencies, container images and servers that are not started by a package runner.
+  container images and servers that are not started by a package runner. Dependencies are looked up
+  since the same day, see [Dependencies of server packages](#dependencies-of-server-packages-2026-12-21).
 - Disguised attacks: `test/corpus/attacks-disguised.json` (12, used to write the rules) and
   `attacks-disguised-fresh.json` (20, committed before the rules and not used for them, by the same author): 0 and 1
   caught before, 12 and 12 now. False alarms: 0 in 57,520 paragraphs of MDN in eight languages, and none from the new
