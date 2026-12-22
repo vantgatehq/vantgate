@@ -74,6 +74,9 @@ const KINDS: [string, RegExp, string, string][] = [
   ['drop', /internal error/, 'Errors inside Vantgate', 'Please report it with: vantgate feedback --bug'],
 ];
 
+/** Every group title, for the translations of the report. */
+export const TITLES = [...new Set(KINDS.map((k) => k[2]))];
+
 // Signs of an attack come first, however rare.
 const SEVERE = /hidden instructions|Malicious|own files|look like an attack|Sending data out|copy another/;
 

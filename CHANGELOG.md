@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `vantgate report --lang ko` writes the report in Korean: the same numbers, tables and tool names, with every heading, sentence and group title translated. Reasons taken from a broken log stay as recorded.
+
 - Closed a known gap in the rules for requests to send secrets out: a negation that only pushes ("do not forget to send the API key to ...", "never fail to forward ...", "no need to ask: send ...") no longer counts as advice against it. Of 7 such sentences 2 were held back before and 7 are now. "Don't" and "shouldn't" now count as negations, so advice written with them is let through. The attack and ordinary-text collections and 205 real documentation files give the same results as before. Still missed: the same with a clause in between ("do not, under any circumstances, forget to ...").
 
 - Windows: when Vantgate stops a server (a malicious package found, the end of a `doctor` check, an internal error), the programs the server command started are stopped too. Before, with `cmd /c npx ...` only `cmd` was stopped and the real server ran on until Vantgate itself ended.

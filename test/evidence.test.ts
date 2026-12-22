@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openAudit, readAudit, verifyAudit } from '../src/audit.ts';
-import { complianceReport } from '../src/evidence.ts';
+import { TITLES } from '../src/activity.ts';
+import { complianceReport, TITLES_KO } from '../src/evidence.ts';
 
 test('report: the audit log by OWASP risk, and whether the record is whole', () => {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-evidence-'));
@@ -21,6 +22,16 @@ test('report: the audit log by OWASP risk, and whether the record is whole', () 
   audit({ event: 'call', tool: 'shell', decision: 'block', reason: 'it installs a package that its registry does not know: AI tools make up package names, and attackers register them' });
   try {
     const md = complianceReport(readAudit(file), verifyAudit(file), 30);
+    // The Korean report: the same numbers and names, every title translated.
+    const ko = complianceReport(readAudit(file), verifyAudit(file), 30, Date.now(), 'ko');
+    assert.match(ko, /무결성: 온전함: .* \(9건\)/);
+    assert.match(ko, /도구 호출: 5/);
+    assert.match(ko, /\| 정책에 없는 도구 \| 1 \| .* \| wipe \| 예 \|/);
+    assert.match(ko, /버전을 고정하지 않은 서버 패키지 .* 아니오, 경고/);
+    assert.match(ko, /ASI04 공급망/);
+    assert.equal(ko.split('\n').length, md.split('\n').length, 'the same lines as the English report');
+    assert.doesNotMatch(ko.replace(/OWASP Top 10 for Agentic Applications|EU AI Act|Vantgate|COMPLIANCE-KR\.md|MCP|ASI\d+|AI/g, ''), /[A-Za-z]{4,} [A-Za-z]{4,} [A-Za-z]{4,}/, 'no English sentence is left');
+    assert.deepEqual(TITLES.filter((t) => !TITLES_KO[t]), [], 'every group title has a Korean one');
     assert.match(md, /Integrity: Whole: every entry is chained .* \(9 entries\)/);
     assert.match(md, /Coverage: 1 server\(s\) started behind Vantgate in this period, by version 0\.1\.12, under 1 policy \(abc123abc123\)/);
     assert.match(md, /cannot show: servers and tools that were not behind Vantgate/);

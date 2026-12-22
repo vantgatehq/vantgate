@@ -190,7 +190,7 @@ lists what Vantgate stopped or warned about, from the audit log: signs of an att
 
 ## A report for audits
 
-`vantgate report` turns the audit log into a Markdown report for a period (`--days`, 30 unless given): whether the log is whole (its hash chain), how far back it goes, how many calls, questions and masked secrets there were, and what was stopped, sorted by the OWASP Agentic Top 10 risks above. It is meant as evidence that the agent's tool use was recorded and checked, for example for the EU AI Act's record-keeping; it is not legal advice, and the mapping is our own reading.
+`vantgate report` turns the audit log into a Markdown report for a period (`--days`, 30 unless given; `--lang ko` writes it in Korean, after the next release): whether the log is whole (its hash chain), how far back it goes, how many calls, questions and masked secrets there were, and what was stopped, sorted by the OWASP Agentic Top 10 risks above. It is meant as evidence that the agent's tool use was recorded and checked, for example for the EU AI Act's record-keeping; it is not legal advice, and the mapping is our own reading.
 
 ## Stopping everything
 
