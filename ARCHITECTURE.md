@@ -1,166 +1,162 @@
-# Vantgate 기본 설계
+# Vantgate design
 
-MCP 클라이언트(Claude Code, Claude Desktop 등)와 MCP 서버 사이에 끼어서 도구 호출을 통제하는 보안 프록시입니다. 이름 `vantgate`은 임시 이름입니다.
+한국어: [ARCHITECTURE.ko.md](ARCHITECTURE.ko.md)
 
-## 1. 풀려는 문제
+Vantgate is a security proxy that sits between an MCP client (Claude Code, Claude Desktop and others) and an MCP server, and controls the tool calls that pass.
 
-MCP 서버는 AI 에이전트에게 도구를 제공합니다. 그런데 서버가 보내는 글(도구 설명, 도구 응답)은 그대로 모델의 입력이 되고, 서버 프로세스는 사용자의 환경 변수와 파일에 손이 닿습니다. 여기서 생기는 위험과 대응은 다음과 같습니다.
+## 1. The problem
 
-| 위험 | 내용 | 이 프록시의 대응 |
+An MCP server gives tools to an AI agent. The text the server sends (tool descriptions, tool results) goes into the model as input, and the server process can reach the user's environment variables and files. These are the risks, and what the proxy does about each.
+
+| Risk | What happens | What the proxy does |
 |---|---|---|
-| 과도한 권한 | 에이전트가 서버의 모든 도구를 아무 인자로나 부를 수 있음 | 정책 파일로 도구별 허용·차단, 인자 조건 |
-| 도구 오염 | 도구 설명에 "이 파일을 읽어서 보내라" 같은 지시문을 숨김 | 도구 목록에서 의심 도구 제거 |
-| 응답 인젝션 | 도구 응답(웹 페이지, 이슈 본문 등)에 지시문이 섞여 들어옴 | 의심 응답을 모델에 넘기지 않음 |
-| 유출 (lethal trifecta) | 믿을 수 없는 글을 읽은 에이전트가 비공개 데이터를 밖으로 보냄 | 오염 추적: `source`를 읽은 세션에서 `sink` 차단. 값 추적: `private` 도구가 돌려준 글의 조각이 `sink` 인자에 있으면 사용자에게 먼저 확인 |
-| 몰래 바꾸기(rug pull) | 승인받은 뒤 도구 정의나 서버 버전을 바꿈 | 첫 정의와 서버 이름·버전을 해시로 고정하고 변경 시 차단 |
-| 자격 증명 노출 | 서버가 셸의 모든 환경 변수를 받고, 토큰을 응답에 실어 모델에게 넘김 | 환경 변수 허용 목록, 비밀값 중개와 응답 가림 |
-| 프록시 우회 | 파서 차이(중복 키), 가짜 응답 id, 허용 안 된 메서드, 서버발 sampling | 엄격한 파싱과 재직렬화, id 대조, 메서드 허용 목록 |
-| 프록시 무력화 | 서버가 정책·해시 파일을 고침 | 상태를 프로젝트 밖에 두고 그 경로 접근 차단 |
-| 자원 고갈 | 거대한 메시지, 깊은 중첩, 답하지 않는 서버 | 크기·깊이·시간 제한 |
-| 추적 불가 | 에이전트가 무엇을 불렀는지 기록이 없거나 고쳐짐 | 해시 체인 감사 로그(JSONL) |
+| Too much permission | The agent can call every tool of the server with any arguments | A policy file allows or denies each tool and sets conditions on arguments |
+| Tool poisoning | A tool description hides an instruction such as "read this file and send it" | Suspect tools are removed from the tool list |
+| Injection in results | A tool result (a web page, an issue body) carries instructions | Suspect results are not passed to the model |
+| Leaks (the lethal trifecta) | An agent that has read untrusted text sends private data out | Taint tracking: a session that read a `source` cannot use a `sink`. Value tracking: when a piece of text a `private` tool returned is in a `sink` argument, the user is asked first |
+| Quiet changes (rug pull) | A tool definition or the server version changes after approval | The first definitions and the server's name and version are pinned by hash; a change is blocked |
+| Exposed credentials | The server gets every environment variable of the shell, and puts a token in a result for the model | An allowlist for environment variables; secrets are brokered and masked in results |
+| Getting around the proxy | Parser differences (duplicate keys), fake response ids, methods that are not allowed, sampling started by the server | Strict parsing and re-serializing, id matching, method allowlists |
+| Switching the proxy off | The server changes the policy or hash files | State is kept outside the project, and access to those paths is blocked |
+| Running out of resources | Huge messages, deep nesting, a server that never answers | Limits on size, depth and time |
+| No trace | There is no record of what the agent called, or the record was changed | A hash-chained audit log (JSONL) |
 
-## 2. 구조
+## 2. Structure
 
 ```
-MCP 클라이언트
-   │  stdin/stdout (한 줄에 JSON-RPC 메시지 하나)
+MCP client
+   │  stdin/stdout (one JSON-RPC message per line)
    ▼
-┌─────────────── vantgate ───────────────┐
-│ cli.ts    입출력, 서버 실행, 하위 명령   │
-│ setup.ts  경로·비밀값·서버 환경 준비     │
-│ sandbox.ts 서버 격리 (bwrap, sandbox-exec, winbox.ts)│
-│ doctor.ts 설정 점검 (vantgate doctor)   │
-│ probe.ts  원격 서버 밖에서 검사 (vantgate probe)│
-│ audit.ts  해시 체인 감사 로그            │
-│ activity.ts 막은 일 요약 (vantgate activity)│
-│ evidence.ts 감사용 보고서 (vantgate report)│
-│ invented.ts AI가 지어낸 패키지 이름 확인     │
-│ hook.ts   Claude Code Bash 훅 (vantgate hook)│
-│ bugs.ts   내부 오류 기록 (bugs.sqlite)   │
-│ bugshare.ts 버그 공유 (켰을 때만)        │
-│   │                                      │
-│ gate.ts   판단 핵심 (입출력 없음)         │
-│   ├─ json.ts    중복 키·깊이 검사 파서    │
-│   ├─ policy.ts  정책: 허용/차단, 인자     │
-│   ├─ detect.ts  숨은 지시문 탐지 규칙     │
-│   ├─ paths.ts   자기 파일 경로 판별       │
-│   ├─ private.ts 읽은 내용의 지문 비교     │
-│   └─ pins.ts    도구 정의·서버 해시 고정  │
-│                                          │
-│ <상태 폴더>/policy.yaml    정책          │
-│ <상태 폴더>/secrets.env    비밀값        │
-│ <상태 폴더>/audit.jsonl    감사 로그     │
-│ <상태 폴더>/pins-*.json    고정된 해시   │
-│ <상태 폴더>/private-*      읽은 글 지문  │
-│  (사용자별 폴더, 프로젝트 밖)            │
-└──────────────────────────────────────────┘
-   │  stdin/stdout, 허용된 환경 변수만
+┌─────────────────── vantgate ───────────────────┐
+│ cli.ts      input and output, starting the server, subcommands │
+│ setup.ts    paths, secrets, the server's environment           │
+│ sandbox.ts  server isolation (bwrap, sandbox-exec, winbox.ts)  │
+│ http.ts     remote servers (--url); oauth.ts, keystore.ts: login│
+│ doctor.ts   checks the setup (vantgate doctor)                 │
+│ probe.ts    checks a remote server from outside (vantgate probe)│
+│ audit.ts    hash-chained audit log                             │
+│ activity.ts summary of what was stopped (vantgate activity)    │
+│ evidence.ts report for audits (vantgate report)                │
+│ invented.ts package names an AI made up                        │
+│ hook.ts     Claude Code Bash hook (vantgate hook)              │
+│ bugs.ts     internal error records (bugs.sqlite)               │
+│ bugshare.ts bug sharing (only when turned on)                  │
+│   │                                                            │
+│ gate.ts     the decisions (no input or output)                 │
+│   ├─ json.ts     parser that checks duplicate keys and depth   │
+│   ├─ policy.ts   policy: allow or deny, arguments              │
+│   ├─ detect.ts   rules for hidden instructions                 │
+│   ├─ paths.ts    recognizes paths of Vantgate's own files      │
+│   ├─ private.ts  compares fingerprints of text that was read   │
+│   └─ pins.ts     pins tool definitions and the server by hash  │
+│                                                                │
+│ <state folder>/policy.yaml    the policy                       │
+│ <state folder>/secrets.env    secrets                          │
+│ <state folder>/audit.jsonl    the audit log                    │
+│ <state folder>/pins-*.json    pinned hashes                    │
+│ <state folder>/private-*      fingerprints of text that was read│
+│  (one folder per user, outside the project)                    │
+└────────────────────────────────────────────────┘
+   │  stdin/stdout, with the allowed environment variables only
    ▼
-MCP 서버 (자식 프로세스)
+MCP server (a child process)
 ```
 
-버그 수집 서버(`server/collector.ts`)는 별도 프로그램입니다. `bugs share on`을 켠 설치만 `POST /v1/bugs`로 지운 오류 기록을 보내고, 서버는 같은 검사(`validatePayload`)와 다시 지우기를 거쳐 버그별 횟수와 설치 수를 모읍니다. 조회(`GET /v1/bugs`)는 관리자 토큰이 있어야 합니다. 보내는 IP 주소는 속도 제한에만 쓰고 저장하지 않습니다.
+The bug collector (`server/collector.ts`) is a separate program. Only an installation with `bugs share on` sends scrubbed error records, with `POST /v1/bugs`. The collector runs the same check (`validatePayload`), scrubs again, and counts occurrences and installations per bug. Reading (`GET /v1/bugs`) needs an admin token. The sender's IP address is used for rate limiting only and is not stored.
 
-클라이언트 입장에서는 vantgate이 서버이고, 서버 입장에서는 vantgate이 클라이언트입니다. 양쪽 모두 코드를 고칠 필요가 없습니다.
+To the client, Vantgate is the server. To the server, Vantgate is the client. Neither needs a code change.
 
-## 3. 메시지 처리 규칙
+## 3. How messages are handled
 
-모든 메시지는 먼저 공통 검사를 거칩니다. 크기 제한을 넘거나, JSON 객체 하나가 아니거나, `jsonrpc: "2.0"`이 없거나, 한 객체 안에 같은 키가 두 번 나오거나, 중첩이 깊이 제한을 넘으면 버리고 로그에 남깁니다.
+Every message first goes through common checks. A message is dropped and logged when it is over the size limit, is not one JSON object, lacks `jsonrpc: "2.0"`, has the same key twice in one object, or is nested deeper than the limit.
 
-| 방향 | 메시지 | 처리 |
+| Direction | Message | Handling |
 |---|---|---|
-| 클라이언트 → 서버 | 허용 목록에 없는 요청 메서드 | 서버에 보내지 않고 "method not found"로 직접 응답 |
-| 클라이언트 → 서버 | `notifications/`로 시작하지 않는 알림 | 버림 |
-| 클라이언트 → 서버 | 인자에 Vantgate 자체 파일 경로가 있는 요청 | 정책보다 먼저 차단 |
-| 클라이언트 → 서버 | 이미 쓰는 id, 문자열·정수가 아닌 id | 오류로 응답 |
-| 클라이언트 → 서버 | `tools/call` | 숨긴 도구 → 정책 → 오염 상태의 `sink` → `confirm`이거나 `private` 내용을 담은 `sink`(사용자 확인) → `perMinute`(최근 60초 호출 수) 순서로 검사. 차단이면 `isError: true` 결과로 직접 응답. `confirm`은 2026-07-28에서는 `input_required` 결과로, 그 전 버전에서는 vantgate가 직접 보내는 `elicitation/create`로 묻고, 승낙은 도구 이름과 인자의 HMAC(`requestState`, 키는 프로세스 안에만 있음)에 묶임. vantgate의 답은 서버로 넘기기 전에 지움 |
-| 클라이언트 → 서버 | 서버 요청에 대한 응답 | 서버가 실제로 보낸 요청 id일 때만 전달 |
-| 서버 → 클라이언트 | 모든 메시지 | 먼저 비밀값을 가림 |
-| 서버 → 클라이언트 | 요청하지 않은 id의 응답 | 버림 |
-| 서버 → 클라이언트 | `initialize` 응답의 `serverInfo`, 모든 결과의 `_meta` 서버 정보(2026-07-28) | 서버 이름·버전 해시 확인. 바뀌었으면 오류로 바꾸고 이후 요청 차단 |
-| 서버 → 클라이언트 | `resultType`이 있는 결과 | `complete`·`input_required`·`task`만 받음. `input_required`는 `tools/call`·`resources/read`·`prompts/get`·`tasks/get`에만, `task`는 `tools/call`에만 |
-| 서버 → 클라이언트 | `instructions`, 프롬프트·리소스 목록 | 도구 정의와 같은 규칙으로 검사. 걸리면 `instructions`를 지우거나 그 항목만 뺌. 나머지 응답과 오류도 지시문 검사 |
-| 클라이언트 → 서버 | `x-mcp-header`가 붙은 인자(원격, 2026-07-28) | `Mcp-Param-*` 헤더로 복사(`src/xheaders.ts`). 표시가 규격에 어긋난 도구는 숨김 |
-| 서버 → 클라이언트 | 결과 안의 되묻기(`inputRequests`, 2026-07-28) | 안에 든 메서드마다 서버 요청과 같은 허용 목록 적용. 하나라도 안 되면 결과 전체를 차단 |
-| 서버 → 클라이언트 | `tasks/get` 응답 | 도구 응답처럼 탐지. 그 작업을 시작한 도구가 `source`이거나, 시작을 못 본 작업이면 세션 오염 |
-| 서버 → 클라이언트 | `tools/list` 응답 | 정책이 어떤 인자로도 허용하지 않는 도구(`deny`, 기본 `deny`에서 정책에 없는 도구)는 목록에서 뺌. 나머지는 도구마다 지시문 탐지와 해시 확인. 처음 승인된 목록(마지막 페이지까지) 뒤에 새로 생긴 도구는 정책에 이름이 없으면 `onToolChange`에 따라 막음. 문제 도구는 목록에서 빼고 이후 호출도 차단 |
-| 서버 → 클라이언트 | `tools/call`·`resources/read`·`prompts/get` 응답 | 모든 문자열을 탐지. 의심되면 차단 안내문으로 교체. `source` 도구·리소스·프롬프트·탐지된 응답은 세션을 오염시킴 |
-| 서버 → 클라이언트 | `ping`, `roots/list` 외의 서버 요청 | 정책 `server.requests`에 없으면 서버에 오류로 응답하고 클라이언트에 보내지 않음 |
-| 서버 → 클라이언트 | 알림 | 지시문이 보이면 버림 |
-| 시간 | 제한 시간 안에 답이 없는 요청 | 클라이언트에 시간 초과로 답하고 서버에 취소 알림. 늦게 온 답은 버림. `initialize`, `subscriptions/listen`은 오래 열려 있는 게 정상이라 제외 |
+| Client → server | A request method that is not on the allowlist | Not sent to the server; answered with "method not found" |
+| Client → server | A notification that does not start with `notifications/` | Dropped |
+| Client → server | A request whose arguments hold a path of Vantgate's own files | Blocked before the policy is looked at |
+| Client → server | An id already in use, or an id that is not a string or an integer | Answered with an error |
+| Client → server | `tools/call` | Checked in this order: hidden tool, policy, a `sink` in a tainted session, `confirm` or a `sink` that carries `private` content (the user is asked), `perMinute` (calls in the last 60 seconds). A block is answered directly as a result with `isError: true`. `confirm` asks through an `input_required` result in 2026-07-28, and through an `elicitation/create` that Vantgate sends itself in older versions. The yes is bound to an HMAC of the tool name and arguments (`requestState`; the key exists only in the process). Vantgate's own answer is removed before the call goes to the server |
+| Client → server | An answer to a server request | Passed on only when the id is one the server really sent |
+| Server → client | Every message | Secrets are masked first |
+| Server → client | An answer to an id nobody asked | Dropped |
+| Server → client | `serverInfo` in the `initialize` answer, server information in `_meta` of every result (2026-07-28) | The hash of the server's name and version is checked. On a change the answer becomes an error and later requests are blocked |
+| Server → client | A result with `resultType` | Only `complete`, `input_required` and `task` are accepted. `input_required` only for `tools/call`, `resources/read`, `prompts/get` and `tasks/get`; `task` only for `tools/call` |
+| Server → client | `instructions`, the lists of prompts and resources | Checked with the same rules as tool definitions. On a match, `instructions` is removed, or only that item is left out. Other answers and errors are checked for instructions too |
+| Client → server | An argument marked with `x-mcp-header` (remote, 2026-07-28) | Copied into an `Mcp-Param-*` header (`src/xheaders.ts`). A tool whose marks break the specification is hidden |
+| Server → client | Questions inside a result (`inputRequests`, 2026-07-28) | The server-request allowlist applies to every method inside. If one is not allowed, the whole result is blocked |
+| Server → client | A `tasks/get` answer | Checked like a tool result. The session is tainted when the tool that started the task is a `source`, or when the start of the task was never seen |
+| Server → client | A `tools/list` answer | A tool the policy allows with no arguments at all (`deny`, or not named under a `deny` default) is left out. Every other tool is checked for instructions and against its hash. A tool that appears after the first approved list (through its last page) is held as `onToolChange` says, unless the policy names it. A tool with a problem is left out, and later calls to it are blocked |
+| Server → client | Answers to `tools/call`, `resources/read`, `prompts/get` | Every string is checked. A suspect answer is replaced by a block notice. `source` tools, resources, prompts and answers with a detection taint the session |
+| Server → client | A server request other than `ping` and `roots/list` | Unless it is in `server.requests` in the policy, the server gets an error and the client gets nothing |
+| Server → client | A notification | Dropped when instructions are seen in it |
+| Time | A request with no answer inside the time limit | The client gets a timeout answer and the server a cancel notification. A late answer is dropped. `initialize` and `subscriptions/listen` are left out, as staying open is normal for them |
 
-전달하는 모든 메시지는 검사한 객체를 다시 직렬화한 것입니다. 받은 줄을 그대로 넘기면, 같은 키가 두 번 나올 때 Vantgate(마지막 값을 읽음)과 서버(첫 값을 읽을 수도 있음)가 서로 다른 메시지를 보게 됩니다. 그래서 같은 키는 거부하고, 내용은 그대로 두되 형식(공백, 이스케이프)은 다시 씁니다.
+Every message that is passed on is the checked object, serialized again. If the received line were passed on as it is, a key that appears twice could make Vantgate (which reads the last value) and the server (which may read the first) see two different messages. So duplicate keys are refused; the content stays as it is, and the form (spaces, escapes) is written anew.
 
-## 4. 설계 원칙
+## 4. Principles
 
-1. **막히는 쪽으로 실패한다.** 정책 파일이 없거나 오타가 있으면 시작하지 않습니다. 처리 중 오류가 난 메시지는 통과시키지 않고 버립니다. `default`의 기본값은 `deny`입니다. 모르는 메서드도 막습니다.
-2. **stdout은 프로토콜 전용이다.** 사람이 읽는 출력은 stderr와 감사 로그로만 보냅니다. stdout에 다른 글이 섞이면 클라이언트가 깨집니다.
-3. **서버가 준 글을 모델에게 되돌려주지 않는다.** 차단 안내문에는 우리가 정한 문구와 규칙 이름만 넣습니다. 서버가 정한 도구 이름이나 탐지된 문장은 넣지 않습니다.
-4. **판단과 입출력을 분리한다.** `gate.ts`는 "한 줄을 받아 내보낼 줄을 돌려주는" 함수뿐이라 프로세스 없이 테스트하고 퍼징할 수 있습니다. 시간도 주입받습니다.
-5. **자기 파일은 서버 손이 닿지 않는 곳에 둔다.** 정책·해시·비밀값·감사 로그는 사용자별 상태 폴더에 둡니다. 프로젝트 폴더나 서버에 넘긴 폴더 안에 있으면 시작하지 않고, 그 경로를 가리키는 요청은 막습니다.
-6. **서버에게 필요한 것만 준다.** 환경 변수는 기본 목록과 정책에 적은 것만 넘기고, 비밀값은 vantgate이 들고 있다가 서버에만 줍니다.
-7. **인자 값은 기록하지 않는다.** 인자에 비밀번호나 토큰이 들어갈 수 있어서 감사 로그에는 도구 이름, 결정, 이유만 남깁니다.
+1. **Fail closed.** With no policy file, or a mistake in it, the proxy does not start. A message that causes an error while it is handled is dropped, not passed. `default` is `deny` unless set. Unknown methods are blocked.
+2. **stdout is for the protocol only.** Output for people goes to stderr and the audit log. Anything else on stdout breaks the client.
+3. **Text from the server is not handed back to the model.** A block notice holds only our own wording and rule names. It never holds a tool name chosen by the server or the sentence that was detected.
+4. **Decisions and input/output are separate.** `gate.ts` is only functions that take a line and return the lines to send, so it is tested and fuzzed without a process. The clock is passed in too.
+5. **Vantgate's own files are out of the server's reach.** Policy, hashes, secrets and the audit log are in a state folder per user. If that folder is inside the project folder, or inside a folder given to the server, the proxy does not start; requests that point at those paths are blocked.
+6. **The server gets only what it needs.** Only a base list of environment variables and the ones named in the policy are passed. Vantgate holds the secrets and gives them to the server only.
+7. **Argument values are not recorded.** Arguments may hold passwords or tokens, so the audit log keeps only the tool name, the decision and the reason.
 
-## 5. 정책 파일
+## 5. The policy file
 
-`vantgate.example.yaml`에 주석과 함께 있습니다.
+`vantgate.example.yaml` has every setting with comments.
 
-- `default`: 정책에 없는 도구를 `allow`할지 `deny`할지
-- `onInjection`: 지시문 의심 시 `block` 또는 `warn`
-- `onToolChange`: 도구 정의나 서버 이름·버전 변경 시 `block` 또는 `warn`
-- `onRiskyCall`: 인자에 키가 있거나, 키 파일을 가리키거나, 숨긴 명령일 때(`src/outgoing.ts`) `ask`(기본), `block`, `warn`. 도구별 `risky: true`로 제외
-- `askFor`: 정책에 없는 도구를 서버의 표시(annotations)에 따라 먼저 물어봄. `destructive` 또는 `changes`(읽기 전용 표시가 없는 도구 모두). 적지 않으면 꺼짐
-- `redact`: 서버 응답에서 가릴 종류(`credentials`, `email`, `phone`, `card`, `kr-rrn`). 적지 않으면 `[credentials]`. 값만 가리고 키와 id는 그대로
-- `server.env`, `server.secrets`, `server.requests`: 서버에 넘길 환경 변수, 비밀값, 서버가 보낼 수 있는 추가 요청
-- `server.bearer`: 원격 서버(`--url`)에 `Authorization: Bearer`로 보낼 비밀값 이름(`server.secrets`에 있어야 함)
-- 로그인(`vantgate login`, `src/oauth.ts`): `server.bearer`가 없으면 상태 폴더의 `login-<서버 주소 해시>.json`에 있는 토큰을 보냄. 정확히 그 주소에만 보내고, 만료되거나 401이면 한 번 갱신. 파일은 AES-256-GCM으로 암호화하고 열쇠는 운영체제가 보관(`src/keystore.ts`)
-- `classifier.command`, `classifier.timeoutSeconds`: 규칙을 통과한 결과를 판정할 외부 프로그램(인자 목록, 셸 없음)과 대기 시간(기본 10초). 표준 입력으로 `{"id","text"}` 한 줄, 표준 출력으로 `{"id","malicious"}` 한 줄. 판정이 차단이거나 시간 안에 답이 없으면 차단
-- `learnUntil`: 학습 모드가 끝나는 시각(예: `2026-12-23T09:00:00Z`). 그때까지 정책에 없는 도구도 허용하고 `learning: true`로 기록. 지나면 다시 차단
-- `tools.<이름>.backup`: 부르기 전에 인자에 적힌 파일(`path`, `source`, `destination` 등 맨 위 인자)을 상태 폴더의 `changes/<세션>/`에 복사. 복사 실패 시 호출 차단
-- `server.allowPrivateNetwork`: 원격 서버 주소가 사설망 주소로 풀려도 되는지(기본 false). 메타데이터·링크 로컬 주소는 항상 거부, 이 PC 주소는 `localhost`·`127.x`로 직접 적었을 때만 허용
+- `default`: whether a tool the policy does not name is `allow`ed or `deny`ed
+- `onInjection`: `block` or `warn` when instructions are suspected
+- `onToolChange`: `block` or `warn` when a tool definition, or the server's name or version, changes
+- `onRiskyCall`: `ask` (default), `block` or `warn` when arguments hold a key, point at a key file, or run a hidden command (`src/outgoing.ts`). `risky: true` on a tool leaves it out
+- `askFor`: ask before a tool the policy does not name, going by the server's own marks (annotations): `destructive`, `changes` (every tool without a read-only mark) or `off`. Without the line, tools marked destructive are asked about
+- `redact`: what to mask in server answers (`credentials`, `email`, `phone`, `card`, `kr-rrn`). Without the line, `[credentials]`. Only values are masked; keys and ids stay
+- `server.env`, `server.secrets`, `server.requests`: environment variables for the server, its secrets, and extra requests the server may send
+- `server.bearer`: the name of the secret sent to a remote server (`--url`) as `Authorization: Bearer` (it must be in `server.secrets`)
+- Login (`vantgate login`, `src/oauth.ts`): without `server.bearer`, the token in `login-<hash of the server address>.json` in the state folder is sent. It goes to exactly that address, and is renewed once when it expires or a 401 comes back. The file is encrypted with AES-256-GCM and the operating system keeps the key (`src/keystore.ts`)
+- `server.sandbox`: run the server in the operating system's sandbox, with the folders it may read and write and whether it may use the network (`src/sandbox.ts`)
+- `server.requirePinned`, `server.malwareCheck`: refuse a package without one exact version; look packages up on the public malware list before a package runner starts
+- `classifier.command`, `classifier.timeoutSeconds`: an outside program that judges results the rules let through (an argument list, no shell) and how long to wait (10 seconds by default). One line `{"id","text"}` on standard input, one line `{"id","malicious"}` on standard output. A verdict of malicious, or no answer in time, blocks
+- `learnUntil`: when learning mode ends (for example `2026-12-23T09:00:00Z`). Until then tools the policy does not name are allowed and recorded with `learning: true`. After that they are blocked again
+- `tools.<name>.backup`: before the call, the files named in the arguments (top-level ones such as `path`, `source`, `destination`) are copied to `changes/<session>/` in the state folder. If the copy fails, the call is blocked
+- `server.allowPrivateNetwork`: whether a remote server address may resolve to a private network address (false by default). Metadata and link-local addresses are always refused; an address of this computer is allowed only when written directly as `localhost` or `127.x`
 - `limits.maxMessageBytes`, `limits.maxDepth`, `limits.callTimeoutSeconds`
-- `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `args.<인자>.under`(이 폴더들 안의 절대 경로만, `..` 정리 후), `args.<인자>.hosts`(이 호스트의 http(s) URL만, `*.도메인`은 하위 도메인), `source`, `sink`, `perMinute`(60초 안의 최대 호출 수), `confirm`(호출마다 사용자 확인)
+- `tools.<name>`: `action` (allow/deny), `args.<argument>.pattern` (a regular expression), `args.<argument>.under` (only absolute paths inside these folders, after `..` is resolved), `args.<argument>.hosts` (only http(s) URLs on these hosts; `*.domain` means subdomains), `source`, `sink`, `private`, `perMinute` (the most calls in 60 seconds), `confirm` (the user is asked on every call)
 
-## 6. 지금 버전의 한계
+## 6. Limits of this version
 
-숨기지 않고 적어 둡니다.
+Written down, not hidden. Measured numbers are in [VERIFICATION.md](VERIFICATION.md).
 
-- **탐지는 규칙 기반이라 우회할 수 있습니다.** 표현을 바꾸면 통과합니다. 정책(허용 목록)과 오염 추적이 1차 방어이고 탐지는 보조입니다.
-- **오염 추적은 세션 단위로 거칩니다.** 한 번 오염되면 재시작할 때까지 모든 `sink`가 막힙니다. `private` 도구의 결과는 값 단위로도 따라가지만(48바이트 이상 이어진 글, 9자리 이상 숫자), 바꿔 쓴 글·번역·짧은 사실은 알아보지 못하므로 오염 차단을 대신하지 않습니다. 도구에 `source`·`sink` 표시를 정책 작성자가 해야 합니다.
-- **원격 서버(HTTP)는 클라이언트 쪽이 stdio일 때만 됩니다.** vantgate 자체를 HTTP 서버로 띄우지는 않습니다. 2025-11-25 방식의 GET 알림 스트림과 끊긴 스트림 이어 받기(resumability)는 쓰지 않습니다. 리디렉션은 따라가지 않고 실패로 처리합니다. 주소 검사는 요청마다 하고, 연결할 때 실제로 접속하는 주소도 다시 검사하므로, 검사와 연결 사이에 DNS 답을 바꾸는 공격(DNS rebinding)으로는 막힌 주소에 닿지 못합니다.
-- **`vantgate audit`은 알려진 설정 파일 위치와 모양만 봅니다.** 설정 파일 밖에서 서버를 띄우는 확장 기능, 패키지 안의 악성 코드 자체는 보지 못합니다.
-- **개인정보 가리기는 패턴 기반입니다.** 이메일, `+`로 시작하는 국제 번호와 한국 번호, 카드사 앞자리와 Luhn 검사를 통과한 카드번호, 주민등록번호 모양만 가립니다. 이름, 주소, 띄어 쓴 다른 나라 번호는 못 가립니다. 정책 작성자가 필요한 종류만 켜세요.
-- **사용자 확인은 클라이언트가 질문을 사용자에게 그대로 보여 준다고 믿습니다.** 클라이언트가 모델에게 답을 맡기면 의미가 없습니다. 같은 인자의 호출을 승낙하면 그 호출에 이어지는 서버의 되묻기(10분 안)는 다시 묻지 않습니다.
-- **학습 모드의 제안은 도구 이름으로 추측합니다.** 감사 로그에 인자를 남기지 않으므로, 이름과 하는 일이 다른 도구는 잘못 분류될 수 있습니다. 저장 전에 검토해야 합니다.
-- **백업은 맨 위 인자의 경로만 봅니다.** 중첩된 인자나 셸 명령 안의 경로, 원격 서버의 파일, 20MB가 넘는 파일, 폴더 안 내용은 백업하지 않습니다.
-- **팩 서명 키는 관리자 PC에만 있습니다.** 키를 잃으면 새 공개 키를 넣은 버전을 내야 하고, 키가 새면 그 키를 뺀 버전을 내야 합니다.
-- **경로 정리는 글자 단위입니다.** 인자에 `.`이나 `..` 경로 조각이 있으면 정리한 경로도 패턴을 통과해야 합니다(`/srv/data/../../etc`는 `^/srv/data/`에 걸림). 심볼릭 링크, URL 인코딩(`%2e%2e`), 서버가 따로 붙이는 기준 폴더는 풀어 보지 않습니다.
-- **해시 고정은 "처음 본 것을 믿는" 방식입니다.** 처음부터 악성인 정의는 탐지 규칙에 걸리지 않으면 고정됩니다. 서버 버전 고정도 서버가 스스로 밝힌 이름·버전 기준입니다. 패키지 자체는 명령에 버전을 적어 고정하세요(`doctor`가 경고).
-- **자기 파일 경로 탐지는 글자 비교입니다.** 이름이 끝나는 자리까지 맞아야 같은 경로로 봅니다(`vantgate-old`는 다른 폴더). 환경 변수, `~`, `../`, URL 인코딩, `file://`은 풀어서 보지만 심볼릭 링크, 8.3 짧은 이름, 와일드카드(`C:/Users/*/AppData`), 상위 폴더 전체를 훑는 요청은 못 잡습니다. 시작할 때의 위치 검사가 1차 방어입니다.
-- **크기 제한은 읽는 도중에 검사합니다.** stdio 줄과 HTTP 응답 본문은 `limits.maxMessageBytes`를 넘는 순간 버리고 나머지는 읽지 않거나 다음 줄바꿈까지 흘려보냅니다. 다만 너무 큰 클라이언트 요청은 id를 알 수 없어 답 없이 버려집니다.
-- **감사 로그 해시 체인은 같은 사용자 권한을 가진 공격자가 통째로 다시 쓰는 것까지는 막지 못합니다.** 고친 흔적을 드러낼 뿐입니다. 외부 저장소로 보내는 것은 다음 단계입니다.
-- **JSON-RPC 배치는 버립니다.** MCP가 2025-06-18 버전에서 배치를 없앴기 때문입니다.
-- **2^53보다 큰 정수는 다시 직렬화할 때 정밀도를 잃습니다.**
-- **모르는 MCP 메서드는 막습니다.** 규격에 새 메서드가 생기면 `CLIENT_REQUESTS`에 추가해야 합니다. 2026-07-28 규격까지 반영했습니다.
-- **되묻기의 재시도는 새 요청으로 다시 검사합니다.** `requestState`는 서버가 만든 불투명한 값이라 내용을 검사하지 않고 그대로 전달합니다. 그 값을 믿을지는 서버 몫입니다(규격도 서버가 무결성을 지키라고 합니다).
-- **tasks 확장의 정확한 필드 모양은 규격 본문에 예시가 없어 `taskId`만 사용합니다.** 작업 결과가 바뀐 모양으로 오더라도 응답 전체를 탐지하므로 검사는 빠지지 않습니다.
+- **Detection is rule-based and can be passed.** Reworded text gets through. The policy (allowlist) and taint tracking are the first line; detection is the second.
+- **Taint tracking is coarse: it works per session.** Once tainted, every `sink` is blocked until a restart. Results of `private` tools are also followed by value (runs of 48 bytes or more, numbers of 9 digits or more), but rewritten or translated text and short facts are not recognized, so this does not replace the taint block. The policy author has to mark tools as `source` and `sink`.
+- **Remote (HTTP) servers work only when the client side is stdio.** Vantgate does not run as an HTTP server itself. The GET notification stream of 2025-11-25 and resuming a broken stream are not used. Redirects are not followed; they fail. The address is checked on every request, and the address actually connected to is checked again, so changing the DNS answer between check and connection (DNS rebinding) does not reach a blocked address.
+- **`vantgate audit` looks only at known config file locations and shapes.** It does not see extensions that start servers outside config files, or malicious code inside a package.
+- **Masking personal data is pattern-based.** It masks emails, international numbers that start with `+` and Korean numbers, card numbers with a known issuer prefix that pass the Luhn check, and the shape of Korean resident registration numbers. Names, street addresses and spaced numbers of other countries are not masked. Turn on only the kinds you need.
+- **Asking the user trusts the client to show the question to the user as it is.** If the client lets the model answer, it means nothing. Once a call with the same arguments is approved, follow-up questions of the server for that call (within 10 minutes) are not asked again.
+- **Learning mode guesses from tool names.** The audit log has no arguments, so a tool whose name does not match what it does may be sorted wrongly. Review before you save.
+- **Backups look only at paths in top-level arguments.** Nested arguments, paths inside shell commands, files on remote servers, files over 20 MB and the contents of folders are not backed up.
+- **The pack signing key is on the maintainer's computer only.** If the key is lost, a version with a new public key has to be released; if it leaks, a version without that key.
+- **Paths are normalized as text.** When an argument has `.` or `..` parts, the normalized path must pass the pattern too (`/srv/data/../../etc` fails `^/srv/data/`). Symbolic links, URL encoding (`%2e%2e`) and a base folder the server adds on its own are not resolved by `pattern`; use `under` for folders.
+- **Pinning by hash trusts what it sees first.** A definition that is malicious from the start is pinned unless a detection rule matches it. The pinned server version is also what the server says about itself. Pin the package itself by writing a version in the command (`doctor` warns).
+- **Recognizing Vantgate's own paths is a text comparison.** A path is the same only when it matches up to where the name ends (`vantgate-old` is another folder). Environment variables, `~`, `../`, URL encoding and `file://` are resolved; symbolic links, 8.3 short names, wildcards (`C:/Users/*/AppData`) and requests that sweep a whole parent folder are not caught. The location check at start is the first line.
+- **The size limit is checked while reading.** A stdio line or an HTTP answer body is dropped the moment it passes `limits.maxMessageBytes`; the rest is not read, or is skipped up to the next line break. A client request that is too large is dropped without an answer, because its id is not known.
+- **The hash chain of the audit log does not stop an attacker with the same user's rights from rewriting the whole log.** It only shows changes. `vantgate verify-log --sign` writes a signed checkpoint you can keep elsewhere.
+- **JSON-RPC batches are dropped.** MCP removed batches in version 2025-06-18.
+- **Integers above 2^53 lose precision when serialized again.**
+- **Unknown MCP methods are blocked.** When the specification gets a new method, it has to be added to `CLIENT_REQUESTS`. The specification is followed up to 2026-07-28.
+- **A retry of a question is checked again as a new request.** `requestState` is an opaque value made by the server, so it is passed on as it is, without a look inside. Whether to trust it is up to the server (the specification also tells the server to protect its integrity).
+- **The tasks extension has no examples of its exact fields in the specification text, so only `taskId` is used.** Even if a task result comes in another shape, the whole answer is checked, so no check is skipped.
 
-## 7. 로드맵 (12주 계획 기준)
+## 7. History and plans
 
-| 시기 | 할 일 | 상태 |
-|---|---|---|
-| 0주차 | 저장소, 설계, 뼈대 코드 | 완료 |
-| 0주차+ | 보안 강화 1~9, `doctor`, 시연 스크립트 | 완료 (2026-12-15) |
-| 1~2주차 | 기존 제품 조사, 사용자 인터뷰 | 코드보다 먼저. 결과에 따라 아래가 바뀜 |
-| 3~5주차 | 실제 MCP 서버 3~5종에 붙여 검증, 정책 문법 보완(경로 규칙), 정책에서 막힌 도구를 목록에서 숨기기 | |
-| 6~7주차 | 탐지 규칙 확장, 선택형 LLM 판별기 | |
-| 8주차 | 공개 공격 사례 재현 세트 확대, 차단율·오탐률 측정 | 회귀 세트 15종과 퍼저는 있음 |
-| 9~10주차 | 영어 README, 라이선스 결정, npm 공개 | |
-| 11~12주차 | Streamable HTTP 지원 검토, 유료 기능(팀 대시보드, 중앙 정책, 로그 외부 전송) 설계 | |
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
-## 8. 참고한 규격
+## 8. Specification
 
-MCP 규격 2026-07-28 버전의 stdio 전송과 tools 문서를 기준으로 했습니다.
+The stdio transport and the tools pages of the MCP specification, version 2026-07-28:
 
 - https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio
 - https://modelcontextprotocol.io/specification/2026-07-28/server/tools
