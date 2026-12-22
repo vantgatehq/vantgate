@@ -48,10 +48,12 @@ test('learn: suggestions come from the tools really used, with kinds guessed fro
     at('2026-12-16T00:04:00Z', { event: 'call', tool: 'write_file', decision: 'allow', learning: true }),
     at('2026-12-16T00:05:00Z', { event: 'call', tool: 'list_directory', decision: 'allow', learning: true }),
     at('2026-12-16T00:06:00Z', { event: 'result', tool: 'list_directory', decision: 'block', rules: ['fake-role-tag'] }),
+    at('2026-12-16T00:07:00Z', { event: 'call', tool: 'read\u001b[2J\u202e', decision: 'allow', learning: true }),
     'not json',
   ].join('\n');
   const policy = '# mine\ndefault: deny\nlearnUntil: 2026-12-23T00:00:00Z\ntools:\n  read_file: {}\n';
   const s = suggest(log, policy, Date.parse('2026-12-10T00:00:00Z'));
+  assert.doesNotMatch(s.text, /2J|\u202e/, 'a tool name with escape or direction characters is not written into the policy');
   const p = parsePolicy(s.text);
   assert.equal(p.learnUntil, undefined, 'learning mode ends when the suggestion is applied');
   assert.match(s.text, /# mine/);

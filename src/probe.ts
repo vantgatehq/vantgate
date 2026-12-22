@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGate } from './gate.ts';
 import { checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
-import { openPins } from './pins.ts';
+import { openPins, printable } from './pins.ts';
 import { parsePolicy } from './policy.ts';
 
 type Level = 'fail' | 'warn' | 'ok' | 'info';
@@ -83,13 +83,13 @@ export async function probe(url: string, doFetch: typeof fetch = pinnedFetch(tru
   }
   const order: Level[] = ['fail', 'warn', 'info', 'ok'];
   findings.sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level));
-  const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ');
+  const cell = (s: string) => printable(s).replace(/\|/g, '\\|').replace(/\s+/g, ' ');
   const lines = [
     `# MCP server check: ${url}`,
     '',
     `Checked by Vantgate on ${new Date().toISOString().slice(0, 10)}, from outside, without calling any tool.`,
     '',
-    ...facts.map((f) => `- ${f}`),
+    ...facts.map((f) => `- ${printable(f)}`),
     '',
     '## Findings',
     '',

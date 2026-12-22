@@ -34,7 +34,7 @@ import { openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
 import { packageFacts } from './invented.ts';
 import { bugReport } from './report.ts';
-import { openPins, otherServersTools } from './pins.ts';
+import { openPins, otherServersTools, printable } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
@@ -272,7 +272,7 @@ if (sub === 'init') {
     const held = pins.pending();
     if (!held.size) process.stdout.write('no tools are held back\n');
     for (const [n, kind] of held) {
-      process.stdout.write(`${n}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies a tool another server already offers' : 'added after the tool list was approved'}\n`);
+      process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies a tool another server already offers' : 'added after the tool list was approved'}\n`);
       for (const l of pins.changes(n)) process.stdout.write(`    ${l}\n`);
     }
     if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>  (--accept-all approves every one listed)\n');
@@ -333,7 +333,7 @@ if (sub === 'init') {
   for (const file of files) {
     process.stdout.write(`${file.startsWith(root) ? relative(root, file) : file}\n`);
     if (!findings.some((x) => x.file === file)) process.stdout.write('  [info] no MCP servers defined\n');
-    for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${f.server}": `}${f.line ? `line ${f.line}: ` : ''}${f.text}\n`);
+    for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${printable(f.server)}": `}${f.line ? `line ${f.line}: ` : ''}${f.text}\n`);
   }
   if (checked) process.stdout.write(`${checked} skill, agent and rule file(s) checked, ${skills.reduce((n, s) => n + new Set(s.findings.map((f) => f.file)).size, 0)} with findings\n`);
   process.exitCode = findings.some((f) => f.level !== 'info') ? 1 : 0;
@@ -473,7 +473,7 @@ if (sub === 'init') {
     } else {
       const since = Date.now() - days * 864e5;
       const s = suggest(readAudit(setup.auditFile, since), text, since);
-      const out = (line = '') => process.stderr.write(line + '\n');
+      const out = (line = '') => process.stderr.write(printable(line) + '\n'); // tool names are the server's text
       out(`Tools used in the last ${days} days: ${s.uses.length ? s.uses.map((u) => `${u.name} (${u.calls}${u.blocked ? `, ${u.blocked} blocked` : ''})`).join(', ') : 'none'}`);
       for (const a of s.added) out(`  add ${a.name}: ${Object.keys(a.rule).length ? Object.keys(a.rule).join(', ') : 'allowed'}${a.why.length ? ` (${a.why.join('; ')})` : ''}`);
       if (s.unused.length) out(`In the policy but not used: ${s.unused.join(', ')}. Consider removing them.`);

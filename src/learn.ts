@@ -2,6 +2,7 @@
 // and logged. `vantgate learn` then reads the audit log and suggests policy entries for the tools
 // that were really used. Only tool names are in the log, so the suggestions come from names.
 
+import { printable } from './pins.ts';
 import { isMap, parseDocument, type Document } from 'yaml';
 import { parsePolicy } from './policy.ts';
 
@@ -75,7 +76,8 @@ export function suggest(auditText: string, policyText: string, since: number): S
   if (!isMap(doc.contents)) doc.contents = doc.createNode({}) as never;
   const added: Suggestion['added'] = [];
   for (const u of uses) {
-    if (policy.tools.has(u.name) || u.calls + u.blocked === 0) continue;
+    // A name with control or direction characters is not written into the policy: nobody could review that line.
+    if (policy.tools.has(u.name) || u.calls + u.blocked === 0 || printable(u.name) !== u.name) continue;
     const { rule, why } = ruleFor(u.name, u.flagged > 0);
     if (!isMap(doc.get('tools'))) doc.set('tools', doc.createNode({}));
     doc.setIn(['tools', u.name], doc.createNode(rule, { flow: true }));

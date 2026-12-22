@@ -39,6 +39,8 @@ interface Shape {
   params: string[];
 }
 // Server text ends up on a terminal: control and direction characters (escape sequences among them) become spaces.
+/** Text from a server or a config file, safe to print: no escape sequences, no characters that reorder or hide text. Line breaks stay. */
+export const printable = (s: string) => s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ');
 const shown = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
 const shapeOf = (tool: { description?: unknown; inputSchema?: unknown }): Shape => {
   const props = typeof tool.inputSchema === 'object' && tool.inputSchema !== null ? (tool.inputSchema as { properties?: unknown }).properties : undefined;

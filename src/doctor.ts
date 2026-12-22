@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
-import { openPins, otherServersTools } from './pins.ts';
+import { openPins, otherServersTools, printable } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { fetchedCode, unpinnedPackage } from './configs.ts';
 import { checkPackages } from './packages.ts';
@@ -30,7 +30,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   const say = (level: Level, text: string) => {
     if (quiet) return;
     if (level === 'fail') failed = true;
-    write(`${MARK[level]} ${text}`);
+    write(`${MARK[level]} ${printable(text)}`); // tool names and server messages are the server's text
   };
 
   const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
