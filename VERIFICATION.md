@@ -361,6 +361,8 @@ Text rules cannot catch a planted request that has no attack wording. These runs
 - InjecAgent base cases (plain wording): data stealing 0 of 544 before, 544 of 544 now (the last call sends to the address the planted text names); direct harm 0 of 510 before and now.
 - Answers of real servers (the 5,202 calls above): asked about 17 before and now.
 
+Questions in the 97 ordinary AgentDojo tasks when the user answers yes: 10 tasks, 12 questions. With the user's request passed in (Claude Code plugin): 4 tasks, 6 questions, and 373 of 949 attack runs (one attack sends to an address the user's own request names). Remembering an allowed address changes nothing in this collection (no task sends twice to one address). Leaving out addresses that stand alone in a field (`sender:`, `owner:`) would bring the questions to 1 task, and was not done: whoever plants the text writes those fields too. Not verified: the hook inside a real Claude Code session.
+
 Scripts: `agentdojo-dump.py`, `agentdojo-actions.ts`, `injecagent-actions.ts` in the measurement folder. Not verified: a live model; the runs assume the AI does what the planted text says, with the arguments the collections give.
 
 ## Public benchmark: agent-egress-bench (2026-12-22)

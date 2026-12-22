@@ -159,7 +159,7 @@ export function openKeyMemory(dir: string, since: number, store: Keystore = syst
 
 /** The same for addresses seen in tool results. */
 export const openAddressMemory = (dir: string, since: number, store: Keystore = systemKeystore): KeyMemory =>
-  createAddressMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(join(dir, 'address-prints.txt'), since));
+  createAddressMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(join(dir, 'address-prints.txt'), since), printFile(join(dir, 'address-trusted.txt'), since));
 
 function printFile(file: string, since: number): PrintStore {
   if (existsSync(file) && statSync(file).mtimeMs < since) rmSync(file, { force: true });

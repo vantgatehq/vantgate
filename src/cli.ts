@@ -32,7 +32,7 @@ import { netFetch } from './netproxy.ts';
 import { login, logout, openLoginPage, openTokens } from './oauth.ts';
 import { onboard } from './onboard.ts';
 import { checkedStart, checkPackages } from './packages.ts';
-import { protectPaths } from './paths.ts';
+import { defaultStateDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
 import { packageFacts } from './listed.ts';
@@ -123,7 +123,10 @@ if (sub === 'hook') {
   const { bashHook } = await import('./hook.ts');
   let out: object | undefined;
   try {
-    out = await bashHook(JSON.parse(text));
+    const input = JSON.parse(text);
+    // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
+    if (input?.hook_event_name === 'UserPromptSubmit' && typeof input.prompt === 'string') openAddressMemory(defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env }), 0).trust?.(input.prompt);
+    out = await bashHook(input);
   } catch {
     out = undefined;
   }

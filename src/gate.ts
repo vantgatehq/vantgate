@@ -240,6 +240,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   let legacyCanAsk = false; // from initialize: the client declared elicitation
   const asking = new Map<string, { rid: Id; forward: string; tool: string; fp: string }>(); // legacy: our elicitation id -> held call
   const approved = new Map<string, number>(); // call fingerprint -> until, for the server's own follow-up rounds
+  const addressAsked = new Map<string, unknown>(); // calls asked about for their address: allowed once, the address is not asked about again
   const accepted = new Set<string>(); // fingerprints of risky calls the user allowed, not asked about again this session
   let askSeq = 0;
 
@@ -416,6 +417,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     const params = msg.params as Json;
     const fp = createHash('sha256').update(JSON.stringify([name, params.arguments ?? {}])).digest('hex');
     if (why?.once && !always && accepted.has(fp)) return undefined;
+    if (why === RISKS['result-address']) addressAsked.set(fp, params.arguments);
     const state = `vantgate:${createHmac('sha256', confirmKey).update(fp).digest('hex')}`;
     const t = now();
     for (const [k, until] of approved) if (until < t) approved.delete(k);
@@ -428,6 +430,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       if (!yes) return { toClient: blocked(rid, NOT_APPROVED) };
       approved.set(fp, t + 10 * 60_000);
       accepted.add(fp);
+      addressMemory.trust?.(addressAsked.get(fp));
       // The server never sees vantgate's own round.
       delete responses[CONFIRM_KEY];
       if (!Object.keys(responses).length) delete params.inputResponses;
@@ -717,6 +720,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     if (!yes) return { toClient: blocked(held.rid, NOT_APPROVED) };
     if (isStopped()) return { toClient: blocked(held.rid, STOPPED) };
     accepted.add(held.fp);
+    addressMemory.trust?.(addressAsked.get(held.fp));
     fromClientPending.set(held.rid, { method: 'tools/call', tool: held.tool, at: now() });
     return { toServer: held.forward };
   }

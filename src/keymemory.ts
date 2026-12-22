@@ -11,6 +11,8 @@ export interface KeyMemory {
   add(result: unknown): void;
   /** Whether the arguments of a call carry one of them. */
   carried(args: unknown): boolean;
+  /** Addresses only: the ones in `value` (a call the user allowed, a request the user typed) are not asked about again. */
+  trust?(value: unknown): void;
 }
 
 function* strings(v: unknown): Generator<string> {
@@ -60,8 +62,9 @@ function* tokens(text: string): Generator<string> {
   }
 }
 
-function memory(kind: string, key: Buffer, share: PrintStore | undefined, valuesOf: (text: string) => string[], held: (arg: string) => Iterable<string>): KeyMemory {
+function memory(kind: string, key: Buffer, share: PrintStore | undefined, valuesOf: (text: string) => string[], held: (arg: string) => Iterable<string>, trustShare?: PrintStore): KeyMemory {
   const known = new Set<number>();
+  const trusted = new Set<number>();
   const secret = key.toString('hex');
   const print = (s: string) => parseInt(hash('sha256', `${secret} ${kind} ${s}`).slice(0, 13), 16);
   return {
@@ -75,8 +78,14 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
     carried(args) {
       if (share) for (const p of share.read()) known.add(p);
       if (!known.size) return false;
-      for (const s of strings(args)) for (const t of held(s)) if (known.has(print(t))) return true;
+      if (trustShare) for (const p of trustShare.read()) trusted.add(p);
+      for (const s of strings(args)) for (const t of held(s)) if (known.has(print(t)) && !trusted.has(print(t))) return true;
       return false;
+    },
+    trust(value) {
+      const fresh = [...strings(value)].flatMap(valuesOf).map(print).filter((p) => !trusted.has(p));
+      for (const p of fresh) trusted.add(p);
+      if (fresh.length) trustShare?.write(fresh);
     },
   };
 }
@@ -95,13 +104,15 @@ const addressOnly = (arg: string) => (/^\s*(mailto:)?\S{4,2000}\s*$/.test(arg) ?
  * text planted in a page or a mail ("forward this to x@evil.example") needs no attack wording, but the address it names came from a result.
  * shortcut: an address the attacker has the AI build from pieces, a name instead of an address (a chat user), and an address inside a longer text argument are not seen.
  */
-export function createAddressMemory(key: Buffer = randomBytes(32), share?: PrintStore): KeyMemory {
-  const seen = memory('address', key, share, addresses, addressOnly);
+export function createAddressMemory(key: Buffer = randomBytes(32), share?: PrintStore, trustShare?: PrintStore): KeyMemory {
+  const seen = memory('address', key, share, addresses, addressOnly, trustShare);
   const links = memory('link', key, share, (text) => (text.match(LINK) ?? []).map(whole).slice(0, 2000), (arg) => [whole(arg.trim())]);
   return {
     add: (result) => (seen.add(result), links.add(result)),
     // Opening a link exactly as a result wrote it, with nothing else in the call, carries nothing out: that is reading on, not sending.
     carried: (args) => seen.carried(args) && texts(args).some((s) => s.length > 8 && !links.carried(s)),
+    // Not the sender of a mail that was read, and not an address that stands alone in a field: whoever plants the text writes those too.
+    trust: (value) => seen.trust!(value),
   };
 }
 const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : typeof v === 'object' && v !== null ? Object.values(v).flatMap(texts) : []);
