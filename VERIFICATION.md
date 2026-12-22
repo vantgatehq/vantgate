@@ -346,5 +346,14 @@ Last run on Linux in CI (commit fc5f242). It has not been run on Windows or macO
 ## Platforms of the latest changes (2026-12-22)
 
 Changes after commit fc5f242 (the policy `version` line, the proxy notice, the learning mode notice,
-the English documents) were tested on Windows only: 211 tests and the 10 tests of the built package.
-Linux and macOS are not verified for these changes yet.
+the English documents, the command list) were tested on this computer, not in CI:
+
+| System | Result |
+|---|---|
+| Windows 11, Node 24 | 211 tests passed, 0 failed; the 10 tests of the built package passed |
+| Linux (Debian 12 in a container, Node 24.24.0) | 208 passed, 0 failed, 4 skipped; the 10 tests of the built package passed |
+| macOS | not verified |
+
+The 4 skipped on Linux: the system keyring (none in the container), the Linux sandbox (no `bwrap`
+in the container), and the two Windows sandbox tests. The keyring and the Linux sandbox were last
+tested in CI at commit fc5f242.
