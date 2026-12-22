@@ -225,7 +225,8 @@ test('sandbox (Windows): what a server in it can reach', { skip: process.platfor
   } finally {
     tcp.close();
     named.close();
-    rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+    // The server may take a moment to end after vantgate.
+    rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
     rmSync(outside, { recursive: true, force: true });
   }
 });

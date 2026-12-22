@@ -66,9 +66,12 @@ export interface WindowsBox {
 }
 
 // Node's own realpath looks at every folder above a file, the drive root too, which a container cannot read.
-const REALPATH = `const fs = require('fs');
+// shortcut: where the system's realpath is refused too (seen on Windows Server), the path is only made absolute,
+// without following links; it must exist.
+const REALPATH = `const fs = require('fs'), path = require('path');
 const own = fs.realpathSync;
-fs.realpathSync = Object.assign((p, o) => { try { return own(p, o); } catch { return own.native(p, typeof o === 'string' || (o && o.encoding) ? o : undefined); } }, { native: own.native });
+const plain = (p) => (fs.statSync(p), path.resolve(String(p)));
+fs.realpathSync = Object.assign((p, o) => { try { return own(p, o); } catch { try { return own.native(p, typeof o === 'string' || (o && o.encoding) ? o : undefined); } catch { return plain(p); } } }, { native: own.native });
 const cb = fs.realpath;
 fs.realpath = Object.assign((p, o, f) => cb.native(p, typeof o === 'function' ? undefined : o, typeof o === 'function' ? o : f), { native: cb.native });
 `;
