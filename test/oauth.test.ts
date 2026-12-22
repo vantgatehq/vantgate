@@ -324,7 +324,7 @@ test('keystore: a changed file, a lost key and a replaced key are refused; witho
   await run(s.url, file);
   const text = readFileSync(file, 'utf8');
   const v = JSON.parse(text);
-  writeFileSync(file, JSON.stringify({ ...v, data: Buffer.from('x' + Buffer.from(v.data, 'base64').toString('latin1').slice(1), 'latin1').toString('base64') }));
+  writeFileSync(file, JSON.stringify({ ...v, data: Buffer.from(Buffer.from(v.data, 'base64').map((n, i) => (i ? n : n ^ 1))).toString('base64') })); // the first byte, changed whatever it was
   assert.throws(() => readLogin(file, s.url, keystore), /cannot be opened/);
   writeFileSync(file, JSON.stringify({ ...v, kid: '0'.repeat(16) }));
   assert.throws(() => readLogin(file, s.url, keystore), /cannot be opened/);
