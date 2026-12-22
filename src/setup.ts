@@ -9,7 +9,7 @@ import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
 import { hasCredential } from './privacy.ts';
 import { type Launch, sandboxed } from './sandbox.ts';
-import { closeNew, inProfile, openFolder, untouched } from './winacl.ts';
+import { closeNew, openFolder, untouched } from './winacl.ts';
 
 /** Where everything lives for one proxied server. Shared by the proxy and `vantgate doctor`. */
 export interface Setup {
@@ -246,7 +246,7 @@ export function makeStateDir(dir: string): void {
   // The first folder that was missing: whoever can rename that one can swap what is in it.
   const problem = closeNew(made);
   if (problem) console.error(`vantgate: ${problem}`);
-  if (!inProfile(dir) && !untouched(made)) throw new Error(`something was put into ${dir} while it was being made; look at it, delete it and start again`);
+  if (!untouched(made)) throw new Error(`something was put into ${dir} while it was being made; look at it, delete it and start again`);
 }
 
 /** Closes an existing state folder to the other accounts, before anything in it is read. Throws when it is not the user's own. */
