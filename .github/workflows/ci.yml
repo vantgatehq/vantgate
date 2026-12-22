@@ -90,3 +90,21 @@ jobs:
       - run: test "$OUTCOME" = failure
         env:
           OUTCOME: ${{ steps.bad.outcome }}
+
+  # The official MCP conformance tests for clients, with Vantgate in between. Reported, not yet required:
+  # some login scenarios fail for reasons still being worked out (see VERIFICATION.md).
+  conformance:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx -y @modelcontextprotocol/conformance@0.2.0 client --command "node scripts/conformance-client.mjs" --suite all --spec-version 2026-07-28 2>&1 | tee conformance.txt
+        env:
+          VG: ${{ github.workspace }}
