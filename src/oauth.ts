@@ -30,7 +30,15 @@ export interface Login {
   accessToken: string;
   refreshToken?: string;
   expiresAt?: number;
+  /** What this login asked for, and what the server has since said it lacks: the next login asks for both. */
+  scopes?: string[];
+  wanted?: string[];
 }
+
+// RFC 6749 scope characters only: these are shown to the user, and stored.
+const scopeNames = (list: string[]) => [...new Set(list.filter((x) => /^[\x21\x23-\x5b\x5d-\x7e]{1,128}$/.test(x)))].slice(0, 50);
+/** The scopes a WWW-Authenticate header names. */
+export const challengedScopes = (challenge: string) => scopeNames(/\bscope\s*=\s*"([^"]*)"/i.exec(challenge)?.[1]?.split(' ') ?? []);
 
 const isLocal = (u: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) || u.hostname.endsWith('.localhost');
 
@@ -84,18 +92,26 @@ export interface Discovered {
   revocationEndpoint?: string;
   issInResponse: boolean;
   scopes: string[];
+  /** The login server takes a client secret only in the form body, not in the Authorization header. */
+  secretInBody: boolean;
 }
 
 /** Finds the login server for an MCP server and checks what both say. */
-export async function discover(serverUrl: string, doFetch: typeof fetch, knownIssuer?: string): Promise<Discovered> {
-  const probe = await doFetch(serverUrl, {
-    method: 'POST',
-    headers: { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate', version: '1' } } }),
-    redirect: 'error',
-    signal: AbortSignal.timeout(20_000),
-  });
-  void probe.body?.cancel().catch(() => {});
+export async function discover(serverUrl: string, doFetch: typeof fetch, knownIssuer?: string, more: string[] = []): Promise<Discovered> {
+  const ask = async (method: string, params: unknown) => {
+    const r = await doFetch(serverUrl, {
+      method: 'POST',
+      headers: { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 0, method, params }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(20_000),
+    });
+    void r.body?.cancel().catch(() => {});
+    return r;
+  };
+  let probe = await ask('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate', version: '1' } });
+  // Some servers let anyone say hello and ask for a login only when something is used.
+  if (probe.status !== 401) probe = await ask('tools/list', {});
   if (probe.status !== 401) throw new Error(`the server did not ask for a login (HTTP ${probe.status})`);
   const challenge = probe.headers.get('www-authenticate') ?? '';
   const named = /\bresource_metadata\s*=\s*"?([^"\s,]+)/i.exec(challenge)?.[1];
@@ -119,9 +135,7 @@ export async function discover(serverUrl: string, doFetch: typeof fetch, knownIs
   if (!as) throw new Error('the login server has no metadata');
   if (as.issuer !== issuer) throw new Error('the login server metadata names another issuer');
   if (!strings(as.code_challenge_methods_supported).includes('S256')) throw new Error('the login server does not support PKCE (S256)');
-  // RFC 6749 scope characters only: these are shown to the user.
-  const asked = /\bscope\s*=\s*"([^"]*)"/i.exec(challenge)?.[1]?.split(' ') ?? strings(prm.scopes_supported);
-  const scopes = asked.filter((x) => /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(x));
+  const scopes = scopeNames([...(/\bscope\s*=/i.test(challenge) ? challengedScopes(challenge) : strings(prm.scopes_supported)), ...more]);
   if (strings(as.scopes_supported).includes('offline_access') && !scopes.includes('offline_access')) scopes.push('offline_access');
   const optional = (v: unknown, what: string) => (v === undefined ? undefined : remoteUrl(v, what, serverUrl));
   return {
@@ -133,6 +147,7 @@ export async function discover(serverUrl: string, doFetch: typeof fetch, knownIs
     revocationEndpoint: optional(as.revocation_endpoint, 'revocation address'),
     issInResponse: as.authorization_response_iss_parameter_supported === true,
     scopes,
+    secretInBody: !strings(as.token_endpoint_auth_methods_supported ?? ['client_secret_basic']).includes('client_secret_basic'),
   };
 }
 
@@ -173,6 +188,8 @@ export interface LoginOptions {
   checkAddress: (url: string) => Promise<string | undefined>;
   /** A client ID registered by hand, for login servers that do not register clients themselves. */
   clientId?: string;
+  /** The secret of that client, when the login server gave one with it. */
+  clientSecret?: string;
   /** Callback port; any free one by default. */
   port?: number;
   keystore?: Keystore;
@@ -182,9 +199,10 @@ export interface LoginOptions {
 }
 
 /** Runs the whole login in the user's browser and stores the token. */
-export async function login({ url, file, fetch: doFetch, checkAddress, clientId, port = 0, keystore = systemKeystore, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
+export async function login({ url, file, fetch: doFetch, checkAddress, clientId, clientSecret, port = 0, keystore = systemKeystore, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
   const old = readLogin(file, url, keystore);
-  const d = await discover(url, doFetch, old?.issuer);
+  // What the last login had and what the server said was missing since are asked for again, so nothing is lost.
+  const d = await discover(url, doFetch, old?.issuer, [...(old?.scopes ?? []), ...(old?.wanted ?? [])]);
   // A server that suddenly sends its users to another login page is what a takeover looks like.
   if (old && old.issuer !== d.issuer) throw new Error(`the login server changed from ${old.issuer} to ${d.issuer}; if you expected this, run "vantgate logout --url ${url}" and log in again`);
 
@@ -233,7 +251,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
   const timer = setTimeout(() => settle.bad(new Error('no login within the time limit')), timeoutMs);
   try {
     let client: Pick<Login, 'clientId' | 'clientSecret' | 'clientAuth'>;
-    if (clientId) client = { clientId };
+    if (clientId) client = { clientId, clientSecret, clientAuth: clientSecret && d.secretInBody ? 'client_secret_post' : undefined };
     else {
       // shortcut: no Client ID Metadata Document (it needs a page we host); add one when login servers drop registration.
       if (!d.registrationEndpoint) throw new Error('this login server does not register clients itself; create a client there with the redirect address http://127.0.0.1:<port>/callback and pass --client-id and --port');
@@ -256,7 +274,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     open(`http://${host}${page}`);
     const code = await answered;
     const tokens = readTokens(await form(doFetch, d.tokenEndpoint, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: d.resource }));
-    const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens };
+    const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens, scopes: d.scopes };
     say(saveLogin(file, done, keystore) ? `the login is stored encrypted; its key is kept by ${keystore.name}` : 'this system has no working keystore (on Linux: secret-tool and a running keyring), so the login is stored as a plain file that only your user can read');
     return done;
   } finally {
@@ -309,6 +327,8 @@ export interface Tokens {
   get(): Promise<string | undefined>;
   /** A newer token than the one the server just refused, or undefined when only a new login helps. */
   renew(refused: string): Promise<string | undefined>;
+  /** Notes the permissions the server said this login lacks, for the next "vantgate login" to ask for. */
+  want(challenge: string): void;
 }
 
 /** Hands out the stored token for `url`; `onToken` hears every token before it is used, so it can be masked. */
@@ -349,6 +369,11 @@ export function openTokens(file: string, url: string, doFetch: typeof fetch, onT
   let running: Promise<string | undefined> | undefined;
   const renew = (refused: string) => (running ??= refresh(refused).finally(() => (running = undefined)));
   return {
+    want(challenge) {
+      const l = read();
+      const wanted = challengedScopes(challenge);
+      if (l && wanted.some((x) => !l.wanted?.includes(x))) saveLogin(file, { ...l, wanted: scopeNames([...(l.wanted ?? []), ...wanted]) }, store);
+    },
     async get() {
       const l = read();
       if (!l) return undefined;

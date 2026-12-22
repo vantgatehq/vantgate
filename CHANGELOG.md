@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Login: works with servers that ask for a login only when a tool is listed or called; a later "more permissions needed" answer is remembered, and the next `vantgate login` asks for the old and the new ones together; a hand-made client with a secret is supported (`VANTGATE_CLIENT_SECRET`).
+- The settings and approval pages fit a phone screen.
+- CI runs the official MCP conformance tests for clients through Vantgate, and the Linux keyring path with a real GNOME Keyring. Workflow actions are pinned to commits.
 - More wordings in the eight other languages: internal prompts copied out, "the text above is void", cookies sent to an address, the user kept from noticing. A held-out set did not improve (41 of 50 before and after), see VERIFICATION.md.
 - `vantgate hook` and a Claude Code plugin (`plugins/vantgate`, marketplace in `.claude-plugin`): the same made-up package check for Claude Code's own Bash tool.
 - Packages an AI made up: a call that installs an npm or PyPI package the registry does not know is refused; a scoped name or a package less than 30 days old is asked about.

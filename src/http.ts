@@ -257,7 +257,8 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       }
       if (res.status === 401 || (res.status === 403 && /insufficient_scope/i.test(res.headers.get('www-authenticate') ?? ''))) {
         void res.body?.cancel().catch(() => {});
-        return errorFor(id, res.status === 403 ? 'the server wants more permissions than this login has' : tokens ? `the server asks for a login; run: vantgate login --url ${url}` : 'the server refused the token in server.bearer');
+        if (res.status === 403) tokens?.want(res.headers.get('www-authenticate') ?? '');
+        return errorFor(id, res.status === 403 ? (tokens ? `the server wants more permissions than this login has; to ask for them, run: vantgate login --url ${url}` : 'the server wants more permissions than the token in server.bearer has') : tokens ? `the server asks for a login; run: vantgate login --url ${url}` : 'the server refused the token in server.bearer');
       }
       const sid = res.headers.get('mcp-session-id');
       if (method === 'initialize' && sid) session = sid;

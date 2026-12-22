@@ -43,7 +43,7 @@ const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini and Windsurf configs behind vantgate; without --write it only shows what it would do)
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
-  vantgate login --url <https url> [--client-id <id>] [--port <n>] [--no-open]   (logs in to a remote server in your browser; the token stays with vantgate)
+  vantgate login --url <https url> [--client-id <id>] [--port <n>] [--no-open]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
   vantgate logout --url <https url>
   vantgate init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
   vantgate feedback [--bug | --false-positive | --feature] [--no-open]   (opens a GitHub form with the version filled in; nothing is sent until you submit it)
@@ -221,7 +221,7 @@ if (sub === 'init') {
       const port = args.values.port === undefined ? 0 : Number(args.values.port);
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a port number');
       const done = await login({
-        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), checkAddress: (u) => addressProblem(u, allowPrivate), clientId: args.values['client-id'], port,
+        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), checkAddress: (u) => addressProblem(u, allowPrivate), clientId: args.values['client-id'], clientSecret: process.env.VANTGATE_CLIENT_SECRET || undefined, port,
         say: (t) => console.error(`vantgate: ${t}`),
         open: (page) => {
           console.error(`vantgate: open this page to continue: ${page}`);
