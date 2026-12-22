@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Learning mode says at start and in `vantgate doctor` when it ends within two days, and for a week after it has ended, with the command that keeps the tools you used.
+- The demo and the design document are in English; `DEMO.ko.md` and `ARCHITECTURE.ko.md` are kept.
 - A network proxy set on this computer but not passed to the server is named at start and by `vantgate doctor`, with the line to add to the policy. The proxy address itself is never printed.
 - `vantgate init` writes an English policy file; the Korean one is `vantgate.example.ko.yaml`. The security note and the issue forms are in English, with `SECURITY.ko.md` kept.
 - Login: works with servers that ask for a login only when a tool is listed or called; a later "more permissions needed" answer is remembered, and the next `vantgate login` asks for the old and the new ones together; a hand-made client with a secret is supported (`VANTGATE_CLIENT_SECRET`).

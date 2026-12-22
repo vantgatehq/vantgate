@@ -19,7 +19,7 @@ import { toBadge, toSarif } from './sarif.ts';
 import { auditSkills } from './skills.ts';
 import { startUi } from './ui.ts';
 import { activityText, summarize } from './activity.ts';
-import { setLearning, suggest } from './learn.ts';
+import { learningNotice, setLearning, suggest } from './learn.ts';
 import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
 import { type Approvals, createApprovals } from './approve.ts';
@@ -545,6 +545,8 @@ async function runProxy() {
     });
     const env = childEnv(policy, secrets, process.env, process.platform);
     if (command) start = launch(setup, policy, env);
+    const learnEnds = learningNotice(policy.learnUntil, Date.now());
+    if (learnEnds) console.error(`vantgate: ${learnEnds}`);
     const proxy = command ? proxyHint(policy, process.env) : undefined;
     if (proxy) console.error(`vantgate: ${proxy}`);
     audit({ event: 'start', server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });

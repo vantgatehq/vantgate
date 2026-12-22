@@ -11,6 +11,7 @@ import { LineReader } from './lines.ts';
 import { hiddenArguments } from './sandbox.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { openTokens } from './oauth.ts';
+import { learningNotice } from './learn.ts';
 import { childEnv, launch, loadSecrets, locationProblems, proxyHint, type Setup } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
@@ -63,6 +64,8 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
     if (sinks.length) say('info', `tools that send data out (blocked after untrusted input): ${sinks.join(', ')}`);
     if (sinks.length && !sources.length) say('info', 'no tool is marked source: only resources/read, prompts/get and detected injections taint the session');
     for (const r of policy.server.requests) say('warn', `the server may send ${r} to the client`);
+    const learnEnds = learningNotice(policy.learnUntil, Date.now());
+    if (learnEnds) say('warn', learnEnds);
     try {
       const secrets = loadSecrets(s.secretsFile, policy.server.secrets);
       if (secrets.size) say('ok', `secrets brokered to the server: ${[...secrets.keys()].join(', ')}`);

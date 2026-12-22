@@ -94,6 +94,17 @@ export function suggest(auditText: string, policyText: string, since: number): S
   };
 }
 
+/** What to tell the user when learning mode ends within two days, or ended in the last week. */
+export function learningNotice(learnUntil: number | undefined, now: number): string | undefined {
+  if (learnUntil === undefined) return undefined;
+  const hours = Math.ceil((learnUntil - now) / 3_600_000);
+  const next = 'to keep the tools you used, run: vantgate learn --write';
+  if (hours > 48) return undefined;
+  if (hours > 0) return `learning mode ends in ${hours} ${hours === 1 ? 'hour' : 'hours'}; after that, tools the policy does not list are blocked; ${next}`;
+  if (hours > -168) return `learning mode has ended, so tools the policy does not list are blocked; ${next}`;
+  return undefined;
+}
+
 /** The policy text with learning mode on until `until`, or off when `until` is undefined. */
 export function setLearning(policyText: string, until: Date | undefined): string {
   const doc: Document = parseDocument(policyText);

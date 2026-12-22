@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { listSessions, openChanges, pathsIn, planRollback, rollback } from '../src/changes.ts';
 import { createGate } from '../src/gate.ts';
-import { ruleFor, setLearning, suggest } from '../src/learn.ts';
+import { learningNotice, ruleFor, setLearning, suggest } from '../src/learn.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
 
@@ -93,4 +93,15 @@ test('changes: a backup tool call is marked, its files are copied, and rollback 
   assert.equal(existsSync(join(work, 'newdir')), false);
   assert.ok(listSessions(state)[0]!.rolledBack);
   assert.deepEqual(planRollback(state, listSessions(state)[0]!).map((s) => s.action), ['skip', 'skip', 'skip']);
+});
+
+test('learning mode: the end is announced two days ahead and for a week after', () => {
+  const end = Date.parse('2026-12-23T09:00:00Z');
+  const hour = 3_600_000;
+  assert.equal(learningNotice(undefined, end), undefined);
+  assert.equal(learningNotice(end, end - 49 * hour), undefined);
+  assert.match(learningNotice(end, end - 47.5 * hour)!, /ends in 48 hours.*vantgate learn --write$/);
+  assert.match(learningNotice(end, end - 1)!, /ends in 1 hour;/);
+  assert.match(learningNotice(end, end + hour)!, /has ended/);
+  assert.equal(learningNotice(end, end + 8 * 24 * hour), undefined);
 });
