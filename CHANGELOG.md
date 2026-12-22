@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Releases: the release workflow now refuses to publish a commit whose CI run did not pass on Windows, macOS and Linux. (0.1.10 was published before its macOS run; the same code passed there afterwards.)
+
 - New in the policy: `onInjection: warn` under one tool. When a tool's harmless results keep being held back (documentation that quotes attacks, for example), its results pass and are logged, while every other tool stays on `block`. The session still counts as having read untrusted text, so tools marked `sink` are refused after it. `vantgate activity` points to it.
 
 - `vantgate doctor` without a server now checks every server that `vantgate setup` put behind Vantgate: it starts each one once and says whether it answers, and what to do when it does not (a program that is not installed, a login that is needed). `setup --write` points to it.

@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write # attach the signed pack to the release
   id-token: write
+  actions: read # look up the CI run of the released commit
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -20,6 +21,14 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+      # The compatibility promise says every release is tested on Windows, macOS and Linux: this job
+      # runs on Linux only, so the release waits for a CI run of the same commit that passed on all three.
+      - name: CI passed for this commit on all three systems
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId -q length)
+          test "$passed" -ge 1 || { echo "No passed CI run for $GITHUB_SHA. Wait for CI on the commit, then run this workflow again."; exit 1; }
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
