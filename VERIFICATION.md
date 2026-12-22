@@ -361,6 +361,14 @@ Two runs agreed within 0.1 ms. Not in these numbers: starting the proxy, the pip
 processes, writing the audit log, and an outside classifier (0.1 to 0.4 seconds per result with
 the model measured above). The time grows with the size of the answer, about 0.3 ms per KB.
 
+### Time added to the start of a server
+
+`node scripts/measure-start.mjs` (after `npm run build`) starts a small test server 15 times alone
+and 15 times through the built proxy, and times the answer to `initialize`. On Windows 11, Node 26:
+90 ms alone (81 to 95), 397 ms through the proxy (379 to 458). So the proxy adds about 0.3 seconds
+to each start. A server started through `npx` takes seconds by itself; the proxy's share is small
+there, but the two add up against a client's start timeout.
+
 ## Platforms of the latest changes (2026-12-22)
 
 Changes after commit fc5f242 (the policy `version` line, the proxy notice, the learning mode notice,
