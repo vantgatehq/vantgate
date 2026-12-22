@@ -75,3 +75,27 @@ test('http: the media type of an answer is read in any case', async () => {
   server.close();
   assert.deepEqual(JSON.parse(got).result, {});
 });
+
+// Text without any of the parts in HINTS is not looked at further, so every format must have its part there.
+const KEYS = [
+  'AKIA' + 'Q7'.repeat(8), 'ASIA' + 'Q7'.repeat(8), 'ABIA' + 'Q7'.repeat(8), 'ACCA' + 'Q7'.repeat(8),
+  'AWS_Secret_Access_Key = ' + 'aB3/'.repeat(10), 'gho_' + 'aB3d'.repeat(9), 'ghu_' + 'aB3d'.repeat(9), 'ghs_' + 'aB3d'.repeat(9), 'ghr_' + 'aB3d'.repeat(9), KEY,
+  'github_pat_' + 'aB3d'.repeat(16), 'glpat-' + 'aB3d'.repeat(6), ...[...'abposr'].map((c) => `xox${c}-${'1a2B'.repeat(5)}`),
+  'sk_live_' + 'aB3d'.repeat(6), 'rk_test_' + 'aB3d'.repeat(6), 'sk-ant-api03-' + 'aB3d'.repeat(10), 'sk-proj-' + 'aB3d'.repeat(10), 'sk-' + 'aB3d'.repeat(10),
+  'AIza' + 'aB3d5'.repeat(7), 'npm_' + 'aB3d'.repeat(9), 'eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeKKF2Q', '-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----',
+  'AccountKey=' + 'aB3d'.repeat(12), 'authorization: bearer ' + 'aB3d'.repeat(6), 'Authorization: Bearer ' + 'aB3d'.repeat(6), 'postgres://admin:hunter22x@db.example', 'HTTPS://u:s3cr3tpw@h.example',
+  'hf_' + 'aB3d'.repeat(9), `SG.${'aB3d5f7h9k1'.repeat(2)}.${'aB3d5f7h9k1m3p5r7t9v1'.repeat(2)}x`, ...['at', 'ss', 'ca', 'pa'].map((c) => `shp${c}_${'a1b2'.repeat(8)}`),
+  ...[...'opr'].map((c) => `do${c}_v1_${'a1b2'.repeat(16)}`), 'pypi-AgEIcHlwaS5vcmc' + 'aB3d'.repeat(13), '123456789:AA' + 'aB3'.repeat(11), 'SK' + 'a1b2'.repeat(8), 'key-' + 'a1b2'.repeat(8),
+  'sq0atp-' + 'aB3d'.repeat(6), 'sq0csp-' + 'aB3d'.repeat(6), 'dapi' + 'a1b2'.repeat(8), 'lin_api_' + 'aB3d'.repeat(10), ...['st', 'ct', 'sa', 'scim', 'audit'].map((c) => `dp.${c}.${'aB3d'.repeat(10)}`),
+  'gsk_' + 'aB3d'.repeat(13), 'r8_' + 'aB3d5'.repeat(7) + 'a1', 'xai-' + 'aB3d'.repeat(20),
+];
+
+test('every key format is found alone, in a sentence, encoded and written backwards', () => {
+  const turned = (s: string) => s.split('').reverse().join('');
+  for (const key of KEYS) {
+    const found = (text: string) => maskPersonal(text, ['credentials']).count;
+    for (const [form, text] of Object.entries({ alone: key, sentence: `note: ${key} end`, base64: b64(key), hex: Buffer.from(key).toString('hex'), backwards: turned(key), 'backwards in a sentence, with an emoji': `한글 😀 ${turned(key)} end` }))
+      assert.ok(found(text) > 0, `${form}: ${key.slice(0, 12)}`);
+  }
+  assert.equal(maskPersonal(`한글 😀 ${turned(KEY)} 끝 😀`, ['credentials']).text, '한글 😀 [credentials hidden by vantgate] 끝 😀');
+});

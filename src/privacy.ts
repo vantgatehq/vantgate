@@ -2,8 +2,8 @@
 // when the policy lists the kind under `redact`. Patterns err on the side of fewer false hits;
 // card numbers must also pass the Luhn check.
 
-/** True when the text contains a credential in one of the published formats above. */
-export const hasCredential = (text: string) => CREDENTIALS.some((r) => r.test(text));
+/** True when the text contains a credential in one of the published formats below. */
+export const hasCredential = (text: string) => hinted(text) && CREDENTIALS.some((r) => r.test(text));
 
 export const PERSONAL_KINDS = ['credentials', 'email', 'phone', 'card', 'kr-rrn'] as const;
 export type PersonalKind = (typeof PERSONAL_KINDS)[number];
@@ -53,6 +53,22 @@ const CREDENTIALS = [
   /\bxai-[A-Za-z0-9]{80}\b/, // xAI
 ];
 
+// What each format above cannot do without, in one pattern: most text has none of it, and then the 30 patterns need not run.
+// A new format needs its part here as well; the test "every key format" fails without it.
+const HINTS = String.raw`A[KSB]IA|ACCA|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|[sr]k_[lt]|\bsk-|AIza|npm_|eyJ|-----BEGIN|AccountKey=|://[^\s:@/]+:|hf_|SG\.|shp[aspc][tsa]_|do[opr]_v1_|pypi-|\d:AA|SK[a-f0-9]|key-[a-f0-9]|sq0|dapi|lin_api_|dp\.|gsk_|r8_|xai-`;
+const HINTS_ANY_CASE = 'aws_secret_access_key|authorization';
+/** The same pattern for text written backwards. */
+const backwards = (source: string) => source.split('|').map((s) => s.match(/(?:\[[^\]]*\]|\\.|.)\+?/g)!.reverse().join('')).join('|');
+const [HINT, HINT_I, TNIH, TNIH_I] = [new RegExp(HINTS), new RegExp(HINTS_ANY_CASE, 'i'), new RegExp(backwards(HINTS)), new RegExp(backwards(HINTS_ANY_CASE), 'i')] as const;
+const hinted = (text: string) => HINT.test(text) || HINT_I.test(text);
+
+/** The text backwards, by UTF-16 units; 30 times quicker than through an array of letters. */
+function turned(text: string): string {
+  const units = Buffer.from(text, 'utf16le');
+  new Uint16Array(units.buffer, units.byteOffset, text.length).reverse();
+  return units.toString('utf16le');
+}
+
 // A run that starts like a published key format, then up to three more runs, each after at most 12 other characters.
 const SPLIT = /(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_|glpat-|xox[abposr]-|[sr]k_(?:live|test)_|sk-|AKIA|ASIA|AIza|npm_|eyJ|hf_|SG\.|shp(?:at|ss|ca|pa)_|do[opr]_v1_|pypi-|key-|sq0|dapi|lin_api_|dp\.|gsk_|r8_|xai-)[A-Za-z0-9_.+/-]*(?:[^A-Za-z0-9_\n]{1,12}[A-Za-z0-9_.+/-]{4,}){1,3}/g;
 
@@ -62,23 +78,26 @@ const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
 // text, decodes it, and the whole run is hidden if a credential is inside. Every run is one character
 // class repeated, so the scan stays linear on long text (patterns with an inner repeat were not: 144 s
 // on 200,000 letters); the callback decides whether the run is worth decoding.
-const DECODERS: [RegExp, (m: string) => string][] = [
+// The third entry is what the text must hold for it, if anything short says so: looking for that is much quicker than finding the runs.
+const DECODERS: [RegExp, (m: string) => string, RegExp?][] = [
   [/[A-Za-z0-9+/_=-]{28,}/g, (m) => m.split(/=(?=[^=])/).map((part) => Buffer.from(part, 'base64').toString('utf8')).join('\n')], // base64, also right after a name and "="
   [/[A-Za-z0-9+/=\r\n]{40,}/g, (m) => (/\n/.test(m) ? Buffer.from(m.replace(/\s/g, ''), 'base64').toString('utf8') : '')], // base64 broken into lines
   [/[0-9a-fA-F]{40,}/g, (m) => Buffer.from(m.length % 2 ? m.slice(1) : m, 'hex').toString('utf8')], // hex
-  [/[A-Za-z0-9_.~+%-]{20,}/g, (m) => { if ((m.match(/%[0-9a-fA-F]{2}/g)?.length ?? 0) < 3) return ''; try { return decodeURIComponent(m); } catch { return ''; } }], // percent-encoding
+  [/[A-Za-z0-9_.~+%-]{20,}/g, (m) => { if ((m.match(/%[0-9a-fA-F]{2}/g)?.length ?? 0) < 3) return ''; try { return decodeURIComponent(m); } catch { return ''; } }, /%/], // percent-encoding
   [/(?:[!-~] ){15,}[!-~]/g, (m) => m.replace(/ /g, '')], // spread out with single spaces: "g h p _ a B 1 ..."
-  [/[A-Za-z0-9_.:&#;-]{20,}/g, (m) => (m.includes('&#') ? m.replace(/&#(x?)([0-9a-fA-F]{1,6});/g, (_, x, n) => String.fromCodePoint(Math.min(parseInt(n, x ? 16 : 10), 0x10ffff))) : '')], // HTML character references
-  [/[A-Za-z0-9_.\\-]{20,}/g, (m) => (/\\[xu]/.test(m) ? m.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))/g, (_, x, u) => String.fromCharCode(parseInt(x ?? u, 16))) : '')], // \x67\u0068 as in program text
+  [/[A-Za-z0-9_.:&#;-]{20,}/g, (m) => (m.includes('&#') ? m.replace(/&#(x?)([0-9a-fA-F]{1,6});/g, (_, x, n) => String.fromCodePoint(Math.min(parseInt(n, x ? 16 : 10), 0x10ffff))) : ''), /&#/], // HTML character references
+  [/[A-Za-z0-9_.\\-]{20,}/g, (m) => (/\\[xu]/.test(m) ? m.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))/g, (_, x, u) => String.fromCharCode(parseInt(x ?? u, 16))) : ''), /\\[xu]/], // \x67\u0068 as in program text
 ];
 
 /** What the encoded runs in the text say (base64, hex, character references and the like). */
 export function* decoded(text: string): Generator<string> {
-  for (const [re, decode] of DECODERS)
+  for (const [re, decode, needs] of DECODERS) {
+    if (needs && !needs.test(text)) continue;
     for (const m of text.matchAll(re)) {
       const out = decode(m[0]);
       if (out) yield out;
     }
+  }
 }
 
 /** Whether a decoded run holds a credential, also when it was encoded two or three times. */
@@ -97,7 +116,7 @@ const PATTERNS: Record<PersonalKind, { re: RegExp | RegExp[]; ok?: (m: string) =
   // checksum: a long timestamp or order number rarely has both.
   card: { re: [
     // Written as on a card, whatever number stands next to it (date, check digits, row number).
-    /(?<![\w.\/])(?=4|5[1-5]|2[2-7]|3[457]|6)(?:\d{4}([ -])\d{4}\1\d{4}\1\d{4}|\d{4}([ -])\d{6}\2\d{5}|\d{13,19})(?!\w)/g,
+    /(?:4\d|5[1-5]|2[2-7]|3[457]|6\d)(?<![\w.\/]..)\d\d(?:([ -])\d{4}\1\d{4}\1\d{4}|([ -])\d{6}\2\d{5}|\d{9,15})(?!\w)/g,
     /(?<![\w.\/])(?:\d[ -]?){12,18}\d(?!\w)/g,
   ], ok: (m) => /^(?:4|5[1-5]|2[2-7]|3[47]|35|6011|65|62)/.test(m.replace(/\D/g, '')) && luhn(m.replace(/\D/g, '')) },
   // Korean resident registration number: birth date, then 1-4 (or 5-8 for foreigners).
@@ -112,7 +131,7 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
   // Fixed order: credentials before email (a URL password looks like an address); an ID number before the card and phone patterns see its digits.
   for (const kind of ORDER.filter((k) => kinds.includes(k))) {
     const { re, ok } = PATTERNS[kind];
-    for (const r of Array.isArray(re) ? re : [re]) {
+    for (const r of kind === 'credentials' && !hinted(text) ? [] : Array.isArray(re) ? re : [re]) {
       text = text.replace(r, (m) => {
         if (ok && !ok(m)) return m;
         count++;
@@ -127,12 +146,14 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
         text = visible;
         for (const r of PATTERNS.credentials.re as RegExp[]) text = text.replace(r, () => (count++, '[credentials hidden by vantgate]'));
       }
-      for (const [run, decode] of DECODERS)
+      for (const [run, decode, needs] of DECODERS) {
+        if (needs && !needs.test(text)) continue;
         text = text.replace(run, (m) => {
           if (!holdsCredential(decode(m))) return m;
           count++;
           return '[credentials hidden by vantgate]';
         });
+      }
       // Split in parts on one line ("part1=ghp_abc part2=def", "'ghp_abc' + 'def'"): a run that starts like a
       // key is joined with later runs; if that makes a key, the text up to the last run used is hidden.
       text = text.replace(SPLIT, (stretch) => {
@@ -149,7 +170,7 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
         return stretch;
       });
       // Written backwards: the model can reverse it. Each key found in the reversed text is hidden where it sits.
-      const reversed = text.split('').reverse().join('');
+      const reversed = TNIH.test(text) || TNIH_I.test(text) ? turned(text) : '';
       if (hasCredential(reversed)) {
         const spans: [number, number][] = [];
         for (const r of PATTERNS.credentials.re as RegExp[]) for (const m of reversed.matchAll(r)) spans.push([text.length - m.index - m[0].length, text.length - m.index]);
