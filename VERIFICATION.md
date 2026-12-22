@@ -343,6 +343,21 @@ The two warnings that remain:
 
 Last run on Linux in CI (commit fc5f242). It has not been run on Windows or macOS.
 
+## Time added to a tool call (2026-12-22)
+
+`node scripts/measure-speed.ts` sends one allowed call and its answer through the checks 400 times
+for each answer size, with the built-in rules and no server. On the test machine (Windows 11, Node 24):
+
+| Answer size | Median | 95th percentile |
+|---|---|---|
+| 1 KB | 0.41 ms | 0.77 ms |
+| 10 KB | 3.2 ms | 4.7 ms |
+| 100 KB | 32 ms | 37 ms |
+
+Two runs agreed within 0.1 ms. Not in these numbers: starting the proxy, the pipe between the
+processes, writing the audit log, and an outside classifier (0.1 to 0.4 seconds per result with
+the model measured above). The time grows with the size of the answer, about 0.3 ms per KB.
+
 ## Platforms of the latest changes (2026-12-22)
 
 Changes after commit fc5f242 (the policy `version` line, the proxy notice, the learning mode notice,

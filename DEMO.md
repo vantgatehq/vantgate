@@ -68,4 +68,4 @@ It shows where the policy is, the defaults, the secrets and the state of the log
 
 - **"Can't an attacker reword the text to get past detection?"** Yes. Detection is the second line. The allowlist and taint tracking (scene 5) are the first.
 - **"Does it work with remote (HTTP) servers?"** Yes. `--url` puts Vantgate in front of a remote server, and `vantgate login` handles a login.
-- **"Does it slow things down?"** Each message is checked as one line of JSON, and nothing a person would notice has shown up. The delay per call has not been measured yet.
+- **"Does it slow things down?"** The checks add about 0.4 ms to a call with a 1 KB answer and about 32 ms with a 100 KB answer (see VERIFICATION.md). Writing the audit log and an outside classifier, if you add one, come on top.
