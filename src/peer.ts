@@ -25,7 +25,7 @@ export function connections(): string | undefined {
 
 /** Whether this account, or root, is at the other end. True where the system does not tell. */
 export function sameUser(s: Pick<Socket, 'remoteAddress' | 'remotePort' | 'localAddress' | 'localPort'>, table = connections, me = process.getuid?.()): boolean {
-  // shortcut: macOS shows command lines to other accounts too and has no such table; hand the address over another way there.
+  // macOS never puts the address on a command line, and Windows does not show command lines to other accounts (approve.ts, opener).
   if (process.platform !== 'linux') return true;
   const theirs = end(s.remoteAddress, s.remotePort);
   const ours = end(s.localAddress, s.localPort);

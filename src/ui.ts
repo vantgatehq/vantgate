@@ -2,18 +2,18 @@
 // comments, and only ever writes a file that parsePolicy accepts. It listens on 127.0.0.1 only,
 // every request needs a per-run token, and every change is written to the audit log.
 
-import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 import { openAudit, readAudit } from './audit.ts';
+import { openInBrowser } from './approve.ts';
 import { nameList, summarize } from './activity.ts';
 import { actText } from './acttext.ts';
 import { OTHER_USER, sameUser } from './peer.ts';
 import { parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
-import { CMD, type Setup, setStopped } from './setup.ts';
+import { type Setup, setStopped } from './setup.ts';
 import { matchLang, UI_LANGS, UI_SCRIPT, UI_STYLE } from './uitext.ts';
 import { join } from 'node:path';
 
@@ -450,13 +450,6 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
   host = `127.0.0.1:${port}`;
   // The token rides in the fragment, which the browser never sends to the server or in a Referer.
   const url = `http://${host}/#t=${token}`;
-  if (opts.open) {
-    const [cmd, args] = process.platform === 'win32' ? [CMD(), ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
-    try {
-      spawn(cmd, args as string[], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).on('error', () => {}).unref();
-    } catch {
-      // No browser to open: the address is printed anyway.
-    }
-  }
+  if (opts.open) openInBrowser(url, () => {}); // no browser to open: the address is printed anyway
   return { url, close: () => server.close() };
 }

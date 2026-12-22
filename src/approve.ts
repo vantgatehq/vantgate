@@ -51,13 +51,26 @@ for (const yes of [true, false]) document.getElementById(yes ? 'yes' : 'no').onc
 });
 </script></body></html>`;
 
+/**
+ * The program that opens an address. It holds a token, and other accounts can read command lines on Linux and macOS.
+ * macOS takes it on standard input, and the system hands it to the browser without a command line. Linux has no such
+ * way, so there the page asks who is calling (peer.ts). On Windows a process can be read by its own account only.
+ */
+export function opener(url: string, platform = process.platform): { cmd: string; args: string[]; input?: string } {
+  if (platform === 'win32') return { cmd: CMD(), args: ['/c', 'start', '""', `"${url}"`] };
+  if (platform === 'darwin') return { cmd: '/usr/bin/osascript', args: ['-'], input: `open location ${JSON.stringify(url)}\n` };
+  return { cmd: 'xdg-open', args: [url] };
+}
+
 /** Opens one of vantgate's own local addresses. Never pass a URL that came from a server: it reaches a command line. */
 export function openInBrowser(url: string, failed: () => void) {
   // Under Node's test runner no window is opened on the developer's screen: the question counts as not asked, which is a no.
   if (process.env.NODE_TEST_CONTEXT) return failed();
-  const [cmd, a] = process.platform === 'win32' ? [CMD(), ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+  const { cmd, args, input } = opener(url);
   try {
-    spawn(cmd, a as string[], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).on('error', failed).unref();
+    const child = spawn(cmd, args, { stdio: [input ? 'pipe' : 'ignore', 'ignore', 'ignore'], detached: true, windowsVerbatimArguments: true }).on('error', failed);
+    if (input) child.on('exit', (code) => code && failed()).stdin!.on('error', () => {}).end(input);
+    child.unref();
   } catch {
     failed();
   }
