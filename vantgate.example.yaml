@@ -11,6 +11,7 @@ default: deny
 
 # When a tool description or a result looks like it holds hidden instructions: block or warn (default: block)
 # warn lets it through and only writes it to the audit log. Starting with warn to look for false alarms is fine.
+# When one tool's harmless results keep being held back, write onInjection: warn under that tool instead of here.
 onInjection: block
 
 # When a tool definition, or the server's name or version, changes after it was first approved: block or warn (default: block)

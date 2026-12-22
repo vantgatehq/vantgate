@@ -333,6 +333,16 @@ test('gate: an injected tool response is withheld, or passed with a log entry in
   warn.gate.fromClient(call(1, 'echo'));
   assert.equal(warn.gate.fromServer(result(1, poisoned)).toClient, result(1, poisoned));
   assert.equal(warn.log.at(-1)!.decision, 'warn');
+
+  // One tool set to warn: its result passes, another tool's is still withheld, and the session is tainted either way.
+  const one = setup('default: deny\ntools:\n  echo: { onInjection: warn }\n  read_file: {}\n  send: { sink: true }\n');
+  one.gate.fromClient(call(1, 'echo'));
+  assert.equal(one.gate.fromServer(result(1, poisoned)).toClient, result(1, poisoned));
+  assert.equal(one.log.at(-1)!.decision, 'warn');
+  assert.equal(one.gate.fromClient(call(2, 'send')).toServer, undefined, 'a sink is refused after the passed result');
+  one.gate.fromClient(call(3, 'read_file'));
+  assert.equal(JSON.parse(one.gate.fromServer(result(3, poisoned)).toClient!).result.isError, true);
+  assert.throws(() => parsePolicy('tools:\n  echo: { onInjection: off }\n'), /tools\.echo\.onInjection/);
 });
 
 test('json: duplicate keys are rejected at any depth, escaped or not', () => {

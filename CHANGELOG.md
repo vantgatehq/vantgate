@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New in the policy: `onInjection: warn` under one tool. When a tool's harmless results keep being held back (documentation that quotes attacks, for example), its results pass and are logged, while every other tool stays on `block`. The session still counts as having read untrusted text, so tools marked `sink` are refused after it. `vantgate activity` points to it.
+
 - `vantgate doctor` without a server now checks every server that `vantgate setup` put behind Vantgate: it starts each one once and says whether it answers, and what to do when it does not (a program that is not installed, a login that is needed). `setup --write` points to it.
 
 - An error at start prints the reason only. Before, the whole list of commands followed it, which hid the reason in a client's log.

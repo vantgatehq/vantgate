@@ -35,6 +35,8 @@ export interface ToolRule {
   backup: boolean;
   /** Its calls are meant to handle keys or key files: onRiskyCall does not apply. */
   risky: boolean;
+  /** For this tool's results in place of the policy's onInjection, for a tool whose harmless results keep being held back. */
+  onInjection?: Mode;
 }
 
 export interface Policy {
@@ -160,7 +162,7 @@ export function parsePolicy(text: string): Policy {
   }
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
-    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'confirm', 'backup', 'risky']);
+    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'confirm', 'backup', 'risky', 'onInjection']);
     const args = new Map<string, ArgRule>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const where = `tools.${name}.args.${arg}`;
@@ -198,6 +200,7 @@ export function parsePolicy(text: string): Policy {
       confirm: bool(tool.confirm, `tools.${name}.confirm`),
       backup: bool(tool.backup, `tools.${name}.backup`),
       risky: bool(tool.risky, `tools.${name}.risky`),
+      ...(tool.onInjection !== undefined && { onInjection: oneOf<Mode>(tool.onInjection, ['block', 'warn'], `tools.${name}.onInjection`) }),
     });
   }
   const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck', 'sandbox']);

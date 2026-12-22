@@ -53,7 +53,7 @@ const KINDS: [string, RegExp, string, string][] = [
   ['call', /./, 'Calls to tools that were held back', 'vantgate pins shows tools that are new or changed.'],
   ['stopped', /.?/, 'Everything, because you used vantgate stop', 'Turn it back on with vantgate resume.'],
   ['result', /classifier-no-answer/, 'Answers the classifier did not judge in time', 'Check that the program under classifier in the policy still runs.'],
-  ['result', /.?/, 'Answers with hidden instructions for the AI', FALSE_ALARM],
+  ['result', /.?/, 'Answers with hidden instructions for the AI', `${FALSE_ALARM}. If it keeps happening with one tool, write onInjection: warn under that tool in the policy: its answers then pass and are only logged`],
   ['notification', /.?/, 'Notices with hidden instructions for the AI', FALSE_ALARM],
   ['list', /copied from another/, "Tools that copy another server's tool", 'Accept with vantgate pins only if you want both.'],
   ['list', /same name/, 'Tools with the same name on two servers', 'The AI may mix them up. Block the one you do not need.'],

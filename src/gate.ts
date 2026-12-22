@@ -631,8 +631,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       const rules = scan(msg.result ?? msg.error, 'result', packRules);
       if (rules.length) {
         taint();
-        audit({ event: 'result', method: request.method, tool: request.tool, decision: policy.onInjection, rules });
-        if (policy.onInjection === 'block')
+        // A tool may have its own setting; the session counts as tainted either way.
+        const mode = (viaTool && policy.tools.get(request.tool!)?.onInjection) || policy.onInjection;
+        audit({ event: 'result', method: request.method, tool: request.tool, decision: mode, rules });
+        if (mode === 'block')
           return { toClient: withhold(`the response was withheld because it looks like a prompt injection (${rules.join(', ')})`) };
       } else if (policy.classifier && msg.result !== undefined) {
         const text = [...readableText(msg.result)].join('\n');

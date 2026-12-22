@@ -10,6 +10,7 @@ default: deny
 
 # 도구 설명이나 응답에서 숨은 지시문이 의심될 때: block 또는 warn (기본값 block)
 # warn은 통과시키고 감사 로그에만 남깁니다. 처음에는 warn으로 오탐을 확인해도 좋습니다.
+# 한 도구의 멀쩡한 결과만 자꾸 막히면 여기 대신 tools 아래 그 도구에 onInjection: warn을 쓰세요.
 onInjection: block
 
 # 처음 승인된 뒤 도구 정의나 서버 이름·버전이 바뀌었을 때: block 또는 warn (기본값 block)

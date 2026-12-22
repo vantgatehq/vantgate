@@ -51,6 +51,7 @@ The short version is in the [README](README.md). This page has every command in 
          revision: { options: true }   # may start with "-" (see below)
      fetch_page: { source: true }   # untrusted input: taints the session
      send_email: { sink: true, perMinute: 10, confirm: true }   # sends data out: blocked once tainted, at most 10 a minute, the user approves each call
+     read_docs: { onInjection: warn }   # this tool's results pass and are only logged, when harmless ones keep being held back
      run_query: { action: deny }
    ```
 
