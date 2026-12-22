@@ -221,6 +221,7 @@ test('http: a redirect is refused, not followed', async () => {
 test('http: an oversized line from the client or an oversized response body is dropped without being buffered whole', async () => {
   const big = 'x'.repeat(5000);
   const server = createServer(async (req, res) => {
+    if (req.method === 'GET') return res.writeHead(405).end();
     let body = '';
     for await (const c of req) body += c;
     const msg = JSON.parse(body);
@@ -243,6 +244,7 @@ test('http: an oversized line from the client or an oversized response body is d
 /** Answers each request with `reply` and lets the test read what came back, through the upstream alone. */
 async function direct(reply: (msg: any, headers: IncomingMessage['headers']) => { status?: number; type?: string; body: string }) {
   const server = createServer(async (req, res) => {
+    if (req.method === 'GET') return res.writeHead(405).end();
     let body = '';
     for await (const c of req) body += c;
     const r = reply(JSON.parse(body), req.headers);
