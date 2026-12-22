@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: `vantgate doctor` could end with no message when the server had already stopped before doctor wrote to it (seen on macOS in CI). It now reports the stopped server.
+
 - Fewer false alarms on ordinary documents. 1,753 real documentation and AI skill files on one computer (16 million characters) were scanned; five wordings that are not attacks are let through now, such as "the script will silently remove them", "override the filter setting" and the placeholder `[system]` in a usage line. Detection on every attack set is unchanged.
 
 - `vantgate doctor --url` says that the server asks for a login and how to log in. It used to say the server reports no name.

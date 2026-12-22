@@ -160,6 +160,8 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     // A little later, so that what the server printed last is read first.
     child.on('exit', (code) => setTimeout(() => ((gone = `stopped with exit code ${code}`), wake()), 300));
     new LineReader(child.stdout, policy.limits.maxMessageBytes, () => {}).on('line', onLine);
+    // A server that has already stopped closes its end: without this the write error would end doctor with no message.
+    child.stdin.on('error', () => {});
     sendLine = (line) => child.stdin.write(line + '\n');
     stop = () => child.kill();
   }
