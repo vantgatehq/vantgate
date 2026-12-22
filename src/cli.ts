@@ -43,6 +43,15 @@ const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini and Windsurf configs behind vantgate; without --write it only shows what it would do)
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
+  vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
+  vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
+  vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
+  vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
+  vantgate audit [--user] [--sarif | --badge] [<project folder>]   (checks the MCP servers in client config files, and skills and rule files for hidden instructions)
+  vantgate learn --start [--days <n>] | --stop   (learning mode: unlisted tools are allowed and logged for n days, 7 by default)
+  vantgate learn [--days <n>] [--write]          (suggests policy entries from the tools used in the last n days)
+  vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)
+experimental (these may change before 1.0):
   vantgate login --url <https url> [--client-id <id>] [--port <n>] [--no-open]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
   vantgate logout --url <https url>
   vantgate init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
@@ -53,22 +62,14 @@ const USAGE = `usage:
   vantgate bugs send [--dir <state dir>]
   vantgate hook   (a Claude Code PreToolUse hook for its Bash tool: refuses installs of package names that do not exist)
   vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown)
-  vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   vantgate report [--days <n>] [--dir <state dir>]   (the audit log as evidence in Markdown, by OWASP Agentic Top 10 risk; 30 days unless given)
-  vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
   vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
-  vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
   vantgate verify-log [--sign | --against <receipt>] [--dir <state dir>]   (--sign prints a signed receipt to keep elsewhere; --against checks the log with it)
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
-  vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
-  vantgate audit [--user] [--sarif | --badge] [<project folder>]   (checks the MCP servers in client config files, and skills and rule files for hidden instructions)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
   vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules)
   vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
-  vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)
-  vantgate learn --start [--days <n>] | --stop   (learning mode: unlisted tools are allowed and logged for n days, 7 by default)
-  vantgate learn [--days <n>] [--write]          (suggests policy entries from the tools used in the last n days)
-  vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)`;
+  vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)`;
 
 function fail(message: string): never {
   // stdout carries protocol messages only; everything for humans goes to stderr.
