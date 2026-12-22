@@ -93,7 +93,7 @@ test('collector refuses bad input', async () => {
 
 test('collector rate-limits one address', async () => {
   const d = mkdtempSync(join(tmpdir(), 'vantgate-rate-'));
-  const s = createCollector({ dbFile: join(d, 'c.sqlite'), adminToken: '', ratePerMinute: 2 });
+  const s = createCollector({ dbFile: join(d, 'c.sqlite'), adminToken: '', ratePerMinute: 2, now: () => 1e12 }); // a fixed clock: the window turns over on the minute
   await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}/v1/bugs`;
   const codes = [];
