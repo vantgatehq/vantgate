@@ -1,7 +1,7 @@
 # What has been verified, and how
 
 This file lists, for each protection, what was tested, against what, and what still gets through.
-Every claim here has a test or script in this repository that reproduces it. Last updated for 0.1.5 (2026-12-17).
+Every claim here has a test or script in this repository that reproduces it. Sections carry their own dates; the undated ones were measured for 0.1.5 (2026-12-17).
 
 How to rerun everything:
 
@@ -317,3 +317,34 @@ files `audit --user` reads there, one warning (an install line). Attacks written
 - A 1 MB argument of 90,000 different words takes 0.75 seconds to compare, once something was remembered.
 - The upload of `vantgate audit --sarif` to GitHub code scanning works on this repository (`.github/workflows/audit.yml`),
   tried with a file without findings.
+
+## Official MCP conformance tests (2026-12-22)
+
+The client tests of `@modelcontextprotocol/conformance` 0.2.0 (`--suite all --spec-version 2026-07-28`)
+were run in CI against Vantgate with `scripts/conformance-client.mjs` as the client. That script does
+what a user would do by hand: it runs `vantgate login`, and `vantgate logout` when the login server
+changed, because Vantgate never opens a login page on its own.
+
+| Run | Passed | Failed | Warnings |
+|---|---|---|---|
+| First run | 314 | 14 | 2 |
+| After the login fixes (a server that asks for a login only on use, a client secret, more permissions later) | 392 | 8 | 2 |
+| After the script answered questions inside results and sent typed argument values | 405 | 0 | 2 |
+
+Of the 14 first failures, the login ones were Vantgate's and are fixed in the code. The last 8 were
+the script's: it sent `"x"` for every argument and did not answer `input_required` results.
+
+The two warnings that remain:
+
+- `request-metadata`: when a server refuses the protocol version, the script does not try again
+  with one the server supports. Vantgate passes the client's version on; choosing it is the client's job.
+- `auth/basic-cimd`: Vantgate does not use a Client ID Metadata Document as its client id. It
+  registers itself with the login server, or takes `--client-id`. A known limit.
+
+Last run on Linux in CI (commit fc5f242). It has not been run on Windows or macOS.
+
+## Platforms of the latest changes (2026-12-22)
+
+Changes after commit fc5f242 (the policy `version` line, the proxy notice, the learning mode notice,
+the English documents) were tested on Windows only: 211 tests and the 10 tests of the built package.
+Linux and macOS are not verified for these changes yet.
