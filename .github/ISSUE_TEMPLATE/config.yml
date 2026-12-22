@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 보안 취약점 / Security vulnerability (vantgate 우회)
+  - name: Security vulnerability (a way around Vantgate)
     url: https://github.com/vantgatehq/vantgate/security/advisories/new
-    about: 차단해야 할 호출이 통과하거나 비밀값이 새는 문제는 공개 이슈가 아니라 여기로 비공개 신고해 주세요.
+    about: A call that should be blocked gets through, or a secret leaks. Report it privately here, not as a public issue.

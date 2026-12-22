@@ -1,59 +1,61 @@
-name: 버그 신고 / Bug report
-description: vantgate이 멈추거나, 오류를 내거나, 설명과 다르게 동작할 때
+name: Bug report
+description: Vantgate stops, shows an error, or does not do what the documentation says
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        먼저 아래 명령을 실행해 출력 전체를 "진단 보고"에 붙여 주세요. 정책의 정규식, 비밀값, 도구 인자, 홈 폴더 경로는 빠진 채로 나옵니다.
+        First run the command below and paste all of its output under "Diagnostic report". It leaves out policy patterns, secrets, tool arguments and your home folder path.
         ```
-        vantgate bug-report -- <평소 쓰는 서버 명령>
+        vantgate bug-report -- <the server command you normally use>
         ```
-        **차단해야 할 것이 통과했다면(보안 우회) 이 양식 대신 Security 탭의 비공개 신고를 써 주세요.**
+        **If something that should be blocked got through (a security bypass), do not use this form. Use the private report on the Security tab.**
+
+        한국어로 써도 됩니다.
   - type: textarea
     id: report
     attributes:
-      label: 진단 보고 (vantgate bug-report 출력)
+      label: Diagnostic report (output of vantgate bug-report)
       render: markdown
     validations:
       required: true
   - type: textarea
     id: what
     attributes:
-      label: 무슨 일이 있었나요?
-      description: 무엇을 했고, 무엇을 기대했고, 실제로 무엇이 일어났는지
+      label: What happened?
+      description: What you did, what you expected, and what happened
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: 재현 방법
+      label: Steps to reproduce
       placeholder: |
-        1. claude mcp add ... 로 붙임
-        2. "..."라고 요청
-        3. 오류: ...
+        1. Added the server with claude mcp add ...
+        2. Asked "..."
+        3. Error: ...
   - type: dropdown
     id: client
     attributes:
-      label: MCP 클라이언트
-      options: [Claude Code, Claude Desktop, Cursor, VS Code, 기타]
+      label: MCP client
+      options: [Claude Code, Claude Desktop, Cursor, VS Code, Other]
   - type: input
     id: server
     attributes:
-      label: 감싼 MCP 서버와 버전
+      label: The MCP server behind Vantgate, and its version
       placeholder: "@modelcontextprotocol/server-filesystem@1.2.3"
   - type: checkboxes
     id: privacy
     attributes:
-      label: 확인
+      label: Check
       options:
-        - label: 붙인 내용에 토큰·비밀번호·개인 경로가 없는지 확인했습니다.
+        - label: I checked that what I pasted has no tokens, passwords or private paths.
           required: true
   - type: input
     id: version
     attributes:
-      label: Vantgate version / 버전
+      label: Vantgate version
   - type: input
     id: environment
     attributes:
-      label: OS and Node / 운영체제와 Node
+      label: OS and Node version

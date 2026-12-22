@@ -1,24 +1,31 @@
-# 보안 정책
+# Security policy
 
-## 지원 버전
+한국어: [SECURITY.ko.md](SECURITY.ko.md)
 
-| 버전 | 보안 수정 |
+## Supported versions
+
+| Version | Security fixes |
 |---|---|
-| 0.1.x | 지원 |
+| 0.1.x | Yes |
 
-## 취약점 신고
+## Reporting a vulnerability
 
-vantgate을 우회하는 방법(차단해야 할 호출이 서버에 닿는 경우, 숨겨야 할 글이 모델에 닿는 경우, 비밀값이 새는 경우, 감사 로그를 들키지 않고 고칠 수 있는 경우)을 찾으셨다면 공개 이슈로 올리기 전에 비공개로 알려 주세요.
+If you found a way around Vantgate, tell us privately before you open a public issue. A way around means one of these:
 
-신고는 GitHub 비공개 보안 신고로 해 주세요: https://github.com/vantgatehq/vantgate/security/advisories/new
+- a call that should be blocked reaches the server
+- text that should be hidden reaches the model
+- a secret leaks
+- the audit log can be changed without the change being noticed
 
-신고에 담아 주시면 좋은 것:
+Report it with GitHub's private security reporting: https://github.com/vantgatehq/vantgate/security/advisories/new
 
-- Vantgate 버전과 정책 파일(비밀값은 빼고)
-- 재현 방법. 가능하면 `test/attacks.test.ts`의 `ATTACKS`에 넣을 수 있는 형태로
-- 영향(무엇이 새거나 우회되는지)
+It helps if the report has:
 
-## 범위 밖
+- the Vantgate version and the policy file, with secrets removed
+- how to reproduce it, if possible in a form that fits `ATTACKS` in `test/attacks.test.ts`
+- the effect: what leaks or what is bypassed
 
-- 규칙 기반 탐지를 표현을 바꿔 피하는 것: 알려진 한계입니다(ARCHITECTURE.md 6장). 다만 자주 쓰이는 표현이라면 탐지 규칙 제안으로 반가이 받습니다.
-- vantgate을 실행하는 사용자 계정 자체가 장악된 경우
+## Out of scope
+
+- Getting past the rule-based detection by rewording text. This is a known limit (see VERIFICATION.md). Wordings that are common in real attacks are still welcome as rule proposals.
+- A user account that is already taken over, when Vantgate runs as that user.

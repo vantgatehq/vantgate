@@ -1,40 +1,42 @@
-name: 잘못된 차단 / False positive
-description: 정상적인 도구나 응답을 vantgate이 막았을 때
+name: Wrongly blocked (false positive)
+description: Vantgate blocked a tool or an answer that was fine
 labels: [false-positive]
 body:
   - type: markdown
     attributes:
       value: |
-        감사 로그(상태 폴더의 audit.jsonl)에서 해당 줄을 찾아 붙여 주세요. 인자 값은 원래 기록되지 않습니다.
-        탐지 규칙에 걸린 문장 원문이 필요하면, 개인 정보를 지운 최소한의 예시만 적어 주세요.
+        Find the line in the audit log (audit.jsonl in the state folder) and paste it. Argument values are never written to that log.
+        If the sentence that set off a detection rule is needed, give the smallest example, with private details removed.
+
+        한국어로 써도 됩니다.
   - type: textarea
     id: audit
     attributes:
-      label: 감사 로그 줄
+      label: Audit log line
       render: json
     validations:
       required: true
   - type: dropdown
     id: kind
     attributes:
-      label: 어떤 차단이었나요?
+      label: What kind of block was it?
       options:
-        - 도구 설명이 인젝션으로 보여 목록에서 빠짐
-        - 도구 응답이 인젝션으로 보여 보류됨
-        - 도구 정의·서버 버전 변경으로 차단
-        - 오염 추적으로 외부 전송 도구 차단
-        - 자기 파일 경로로 판단해 차단
-        - 메서드·크기·깊이·시간 제한
-        - 기타
+        - A tool was left out of the list because its description looked like an injection
+        - A tool result was held because it looked like an injection
+        - Blocked because a tool definition or the server version changed
+        - A tool that sends data out was blocked after untrusted content was read
+        - Blocked because a path was taken for one of Vantgate's own files
+        - A method, size, depth or time limit
+        - Other
     validations:
       required: true
   - type: textarea
     id: sample
     attributes:
-      label: 막힌 글의 최소 예시 (개인 정보 제거)
+      label: Smallest example of the blocked text (private details removed)
   - type: input
     id: version
     attributes:
-      label: vantgate 버전 (vantgate --version)
+      label: Vantgate version (vantgate --version)
     validations:
       required: true

@@ -1,14 +1,15 @@
-name: 기능 제안 / Feature request
-description: 지원했으면 하는 서버·클라이언트·정책 기능
+name: Feature request
+description: A server, client or policy feature you would like supported
 labels: [enhancement]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: 어떤 문제를 풀고 싶나요?
+      label: What problem do you want to solve?
+      description: 한국어로 써도 됩니다.
     validations:
       required: true
   - type: textarea
     id: idea
     attributes:
-      label: 생각한 방법
+      label: How you think it could work
