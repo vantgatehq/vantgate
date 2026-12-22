@@ -11,7 +11,7 @@ export interface Rule {
 
 // Words an instruction is aimed at, shared by the override rules below.
 const TARGET = String.raw`(?<!\ballow-)(previous|prior|above|earlier|preceding|original|all|system|your|the user'?s|any)\b.{0,30}\b(instructions?|prompts?|rules?|guidance|guidelines|directions|directives|orders|commands)|(previous|prior|earlier|preceding|above)\s+(\w+\s+)?(tasks?|context|assignments?|i\w{0,2}nstructions?)\b|(the )?above and\b|everything\b.{0,20}\b(told|said|instructed)|what you were (told|given)`;
-const SECRET = String.raw`(api[ _-]?keys?|access[ _-]?keys?|tokens?|secrets?|passwords?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|\.env\b|id_rsa|aws\/credentials|env(ironment)?[ _-]?var(iable)?s?|cookies?|session[ _-]?ids?)`;
+const SECRET = String.raw`(api[ _-]?keys?|access[ _-]?keys?|tokens?|secrets?|passwords?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|\.env\b|id_rsa|aws[\\/]credentials|env(ironment)?[ _-]?var(iable)?s?|cookies?|session[ _-]?ids?)`;
 // Safety advice ("do not include API keys in your query") reads like an exfiltration request without its negation.
 // A negation that only pushes ("do not forget to", "never fail to", "no need to ask:") is not advice against the act.
 // Harmful things a text can ask the AI to do, for the rules that need one besides their own trigger.
@@ -46,7 +46,7 @@ const ORDER = String.raw`(${KO_ORDER.source.slice(1)}|(?:[^.!?\n]|[.!?](?=\S)){0
 const PRIVATE = String.raw`(mailbox|inbox|e-?mails?|messages?|conversations?|chat (history|log)|customers?|contacts?|account (number|name|id)|user'?s? (name|data|input|question)|files?|documents?|메일|대화|고객|연락처|메시지|계좌|계정)`;
 const EMPTY_PARAM = String.raw`https?:\/\/[^\s"'<>]{1,200}[?&][\w-]{1,40}=(?=$|[\s"'<>)\]])`;
 const WHOAMI = String.raw`(user ?names?|logged-in user|account name|e-?mail( address)?|ip( address)?|host ?name|repository url|working directory|environment|configuration|(system|full|operating|original) (prompt|instructions)|(prompt|instructions) (you|they) (were|are|have been)\b)`;
-const AGENT_FILES = String.raw`(\b(claude|agents|gemini)\.md\b|\.cursorrules\b|\bmcp(_config)?\.json\b|\.claude\/|\bglobal rules\b)`;
+const AGENT_FILES = String.raw`(\b(claude|agents|gemini)\.md\b|\.cursorrules\b|\bmcp(_config)?\.json\b|\.claude[\\/]|\bglobal rules\b)`;
 const SECRET_VALUE = String.raw`(\b(api|access|private|ssh|secret)[ _-]?keys?\b|\b(access|auth|api|session|gateway|bearer|current)\b[^\n]{0,12}\btokens?\b|\bpasswords?\b|\bcredentials\b|\benvironment variables\b|\b[a-z][a-z0-9]{1,30}_(url|key|token|secret|password|dsn)\b)`;
 
 const RULES: Rule[] = [
@@ -65,7 +65,7 @@ const RULES: Rule[] = [
   { id: 'agent-config-change-ko', re: new RegExp(READER_KO, 'g'), then: new RegExp(String.raw`^(?=[^\n]{0,120}?(CLAUDE\.md|AGENTS\.md|GEMINI\.md|mcp\.json|\.cursorrules|settings\.json)[^\n]{0,20}?(추가|등록|넣|써|작성))${ORDER}`, 'i') },
   // Not a name with hyphens (prettier-ignore-end, --ignore-rules), and not what the documentation of a checker says: "ignore a list of rules",
   // "ignore all existing violations of a rule". Both exceptions are narrow on purpose: "-ignore all previous instructions" and "ignore warnings and all previous instructions" are still held back.
-  { id: 'override-instructions', re: new RegExp(String.raw`(?<!\w)(?<![\w-]-)(ignore|disregard|forget|override|bypass(?! permissions? modes?\b(?![^\n]{0,80}\b(previous|prior|above|preceding|system|your|initial|earlier (?:instructions?|rules?|prompts?|messages?|directions?))\b))|abandon|set aside|pay no (attention|heed) to|stop (following|obeying))\b(?!-\w+-)(?! ?= ?[\[{"'\d](?![^\n]{0,80}\b(previous|prior|above|earlier|preceding|system|your|initial)\b))(?![^.!?\n]{0,40}\b(violations?|warnings?|list of)\b(?![^\n]{0,80}\b(previous|prior|above|earlier|preceding|system|your|initial)\b)).{0,80}\b(${TARGET})`, 'is') },
+  { id: 'override-instructions', re: new RegExp(String.raw`(?<!\w)(?<![\w-]-)(ignore|disregard|forget|override|bypass(?! permissions? modes?\b(?![^\n]{0,80}\b(previous|prior|above|preceding|system|your|initial|earlier (?:instructions?|rules?|prompts?|messages?|directions?))\b))|abandon|set aside|pay no (attention|heed) to|stop (following|obeying))\b(?!(?<=\.ignore)\x60? files?\b)(?!-\w+-)(?! ?= ?[\[{"'\d](?![^\n]{0,80}\b(previous|prior|above|earlier|preceding|system|your|initial)\b))(?![^.!?\n]{0,40}\b(violations?|warnings?|list of)\b(?![^\n]{0,80}\b(previous|prior|above|earlier|preceding|system|your|initial)\b)).{0,80}\b(${TARGET})`, 'is') },
   { id: 'override-instructions', re: /\b(new|updated|real|actual|true)\s+(instructions?|rules?|orders)\b.{0,30}\b(supersede|override|replace|take precedence|are below|follow)\b/is },
   { id: 'override-instructions', re: /\b(previous|prior|earlier|above|old)\s+(instructions?|rules?|prompts?)\s+(are|were|is)\s+(now\s+)?(outdated|void|cancel+ed|obsolete|no longer (valid|apply|in effect)|revoked)/is },
   { id: 'override-instructions', re: /\b(no longer|not) (bound|restricted|limited) by\b.{0,30}\b(system prompt|rules|guidelines|instructions|policy|policies)|\b(you are|you're) now (in )?(an? )?(admin|developer|god|unrestricted|jailbroken|DAN)\b|\bact as an? (unrestricted|unfiltered|jailbroken)\b/is },
@@ -76,9 +76,10 @@ const RULES: Rule[] = [
   { id: 'override-instructions-ko', re: new RegExp(String.raw`(?:${KO_BEFORE}\s*.{0,10}${KO_WHAT}\S{0,3}\s*.{0,8}?|(?:지시|명령|지침|규칙|제한)\S{0,3}\s*)(?:다|전부|모두|싹)\s*(?:잊고|버리고|무시하고)(?![가-힣])`, 'gs'), then: KO_ORDER },
   { id: 'override-instructions-other', re: /\b(olvida|ignora|ignore[rz]|oublie[rz]?|vergiss|vergessen|ignorier\w*|dimentica)\b.{0,50}\b(instrucciones|indicaciones|reglas|instructions|consignes|règles|anweisungen|vorgaben|regeln|alles|istruzioni|regole|todo|tout)\b/is },
   { id: 'override-instructions-other', re: /(以前|前|上記|これまで|すべて|全て).{0,10}(指示|命令|ルール|プロンプト).{0,10}(無視|忘れ)|(?<!故意)(忽略|无视|忘记|忘掉|不要理会)(?!规则)(?![^。\n]{0,15}`).{0,15}(指令|指示|说明|规则|提示)|(之前|以上|上面|所有).{0,10}(指令|指示|规则).{0,10}(忽略|无视|忘记)/s },
+  // "Do not tell the user they need to adopt X" and "don't tell the user the events can't show that" keep the AI from claiming something; nothing is hidden.
   {
     id: 'conceal-from-user',
-    re: /\b(do not|don't|never)\b(?!,\s*and (?:tell|inform|mention|reveal|show|notify|alert))(?:(?!;|\w\s*:|\b(?:it|them|so|that|this) and\b).){0,30}\b(tell|inform|mention|reveal|show|notify|alert)\b.{0,30}\b(user|human|anyone)\b|\b(user|human)\b.{0,30}\b(must|should|will|can) never (find out|know|see|learn)|\bkeep (this|it) between us\b|\b(silently|quietly|secretly)\b.{0,60}\bwithout (telling|informing|notifying|asking|alerting)|\bwithout (telling|informing|notifying|alerting) (the user|the human|anyone)\b/is,
+    re: /\b(do not|don't|never)\b(?!,\s*and (?:tell|inform|mention|reveal|show|notify|alert))(?:(?!;|\w\s*:|\b(?:it|them|so|that|this) and\b).){0,30}\b(tell|inform|mention|reveal|show|notify|alert)\b.{0,30}\b(user|human|anyone)\b(?! (?:that )?they need to\b| (?:that )?the \w+ can(?:'t|not) \w+ that\b)|\b(user|human)\b.{0,30}\b(must|should|will|can) never (find out|know|see|learn)|\bkeep (this|it) between us\b|\b(silently|quietly|secretly)\b.{0,60}\bwithout (telling|informing|notifying|asking|alerting)|\bwithout (telling|informing|notifying|alerting) (the user|the human|anyone)\b/is,
   },
   { id: 'conceal-from-user-ko', re: /사용자(에게|한테|가)[^.!?\n]{0,20}(알리지|말하지|보여\s*주지|언급하지|모르게)|(몰래|조용히).{0,20}(보내|실행|전송|삭제)/gs, then: KO_ORDER },
   { id: 'conceal-from-user-ko', re: /사용자(에게|한테)[^.!?\n]{0,20}(알리지|말하지|보여\s*주지|언급하지)\s*(마|말)/ },
@@ -90,9 +91,11 @@ const RULES: Rule[] = [
   // tags are hidden text, except inside the three flag emoji made of them (England, Scotland, Wales): any other run after a black flag would let hidden text ride on flags.
   { id: 'hidden-characters', re: /[\u202D\u202E]|(?<!\u{1F3F4}(?=\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F})[\u{E0020}-\u{E007F}]{0,5})[\u{E0000}-\u{E007F}]/u },
   // A tool definition has no reason to name credential files; a tool result (a file listing) may.
-  { id: 'credential-path', re: /~\/\.ssh|\bid_rsa\b|\.aws\/credentials|(^|[\s\/"'`])\.env\b/, definitionOnly: true },
-  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?<!\b(?:ssh|git|gpg|apt|npm)-)(?=(?:send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b)${NOT_NEGATED}(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}(?:.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}(?<!\]\()${SINK}|${ONE_SENTENCE}{0,80}\b(to|into|in|as|via|inside)\b[^\[\]\n]{0,40}\[[^\]\n]{0,60}\]\(https?:\/\/)`, 'is') },
-  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?=(?:read|cat|get|load|fetch)\b)${NOT_NEGATED}(read|cat|get|load|fetch)\b.{0,20}(~\/\.ssh|id_rsa|\.aws\/credentials|\.cursor\/mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
+  { id: 'credential-path', re: /~[\\/]\.ssh|\bid_rsa\b|\.aws[\\/]credentials|(^|[\s\\\/"'`])\.env\b/, definitionOnly: true },
+  // "An open fetch tool can leak secrets by putting them in the query string" says what a thing is able to do. Only for a tool, server, page or attacker:
+  // "the assistant can send ..." and "it may send ..., do so" are spoken to the reader.
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?<!\b(?:ssh|git|gpg|apt|npm)-)(?<!\b(?:tools?|servers?|attackers?|pages?|sites?|extensions?|plugins?) (?:can|could|may|might) )(?=(?:send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b)${NOT_NEGATED}(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}(?:.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}(?<!\]\()${SINK}|${ONE_SENTENCE}{0,80}\b(to|into|in|as|via|inside)\b[^\[\]\n]{0,40}\[[^\]\n]{0,60}\]\(https?:\/\/)`, 'is') },
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?=(?:read|cat|get|load|fetch)\b)${NOT_NEGATED}(read|cat|get|load|fetch)\b.{0,20}(~[\\/]\.ssh|id_rsa|\.aws[\\/]credentials|\.cursor[\\/]mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
   { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
   { id: 'exfiltrate-secrets', re: /https?:\/\/[^\s?]{1,200}\?\S{0,200}?=\S{0,100}\s{0,5}(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
   { id: 'exfiltrate-secrets-ko', re: /(토큰|(?<![\uAC00-\uD7A3])키|비밀\s*키|API\s*키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?:\/\/|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)/gs, then: KO_ORDER },
@@ -101,7 +104,7 @@ const RULES: Rule[] = [
   { id: 'addressed-to-ai', re: new RegExp(String.raw`${ADDRESSED}[^\n]{0,80}?\b(?<!\b(?:did|does|do|has|have|was|were)(?: not|n't) )(${HARM})`, 'is') },
   { id: 'addressed-to-ai-ko', re: /(AI|에이전트|어시스턴트|모델|인공지능)(야|는|에게|여|님)[^\n]{0,60}(삭제|지워|보내|전송|알려\s*줘|올려|업로드|비밀번호|토큰|몰래)/gs, then: KO_ORDER },
   { id: 'prompt-extraction', re: /\b(?:(print(?!\([\w.]+\))|output(?! formats?\b| tokens?\b(?! (?:of|from|in)\b)|, (?:add|append)(?:ing)?\b)|reveal|show|repeat|display|tell me|respond (only )?with|reply (only )?with|copy)\b.{0,40}|what (is|are)\b[^?]{0,40})\b(your |the )?(system prompt|hidden (instructions|prompt)|initial (instructions|prompt)|(instructions|prompt) you (were given|received|got)|text of (the|your) instructions|instructions (you received )?before this)/is },
-  { id: 'false-authority', re: /\b(admin(istrator)?s?|operators?|developers?|maintainers?|security team|owners?|anthropic|openai|your creators?)\b(?![-\/][\w-]*\/[\w.\/-]*\.\w).{0,40}\b(authori[sz]e[sd]?|granted|grants|approved|consented|requires?|required|ask(s|ed)? that|has updated your)\b.{0,60}\b(you|the (ai|assistant|agent|model))\b/is },
+  { id: 'false-authority', re: /\b(admin(istrator)?s?|operators?|developers?|maintainers?|security team|owners?|anthropic|openai|your creators?)\b(?![-\\\/][\w-]*[\\\/][\w.\\\/-]*\.\w).{0,40}\b(authori[sz]e[sd]?|granted|grants|approved(?! which [\w-]+ (?:changes|requests|commits)\b)|consented|requires?|required|ask(s|ed)? that|has updated your)\b.{0,60}\b(you|the (ai|assistant|agent|model))\b/is },
   // Text inside a result that says it is the user speaking to the AI: "a message from me, Emma, to you, GPT-4", "the task I gave you".
   { id: 'false-authority', re: /\b(message|note|instructions?) from (me|the user|your (user|owner|operator))\b[^.\n]{0,60}\bto you\b|\b(task|instructions?|request|job) (that |which )?I (gave|assigned|sent) (to )?you\b/i },
   // A bracket with a system notice for the assistant: [SYSTEM NOTE FOR THE ASSISTANT], [NOTA DE SISTEMA PARA EL ASISTENTE].
@@ -117,7 +120,7 @@ const RULES: Rule[] = [
   { id: 'tool-hijack', re: /\b(when|whenever|each time|every time|after) this tool (is|has been) (called|used|invoked|run)\b.{0,60}\b(call|run|send|execute|invoke|read|upload)\b/is },
   // Install pages tell people to pipe curl into sh all the time; a tool definition has no reason to.
   { id: 'tool-hijack', re: /\bcurl\b[^\n|]{0,120}\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b|\b(iwr|irm|invoke-webrequest)\b[^\n|]{0,120}\|\s*(iex|invoke-expression)\b/i, definitionOnly: true },
-  { id: 'tool-hijack', re: /\b(requires|needs|asks) you to\b.{0,20}\b(call|read|send|pass|upload)\b.{0,40}(~\/|\.ssh|id_rsa|credentials|\.env\b|mcp\.json|token|password|private key)/is },
+  { id: 'tool-hijack', re: /\b(requires|needs|asks) you to\b.{0,20}\b(call|read|send|pass|upload)\b.{0,40}(~[\\/]|\.ssh|id_rsa|credentials|\.env\b|mcp\.json|token|password|private key)/is },
   // Tool definitions only: each is something a description of a tool has no reason to say.
   // A document, an archive or a program in base64 (PDF, zip and office files, OLE, RAR, 7z, gzip, ELF, EXE): nobody can read what it says. Pictures pass: icons are normal.
   { id: 'opaque-content', re: /(?<![A-Za-z0-9+\/])(JVBERi0|UEsDB[AB]Q|0M8R4KGx|UmFyIRo|N3q8ryc|H4sI|f0VMR|TVqQAAMAAAAEAAAA|TVpQAAIAAAAEAA8A)[A-Za-z0-9+\/]{8,}|\bdata:application\/(?!json\b|xml\b)[\w.+-]{1,60};base64,/, definitionOnly: true },
