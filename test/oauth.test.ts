@@ -218,7 +218,7 @@ test('proxy: sends the login token, renews it on 401, and masks it in replies; w
   assert.match((await before.ask(1, 'tools/list')).error.message, /vantgate login --url/);
   await stop(before.p);
 
-  await login({ url: s.url, file: resolveSetup({ dir, url: s.url }, []).loginFile, fetch: pinnedFetch(false), checkAddress: async () => undefined, open: (p) => void browse(p), say: () => {} });
+  await login({ url: s.url, file: resolveSetup({ dir, url: s.url }, []).loginFile, fetch: pinnedFetch(false), checkAddress: async () => undefined, plainFile: true, open: (p) => void browse(p), say: () => {} });
   s.expire();
   const { p, ask } = start();
   assert.equal((await ask(1, 'tools/list')).result.tools[0].name, 'echo');
@@ -248,7 +248,7 @@ test('login: a server that asks for a login only when something is used, and one
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-oauth-'));
   writeFileSync(join(dir, 'policy.yaml'), 'default: deny\naskFor: off\ntools:\n  echo: {}\n');
   const file = resolveSetup({ dir, url: s.url }, []).loginFile;
-  const logIn = () => login({ url: s.url, file, fetch: pinnedFetch(false), checkAddress: async () => undefined, open: (p) => void browse(p), say: () => {} });
+  const logIn = () => login({ url: s.url, file, fetch: pinnedFetch(false), checkAddress: async () => undefined, plainFile: true, open: (p) => void browse(p), say: () => {} });
   const call = async () => {
     const p = spawn(process.execPath, [CLI, '--dir', dir, '--url', s.url], { stdio: ['pipe', 'pipe', 'inherit'] });
     const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
