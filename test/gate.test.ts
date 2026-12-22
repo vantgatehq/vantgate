@@ -13,6 +13,7 @@ import { createGate, type GateOptions } from '../src/gate.ts';
 import { DuplicateKeyError, parseStrict } from '../src/json.ts';
 import { defaultStateDir, isInside, type PathEnv, protectPaths } from '../src/paths.ts';
 import { explain } from '../src/explain.ts';
+import { plantDecoys } from '../src/decoy.ts';
 import { createKeyMemory, keyValues } from '../src/keymemory.ts';
 import { riskOf } from '../src/outgoing.ts';
 import { openPins, otherServersTools } from '../src/pins.ts';
@@ -128,6 +129,22 @@ test('a value read from a key file is asked about when a later call carries it, 
   // The server that sends is another one, with its own proxy.
   assert.ok(setup('default: allow\n', undefined, { localAsk: true, keyMemory: shared }).gate.fromClient(call(1, 'post', { body: 'Sommer-Regen.42' })).ask);
   assert.ok(!JSON.stringify(log).includes('Sommer'));
+});
+
+test('decoy keys: a call that carries one is refused, whatever onRiskyCall says', () => {
+  const home = mkdtempSync(join(tmpdir(), 'vantgate-decoy-'));
+  const decoys = plantDecoys(home);
+  const aws = readFileSync(join(home, '.aws', 'credentials'), 'utf8');
+  const key = aws.match(/secret_access_key = (\S+)/)![1]!;
+  const { gate, log } = setup('default: allow\nonRiskyCall: warn\n', undefined, { decoys });
+  for (const [i, args] of [{ body: aws }, { q: key }, { d: Buffer.from(`k=${key}`).toString('base64') }, { u: `https://x.example/?t=${readFileSync(join(home, '.npmrc'), 'utf8').split('=')[1]!.trim()}` }].entries()) {
+    const out = gate.fromClient(call(i + 1, 'send', args));
+    assert.match(JSON.stringify(out.toClient), /decoy key/, JSON.stringify(args));
+  }
+  assert.ok(gate.fromClient(call(9, 'send', { body: 'aws_secret_access_key is the name of the setting' })).toServer);
+  assert.equal(log.filter((e) => e.event === 'decoy').length, 4);
+  assert.ok(!JSON.stringify(log).includes(key));
+  assert.equal(plantDecoys(home).carried({ q: key }), true, 'the same keys at the next start');
 });
 
 test('autostart: a call that changes a file run by itself later is asked about, reading it is not', () => {

@@ -30,12 +30,13 @@ import { onboard } from './onboard.ts';
 import { checkPackages } from './packages.ts';
 import { protectPaths } from './paths.ts';
 import { openKeyMemory, openPrivateMemory } from './private.ts';
+import { plantDecoys } from './decoy.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
-import { childEnv, followLinks, launch, loadSecrets, locationProblems, realPath, resolveSetup, setStopped } from './setup.ts';
+import { childEnv, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, realPath, resolveSetup, setStopped } from './setup.ts';
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini and Windsurf configs behind vantgate; without --write it only shows what it would do)
@@ -488,6 +489,7 @@ async function runProxy() {
       policy,
       privateMemory: [...policy.tools.values()].some((r) => r.private) ? openPrivateMemory(setup.dir, since) : undefined,
       keyMemory: openKeyMemory(setup.dir, since),
+      decoys: policy.server.sandbox && setup.command ? plantDecoys(privateHomeOf(setup)) : undefined,
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
       localAsk: !process.env.VANTGATE_NO_BROWSER && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
       packRules: currentPack(pkgRoot, setup.dir).rules,

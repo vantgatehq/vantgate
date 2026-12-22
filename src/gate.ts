@@ -32,6 +32,8 @@ export interface GateOptions {
   sharedTaint?: { get(): boolean; set(): void };
   /** What tools marked `private` returned (see private.ts); shared with the other proxies like the taint. */
   privateMemory?: PrivateMemory;
+  /** The decoy keys in the sandbox's home folder (see decoy.ts): a call that carries one is refused. */
+  decoys?: KeyMemory;
   /** Values read from key files (see keymemory.ts), shared like privateMemory. */
   keyMemory?: KeyMemory;
   /** Tool names other servers in the same state folder already offer (tool shadowing check). */
@@ -131,6 +133,7 @@ const CHANGES: Why = {
   note: 'The server does not say that this tool only reads.',
   refuse: 'this tool may change things and needs the user\'s yes',
 };
+const DECOY = 'it carries a decoy key that Vantgate put in the sandbox, which no tool needs: something is collecting keys';
 const RISKS: Record<Risk | 'read-key', Why> = {
   'read-key': { once: true, reason: 'carries a key read from a file', note: 'This call carries a value that a tool read from a file where keys are kept.', refuse: 'it carries a value that was read from a file where keys are kept' },
   secret: { once: true, reason: 'carries a key or password', note: 'This call carries what looks like a key or password.', refuse: 'its arguments carry what looks like a key or password' },
@@ -149,7 +152,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), decoys, otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
@@ -286,6 +289,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       tool = name;
       const rule = policy.tools.get(name);
       let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (rule?.sink && isTainted() ? TAINTED : undefined);
+      if (!reason && decoys?.carried((params as Json).arguments)) {
+        reason = DECOY;
+        audit({ event: 'decoy', tool });
+      }
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
       let why: Why | undefined = carries ? CARRIES : undefined;
       if (!reason && !why && !rule?.risky) {

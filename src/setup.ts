@@ -139,11 +139,14 @@ const BASE_ENV: Record<string, string[]> = {
   other: ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TZ'],
 };
 
+/** The sandbox's home folder for this server, kept between starts. */
+export const privateHomeOf = (s: Setup) => join(s.dir, 'sandbox', basename(s.pinsFile, '.json'));
+
 /** How to start the server: as given, or inside the sandbox when the policy asks for it. */
 export function launch(s: Setup, policy: Policy, env: Record<string, string>): Launch {
   const plain = { command: s.command!, args: s.commandArgs, env };
   if (!policy.server.sandbox) return plain;
-  const privateHome = join(s.dir, 'sandbox', basename(s.pinsFile, '.json'));
+  const privateHome = privateHomeOf(s);
   return sandboxed(policy.server.sandbox, plain, { platform: s.penv.platform, home: s.penv.home, cwd: s.penv.cwd, own: [s.dir, s.policyFile], privateHome });
 }
 
