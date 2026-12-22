@@ -162,6 +162,18 @@ test('cli: bug-report includes the checks and audit entries but no secrets or ar
   assert.doesNotMatch(out, /super-secret-value-123|very\/private|"prev"/);
 });
 
+test('cli: doctor says at once when the server stops before it answers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: deny\n');
+  const started = Date.now();
+  const p = spawn(process.execPath, [CLI, 'doctor', '--dir', dir, '--', process.execPath, '-e', 'process.exit(3)'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  p.stdout.on('data', (d) => (out += d));
+  await once(p, 'close');
+  assert.match(out, /the server stopped with exit code 3 before it answered/);
+  assert.ok(Date.now() - started < 15_000, 'it does not wait out the 20 seconds');
+});
+
 test('cli: doctor talks to servers of both protocol eras', async () => {
   for (const modern of [true, false]) {
     const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));

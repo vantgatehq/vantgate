@@ -110,6 +110,9 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   return failed ? 1 : 0;
 }
 
+// Commands that download a package before they start it.
+const RUNNER = /(^|[\\/])(npx|bunx|pnpx|uvx|pipx)(\.(cmd|exe|ps1))?$/i;
+
 async function probe(s: Setup, policy: Policy, say: (level: Level, text: string) => void) {
   let env: Record<string, string>;
   let secrets: Map<string, string>;
@@ -126,6 +129,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   const gate = createGate({ policy, pins, audit: () => {}, otherTools, remote: Boolean(s.url) });
   const replies = new Map<number, { raw: unknown; passed?: string }>();
   let wake: () => void = () => {};
+  let gone: string | undefined;
   const onLine = (line: string) => {
     try {
       const raw = JSON.parse(line);
@@ -152,7 +156,9 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       return say('fail', (e as Error).message);
     }
     const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'ignore'], env: start.env, cwd: start.cwd });
-    child.on('error', () => {});
+    child.on('error', () => (gone = 'could not be started'));
+    // A little later, so that what the server printed last is read first.
+    child.on('exit', (code) => setTimeout(() => ((gone = `stopped with exit code ${code}`), wake()), 300));
     new LineReader(child.stdout, policy.limits.maxMessageBytes, () => {}).on('line', onLine);
     sendLine = (line) => child.stdin.write(line + '\n');
     stop = () => child.kill();
@@ -161,7 +167,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     const out = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     if (out.toServer) sendLine(out.toServer);
     const deadline = Date.now() + waitMs;
-    while (!replies.has(id) && Date.now() < deadline) await new Promise<void>((r) => ((wake = r), setTimeout(r, 200)));
+    while (!replies.has(id) && !gone && Date.now() < deadline) await new Promise<void>((r) => ((wake = r), setTimeout(r, 200)));
     return replies.get(id);
   };
   try {
@@ -175,7 +181,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     let info: Info | undefined = (discover?.raw as { result?: { _meta?: Record<string, Info> } })?.result?._meta?.['io.modelcontextprotocol/serverInfo'];
     if (!modern) {
       hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate-doctor', version: '0' } });
-      if (!hello) return say('fail', 'the server answered neither server/discover nor initialize within 20 seconds');
+      if (!hello) return say('fail', gone ? `the server ${gone} before it answered; run its command by hand to see what it prints${RUNNER.test(s.command ?? '') || s.commandArgs.some((a) => RUNNER.test(a)) ? ' (a package runner such as npx downloads on the first start, and a download that was cut off leaves a broken cache)' : ''}` : 'the server answered neither server/discover nor initialize within 20 seconds');
       info = (hello.raw as { result?: { serverInfo?: Info } }).result?.serverInfo;
     }
     say(

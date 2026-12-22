@@ -97,6 +97,8 @@ You need Node.js 22.18 or newer.
 npm install -g vantgate
 ```
 
+On Windows PowerShell, if `vantgate` is refused with "running scripts is disabled on this system", type `vantgate.cmd` instead, or use Command Prompt. MCP clients are not affected: `vantgate setup` writes a command that works.
+
 ## Quick start
 
 ```

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `vantgate doctor` says at once when the server stops before it answers, with its exit code, and no longer waits 20 seconds. For a package runner such as npx it adds that a download cut off on the first start leaves a broken cache.
+- Found by using 0.1.9 in Claude Code on Windows: the README says what to type when PowerShell refuses the `vantgate` script.
+
 ## 0.1.9 (beta, 2026-12-22)
 
 - `vantgate setup` without `--write` now works before Vantgate is installed (`npx vantgate setup`): it shows what it would do and says to install first.
