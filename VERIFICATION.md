@@ -370,7 +370,7 @@ the English documents, the command list) were tested on this computer, not in CI
 |---|---|
 | Windows 11, Node 24 | 211 tests passed, 0 failed; the 10 tests of the built package passed |
 | Linux (Debian 12 in a container, Node 24.24.0) | 208 passed, 0 failed, 4 skipped; the 10 tests of the built package passed |
-| macOS | not run locally; CI passed on macOS, Windows and Linux at commit 85df7cd (Node 22 and 24) |
+| macOS | not run locally; CI passed on macOS at commit 1f56f82 (Node 22 and 24). The three commits after it that make up 0.1.10 (the false-alarm fix, the Claude Desktop config path, the login token check) were not run on macOS: GitHub had no free macOS runner in two tries. They passed on Windows and Linux |
 
 The 4 skipped on Linux: the system keyring (none in the container), the Linux sandbox (no `bwrap`
 in the container), and the two Windows sandbox tests. The keyring and the Linux sandbox were last

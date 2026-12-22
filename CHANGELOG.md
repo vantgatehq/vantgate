@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.10 (beta, 2026-12-22)
+
 - Fixed: `vantgate login` refused access tokens that contain characters such as `:`, so the login to some real servers failed with 'no usable token (HTTP 200)'. Any token of visible ASCII is taken now; the message says why a token is refused.
 
 - `vantgate setup` and `vantgate audit --user` also find the config of the Microsoft Store build of Claude Desktop (`%LOCALAPPDATA%\Claude-Data\<id>\claude_desktop_config.json`).

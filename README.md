@@ -10,7 +10,9 @@ Vantgate speaks both protocol eras: servers that start with `initialize` (2025-1
 
 [한국어 README](README.ko.md)
 
-**New in 0.1.9:** package names an AI made up are refused before they install; `vantgate login` works with servers that ask for a login only on use, that need a client secret, or that later want more permissions; a network proxy the server is not told about is named with the fix; learning mode says when it is about to end; `npx vantgate setup` previews before you install. The policy file, the demo and the design document are now in English. All changes: [CHANGELOG.md](CHANGELOG.md).
+**New in 0.1.10:** fixes found by using 0.1.9 in real clients. `vantgate login` now works with servers whose tokens contain characters such as `:` (Notion's hosted server is one; 0.1.9 refused them, so please update); an ordinary sentence that was held back as an injection is let through; `vantgate setup` finds the Microsoft Store build of Claude Desktop; `vantgate doctor` says at once when a server stops before it answers.
+
+**In 0.1.9:** package names an AI made up are refused before they install; `vantgate login` works with servers that ask for a login only on use, that need a client secret, or that later want more permissions; a network proxy the server is not told about is named with the fix; learning mode says when it is about to end; `npx vantgate setup` previews before you install. The policy file, the demo and the design document are now in English. All changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Why you might want it
 
