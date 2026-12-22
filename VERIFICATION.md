@@ -311,6 +311,12 @@ One Windows PC, Node 26, a server that echoes text, every message through the ru
 - 300 calls of 1 MB to a server that reads nothing for 20 seconds: the proxy took up to 508 MB when it wrote without
   waiting, and up to 177 MB now. A client that reads nothing while 200 MB of answers wait: 116 MB, the same as before.
 
+Attacked again with fresh eyes (2026-12-22): of 17 ways to start a local server without naming its file, or through a
+shell, none was read before and all are now; of 40 more, written after that, 25 were read at first and 36 now. Nine
+ways to hide code from the reader (a false `pyvenv.cfg`, a link, padding, other encodings, `curl | sh`) worked before and none
+does now. The 103 packages above are still not flagged, and of 119 server commands in their documentation, started in a
+project folder, only `uv run ...` leads to reading that project. Not seen: `make`, and a program under `npx --prefix`.
+
 ## Made-up package names (2026-12-22)
 
 `installNames` was given 68 ways to write the install of one made-up package: 27 were read before, 67 now (`deno add`

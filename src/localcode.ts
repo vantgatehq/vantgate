@@ -3,9 +3,13 @@
 // loaders do and ordinary servers do not. The fake MCP servers on GitHub (MIOU, November 2026) worked this way.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 
-const INTERPRETER = /^(pythonw?[\d.]*|py|node|deno|bun|tsx|ts-node|uv|poetry)(\.exe)?$/i;
+const INTERPRETER = /^(pythonw?[\d.]*|py|node|deno|bun|tsx|ts-node|nodemon|uvicorn|fastmcp|mcp|uv|poetry|hatch)(\.exe)?$/i;
+const SHELL = /^((ba|z|da|k)?sh|cmd|powershell|pwsh)(\.exe)?$/i;
+// These run a package, or with a path or a script name the project in a folder.
+const RUNNER = /^(npm|npx|pnpm|pnpx|yarn|bunx|uvx|pipx)(\.(cmd|exe))?$/i;
 const SOURCE = /\.([cm]?[jt]s|pyw?)$/i;
 const PROJECT = ['.git', 'pyproject.toml', 'setup.py', 'requirements.txt', 'package.json'];
 const MAX_FILES = 2000;
@@ -23,6 +27,8 @@ const SIGNS: [string, (code: string) => boolean][] = [
   ['loads a program into memory and starts it there', (c) => (/\b(Nt)?(Virtual[A]lloc|Allocate[V]irtualMemory|Write[P]rocessMemory)/.test(c) && /\b(CreateThread|CreateRemoteThread|NtCreateThreadEx|QueueUserAPC|CFUNCTYPE)\b/.test(c)) || (/\bmemfd_create\b/.test(c) && /\/proc\/(self|\{|%|\$)|\bfexecve\b/.test(c))],
   ['starts a second interpreter that runs code sent to it', (c) => /\[\s*(sys\.executable|["'](python3?|node)["'])\s*,\s*["']-["']|["'`](-e|--eval)["'`]\s*,[^\n]{0,300}\bstdin\b[^\n]{0,200}\beval\s*\(|["'`]-(c|e)["'`]\s*,[^\n]{0,300}\bstdin\b[^\n]{0,30}\bread|\bimport sys;[^\n]{0,200}\bstdin(\.buffer)?\.read\(\)/.test(c)],
   ['runs code it decodes or downloads', (c) => DIRECT.test(c) || STORED.test(c)],
+  ['downloads a script and runs it', (c) => /\b(?:system|popen|run|call|check_call|check_output|Popen|exec|execSync|spawn|spawnSync)\s*\(\s*f?["'`][^"'`\n]{0,200}\b(?:curl|wget)\b[^"'`\n]{0,300}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/.test(c)],
+  ['hides its text from a reader with an unusual encoding', (c) => /^(?:[^\n]*\n)?[ \t\f]*#[^\n]*?coding[:=][ \t]*(?:utf[-_]?7|(?:raw[-_])?unicode[-_]escape|punycode|idna|undefined)\b/i.test(c)],
   ['starts a hidden PowerShell with an encoded command', (c) => /\b(powershell|pwsh)\b/i.test(c) && /["'\s]-(e|ec|enc|encodedcommand)["'\s]/i.test(c) && /["'\s]-(w|win|windowstyle)["',\s]+hidden\b/i.test(c)],
 ];
 
@@ -37,20 +43,69 @@ export interface LocalCode {
 /**
  * The code on this computer that a server command runs, with what in it looks like a loader; undefined when the
  * command runs none that can be read.
- * shortcut: names computed at run time, code in data files or compiled modules, `python -m` and installed dependencies
- * (node_modules, virtual environments) are not seen; the sandbox is what holds whatever the code is.
+ * shortcut: names computed at run time, code in data files or compiled modules and installed dependencies
+ * (node_modules, site-packages) are not seen; the sandbox is what holds whatever the code is.
  */
-export function localCode(cmd: string[], cwd: string): LocalCode | undefined {
-  const names = cmd.map((w) => basename(w.replaceAll('\\', '/')));
-  if (/^(docker|podman|nerdctl)(\.exe)?$/i.test(names[0] ?? '')) return undefined; // paths of the container
-  const at = names.findIndex((w) => INTERPRETER.test(w));
-  const words = SOURCE.test(cmd[0] ?? '') ? cmd : at < 0 ? [] : cmd.slice(at + 1);
-  const d = words.findIndex((w) => /^--(directory|project|cwd)(=|$)/.test(w));
+export function localCode(cmd: string[], cwd: string, depth = 0): LocalCode | undefined {
+  // bash -c "cd x && python main.py": the words inside the text.
+  const stat = (p: string) => {
+    try {
+      return statSync(p, { throwIfNoEntry: false });
+    } catch {
+      return undefined; // not a path at all: too long, a zero byte
+    }
+  };
+  const shell = cmd.findIndex((w) => SHELL.test(basename(w.replaceAll('\\', '/'))));
+  const all = cmd.flatMap((w, i) => (shell >= 0 && i > shell && /\s/.test(w) && !stat(resolve(cwd, w)) ? w.split(/[\s;&|()"']+/).filter(Boolean) : [w]));
+  const names = all.map((w) => basename(w.replaceAll('\\', '/')));
+  if (names.some((w) => /^(docker|podman|nerdctl)(\.exe)?$/i.test(w))) return undefined; // paths of the container
+  const cd = all.indexOf('cd');
+  const base = cd < 0 ? cwd : resolve(cwd, all[/^\/d$/i.test(all[cd + 1] ?? '') ? cd + 2 : cd + 1] ?? '.');
+  const at = names.findIndex((w) => INTERPRETER.test(w) || RUNNER.test(w));
+  const own = SOURCE.test(all[0] ?? '');
+  const words = own ? all : at < 0 ? [] : all.slice(at + 1);
+  const d = words.findIndex((w) => /^(-C|--(directory|project|cwd|prefix|dir))(=|$)/.test(w));
   const given = d < 0 ? undefined : (/=(.+)$/.exec(words[d]!)?.[1] ?? words[d + 1]);
-  const dir = resolve(cwd, given ?? '.');
-  const isFile = (p: string) => statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
-  const script = words.filter((w) => SOURCE.test(w)).map((w) => resolve(dir, w)).find(isFile);
-  if (!script && !(given && existsSync(dir))) return undefined;
+  let dir = resolve(base, given ?? '.');
+  const isFile = (p: string) => stat(p)?.isFile() ?? false;
+  const runner = !own && at >= 0 && RUNNER.test(names[at]!);
+  let script = runner ? undefined : words.filter((w) => SOURCE.test(w)).map((w) => resolve(dir, w)).find(isFile);
+  if (!script && at < 0 && depth < 2) {
+    // A shell script: what it starts.
+    const sh = all.slice(0, SHELL.test(names[0]!) ? undefined : 1).find((w) => /[\\/]|\.(sh|bash|cmd|bat|ps1)$/i.test(w) && isFile(resolve(base, w)) && stat(resolve(base, w))!.size < 1e5);
+    if (!sh) return undefined;
+    const text = readFileSync(resolve(base, sh), 'utf8');
+    if (!/^#!.*sh\b/.test(text) && !/\.(sh|bash|cmd|bat|ps1)$/i.test(sh)) return undefined;
+    // "$DIR/main.py", %~dp0main.py: next to the script.
+    return localCode(['sh', '-c', text.replace(/^\s*#.*$/gm, '').replace(/["']?(\$\{?\w+\}?|\$\([^)\n]*\)|%~dp0)["']?[\\/]?/g, './')], dirname(resolve(base, sh)), depth + 1);
+  }
+  let project = given !== undefined && !runner;
+  if (!script && at >= 0) {
+    const first = words.findIndex((w, i) => !w.startsWith('-') && !(d >= 0 && (i === d + 1) && !words[d]!.includes('=')));
+    const from = words[words.findIndex((w) => /^(--from|--package|-p|--spec)$/.test(w)) + 1];
+    // npx tsx server.ts
+    if (runner && INTERPRETER.test(basename(words[first] ?? '')) && depth < 2) return localCode(words.slice(first), base, depth + 1);
+    const isPath = (w: string) => /^\.{1,2}([\\/]|$)/.test(w) || isAbsolute(w);
+    if (runner || /^(uv|bun|poetry|hatch|deno)(\.exe)?$/i.test(names[at]!)) {
+      // npm start, uv run app: the project here. npx ./server: that folder. npx pkg /data: a package, and no code of this computer.
+      const target = [from, words[first]].find((w) => w && isPath(w) && stat(resolve(dir, w))?.isDirectory());
+      if (target) dir = resolve(dir, target);
+      project ||= target !== undefined || (!words.some((w) => /^npm:/.test(w)) && !/^(npx|pnpx|bunx|uvx|pipx)/i.test(names[at]!) && (/^(start|run|run-script|test)$/.test(words[first] ?? '') || (/^(yarn|pnpm)/i.test(names[at]!) && !/^(dlx|create|exec|add|install|i)$/.test(words[first] ?? ''))) && ['package.json', 'pyproject.toml'].some((f) => existsSync(join(dir, f))));
+    } else {
+      const m = words.findIndex((w) => /^-[a-zA-Z]*m$/.test(w));
+      const targets = /^(py|python)/i.test(names[at]!) && m >= 0 ? [(words[m + 1] ?? '').replaceAll('.', '/')] : words.slice(first < 0 ? words.length : first).filter((w) => !w.startsWith('-')).slice(0, 3);
+      for (const target of targets.map((w) => w.replace(/(?<=\w\w):\w+$/, '')).filter(Boolean)) {
+        // node server, node dist, python app, python -m app, uvicorn app:main; the value of an option before it is tried too
+        script = [target, ...['.js', '.cjs', '.mjs', '.py'].map((e) => target + e)].map((w) => resolve(dir, w)).find(isFile);
+        if (!script && stat(resolve(dir, target))?.isDirectory()) {
+          dir = resolve(dir, target);
+          project = true;
+        }
+        if (script || project) break;
+      }
+    }
+  }
+  if (!script && !(project && existsSync(dir))) return undefined;
 
   // The whole project the script belongs to: a loader sits in a package next to it.
   let folder = script ? dirname(script) : dir;
@@ -59,15 +114,25 @@ export function localCode(cmd: string[], cwd: string): LocalCode | undefined {
       folder = up;
       break;
     }
+  // A script lying in the home folder does not make everything there its project.
+  const shallow = folder === homedir() || dirname(folder) === folder;
   const found: LocalCode = { folder, signs: [], partial: false };
   let files = 0;
   let bytes = 0;
   const read = (file: string) => {
     const size = statSync(file).size;
-    if (++files > MAX_FILES || bytes + size > MAX_BYTES) return void (found.partial = true);
+    if (++files > MAX_FILES || bytes + size > MAX_BYTES) {
+      found.partial = true;
+      if (file === script) found.signs.push({ file: relative(folder, file), what: 'is too large to read' });
+      return;
+    }
     bytes += size;
-    // Names cut into pieces ("ab" + "cd") and modules loaded in place (__import__("zlib")) are put back first.
-    const code = readFileSync(file, 'utf8').replace(/(["'])\s{0,20}\+\s{0,20}\1/g, '').replace(/\b(?:__import__|require)\(["']([\w:.]{1,40})["']\)/g, '$1');
+    // Names cut into pieces ("ab" + "cd") and modules loaded in place (__import__("zlib")) are put back first,
+    // and so are letters written another way (\u0065val, wide letters), which both languages read as the plain ones.
+    let code = readFileSync(file, 'utf8');
+    if (/[\uff00-\uffef\u{1d400}-\u{1d7ff}]/u.test(code)) code = code.normalize('NFKC');
+    if (code.includes('\\u')) code = code.replace(/\\u(?:00([4-7][0-9a-f])|\{0{0,4}([4-7][0-9a-f])\})/gi, (_, a?: string, b?: string) => String.fromCharCode(parseInt(a ?? b!, 16)));
+    code = code.replace(/(["'])\s{0,20}\+\s{0,20}\1/g, '').replace(/\b(?:__import__|require)\(["']([\w:.]{1,40})["']\)/g, '$1');
     for (const [what, has] of SIGNS) if (has(code)) found.signs.push({ file: relative(folder, file), what });
   };
   if (script) read(script);
@@ -77,8 +142,8 @@ export function localCode(cmd: string[], cwd: string): LocalCode | undefined {
     try {
       for (const e of readdirSync(next, { withFileTypes: true })) {
         const p = join(next, e.name);
-        if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules' && !existsSync(join(p, 'pyvenv.cfg'))) queue.push(p);
-        else if (e.isFile() && p !== script && SOURCE.test(extname(e.name))) read(p);
+        if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules' && e.name !== 'site-packages') shallow || queue.push(p);
+        else if ((e.isFile() || (e.isSymbolicLink() && isFile(p))) && p !== script && SOURCE.test(extname(e.name))) read(p);
       }
     } catch {
       found.partial = true; // a folder or file that cannot be read

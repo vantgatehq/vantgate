@@ -177,7 +177,7 @@ export function packageFacts(cwd?: string, doFetch: typeof fetch = fetch) {
       const all = allNames(args, cwd);
       listed.clear();
       if (all.length) listed.set(JSON.stringify(args), all);
-      const todo = all.filter((w) => !known.has(key(w)));
+      const todo = all.filter((w) => (known.get(key(w)) ?? 'unknown') === 'unknown');
       await Promise.all(todo.slice(0, MOST).map(async (w) => known.set(key(w), await lookUp(doFetch, w))));
     },
   };

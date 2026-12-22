@@ -172,6 +172,9 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
+/** A name for the question: a line break in it would look like a line of vantgate's own. */
+const oneLine = (s: string, max: number) => ((t) => (t.length > max ? `${t.slice(0, max)}...` : t))(visible(JSON.stringify(s).slice(1, -1)));
+
 /**
  * The question for a call that needs a yes. A client may show only its first lines and cut long ones, so the tool
  * name comes first and the arguments shortest first: an address or a path is not pushed out of sight by a long text.
@@ -182,7 +185,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
 const ADDRESS = /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s"'\\<>]{1,200}|[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/gi;
 export function askText(name: string, args: unknown, note?: string): string {
   const rows = Object.entries(typeof args === 'object' && args !== null && !Array.isArray(args) ? args : { arguments: args })
-    .map(([k, v]) => ({ k: visible(k).slice(0, 60), s: visible(JSON.stringify(v) ?? 'null') }))
+    .map(([k, v]) => ({ k: oneLine(k, 60), s: visible(JSON.stringify(v) ?? 'null') }))
     .sort((a, b) => a.s.length - b.s.length);
   const lines: string[] = [];
   let used = 0;
@@ -193,13 +196,13 @@ export function askText(name: string, args: unknown, note?: string): string {
     const inside = s.length <= 220 ? [] : [...new Set([...s.matchAll(ADDRESS)].filter((m) => m.index + m[0].length > 120 && m.index < s.length - 60).map((m) => m[0].slice(0, 80)))];
     const named = inside.length ? `\n  addresses in the part not shown: ${inside.slice(0, 5).join(' ')}${inside.length > 5 ? ` and ${inside.length - 5} more` : ''}` : '';
     const line = `${k}: ${s.length <= 220 ? s : `${s.slice(0, 120)} [... ${s.length - 180} characters not shown ...] ${s.slice(-60)}`}${named}`;
-    cut ||= s.length > 220;
+    cut ||= s.length > 220 || k.endsWith('...');
     lines.push(line);
     used += line.length;
   }
   if (rows.length) lines.push(`[${rows.length} more ${rows.length === 1 ? 'argument' : 'arguments'} not shown: ${rows.slice(0, 8).map((r) => r.k).join(', ')}${rows.length > 8 ? ', ...' : ''}]`);
   const unsure = cut || rows.length ? '\nPart of the arguments is not shown here. Say no if you cannot tell what this call does.' : '';
-  return `vantgate: allow the tool "${visible(name).slice(0, 80)}" to run?${note ? ` ${note}` : ''}\n${lines.join('\n') || '(no arguments)'}${unsure}`;
+  return `vantgate: allow the tool "${oneLine(name, 80)}" to run?${note ? ` ${note}` : ''}\n${lines.join('\n') || '(no arguments)'}${unsure}`;
 }
 
 export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {

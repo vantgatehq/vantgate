@@ -602,6 +602,7 @@ async function runProxy() {
       if (!boxed) throw new Error(`${what}, so it was not started. If you have read that code and trust it, set server.sandbox in the policy to run it shut in, or server.malwareCheck: false to run it as it is.`);
       console.error(`vantgate: ${what}. It runs in the sandbox.`);
     }
+    if (local?.partial && !local.signs.length) console.error(`vantgate: the server's code in ${local.folder} was too large to read completely; nothing in the part that was read looks like a malware loader.`);
     const loose = command ? unpinnedPackage([command, ...commandArgs]) : undefined;
     if (loose) {
       audit({ event: 'server', decision: policy.server.requirePinned ? 'block' : 'warn', reason: 'server package not pinned to an exact release' });

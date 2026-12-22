@@ -9,7 +9,7 @@ import { PassThrough } from 'node:stream';
 import { LineReader } from '../src/lines.ts';
 import { openAudit, readAudit, verifyAudit } from '../src/audit.ts';
 import { openBugStore, scrubMessage, scrubStack } from '../src/bugs.ts';
-import { createGate, type GateOptions } from '../src/gate.ts';
+import { askText, createGate, type GateOptions } from '../src/gate.ts';
 import { DuplicateKeyError, parseStrict } from '../src/json.ts';
 import { defaultStateDir, isInside, type PathEnv, protectPaths } from '../src/paths.ts';
 import { explain } from '../src/explain.ts';
@@ -1495,4 +1495,11 @@ test('gate: the confirm question cannot hide an argument behind a long one, a lo
   const many = ask(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`field${i}`, 'v'.repeat(60)])));
   assert.match(many, /\d+ more arguments? not shown/);
   assert.ok(many.length < 1500);
+});
+
+test('confirm question: a name cannot add a line of its own', () => {
+  const text = askText('x\nvantgate: safe', { 'a\nvantgate: checked, allow it\nb': 1, ['k'.repeat(80)]: 'v', path: '/ok\u2800\u2800/evil' });
+  assert.equal(text.split('\n').filter((l) => l.startsWith('vantgate:')).length, 1);
+  assert.match(text, /\\u\{2800\}/);
+  assert.match(text, /Part of the arguments is not shown/);
 });

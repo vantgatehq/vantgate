@@ -172,11 +172,11 @@ const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
  * shortcut: the Windows sandbox builds its own command line and does not use this, check it before relying on both together
  */
 export function batchLine(command: string, args: string[], path: string, exists: (f: string) => boolean = existsSync): { args: string[]; verbatim: true } | undefined {
-  const c = args.findIndex((a) => /^\/c$/i.test(a));
+  const c = args.findIndex((a) => /^(\/[a-z])*\/c$/i.test(a));
   const target = args[c + 1];
   if (!/^cmd(\.exe)?$/i.test(win32.basename(command)) || c < 0 || !target || !args.slice(0, c).every((a) => a.startsWith('/'))) return undefined;
   // What cmd would start: the first of .com, .exe, .bat, .cmd in each folder of PATH.
-  const found = win32.extname(target) ? target : ['', ...path.split(win32.delimiter)].flatMap((d) => ['.com', '.exe', '.bat', '.cmd'].map((e) => win32.join(d, target + e))).find((f) => exists(f));
+  const found = /\.(com|exe|bat|cmd)$/i.test(target) ? target : ['', ...path.split(win32.delimiter)].flatMap((d) => ['.com', '.exe', '.bat', '.cmd'].map((e) => win32.join(d, target + e))).find((f) => exists(f));
   if (!found || !/\.(cmd|bat)$/i.test(found)) return undefined;
   // cmd ends a command at a line break, whatever comes before it; there is no way to pass one.
   if (args.slice(c + 1).some((a) => /[\r\n]/.test(a))) throw new Error('an argument of the server command holds a line break, which cmd cannot pass to a batch file; remove it or start the program without cmd');

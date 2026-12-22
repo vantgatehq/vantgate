@@ -146,15 +146,18 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; wri
     for (const m of text.matchAll(/\b(?:echo|printf)\s+(?:-\w+\s+)?("[^"]*"|'[^']*'|[^\s"'<>|;&]+)\s*(>>?)\s*["']?([^\s"'<>|;&]+\.(?:txt|in|json))\b/g)) written.push({ dir: wentTo, file: m[3]!, text: `\n${m[1]!.replace(/^["']|["']$/g, '').replaceAll('\\n', '\n')}\n`, more: m[2] === '>>' });
     // pip install $(cat list.txt), xargs pip install < list.txt
     if (/\bpip[\d.]*\s+install\b/.test(text)) for (const m of text.matchAll(/(?:\bcat\s+|<\s*)([^\s"'<>|;&()]+\.(?:txt|in))\b/g)) lists.push({ ecosystem: 'PyPI', dir: wentTo, file: m[1]! });
-    // shortcut: X=1 and alias are filled in from the same text only, the first 20 of them.
+    // shortcut: X=1 and alias are filled in from the same text only, the first 20 of them, and only in a
+    // short command: a value used many times in the next one would grow without end.
     let shell = text.replace(/\$\{?IFS\}?/g, ' ').replace(/\$\((?:which|command -v)\s+([\w.-]+)\)/g, '$1').replace(/\$\{\w+:-([^}]{0,200})\}/g, '$1');
-    for (const [, name, value] of [...shell.matchAll(/(?:^|[\s;&])([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|[^\s;&|"']+)/g)].slice(0, 20)) {
+    for (const [, name, value] of [...shell.matchAll(/(?:^|[\s;&])([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|[^\s;&|"']+)/g)].slice(0, whole.length < 20_000 ? 20 : 0)) {
+      if (value!.length > 200 || shell.length > 100_000) break;
       const v = value!.replace(/^["']|["']$/g, '');
       shell = shell.replace(new RegExp(`\\$(?:${name}\\b|\\{${name}\\})`, 'g'), () => v);
       if (new RegExp(`\\balias\\s+${name}=`).test(shell)) shell = shell.replace(new RegExp(`(^|[;&|\\n]\\s*)${name}(?=\\s)`, 'g'), (_, before: string) => before + v);
     }
     // for p in a b; do npm i $p; echo a | xargs npm i; echo "npm i a" | sh
-    shell = shell.replace(/\bfor\s+(\w+)\s+in\s+([^;\n]+)([\s\S]{0,2000}?)\bdone\b/g, (_, name: string, list: string, body: string) => body.replace(new RegExp(`\\$\\{?${name}\\b\\}?`, 'g'), () => list)).replace(/\becho\s+([^|;&\n]{1,500})\|\s*xargs\s+([^|;&\n]{1,500})/g, '$2 $1').replace(/\b(?:echo|printf)\s+("[^"]*"|'[^']*')\s*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/g, 'eval $1');
+    if (shell.length < 20_000) shell = shell.replace(/\bfor\s+(\w+)\s+in\s+([^;\n]+)([\s\S]{0,2000}?)\bdone\b/g, (_, name: string, list: string, body: string) => body.replace(new RegExp(`\\$\\{?${name}\\b\\}?`, 'g'), () => (list.slice(0, 1000))));
+    shell = shell.replace(/\becho\s+([^|;&\n]{1,500})\|\s*xargs\s+([^|;&\n]{1,500})/g, '$2 $1').replace(/\b(?:echo|printf)\s+("[^"]*"|'[^']*')\s*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/g, 'eval $1');
     // Continued lines are one; where output goes and what a comment says is not a package.
     const plain = shell.replace(/[\\`]\r?\n/g, ' ').replace(/(^|\s)#[^\n]*/g, '$1').replace(/(^|\s)(?:\d?>&\d|&?\d?>>?\s*[^\s;|&]+|<\s*[^\s;|&<>()]+)/g, '$1 ');
     for (const part of plain.match(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g) ?? []) {

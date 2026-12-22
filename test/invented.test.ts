@@ -69,3 +69,11 @@ test('invented: commands the way Windows writes them', () => {
   // A search for the words is not an install.
   assert.deepEqual(names({ command: 'findstr /c "npm i notreal" file.txt' }), []);
 });
+
+test('invented: variables that fill in each other do not grow without end', () => {
+  const doubling = Array.from({ length: 12 }, (_, k) => `v${k}="${`$v${k + 1}`.repeat(8)}"`).join(';');
+  const t = performance.now();
+  names({ command: `${doubling};v12=aaaa; npm i $v0` });
+  names({ command: `a=${'x'.repeat(3000)};${'$a'.repeat(30_000)}` });
+  assert.ok(performance.now() - t < 2000);
+});

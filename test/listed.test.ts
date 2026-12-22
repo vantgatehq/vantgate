@@ -115,3 +115,12 @@ test('listed packages: a Rust project with a registry of its own', async () => {
   await project({ '.cargo/config.toml': '[registry]\ndefault = "corp"\n' }, (names) => assert.deepEqual(names('cargo add zz', { CARGO_HOME: '/nowhere' }), []));
   await project({ '.cargo/config.toml': '[source.crates-io]\nreplace-with = "corp"\n' }, (names) => assert.deepEqual(names('cargo add zz', { CARGO_HOME: '/nowhere' }), []));
 });
+
+test('listed packages: a registry that did not answer is asked again', async () => {
+  let up = false;
+  const facts = packageFacts(undefined, (async () => (up ? new Response('{}', { status: 404 }) : Promise.reject(new Error('down')))) as typeof fetch);
+  await facts.prepare({ command: 'npm i zz' });
+  up = true;
+  await facts.prepare({ command: 'npm i zz' });
+  assert.equal(facts.get({ ecosystem: 'npm', name: 'zz' }), 'missing');
+});

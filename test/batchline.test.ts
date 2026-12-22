@@ -47,3 +47,8 @@ test('batchLine: arguments reach a batch-file server unchanged and none runs as 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('batchLine: a dot in the name and switches written together do not get around it', () => {
+  assert.ok(batchLine('cmd', ['/c', 'my.tool', 'a&b'], 'C:\\bin', (f) => f.endsWith('my.tool.cmd'))?.verbatim);
+  assert.ok(batchLine('cmd', ['/d/c', 'npx', 'a&b'], 'C:\\bin', (f) => f.endsWith('npx.cmd'))?.verbatim);
+});
