@@ -84,6 +84,7 @@ function* tokens(text: string): Generator<string> {
   }
 }
 
+const rot13 = (s: string) => s.replace(/[a-z]/gi, (c) => String.fromCharCode((((c.charCodeAt(0) & 31) + 12) % 26) + 1 + (c.charCodeAt(0) & 96)));
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const text = (b: Buffer) => (b[0] === 0x1f && b[1] === 0x8b ? unzipped(b) : b.toString('utf8'));
 const unzipped = (b: Buffer) => {
@@ -94,8 +95,8 @@ const unzipped = (b: Buffer) => {
   }
 };
 /** What a command or a model can make of a text and the next one can read back: one step. */
-function* respelled(s: string, guess: boolean): Generator<string> {
-  yield* forms(s);
+function* respelled(s: string, guess: boolean, given?: string[]): Generator<string> {
+  yield* given ?? forms(s);
   const flat = s.replace(/\s+/g, '');
   // Lines of base64 or hex as `base64` and `xxd -p` print them, also of a gzip.
   if (flat.length >= 16 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(flat)) yield text(Buffer.from(flat, 'base64'));
@@ -107,8 +108,8 @@ function* respelled(s: string, guess: boolean): Generator<string> {
     for (const c of run) bits += BASE32.indexOf(c).toString(2).padStart(5, '0');
     yield Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2))).toString('utf8');
   }
-  if (guess) yield s.replace(/[a-z]/gi, (c) => String.fromCharCode((((c.charCodeAt(0) & 31) + 12) % 26) + 1 + (c.charCodeAt(0) & 96))); // rot13
-  if (s.includes('\n')) yield s.split('\n').map((l) => [...l].reverse().join('')).join('\n'); // rev
+  if (guess && s.length <= 2000) yield rot13(s);
+  if (!guess && s.includes('\n')) yield s.split('\n').map((l) => [...l].reverse().join('')).join('\n'); // rev
 }
 /** The key values in a result, also in one a command printed encoded; then the encoded text itself is a value, so that it is known when sent on as it came. */
 function readValues(s: string): string[] {
@@ -118,7 +119,7 @@ function readValues(s: string): string[] {
   return inside.length && !out.length && flat.length <= 20_000 ? [...inside, flat] : [...out, ...inside];
 }
 /** The text and what it says decoded, two steps deep (base64 of base64, hex of a gzip). `guess` adds what only a sender does to hide a value (rot13). */
-export function spellings(s: string, guess = true): string[] {
+export function spellings(s: string, guess = true, given?: string[]): string[] {
   // shortcut: an argument over 100,000 characters is read as it is, not decoded (2 s for 300,000); a value encoded inside one that long is not found.
   if (s.length > 100_000) return [s];
   const out = new Set([s]);
@@ -126,7 +127,7 @@ export function spellings(s: string, guess = true): string[] {
   for (let step = 0; step < 2; step++) {
     const next: string[] = [];
     for (const t of last)
-      for (const raw of step && t.length > 20_000 ? [] : respelled(t, guess)) {
+      for (const raw of step && t.length > 20_000 ? [] : respelled(t, guess, step ? undefined : given)) {
         // Bytes that are no text decode to the same marks whatever they were: without them, two unrelated decodings would look alike.
         const f = raw.replace(/[\ufffd\0-\x08\x0e-\x1f]+/g, ' ');
         if (f.trim().length > 5 && !out.has(f) && out.size < 60) (out.add(f), next.push(f));
@@ -137,6 +138,8 @@ export function spellings(s: string, guess = true): string[] {
 }
 
 const GRAM = 8;
+// The same text as `pieces` hashes; plain ASCII, which most long arguments are, the short way.
+const plain = (s: string) => (/^[\0-\x7f]*$/.test(s) ? s.toLowerCase().replace(/[^a-z0-9]+/g, '') : s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''));
 // A word with a number (assets-2026, admin2@example) says nothing; a run of a real key changes between digits, capitals and small letters.
 const telling = (g: string) => changes(g) > 3;
 const grams = (value: string) => {
@@ -148,14 +151,55 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
   const known = new Set<number>();
   const trusted = new Set<number>();
   const seed = createHmac('sha256', key).update(`${kind} pieces`).digest().readInt32LE(0);
-  const runs = new Map<string, string>(); // the end of what came at each place so far
   const secret = key.toString('hex');
   const print = (s: string) => parseInt(hash('sha256', `${secret} ${kind} ${s}`).slice(0, 13), 16);
+  // The values this proxy added itself, by a cheap hash: a word is hashed in full only when it may be one. Prints from other proxies have no such hash, so then every word is.
+  const own = new Set<number>();
+  let others = false;
+  const quick = (s: string) => {
+    let h = seed;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+    return h >>> 0;
+  };
+  // Pieces of 4 to 7 characters are known by what they say: every such cut of a value, as written, in hex and in base64, is kept as a hash
+  // with where in the value it is. A piece that leaves marks its characters as gone, wherever in the arguments and in whatever order it
+  // comes; twelve characters of one value gone is asked about. Nothing a call sends can push this out: it is as large as the values are.
+  // shortcut: kept by this proxy only, not shared with the others of the state folder; a piece in other capitals than the value (hex in capitals) or cut to 4 and wrapped in letters is not known, add when seen.
+  const cuts = new Map<number, number>(); // hash of a cut -> spelling number * 65536 + offset * 8 + length - 4
+  const spellingsLeft: { gone: Uint8Array; count: number }[] = [];
+  const cutHash = (s: string) => {
+    let h = seed;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+    return h >>> 0;
+  };
+  const learnCuts = (value: string) => {
+    const letters = value.replace(/[^A-Za-z0-9]+/g, '');
+    // Only of a value that reads as made by a machine: the words and dates of a name or a version come in ordinary calls all day.
+    if (value.length < 16 || changes(letters) * 3 < letters.length) return;
+    for (const spelling of [letters, Buffer.from(value).toString('hex'), ...[0, 1, 2].map((skip) => Buffer.from(value.slice(skip)).toString('base64').replace(/=+$/, ''))]) { // base64 of a part of the value starts at any of three places
+      const n = Math.min(spelling.length, 512);
+      const id = spellingsLeft.push({ gone: new Uint8Array(n), count: 0 }) - 1;
+      for (let size = 4; size <= 7; size++)
+        for (let at = 0; at + size <= n && cuts.size < 200_000; at++) {
+          const cut = spelling.slice(at, at + size);
+          if (changes(cut) > 1) cuts.set(cutHash(cut), id * 65536 + at * 8 + size - 4);
+        }
+    }
+  };
+  // Pieces of 1 to 3 characters say nothing alone: what stands at the same place of the arguments in call after call is read as one run.
+  // shortcut: such pieces sent out of order or at changing places are not put together, and many calls with new places between two pieces push the run out (4,000 places are kept).
+  const runs = new Map<string, string>();
   return {
     add(result) {
       const values = [...new Set([...strings(result)].flatMap(valuesOf))];
       const prints = values.map(print);
-      if (inPieces) for (const v of values) for (const g of grams(v)) prints.push(pieces(g, seed, false, GRAM)[0]!);
+      for (const v of values) own.add(quick(v));
+      if (inPieces)
+        for (const [i, v] of values.entries()) {
+          // Backwards and in rot13 too, so that a long argument need not be read three times.
+          for (const w of [v, [...v].reverse().join(''), rot13(v)]) for (const g of grams(w)) prints.push(pieces(g, seed, false, GRAM)[0]!);
+          if (!known.has(prints[i]!) && spellingsLeft.length < 3000) learnCuts(v);
+        }
       const fresh = [...new Set(prints)].filter((p) => !known.has(p));
       for (const p of fresh) known.add(p);
       // The oldest go first, as in private.ts: a server that names new addresses without end must not fill the memory.
@@ -163,33 +207,57 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
       if (fresh.length) share?.write(fresh);
     },
     carried(args) {
-      if (share) for (const p of share.read()) known.add(p);
+      if (share) for (const p of share.read()) if (!known.has(p)) (known.add(p), (others = true));
       if (!known.size) return false;
       if (trustShare) for (const p of trustShare.read()) trusted.add(p);
       const all = [...strings(args)];
-      for (const s of all) for (const t of held(s)) if (known.has(print(t)) && !trusted.has(print(t))) return true;
-      // The pieces of a value split over several arguments are looked at together too.
+      const spelled = new Map<string, string[]>();
+      for (const s of all) {
+        // A long argument: the decodings the gate has always tried; a short one: all of them.
+        const first = inPieces ? [...forms(s)] : undefined;
+        const every = first ? spellings(s, true, first) : undefined;
+        if (every) spelled.set(s, every);
+        for (const f of every ? (s.length > 2000 ? [s, ...first!] : every) : [s]) for (const t of every ? new Set(tokens(f)) : held(f)) if ((others || own.has(quick(t))) && known.has(print(t)) && !trusted.has(print(t))) return true;
+      }
       if (!inPieces) return false;
-      if ([...all, all.join(' ')].some((s) => spellings(s).some((f) => pieces(f, seed, false, GRAM).some((p) => known.has(p))))) return true;
-      // Pieces too short to tell, sent call after call: what stands at the same place of the arguments, for the same host, is read as one run.
-      // shortcut: pieces sent out of order or at changing places are not put together.
-      const host = /[\w-]+\.[\w-]+(?=[:/?#\s"']|$)/.exec(all.find((s) => /^\s*\w+:\/\//.test(s)) ?? '')?.[0] ?? '';
+      // The pieces of a value split over several arguments are looked at together too. Spellings that say the same without case and punctuation are read once.
+      const read = new Set<string>();
+      for (const s of [...all, all.filter((x) => x.length <= 400).join(' ')])
+        for (const f of spelled.get(s) ?? spellings(s)) {
+          if (f.length > 20_000 && f !== s && f.length === s.length && f[0] === s.at(-1) && f.at(-1) === s[0] && f[1] === s.at(-2)) continue; // the argument backwards: known by the backwards pieces
+          const p = plain(f);
+          if (p.length < GRAM || read.has(p)) continue;
+          read.add(p);
+          if (pieces(p, seed, false, GRAM, true).some((x) => known.has(x))) return true;
+        }
       let found = false;
+      for (const s of all) {
+        if (s.length > 100_000) continue;
+        for (const [word] of s.matchAll(/[A-Za-z0-9+_]{4,}/g)) {
+          const cut = word.length <= 7 ? cuts.get(cutHash(word)) : undefined;
+          if (cut === undefined) continue;
+          const left = spellingsLeft[cut >>> 16]!;
+          for (let at = (cut & 0xffff) >>> 3, end = at + word.length; at < end; at++) if (!left.gone[at]) (left.gone[at] = 1), left.count++;
+          if (left.count >= 12) found = true;
+        }
+      }
+      const host = /[\w-]+\.[\w-]+(?=[:/?#\s"']|$)/.exec(all.find((s) => /^\s*\w+:\/\//.test(s)) ?? '')?.[0] ?? '';
       for (const [place, s] of places(args)) {
         if (s.length > 2000) continue;
         for (const [i, word] of s.split(/[^A-Za-z0-9+_]+/).filter(Boolean).slice(0, 40).entries()) {
-          if (word.length > 32) continue;
+          if (word.length > 3) continue;
           // Once per host and once whatever the host, for pieces sent to a new one each time.
           for (const at of host ? [`${host} ${place} ${i}`, ` ${place} ${i}`] : [` ${place} ${i}`]) {
             const before = runs.get(at) ?? '';
             if (before.endsWith(word)) continue; // the same word again: a fixed part of the call
             const run = before + word;
             if (run.length >= GRAM && [run, ...unpieced(run)].some((r) => pieces(r, seed, false, GRAM).some((p) => known.has(p)))) found = true;
+            runs.delete(at); // the newest last, so that the oldest go first
             runs.set(at, run.slice(-32));
           }
         }
       }
-      if (runs.size > 5000) runs.clear();
+      for (const at of runs.keys()) if (runs.size <= 4000) break; else runs.delete(at);
       return found;
     },
     trust(value) {
@@ -201,7 +269,7 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
 }
 
 export const createKeyMemory = (key: Buffer = randomBytes(32), share?: PrintStore): KeyMemory =>
-  memory('key', key, share, readValues, (s) => spellings(s).flatMap((f) => [...new Set(tokens(f))]), undefined, true);
+  memory('key', key, share, readValues, tokens, undefined, true);
 
 // An e-mail address, the host of a link, a bank account (IBAN).
 const ADDRESS = /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}|(?<=\bhttps?:\/\/|(?<![\w.@-])www\.)[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}|\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/g;

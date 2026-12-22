@@ -37,8 +37,8 @@ function* leaves(v: unknown, key = '-'): Generator<[string, string | number]> {
 }
 
 /** Every 32-byte piece's hash, or with `winnow` only the smallest of each 17 in a row. `size` is for shorter pieces. */
-export function pieces(text: string, seed: number, winnow: boolean, size = PIECE): number[] {
-  const b = Buffer.from(text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), 'utf8');
+export function pieces(text: string, seed: number, winnow: boolean, size = PIECE, bare = false): number[] {
+  const b = Buffer.from(bare ? text : text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), 'utf8'); // `bare`: the caller has done this
   const out: number[] = [];
   let h1 = 0;
   let h2 = 0;
