@@ -25,7 +25,7 @@ function account() {
     chmodSync(join(bin, 'vantgate'), 0o755);
   }
   const state = join(home, 'state');
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), VANTGATE_HOME: state };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'), VANTGATE_HOME: state };
   const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path')!;
   env[pathKey] = bin + delimiter + env[pathKey];
   const [claude, desktop, cursor, , windsurf] = userFiles(home, process.platform, env) as [string, string, string, string, string];
@@ -90,6 +90,10 @@ test('setup: refuses when clients could not start vantgate, and keeps an existin
   const empty = account();
   writeFileSync(empty.claude, '{}');
   assert.match(empty.run('setup').out, /have no MCP servers yet[^]*claude mcp add/);
+  // The Microsoft Store build of Claude Desktop keeps its config in another place.
+  const storeDir = join(a.home, 'AppData', 'Local', 'Claude-Data', 'claude_abc123');
+  mkdirSync(storeDir, { recursive: true });
+  assert.equal(userFiles(a.home, 'win32', { LOCALAPPDATA: join(a.home, 'AppData', 'Local') }).at(-1), join(storeDir, 'claude_desktop_config.json'));
   const look = a.run('setup');
   assert.equal(look.code, 0, look.out);
   assert.match(look.out, /s: would be put behind vantgate[^]*Install it first \(npm install -g vantgate\), close your MCP clients/);

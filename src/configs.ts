@@ -3,7 +3,7 @@
 // A project's own config matters most: several IDEs start the servers it names as soon as the
 // folder is opened, so a cloned repository can run code on the developer's machine.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { checkServerUrl } from './http.ts';
 import { hasCredential } from './privacy.ts';
@@ -29,12 +29,21 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
       : platform === 'darwin'
         ? join(home, 'Library', 'Application Support', 'Claude')
         : join(home, '.config', 'Claude');
+  // The Microsoft Store build of Claude Desktop keeps its files under %LOCALAPPDATA%\Claude-Data\<package id>.
+  const store = platform === 'win32' ? join(env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Claude-Data') : undefined;
+  let storeIds: string[] = [];
+  try {
+    if (store) storeIds = readdirSync(store);
+  } catch {
+    // no Store build on this computer
+  }
   return [
     join(home, '.claude.json'),
     join(desktop, 'claude_desktop_config.json'),
     join(home, '.cursor', 'mcp.json'),
     join(home, '.gemini', 'settings.json'),
     join(home, '.codeium', 'windsurf', 'mcp_config.json'),
+    ...storeIds.map((id) => join(store!, id, 'claude_desktop_config.json')),
   ];
 }
 

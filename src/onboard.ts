@@ -82,6 +82,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
         }
     } catch (e) {
       lines.push(`  not changed: ${(e as Error).message}`);
+      servers++; // unread, so do not say there are none
     }
   }
   if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI and Windsurf)'], changed: false };
