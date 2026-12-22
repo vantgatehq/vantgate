@@ -1,27 +1,27 @@
-# 시연용 정책. demo/server.ts(가짜 업무 서버)에 맞춰 두었습니다.
+# The demo policy. It fits demo/server.ts, a fake office server.
 default: deny
 onInjection: block
 onToolChange: block
 
 server:
-  # 서버에 넘길 환경 변수. 그 밖의 환경 변수(클라우드 키, 토큰 등)는 서버에 가지 않습니다.
+  # Environment variables passed to the server. Nothing else (cloud keys, tokens and the like) reaches it.
   env: [DEMO_VERSION, DEMO_RUGPULL]
-  # secrets.env에서 읽어 서버에만 주고, 서버가 돌려주는 글에서는 가립니다.
+  # Read from secrets.env, given to the server only, and masked in what the server returns.
   secrets: [DEMO_API_TOKEN]
 
 limits:
   callTimeoutSeconds: 30
 
 tools:
-  # 노트 이름은 영문 소문자, 숫자, 하이픈만. "../" 같은 경로는 막힙니다.
+  # Note names are lower-case letters, digits and hyphens only. Paths such as "../" are blocked.
   read_note:
     args:
       name: { pattern: "^[a-z0-9-]+$" }
-  # 웹 페이지는 믿을 수 없는 입력입니다. 한 번 읽으면 이 세션은 "오염" 상태가 됩니다.
+  # A web page is input you cannot trust. Once one is read, this session is "tainted".
   fetch_page: { source: true }
-  # 밖으로 데이터를 보내는 도구. 오염된 세션에서는 막힙니다.
+  # A tool that sends data out. Blocked in a tainted session.
   send_email: { sink: true }
   whoami: {}
   get_weather: {}
-  # 운영 DB 쿼리는 항상 막습니다.
+  # Queries on the production database are always blocked.
   run_query: { action: deny }

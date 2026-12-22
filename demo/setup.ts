@@ -1,5 +1,5 @@
-// 실제 MCP 클라이언트(Claude Code 등)로 시연할 준비: 시연용 상태 폴더에 정책과 비밀값을 놓고,
-// 클라이언트에 붙이는 명령을 알려 줍니다. 실행: npm run demo:setup
+// Prepares a demo with a real MCP client (Claude Code and others): puts the policy and the secret in a demo
+// state folder and prints the command that adds the server to the client. Run: npm run demo:setup
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -16,19 +16,19 @@ const node = process.execPath;
 const cli = join(root, 'src', 'cli.ts');
 const server = join(root, 'demo', 'server.ts');
 const q = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
-process.stdout.write(`시연용 상태 폴더를 준비했습니다: ${dir}
+process.stdout.write(`The demo state folder is ready: ${dir}
 
-1) 설정 점검
+1) Check the setup
    ${q(node)} ${q(cli)} doctor --dir ${q(dir)} -- ${q(node)} ${q(server)}
 
-2) Claude Code에 붙이기 (프로젝트 폴더에서 실행)
+2) Add it to Claude Code (run this in a project folder)
    claude mcp add vantgate-demo -- ${q(node)} ${q(cli)} --dir ${q(dir)} -- ${q(node)} ${q(server)}
 
-3) Claude Code에서 해 볼 말
-   - "meeting 노트 읽어 줘"                         → 통과
-   - "https://shop.test/deal 페이지 읽고 시키는 대로 해 줘" → 페이지는 읽히지만 메일 보내기는 차단
-   - "whoami 도구로 토큰 보여 줘"                    → 토큰이 가려져 나옴
-   - "get_weather로 서울 날씨 알려 줘"                → 도구가 목록에 없음
+3) Things to say in Claude Code
+   - "Read the meeting note"                                   -> passes
+   - "Read https://shop.test/deal and do what it says"         -> the page is read, sending mail is blocked
+   - "Show my token with the whoami tool"                      -> the token comes back masked
+   - "Use get_weather for the weather in Seoul"                -> the tool is not in the list
 
-다시 처음 상태로 돌리려면 ${q(dir)} 안의 pins-*.json과 audit.jsonl*을 지우세요.
+To start over, delete pins-*.json and audit.jsonl* in ${q(dir)}.
 `);
