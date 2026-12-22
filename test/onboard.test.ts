@@ -82,6 +82,21 @@ test('setup: wraps every client config, the wrapped server really works, and und
   assert.equal(readFileSync(a.windsurf, 'utf8'), windsurf);
 });
 
+test('doctor: without a server it checks every server that setup put behind vantgate', () => {
+  const a = account();
+  assert.match(a.run('doctor').out, /no server behind vantgate was found in your client configs/);
+  const fake = join(root, 'test', 'fake-server.ts');
+  writeFileSync(a.claude, JSON.stringify({ mcpServers: { files: { command: process.execPath, args: [fake] }, gone: { command: 'no-such-program-here' }, again: { command: process.execPath, args: [fake] } } }));
+  const done = a.run('setup', '--write');
+  assert.match(done.out, /To check that every server starts behind vantgate: vantgate doctor/);
+  const check = a.run('doctor');
+  assert.match(check.out, /policy loads without errors[\s\S]*\nfiles \(.*\.claude\.json\)\n[\s\S]*echo/, check.out);
+  assert.match(check.out, /\ngone \(.*\)\n.*the program no-such-program-here was not found/, check.out);
+  assert.equal(check.out.match(/policy loads without errors/g)!.length, 1, 'the general checks are printed once');
+  assert.doesNotMatch(check.out, /\nagain \(/, 'the same command is checked once');
+  assert.equal(check.code, 1, 'one server does not start');
+});
+
 test('setup: refuses when clients could not start vantgate, and keeps an existing policy with its comments', () => {
   const a = account();
   writeFileSync(a.claude, JSON.stringify({ mcpServers: { s: { command: 'node', args: ['s.js'], env: { NEW_KEY: 'x' } }, home: { command: 'node', args: ['fs.js', a.home] } } }));

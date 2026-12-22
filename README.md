@@ -114,7 +114,7 @@ Setup leaves some servers as they are and says why: remote servers that send the
 
 ## Usage
 
-`vantgate setup --write` puts the servers of your clients behind Vantgate and starts learning mode. After a few days of normal use, `vantgate learn --write` turns what you used into a policy. `vantgate doctor` checks the setup, `vantgate activity` shows what was stopped and why, and `vantgate ui` opens a local page to switch protections on and off.
+`vantgate setup --write` puts the servers of your clients behind Vantgate and starts learning mode. After a few days of normal use, `vantgate learn --write` turns what you used into a policy. `vantgate doctor` checks the setup and starts each of those servers once to see that it answers, `vantgate activity` shows what was stopped and why, and `vantgate ui` opens a local page to switch protections on and off.
 
 What stays the same between versions is in [COMPATIBILITY.md](COMPATIBILITY.md). Everything else is in [USAGE.md](USAGE.md):
 

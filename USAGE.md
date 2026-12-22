@@ -56,7 +56,7 @@ The short version is in the [README](README.md). This page has every command in 
 
    A path, ref or name argument (`path`, `target`, `branch_name`, `revision`, `repo`, `files`, ...) that starts with `-` is blocked for every tool: a server that passes it to a command line such as git would read it as an option (`--output=...`, `--upload-pack=...`), which is how mcp-server-git was turned into command execution. Set `options: true` for an argument that may legitimately start with `-`.
 
-2. Check your setup. Given a server command, `doctor` starts the server briefly and shows which tools would be allowed, blocked or hidden. For allowed tools that take paths or URLs with no limit, it prints policy lines that add `under` (the folders in the server command) or `hosts`, to paste in place of those tools' lines. It writes nothing.
+2. Check your setup. Without a server command, `doctor` checks every server that `vantgate setup` put behind Vantgate in your client configs, one after the other. Given a server command, `doctor` starts the server briefly and shows which tools would be allowed, blocked or hidden. For allowed tools that take paths or URLs with no limit, it prints policy lines that add `under` (the folders in the server command) or `hosts`, to paste in place of those tools' lines. It writes nothing.
 
    ```
    vantgate doctor -- npx -y @modelcontextprotocol/server-filesystem@<version> /home/me/project

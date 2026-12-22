@@ -59,7 +59,7 @@ vantgate setup            # Claude, Cursor, Gemini CLI, Windsurf 설정에서 �
 vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-vantgate로 남음
 ```
 
-먼저 MCP 클라이언트를 닫고, 끝난 뒤 다시 켜세요. 정책이 없으면 학습 모드로 새로 만듭니다. 7일 동안(`--days`로 바꿈) 모든 도구가 그대로 동작하면서 기록되고, 다른 보호 기능은 모두 켜져 있습니다. 그 뒤 `vantgate learn`으로 제안을 보고 `vantgate learn --write`로 저장하세요. 되돌리려면 `vantgate setup --undo --write`.
+먼저 MCP 클라이언트를 닫고, 끝난 뒤 다시 켜세요. 그다음 `vantgate doctor`를 실행하면 감싼 서버를 하나씩 켜 보고 응답하는지 알려 줍니다. 정책이 없으면 학습 모드로 새로 만듭니다. 7일 동안(`--days`로 바꿈) 모든 도구가 그대로 동작하면서 기록되고, 다른 보호 기능은 모두 켜져 있습니다. 그 뒤 `vantgate learn`으로 제안을 보고 `vantgate learn --write`로 저장하세요. 되돌리려면 `vantgate setup --undo --write`.
 
 ## 사용
 

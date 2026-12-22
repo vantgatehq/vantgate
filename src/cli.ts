@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
-import { audit, unpinnedPackage, wrapConfig } from './configs.ts';
+import { audit, unpinnedPackage, wrapConfig, wrappedServers } from './configs.ts';
 import { explain } from './explain.ts';
 import { doctor } from './doctor.ts';
 import { feedbackUrl } from './feedback.ts';
@@ -43,7 +43,7 @@ const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini and Windsurf configs behind vantgate; without --write it only shows what it would do)
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
-  vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
+  vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate)
   vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
@@ -237,7 +237,17 @@ if (sub === 'init') {
     process.exitCode = 1;
   }
 } else if (sub === 'doctor') {
-  process.exitCode = await doctor(setup);
+  let code = await doctor(setup);
+  if (!setup.command && !setup.url) {
+    // Without a server it goes on to every server that setup put behind vantgate.
+    const servers = wrappedServers(homedir(), process.platform, process.env);
+    if (!servers.length) process.stdout.write('[info] no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to check one server\n');
+    for (const w of servers) {
+      process.stdout.write(`\n${w.name} (${w.file})\n`);
+      code = Math.max(code, await doctor(resolveSetup({ policy: args.values.policy, dir: args.values.dir, url: w.url }, w.inner), undefined, true));
+    }
+  }
+  process.exitCode = code;
 } else if (sub === 'export-log') {
   const log = readAudit(setup.auditFile);
   if (!log) fail(`no audit log at ${setup.auditFile}`);

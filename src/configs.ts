@@ -120,6 +120,24 @@ export function behindVantgate(spec: Json): { inner: string[]; url?: string } | 
   return { inner: dash >= 0 ? rest.slice(dash + 1) : [] };
 }
 
+/** The servers in the user's own client configs that are behind vantgate, each one once. shortcut: a --policy or --dir written in the config is not carried over, doctor checks them with its own. */
+export function wrappedServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { name: string; file: string; inner: string[]; url?: string }[] {
+  const found = new Map<string, { name: string; file: string; inner: string[]; url?: string }>();
+  for (const file of userFiles(home, platform, env)) {
+    let data: unknown;
+    try {
+      data = parseConfig(readFileSync(file, 'utf8')).data;
+    } catch {
+      continue; // not there, or not readable as a config: audit reports those
+    }
+    for (const { name, spec } of serversIn(data)) {
+      const w = behindVantgate(spec);
+      if (w && (w.url || w.inner.length)) found.set(w.url ?? JSON.stringify(w.inner), found.get(w.url ?? JSON.stringify(w.inner)) ?? { name, file, ...w });
+    }
+  }
+  return [...found.values()];
+}
+
 // npm installs these on Windows as .cmd files, which only start through a shell.
 const BATCH = /(^|[\\/])(npx|npm|pnpm|pnpx|yarn|corepack)(\.cmd)?$|\.(cmd|bat)$/i;
 

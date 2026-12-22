@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `vantgate doctor` without a server now checks every server that `vantgate setup` put behind Vantgate: it starts each one once and says whether it answers, and what to do when it does not (a program that is not installed, a login that is needed). `setup --write` points to it.
+
 - An error at start prints the reason only. Before, the whole list of commands followed it, which hid the reason in a client's log.
 - Windows: when the server command is `npx` or `npm` written without `cmd /c`, the error says how to write it.
 

@@ -22,10 +22,13 @@ const MARK: Record<Level, string> = { ok: '[ ok ]', warn: '[warn]', fail: '[FAIL
  * audit chain, and (when a server command is given) which of the server's tools would be
  * offered, hidden or blocked. Returns the exit code: 1 when anything failed.
  */
-export async function doctor(s: Setup, write: (line: string) => void = (l) => process.stdout.write(l + '\n')): Promise<number> {
+export async function doctor(s: Setup, write: (line: string) => void = (l) => process.stdout.write(l + '\n'), serverOnly = false): Promise<number> {
   let failed = false;
+  // With serverOnly the checks of the policy and the state folder were printed by an earlier call.
+  let quiet = serverOnly;
   // `doctor` is not the proxy, so its report goes to stdout (or to the bug report).
   const say = (level: Level, text: string) => {
+    if (quiet) return;
     if (level === 'fail') failed = true;
     write(`${MARK[level]} ${text}`);
   };
@@ -81,6 +84,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   if (!existsSync(s.auditFile)) say('info', 'no audit log yet');
   else say(log.ok ? 'ok' : 'fail', log.ok ? `audit log: ${log.lines} lines, hash chain intact` : `audit log broken at line ${log.brokenAt}: ${log.reason}`);
 
+  quiet = false;
   if (s.url) {
     const bad = checkServerUrl(s.url) ?? (await addressProblem(s.url, policy?.server.allowPrivateNetwork ?? false));
     say(bad ? 'fail' : 'ok', bad ? `--url: ${bad}` : `remote server: ${new URL(s.url).origin}`);
@@ -104,8 +108,6 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
       if (p.newHours !== undefined) say('warn', `${p.what} was published ${p.newHours} hours ago; hijacked releases are usually found within days`);
     }
     if (policy && !malicious) await probe(s, policy, say);
-  } else {
-    say('info', 'add "-- <server command>" to also check which tools the server would offer');
   }
   return failed ? 1 : 0;
 }
@@ -156,7 +158,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       return say('fail', (e as Error).message);
     }
     const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'ignore'], env: start.env, cwd: start.cwd });
-    child.on('error', () => (gone = 'could not be started'));
+    child.on('error', (e: NodeJS.ErrnoException) => ((gone = e.code === 'ENOENT' ? 'not found' : 'could not be started'), wake()));
     // A little later, so that what the server printed last is read first.
     child.on('exit', (code) => setTimeout(() => ((gone = `stopped with exit code ${code}`), wake()), 300));
     new LineReader(child.stdout, policy.limits.maxMessageBytes, () => {}).on('line', onLine);
@@ -183,6 +185,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     let info: Info | undefined = (discover?.raw as { result?: { _meta?: Record<string, Info> } })?.result?._meta?.['io.modelcontextprotocol/serverInfo'];
     if (!modern) {
       hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate-doctor', version: '0' } });
+      if (!hello && gone === 'not found') return say('fail', `the program ${s.command} was not found, so the server could not be started; check that it is installed and on the PATH`);
       if (!hello) return say('fail', gone ? `the server ${gone} before it answered; run its command by hand to see what it prints${RUNNER.test(s.command ?? '') || s.commandArgs.some((a) => RUNNER.test(a)) ? ' (a package runner such as npx downloads on the first start, and a download that was cut off leaves a broken cache)' : ''}` : 'the server answered neither server/discover nor initialize within 20 seconds');
       info = (hello.raw as { result?: { serverInfo?: Info } }).result?.serverInfo;
     }
