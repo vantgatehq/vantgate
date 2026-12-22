@@ -94,3 +94,15 @@ test('listed packages: the hook refuses, the proxy hands them to the gate', () =
     await remote.prepare({ command: 'npm install' });
     assert.deepEqual(remote.listed({ command: 'npm install' }), []);
   }));
+
+test('listed: a registry of your own named in the environment keeps the name here; the policy switch exists', async () => {
+  const { parsePolicy } = await import('../src/policy.ts');
+  const args = { command: 'npm i @corp/ui plainpkg' };
+  const names = (env: NodeJS.ProcessEnv) => allNames(args, process.cwd(), env).map((w) => w.name);
+  assert.deepEqual(names({}), ['@corp/ui', 'plainpkg']);
+  assert.deepEqual(names({ 'npm_config_@corp:registry': 'https://npm.corp.example/' }), ['plainpkg']);
+  assert.deepEqual(names({ npm_config_registry: 'https://npm.corp.example/' }), []);
+  assert.deepEqual(names({ npm_config_registry: 'https://registry.npmjs.org/' }), ['@corp/ui', 'plainpkg']);
+  assert.equal(parsePolicy('default: deny').server.packageCheck, true);
+  assert.equal(parsePolicy('server: { packageCheck: false }').server.packageCheck, false);
+});

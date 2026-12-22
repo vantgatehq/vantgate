@@ -32,8 +32,10 @@ function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read,
     const own = Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k]) || files.some((f) => f && /^\s*((extra-)?index-url\s*=|\[\[index\]\])/m.test(read(f)));
     return () => own;
   }
-  const rc = [...dirs, home].flatMap((d) => ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml'].map((f) => read(join(d, f)))).join('\n');
-  const own = [env.npm_config_registry, env.NPM_CONFIG_REGISTRY, ...[...rc.matchAll(/^\s*(?:registry|npmRegistryServer)\s*[=: ]\s*(.+)$/gm)].map((m) => m[1])].some((u) => u && !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u));
+  // npm also takes its settings from the environment (npm_config_@scope:registry) and from a file named there.
+  const fromEnv = Object.keys(env).flatMap((k) => (/^npm_config_(@[^:]+:)?registry$/i.test(k) && env[k] ? [`${k.slice(11)}=${env[k]}`] : []));
+  const rc = [...[...dirs, home].flatMap((d) => ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml'].map((f) => read(join(d, f)))), ...[env.npm_config_userconfig, env.NPM_CONFIG_USERCONFIG, env.npm_config_globalconfig].map((f) => (f ? read(f) : '')), ...fromEnv].join('\n');
+  const own = [...[...rc.matchAll(/^\s*(?:registry|npmRegistryServer)\s*[=: ]\s*(.+)$/gm)].map((m) => m[1])].some((u) => u && !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u));
   return (name) => own || (name.startsWith('@') && (rc.includes(`${name.split('/')[0]}:registry`) || /npmScopes:|\[install\.scopes\]/.test(rc)));
 }
 

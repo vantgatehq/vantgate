@@ -74,6 +74,8 @@ export interface Policy {
     requirePinned: boolean;
     /** Ask the public malware list about a package runner's package before starting it. Sends its name and version. */
     malwareCheck: boolean;
+    /** Ask the public registries whether a package a call installs exists. Off: no package name leaves this computer for that. */
+    packageCheck: boolean;
     /** Run the server in the system's sandbox (see sandbox.ts). */
     sandbox: Sandbox | undefined;
   };
@@ -208,7 +210,7 @@ export function parsePolicy(text: string): Policy {
       ...(tool.onInjection !== undefined && { onInjection: oneOf<Mode>(tool.onInjection, ['block', 'warn'], `tools.${name}.onInjection`) }),
     });
   }
-  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck', 'sandbox']);
+  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck', 'packageCheck', 'sandbox']);
   const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
@@ -228,6 +230,7 @@ export function parsePolicy(text: string): Policy {
       allowPrivateNetwork: bool(server.allowPrivateNetwork, 'server.allowPrivateNetwork'),
       requirePinned: bool(server.requirePinned, 'server.requirePinned'),
       malwareCheck: bool(server.malwareCheck ?? true, 'server.malwareCheck'),
+      packageCheck: bool(server.packageCheck ?? true, 'server.packageCheck'),
       sandbox: sandbox(server.sandbox),
     },
     limits: {

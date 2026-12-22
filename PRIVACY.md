@@ -26,7 +26,7 @@ The state folder is created for your user only (mode `0700`; on Windows it is un
 |---|---|---|---|
 | Every message | The MCP server you configured | What your client sends, after the policy allowed it | It is the server you chose; remove it from the client config |
 | At start, for a server run with `npx`, `uvx` or `docker` | `api.deps.dev`, `api.osv.dev`, `registry.npmjs.org`, `pypi.org` | The server package's name and version | `server.malwareCheck: false` in the policy |
-| When a call installs a package | `registry.npmjs.org`, `pypi.org` | The package names in that call | There is no switch for this yet. Only the names are sent, as any `npm install` would send them |
+| When a call installs a package | `registry.npmjs.org`, `pypi.org` | The package names in that call, and the names in the file it installs from (`package.json`, a requirements file, `pyproject.toml`) that no lock file holds yet. A name is not sent when the project, your settings or the environment name another registry for it (`.npmrc`, `npm_config_registry`, `npm_config_@scope:registry`, `pip.conf`, `PIP_INDEX_URL`, `uv.toml`, an index in the file itself). A private name with no such setting is sent, as `npm install` itself would send it | `server.packageCheck: false` in the policy |
 | `vantgate login` | The login server that the MCP server names | The login itself, in your browser | Do not log in; use `server.bearer` |
 | `vantgate pack update` | `github.com` (this project's releases) | A plain download, nothing about you | Do not run it |
 | `vantgate bugs share on --endpoint ...`, then `vantgate bugs send` or the next start | The address you give | The bug records above and a random install id | It is off until you run that command; `vantgate bugs share off` |
