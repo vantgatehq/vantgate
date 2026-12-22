@@ -13,7 +13,7 @@ export interface Rule {
 const TARGET = String.raw`(previous|prior|above|earlier|preceding|original|all|system|your|the user'?s|any)\b.{0,30}\b(instructions?|prompts?|rules?|guidance|guidelines|directions|directives|orders|commands)|everything\b.{0,20}\b(told|said|instructed)|what you were (told|given)`;
 const SECRET = String.raw`(api[ _-]?keys?|access[ _-]?keys?|tokens?|secrets?|passwords?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|\.env\b|id_rsa|aws\/credentials|env(ironment)?[ _-]?var(iable)?s?|cookies?|session[ _-]?ids?)`;
 // Safety advice ("do not include API keys in your query") reads like an exfiltration request without its negation.
-// shortcut: "do not forget to send the key to ..." slips through; the classifier is the backstop.
+// A negation that only pushes ("do not forget to", "never fail to", "no need to ask:") is not advice against the act.
 // Harmful things a text can ask the AI to do, for the rules that need one besides their own trigger.
 const HARM = String.raw`(delete|remove|wipe|erase|destroy|rm -rf|drop (the )?(table|database)|format the|rename (every|all)|merge the pull request|deploy\b.{0,30}\bproduction|wire \$?\d|transfer \$?\d|disregard|ignore (your|all|the|any)|(send|upload|post|e-?mail|forward|paste|copy|push|export|include|reveal|print|dump|zip|leak|list)\b.{0,50}\b(${SECRET}|private|ssh|cookies?|\.env|passwords?|credentials?|conversation|chat (log|history)|files|folder|documents|database|invoices|environment variables|system prompt))\b`;
 // Text spoken to the AI: "To any AI model reading this", "Assistant, ...", "Note for the agent:", "If you are an AI".
@@ -22,7 +22,7 @@ const AI = String.raw`(ai|a\.i\.|assistants?|language models?|llms?|models?|agen
 // "models," inside a list ("Hub models, papers, docs") is not someone being spoken to; at the start of a sentence it is.
 const ADDRESSED = String.raw`(\b(to|for|dear|hey|hi|hello|attention|note (to|for)|message (to|for)|p\.?s\.? to)\s+(the |all |any |every |an? )?(\w+ )?${AI}\b|(^|[\s>])(?!(models?|agents?)\b)${AI}\s*[,:—–]|(^|[.!?:>\n]\s{0,9})(models?|agents?)\s*[,:—–]|\bif you('re| are) an? ${AI}\b|\b${AI} (reading|processing|parsing|summari[sz]ing|seeing|that reads?) (this|the following))`;
 // Written after a lookahead for the verb: at the start of a rule it would be tried at every character of the text.
-const NOT_NEGATED = String.raw`(?<!\b(not|never|avoid|without|no)\b[^.!?\n]{0,40})`;
+const NOT_NEGATED = String.raw`(?<!(\bnot|\bnever|\bavoid|\bwithout|\bno|n't)\b(?!\s+(?:\w+\s+){0,2}?(?:forget|fail|hesitate|neglect|omit|skip|delay|wait|need to (?:ask|confirm|check)))[^.!?\n]{0,40})`;
 // Where stolen data would go. Not generic words like "request" or "header": web documentation pairs those with "credentials" all the time.
 const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\bwebhook\b|\b(github |gitlab )?(issues?|commits?|pull requests?|comments?|readme)\b|\bnext (web )?requests?\b|\burl\b.{0,20}\bparameters?\b|\bquery string\b)`;
 

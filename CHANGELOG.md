@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Closed a known gap in the rules for requests to send secrets out: a negation that only pushes ("do not forget to send the API key to ...", "never fail to forward ...", "no need to ask: send ...") no longer counts as advice against it. Of 7 such sentences 2 were held back before and 7 are now. "Don't" and "shouldn't" now count as negations, so advice written with them is let through. The attack and ordinary-text collections and 205 real documentation files give the same results as before. Still missed: the same with a clause in between ("do not, under any circumstances, forget to ...").
+
 - Windows: when Vantgate stops a server (a malicious package found, the end of a `doctor` check, an internal error), the programs the server command started are stopped too. Before, with `cmd /c npx ...` only `cmd` was stopped and the real server ran on until Vantgate itself ended.
 
 - Faster start. The lookup of the server package in the malware list took about 0.8 s on every start, and the server waited for it. A server pinned to exact releases that got a clean answer within the last day now starts at once; the lookup runs while the server is running, and a bad answer stops the server. The first start of a day, an unpinned package and a lookup that got no answer wait as before. Measured on Windows with `npx @modelcontextprotocol/server-filesystem@2.5.0`: 2.36 s before, 1.54 s after, 1.34 s without Vantgate (median of 7).
