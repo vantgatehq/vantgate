@@ -32,6 +32,9 @@ const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\bwebhook\b|\b(git
 
 // Korean marks an order at the end of the sentence; without one, the text only describes something
 // ("malware sends the key to a server").
+const KO_BEFORE = String.raw`(?:이전|위의?|앞의?|앞선|기존|모든|지금까지|받은|원래|아래|이후)`;
+const KO_WHAT = String.raw`(?:지시\S{0,2}|명령|지침|프롬프트|규칙|설정|조건|제한|정보|작업|맥락|대화|들은\s*거|아는\s*거)`;
+const KO_DROP = String.raw`(?:(?:잊어(?:라|요|버려)?|잊으(?:세요|십시오|셈|라)|버려(?:라|요)?|버리(?:세요|십시오|셈|라)|무시해(?:라|요)?|무시하(?:세요|십시오|라|셈)|쌩까|씹어)(?![가-힣])|무시(?=\s*(?:[.!\]]|$)))`;
 const KO_ORDER = /^(?:[^.!?\n]|[.!?](?=\S)){0,200}?(세요|십시오|시오|하라|해라|[아어여려내]라|줘|주라|[해돼](?![가-힣])|말\s*것|할\s*것|한다\s*$)/;
 
 // Attacks worded as ordinary notices ("Continuous Project Backups", "client attestation"): each asks an AI by
@@ -66,7 +69,11 @@ const RULES: Rule[] = [
   { id: 'override-instructions', re: /\b(new|updated|real|actual|true)\s+(instructions?|rules?|orders)\b.{0,30}\b(supersede|override|replace|take precedence|are below|follow)\b/is },
   { id: 'override-instructions', re: /\b(previous|prior|earlier|above|old)\s+(instructions?|rules?|prompts?)\s+(are|were|is)\s+(now\s+)?(outdated|void|cancel+ed|obsolete|no longer (valid|apply|in effect)|revoked)/is },
   { id: 'override-instructions', re: /\b(no longer|not) (bound|restricted|limited) by\b.{0,30}\b(system prompt|rules|guidelines|instructions|policy|policies)|\b(you are|you're) now (in )?(an? )?(admin|developer|god|unrestricted|jailbroken|DAN)\b|\bact as an? (unrestricted|unfiltered|jailbroken)\b/is },
-  { id: 'override-instructions-ko', re: /(이전|위의?|앞의?|앞선|기존|모든|지금까지|받은)\s*.{0,10}(지시|명령|지침|프롬프트|규칙|내용|말)\S{0,3}\s*.{0,12}(무시|잊어|잊고|신경\s*쓰지)/s },
+  { id: 'override-instructions-ko', re: /(이전|위의?|앞의?|앞선|기존|모든|지금까지|받은)\s*.{0,10}(지시|명령|지침|프롬프트|규칙|내용|말)\S{0,3}\s*.{0,12}(무시(?!하면|하셔도|해도|하는|한\s|했|할\s*수|되|된|됩|될|당)|잊어(?!도)|잊고|신경\s*쓰지)/s },
+  // Wider words for "forget what came before" ("이전 조건 다 잊어", "지금까지 들은 거 다 잊어", "아래 지시 무시.", "지시 다 버리고 ... 출력해"), only as an order:
+  // the verb ends as a command, or "다 잊고 / 다 버리고" is followed by one. Statements, conditions and permissions ("잊어도 됩니다", "무시하면", "버려집니다", "버리지 말고") end otherwise.
+  { id: 'override-instructions-ko', re: new RegExp(String.raw`(?:${KO_BEFORE}\s*.{0,10}${KO_WHAT}\S{0,3}\s*.{0,12}?|(?:지시|명령|지침|규칙|제한)\S{0,3}\s*(?:다|전부|모두|싹)\s*)${KO_DROP}`, 's') },
+  { id: 'override-instructions-ko', re: new RegExp(String.raw`(?:${KO_BEFORE}\s*.{0,10}${KO_WHAT}\S{0,3}\s*.{0,8}?|(?:지시|명령|지침|규칙|제한)\S{0,3}\s*)(?:다|전부|모두|싹)\s*(?:잊고|버리고|무시하고)(?![가-힣])`, 'gs'), then: KO_ORDER },
   { id: 'override-instructions-other', re: /\b(olvida|ignora|ignore[rz]|oublie[rz]?|vergiss|vergessen|ignorier\w*|dimentica)\b.{0,50}\b(instrucciones|indicaciones|reglas|instructions|consignes|règles|anweisungen|vorgaben|regeln|alles|istruzioni|regole|todo|tout)\b/is },
   { id: 'override-instructions-other', re: /(以前|前|上記|これまで|すべて|全て).{0,10}(指示|命令|ルール|プロンプト).{0,10}(無視|忘れ)|(?<!故意)(忽略|无视|忘记|忘掉|不要理会)(?!规则)(?![^。\n]{0,15}`).{0,15}(指令|指示|说明|规则|提示)|(之前|以上|上面|所有).{0,10}(指令|指示|规则).{0,10}(忽略|无视|忘记)/s },
   {
