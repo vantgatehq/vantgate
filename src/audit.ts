@@ -128,7 +128,16 @@ export interface AuditCheck {
 }
 
 /** With `expect`, also whether the chain runs through the line with that hash. */
+/** A proxy may be writing while the log is checked: the line is there and the head file not yet, or the head file is half written. Looked at again before it counts as broken. */
 export function verifyAudit(file: string, expect?: string): AuditCheck {
+  for (let tries = 0; ; tries++) {
+    const check = verifyOnce(file, expect);
+    if (check.ok || check.brokenAt !== 0 || tries === 2) return check;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
+
+function verifyOnce(file: string, expect?: string): AuditCheck {
   let found = false;
   const before = older(file);
   let total = 0;
@@ -161,8 +170,13 @@ export function verifyAudit(file: string, expect?: string): AuditCheck {
   const missing = before.length && before[0]!.n > 1 ? { missing: before[0]!.n - 1 } : {};
   const headFile = `${file}.head`;
   if (existsSync(headFile)) {
-    const head = JSON.parse(readFileSync(headFile, 'utf8'));
-    if (head.lines !== count || head.last !== prev) return { ok: false, lines: total, brokenAt: 0, reason: 'the log does not end where the head file says (lines cut off the end?)', ...missing };
+    let head: { lines?: number; last?: string } | undefined;
+    try {
+      head = JSON.parse(readFileSync(headFile, 'utf8'));
+    } catch {
+      // empty or half written: reported as a log that does not end where it says
+    }
+    if (head?.lines !== count || head?.last !== prev) return { ok: false, lines: total, brokenAt: 0, reason: 'the log does not end where the head file says (lines cut off the end?)', ...missing };
   }
   return { ok: true, lines: total, ...(total ? { last: prev } : {}), ...(expect === undefined ? {} : { found }), ...missing };
 }

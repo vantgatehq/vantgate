@@ -729,6 +729,11 @@ test('audit: the hash chain catches edited, removed and cut-off lines', () => {
   write = openAudit(file); // a restart continues the same chain
   write({ event: 'c' });
   assert.partialDeepStrictEqual(verifyAudit(file), { ok: true, lines: 3 });
+  // A head file caught half written is a finding, not a crash.
+  const headText = readFileSync(`${file}.head`, 'utf8');
+  writeFileSync(`${file}.head`, '');
+  assert.partialDeepStrictEqual(verifyAudit(file), { ok: false, brokenAt: 0 });
+  writeFileSync(`${file}.head`, headText);
 
   const original = readFileSync(file, 'utf8');
   writeFileSync(file, original.replace('"event":"b"', '"event":"x"'));

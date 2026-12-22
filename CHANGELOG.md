@@ -38,6 +38,7 @@ If you go back to 0.1.12 later, take `perMinuteBy` and `server.packageCheck` out
 
 ### Fixed
 
+- `vantgate verify-log`, `doctor` and the compliance report no longer stop with `Unexpected end of JSON input`, or call the log cut off, when a running proxy writes a line at that moment: the log is looked at again first.
 - Checked against what other MCP proxies and clients fixed in late 2026 (Pipelock, Snyk agent-scan, Docker, LiteLLM, ToolHive, ContextForge, mcp-remote, Mission MCP, the official SDKs). Fixed here:
   - A remote address that holds an IPv4 address inside an IPv6 one (NAT64, 6to4) is checked as that IPv4 address, so it cannot stand for a cloud metadata service or this machine.
   - Keys encoded two or three times, as `\x67` or `\u0067`, in Unicode tags or in full-width letters are hidden in results and asked about in calls.
