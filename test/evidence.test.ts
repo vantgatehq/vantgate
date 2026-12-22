@@ -10,6 +10,8 @@ test('report: the audit log by OWASP risk, and whether the record is whole', () 
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-evidence-'));
   const file = join(dir, 'audit.jsonl');
   const audit = openAudit(file);
+  audit({ event: 'start', version: '0.1.12', policy: 'abc123abc123', server: 'srv one' });
+  audit({ event: 'call', tool: 'new_tool', decision: 'allow', learning: true });
   audit({ event: 'call', tool: 'read_file' });
   audit({ event: 'call', tool: 'wipe', decision: 'block', reason: 'not listed in the policy' });
   audit({ event: 'list', tool: 'evil|tool', decision: 'block', rules: ['prompt injection'] });
@@ -19,9 +21,12 @@ test('report: the audit log by OWASP risk, and whether the record is whole', () 
   audit({ event: 'call', tool: 'shell', decision: 'block', reason: 'it installs a package that its registry does not know: AI tools make up package names, and attackers register them' });
   try {
     const md = complianceReport(readAudit(file), verifyAudit(file), 30);
-    assert.match(md, /Integrity: Whole: every entry is chained .* \(7 entries\)/);
+    assert.match(md, /Integrity: Whole: every entry is chained .* \(9 entries\)/);
+    assert.match(md, /Coverage: 1 server\(s\) started behind Vantgate in this period, by version 0\.1\.12, under 1 policy \(abc123abc123\)/);
+    assert.match(md, /cannot show: servers and tools that were not behind Vantgate/);
+    assert.match(md, /only because learning mode was on: 1/);
     assert.match(md, /less than six months back/);
-    assert.match(md, /Tool calls: 4/);
+    assert.match(md, /Tool calls: 5/);
     assert.match(md, /cut out of answers: 2/);
     assert.match(md, /\| ASI01 Agent goal hijack \| 1 \| 0 \| Tools with hidden instructions/);
     assert.match(md, /\| ASI02 Tool misuse \| 1 \| 0 \|/);

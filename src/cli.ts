@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
@@ -566,7 +567,8 @@ async function runProxy() {
     if (learnEnds) console.error(`vantgate: ${learnEnds}`);
     const proxy = command ? proxyHint(policy, process.env) : undefined;
     if (proxy) console.error(`vantgate: ${proxy}`);
-    audit({ event: 'start', server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });
+    // Which program and which policy judged the entries that follow; the hash names a policy without showing it.
+    audit({ event: 'start', version, policy: createHash('sha256').update(readFileSync(setup.policyFile)).digest('hex').slice(0, 12), learning: policy.learnUntil !== undefined && Date.now() < policy.learnUntil ? true : undefined, server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });
     if (policy.server.sandbox && command) for (const p of hiddenArguments(policy.server.sandbox, commandArgs, setup.penv.home)) console.error(`vantgate: the server is given ${p}, which the sandbox hides; add it to server.sandbox.read or write.`);
     // A package runner without one exact release fetches whatever is newest, a hijacked release included.
     const loose = command ? unpinnedPackage([command, ...commandArgs]) : undefined;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Audit log: the `start` entry now names the Vantgate version, a short hash of the policy file and whether learning mode is on. `vantgate report` says how many servers, versions and policies the period covers, how many calls passed only because of learning mode, and what the record cannot show (servers not behind Vantgate, who the person was). Older logs are read as before. (Outside security review, item 04.)
+
 - New page `PRIVACY.md`: every file Vantgate writes, what it holds and for how long, and every case in which something leaves the computer, with how to turn it off. (Outside security review, item 07.)
 
 - Fixed: a key written in the server command (`--api-key=...`, `--token ...`, `NAME_PASSWORD=...`, a password in a URL) or in the query of a `--url` was copied as it is into the audit log's start line, the pins file, the change history and `vantgate report`. Those records now show `[hidden]` in its place; the server still gets the real arguments, and state files keep their names. Older audit lines are not rewritten: if your server command holds a key, rotate that key or delete the old log. (Found while checking item 07 of an outside security review.)

@@ -32,6 +32,18 @@ export function complianceReport(log: string, check: AuditCheck, days: number, n
       ? `Whole from the oldest file kept, but ${check.missing} older file(s) are gone.`
       : `Whole: every entry is chained to the one before by its hash (${check.lines} entries).`;
   const n = (gs: Group[]) => gs.reduce((s, g) => s + g.count, 0);
+  // Entries of the period, read loosely: a line that is not JSON counts for nothing.
+  const entries = log.split('\n').flatMap((l) => {
+    try {
+      const e = JSON.parse(l);
+      return Date.parse(e.ts) >= since ? [e as Record<string, unknown>] : [];
+    } catch {
+      return [];
+    }
+  });
+  const starts = entries.filter((e) => e.event === 'start');
+  const names = (key: string) => [...new Set(starts.map((e) => e[key]).filter((v): v is string => typeof v === 'string'))];
+  const learned = entries.filter((e) => e.event === 'call' && e.learning === true).length;
   const lines = [
     `# Vantgate report, ${day(new Date(since).toISOString())} to ${day(new Date(now).toISOString())}`,
     '',
@@ -42,10 +54,13 @@ export function complianceReport(log: string, check: AuditCheck, days: number, n
     `- Integrity: ${record}`,
     `- Oldest entry: ${first ? day(first) : 'none'}${first ? (Date.parse(first) <= now - 183 * 864e5 ? ' (at least six months back)' : ' (less than six months back)') : ''}. The EU AI Act asks deployers of high-risk AI systems to keep automatic logs for at least six months (Article 26(6)); whether that applies to you is for you to judge.`,
     '- Each entry holds its time, the event, the tool, the decision and the reason. Argument values and secrets are never written to it.',
+    `- Coverage: ${names('server').length} server(s) started behind Vantgate in this period${names('version').length ? `, by version ${names('version').join(', ')}` : ''}${names('policy').length ? `, under ${names('policy').length} polic${names('policy').length === 1 ? 'y' : 'ies'} (${names('policy').join(', ')})` : ''}. Entries written before 0.1.12 do not name the version or the policy.`,
+    '- What this record cannot show: servers and tools that were not behind Vantgate, what an AI client did without MCP, and who the person was. It is the log of one user account on one computer, not of a verified identity. A whole hash chain shows that kept entries were not changed, not that everything was covered.',
     '',
     '## In this period',
     '',
     `- Tool calls: ${a.calls}`,
+    `- Calls allowed only because learning mode was on: ${learned}`,
     `- Questions put to the user: ${a.asked.allowed} allowed, ${a.asked.denied} refused, ${a.asked.notPossible} could not be asked (blocked)`,
     `- Secrets and personal data cut out of answers: ${a.masked}`,
     `- Tools kept from the AI by the policy: ${a.hidden}`,
