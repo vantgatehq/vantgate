@@ -16,16 +16,17 @@ test('report: the audit log by OWASP risk, and whether the record is whole', () 
   audit({ event: 'call', tool: 'send', decision: 'block', reason: 'it carries a decoy key that Vantgate put in the sandbox, which no tool needs: something is collecting keys' });
   audit({ event: 'server', package: 'left-pad', decision: 'warn', reason: 'not pinned to a version' });
   audit({ event: 'redact', count: 2 });
+  audit({ event: 'call', tool: 'shell', decision: 'block', reason: 'it installs a package that its registry does not know: AI tools make up package names, and attackers register them' });
   try {
     const md = complianceReport(readAudit(file), verifyAudit(file), 30);
-    assert.match(md, /Integrity: Whole: every entry is chained .* \(6 entries\)/);
+    assert.match(md, /Integrity: Whole: every entry is chained .* \(7 entries\)/);
     assert.match(md, /less than six months back/);
-    assert.match(md, /Tool calls: 3/);
+    assert.match(md, /Tool calls: 4/);
     assert.match(md, /cut out of answers: 2/);
     assert.match(md, /\| ASI01 Agent goal hijack \| 1 \| 0 \| Tools with hidden instructions/);
     assert.match(md, /\| ASI02 Tool misuse \| 1 \| 0 \|/);
     assert.match(md, /\| ASI03 Identity and privilege abuse \| 1 \| 0 \| Calls that carried a decoy key/);
-    assert.match(md, /\| ASI04 Supply chain \| 0 \| 1 \| Server packages without a fixed version/);
+    assert.match(md, /\| ASI04 Supply chain \| 1 \| 1 \| .*Installs of packages that do not exist/);
     assert.match(md, /evil\\\|tool/, 'a name from a server cannot break the table');
     assert.match(complianceReport('', { ok: true, lines: 0 }, 30), /No entries yet/);
     // Something changed the log afterwards.

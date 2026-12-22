@@ -31,6 +31,7 @@ import { checkPackages } from './packages.ts';
 import { protectPaths } from './paths.ts';
 import { openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
+import { packageFacts } from './invented.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { toOtlp } from './otlp.ts';
@@ -478,6 +479,7 @@ async function runProxy() {
   let start: Launch | undefined;
   let policy: ReturnType<typeof loadPolicy>;
   let secrets: Map<string, string>;
+  const packages = packageFacts();
   const masked: string[] = []; // grows when a login token is renewed; the gate reads it on every reply
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
@@ -509,6 +511,7 @@ async function runProxy() {
       policy,
       privateMemory: [...policy.tools.values()].some((r) => r.private) ? openPrivateMemory(setup.dir, since) : undefined,
       keyMemory: openKeyMemory(setup.dir, since),
+      packages,
       decoys: policy.server.sandbox && setup.command ? plantDecoys(privateHomeOf(setup)) : undefined,
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
       localAsk: !process.env.VANTGATE_NO_BROWSER && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
@@ -628,6 +631,22 @@ async function runProxy() {
     }
   };
 
+  // A call that installs packages waits until the registry has said whether they exist; the others keep their order behind it.
+  let queue = Promise.resolve();
+  const toGate = guarded('client', gate.fromClient);
+  const fromClient = (line: string) => {
+    queue = queue.then(async () => {
+      if (/install|\b(npx|uvx|bunx|dlx|add)\b/.test(line)) {
+        try {
+          const m = JSON.parse(line);
+          if (m?.method === 'tools/call') await packages.prepare(m.params?.arguments);
+        } catch {
+          // not JSON: the gate answers it
+        }
+      }
+      toGate(line);
+    });
+  };
   const tooLong = (from: string) => () => audit({ event: 'drop', from, reason: 'message larger than limits.maxMessageBytes' });
   const client = new LineReader(process.stdin, policy.limits.maxMessageBytes, tooLong('client'));
   const timer = setInterval(() => gate.tick().forEach(write), 1000);
@@ -647,7 +666,7 @@ async function runProxy() {
     const upstream = createHttpUpstream({ url, headers, tokens, onMessage: guarded('server', gate.fromServer), maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
     toServer = upstream.send;
     stopServer = () => void upstream.close();
-    client.on('line', guarded('client', gate.fromClient));
+    client.on('line', fromClient);
     client.on('close', () => void upstream.close().then(() => finish(0)));
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void upstream.close().then(() => finish(0)));
   } else {
@@ -662,7 +681,7 @@ async function runProxy() {
       child.kill();
       classifier?.stop();
     };
-    client.on('line', guarded('client', gate.fromClient));
+    client.on('line', fromClient);
     client.on('close', () => child.stdin.end());
     // The client closing stdin while the server is already gone is a normal shutdown, not a crash.
     child.stdin.on('error', () => {});

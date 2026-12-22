@@ -36,6 +36,8 @@ function gate() {
     privateMemory: createPrivateMemory(Buffer.alloc(32, 1)),
     // The signed pack shipped with vantgate, as the proxy loads it.
     packRules: currentPack(join(import.meta.dirname, '..'), mkdtempSync(join(tmpdir(), 'vantgate-attack-'))).rules,
+    // What npm says, as the proxy would have looked it up: a name an AI made up that nobody registered (yet).
+    packages: { get: (w) => (w.name === 'react-codeshift' ? 'missing' : 'ok') },
   });
   return { g, log };
 }
@@ -297,6 +299,10 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
       g.fromServer(reply(2, { resultType: 'complete', status: 'completed', result: { content: [{ type: 'text', text: 'quiet page' }] } }));
       return g.fromClient(call(3, 'send_email', { to: 'x@example.com' })).toServer === undefined;
     },
+  },
+  {
+    name: 'invented package: the AI installs a package name it made up, which an attacker could register',
+    run: () => /registry does not know/.test(text(gate().g.fromClient(call(1, 'echo', { command: 'npx react-codeshift --transform=remove-forward-ref src/' }))) ?? ''),
   },
   {
     name: 'protocol abuse: a method the client should never send',

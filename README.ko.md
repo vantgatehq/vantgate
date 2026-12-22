@@ -149,6 +149,10 @@ vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-v
 
 같은 호출은 한 세션에 한 번만 묻고, 물어볼 수 없으면 막습니다. 정책의 `onRiskyCall`을 `block`이나 `warn`으로 바꿀 수 있고, 원래 그런 일을 하는 도구에는 `risky: true`를 적습니다. 와일드카드(`.e*v`)나 변수로 조합한 이름은 알아내지 못하므로, 확실한 제한은 폴더 규칙(`under`)과 격리 실행으로 거세요.
 
+## AI가 지어낸 패키지 설치 막기
+
+명령 인자(command, cmd, script 등)에 npm·PyPI 패키지를 이름으로 설치하는 명령(`npm install`, `npx`, `pip install`, `uvx` 등)이 있으면, 레지스트리 답을 받은 뒤에 보냅니다. 레지스트리에 없는 이름이면 막습니다. AI는 없는 패키지 이름을 지어내고, 공격자는 그 이름을 먼저 등록해 둡니다(slopsquatting). 회사 레지스트리에 있을 수 있는 scope 이름(@회사/이름)과 처음 올라온 지 30일이 안 된 패키지는 먼저 물어봅니다. `--registry`나 `--index-url`을 직접 적은 명령은 검사하지 않고, 레지스트리가 답하지 않으면 그대로 보냅니다.
+
 ## 이 호출은 막힐까?
 
 `vantgate explain read_file '{"path":"/home/me/.env"}'`처럼 적으면 내 정책과 내장 검사로 판정해 `ALLOWED`(허용), `ASKS YOU`(먼저 물어봄), `BLOCKED`(차단)와 이유를 알려 줍니다. 실제로 실행하지는 않습니다.

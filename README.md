@@ -58,7 +58,7 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 | ASI01 Agent goal hijack | Partly | Hidden instructions in tool descriptions and results are looked for; after an untrusted read, `sink` tools are blocked. New wordings can pass. |
 | ASI02 Tool misuse | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
 | ASI03 Identity and privilege abuse | Partly | Servers get only the secrets you name; keys are masked in results and asked about in arguments. Accounts and their rights are not managed. |
-| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs. A bad package nobody has reported yet can pass. |
+| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know. A bad package nobody has reported yet can pass. |
 | ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS, Windows), asking before hidden commands. What an allowed command does is not analysed. |
 | ASI06 Memory and context poisoning | Partly | Only what comes in through MCP results. The client's own memory is not seen. |
 | ASI07 Insecure communication between agents | No | |
@@ -315,6 +315,8 @@ Before a call leaves, Vantgate looks at its arguments and asks you first when th
 - carry a value that a tool read from such a file earlier, whatever its format and also through another server,
 - change a file that is run or obeyed by itself later: shell profiles, git hooks, cron and startup folders, `authorized_keys`, and the settings of AI clients, or
 - hold a command written to hide what it runs, such as `echo ... | base64 -d | sh`.
+
+A call whose command installs an npm or PyPI package by name (`npm install`, `npx`, `pip install`, `uvx` and similar, in an argument named like a command) waits until the registry has answered. A name the registry does not know is refused: AI tools make up package names, and attackers register such names to be installed ("slopsquatting"). A scoped npm name, which may live on a company registry, and a package first published less than 30 days ago are asked about. A command with its own `--registry` or `--index-url` is not checked, and no answer from the registry lets the call go on.
 
 You are asked about the same call once per session. Without a way to ask, the call is blocked. In the policy, `onRiskyCall: block` refuses such calls, `warn` only records them, and `risky: true` under a tool lifts the check for a tool that is meant to do this. It does not work out wildcards or names a shell puts together from variables. A key in an unknown format is noticed only when a tool read it from a key file through Vantgate, and not when it is sent in pieces: folder rules (`under`) and the sandbox are the firm limits.
 

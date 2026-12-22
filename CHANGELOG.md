@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Packages an AI made up: a call that installs an npm or PyPI package the registry does not know is refused; a scoped name or a package less than 30 days old is asked about.
+- The decoy AWS key never starts with a slash, which made it go unnoticed about one time in 30.
 - `vantgate report`: the audit log as a Markdown report for audits, with the integrity of the log and what was stopped by OWASP Agentic Top 10 risk.
 - `vantgate probe --url <url>`: checks a remote MCP server from outside (login, OAuth setup, protocol version, tool definitions) and prints a one-page report in Markdown.
 - `vantgate audit --badge` and the Action's output `badge`: a shields.io endpoint badge with the result and the day of the check.

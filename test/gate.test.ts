@@ -147,6 +147,27 @@ test('decoy keys: a call that carries one is refused, whatever onRiskyCall says'
   assert.equal(plantDecoys(home).carried({ q: key }), true, 'the same keys at the next start');
 });
 
+test('invented packages: a name the registry does not know is refused, a new one is asked about', () => {
+  const facts: Record<string, string> = { 'npm:express-jwt-auth': 'missing', 'npm:@acme/ui': 'missing', 'PyPI:flask-gpt': 'new', 'npm:lodash': 'ok' };
+  const packages = { get: (w: { ecosystem: string; name: string }) => facts[`${w.ecosystem}:${w.name}`] as never };
+  const run = (policy: string, command: string) => {
+    const { gate, log } = setup(`default: allow\n${policy}`, undefined, { packages, localAsk: true });
+    const out = gate.fromClient(call(1, 'shell', { command }));
+    return { out: out.ask ? 'ask' : out.toServer ? 'pass' : JSON.stringify(out.toClient), log };
+  };
+  assert.match(run('', 'npm install lodash express-jwt-auth').out, /registry does not know/);
+  assert.equal(run('', 'npm install @acme/ui').out, 'ask', 'a scoped name may be on a private registry');
+  assert.equal(run('', 'pip install flask-gpt').out, 'ask');
+  assert.equal(run('', 'npm install lodash').out, 'pass');
+  assert.equal(run('', 'npm install not-looked-up').out, 'pass', 'no answer from the registry is not a refusal');
+  assert.match(run('onRiskyCall: block\n', 'pip install flask-gpt').out, /less than 30 days/);
+  const warned = run('onRiskyCall: warn\n', 'pip install flask-gpt');
+  assert.equal(warned.out, 'pass');
+  assert.ok(warned.log.some((e) => e.decision === 'warn' && /30 days/.test(String(e.reason))));
+  assert.equal(run('tools: { shell: { action: allow, risky: true } }\n', 'npm install express-jwt-auth').out, 'pass');
+  assert.ok(!JSON.stringify(run('', 'npm install express-jwt-auth').log).includes('express-jwt-auth'), 'the name is an argument value and is not logged');
+});
+
 test('autostart: a call that changes a file run by itself later is asked about, reading it is not', () => {
   for (const args of [
     { path: '/home/u/.bashrc', content: 'x' }, { path: '.git/hooks/pre-commit', content: 'x' }, { path: '/var/spool/cron/crontabs/user', content: 'x' }, { file_path: '~/.ssh/authorized_keys', new_string: 'x' },

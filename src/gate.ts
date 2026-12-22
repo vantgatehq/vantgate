@@ -8,6 +8,7 @@ import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
 import { headerParams } from './xheaders.ts';
+import { installNames, type PackageFacts } from './invented.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
 
 type Json = Record<string, unknown>;
@@ -34,6 +35,8 @@ export interface GateOptions {
   privateMemory?: PrivateMemory;
   /** The decoy keys in the sandbox's home folder (see decoy.ts): a call that carries one is refused. */
   decoys?: KeyMemory;
+  /** What the registries said of packages a call would install, looked up by the caller before the call comes here (see invented.ts). */
+  packages?: Pick<PackageFacts, 'get'>;
   /** Values read from key files (see keymemory.ts), shared like privateMemory. */
   keyMemory?: KeyMemory;
   /** Tool names other servers in the same state folder already offer (tool shadowing check). */
@@ -127,6 +130,13 @@ const CARRIES: Why = {
   note: 'This call would send out text or numbers that came from one of your private tools.',
   refuse: 'it would send out text that was read from a private tool',
 };
+const NEW_PACKAGE: Why = {
+  once: true,
+  reason: 'installs a package first published less than 30 days ago',
+  note: 'This call installs a package that is less than 30 days old. AI tools make up package names, and attackers publish packages under such names.',
+  refuse: 'it installs a package first published less than 30 days ago',
+};
+const INVENTED = 'it installs a package that its registry does not know: AI tools make up package names, and attackers register them';
 const CHANGES: Why = {
   once: true,
   reason: 'the tool can change things',
@@ -152,7 +162,7 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), decoys, otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
@@ -293,8 +303,19 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
         reason = DECOY;
         audit({ event: 'decoy', tool });
       }
+      let young = false;
+      if (!reason && packages) {
+        // A scoped npm name may live on a company's own registry, so it is asked about, not refused.
+        const facts = installNames((params as Json).arguments).map((w) => (packages.get(w) === 'missing' && w.name.startsWith('@') ? 'new' : packages.get(w)));
+        if (facts.includes('missing') && !rule?.risky) reason = INVENTED;
+        else if (facts.includes('new') && !rule?.risky) {
+          if (policy.onRiskyCall === 'block') reason = NEW_PACKAGE.refuse;
+          else if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: NEW_PACKAGE.reason });
+          else young = true;
+        }
+      }
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
-      let why: Why | undefined = carries ? CARRIES : undefined;
+      let why: Why | undefined = carries ? CARRIES : young ? NEW_PACKAGE : undefined;
       if (!reason && !why && !rule?.risky) {
         const risk = riskOf((params as Json).arguments, secrets) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined);
         if (risk && policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: RISKS[risk].reason });
