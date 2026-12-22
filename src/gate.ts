@@ -177,8 +177,9 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * name comes first and the arguments shortest first: an address or a path is not pushed out of sight by a long text.
  * A long value keeps its start and its end, with the number of characters left out; characters that do not show are
  * written out. `note` is vantgate's own sentence.
- * shortcut: the middle of a long value is not shown, use the approval page (`ask: browser`) to read every character
+ * shortcut: of the middle of a long value only its addresses are shown, use the approval page (`ask: browser`) to read every character
  */
+const ADDRESS = /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s"'\\<>]{1,200}|[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/gi;
 export function askText(name: string, args: unknown, note?: string): string {
   const rows = Object.entries(typeof args === 'object' && args !== null && !Array.isArray(args) ? args : { arguments: args })
     .map(([k, v]) => ({ k: visible(k).slice(0, 60), s: visible(JSON.stringify(v) ?? 'null') }))
@@ -188,7 +189,10 @@ export function askText(name: string, args: unknown, note?: string): string {
   let cut = false;
   while (rows.length && used < 900) {
     const { k, s } = rows.shift()!;
-    const line = `${k}: ${s.length <= 220 ? s : `${s.slice(0, 120)} [... ${s.length - 180} characters not shown ...] ${s.slice(-60)}`}`;
+    // Where the part left out would send something: its web addresses and mail addresses are listed.
+    const inside = s.length <= 220 ? [] : [...new Set([...s.matchAll(ADDRESS)].filter((m) => m.index + m[0].length > 120 && m.index < s.length - 60).map((m) => m[0].slice(0, 80)))];
+    const named = inside.length ? `\n  addresses in the part not shown: ${inside.slice(0, 5).join(' ')}${inside.length > 5 ? ` and ${inside.length - 5} more` : ''}` : '';
+    const line = `${k}: ${s.length <= 220 ? s : `${s.slice(0, 120)} [... ${s.length - 180} characters not shown ...] ${s.slice(-60)}`}${named}`;
     cut ||= s.length > 220;
     lines.push(line);
     used += line.length;
