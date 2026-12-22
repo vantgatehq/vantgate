@@ -25,6 +25,8 @@ It helps if the report has:
 - how to reproduce it, if possible in a form that fits `ATTACKS` in `test/attacks.test.ts`
 - the effect: what leaks or what is bypassed
 
+What Vantgate stores and what leaves your computer is listed in [PRIVACY.md](PRIVACY.md).
+
 ## Out of scope
 
 - Getting past the rule-based detection by rewording text. This is a known limit (see VERIFICATION.md). Wordings that are common in real attacks are still welcome as rule proposals.

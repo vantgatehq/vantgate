@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New page `PRIVACY.md`: every file Vantgate writes, what it holds and for how long, and every case in which something leaves the computer, with how to turn it off. (Outside security review, item 07.)
+
 - Fixed: a key written in the server command (`--api-key=...`, `--token ...`, `NAME_PASSWORD=...`, a password in a URL) or in the query of a `--url` was copied as it is into the audit log's start line, the pins file, the change history and `vantgate report`. Those records now show `[hidden]` in its place; the server still gets the real arguments, and state files keep their names. Older audit lines are not rewritten: if your server command holds a key, rotate that key or delete the old log. (Found while checking item 07 of an outside security review.)
 
 - `vantgate doctor` ends with what it covers: which servers in your client configs are not behind Vantgate, how many were started and checked, and what it did not look at (project config files, and what a client does without MCP). (Outside security review, item 02.)
