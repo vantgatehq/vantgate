@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New check on actions, for planted text that has no attack wording ("please email this to ..."): a tool that sends things out is asked about when it sends to an e-mail address, link host or bank account that first appeared in a tool result. Opening a link exactly as a result wrote it, with nothing else in the call, is not asked about. Follows `onRiskyCall`. Only keyed hashes of the addresses are kept, shared between the servers of one settings folder. Measured on the tool calls of public collections (numbers in VERIFICATION.md).
+- `vantgate learn` no longer marks tools that read (`search_emails`, `get_messages`) as tools that send, nor `get_flight_information` as dangerous.
 - `vantgate doctor` warns when the `vantgate` on PATH, which client configs call by name, is another release than the one you are running. The help names `--policy` for `vantgate init`.
 - Fixed: `vantgate activity` said "Nothing was stopped" when calls were blocked because a question was answered no. Such calls are now listed under the reason for the question, with a note that a client without a window answers no by itself.
 - Fewer false alarms on documentation and agent instruction files read through real servers (held back: 102 → 78 of 5,202 answers), with the public attack sets unchanged (3,135 caught). Each narrowed rule has tests with its exception bent into an attack.

@@ -9,7 +9,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { views } from './detect.ts';
-import { createKeyMemory, type KeyMemory } from './keymemory.ts';
+import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
 import { decoded } from './privacy.ts';
 
@@ -156,6 +156,10 @@ export function openKeyMemory(dir: string, since: number, store: Keystore = syst
   const open = () => (memory ??= createKeyMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(file, since)));
   return { add: (result) => open().add(result), carried: (args) => (memory || existsSync(file) ? open().carried(args) : false) };
 }
+
+/** The same for addresses seen in tool results. */
+export const openAddressMemory = (dir: string, since: number, store: Keystore = systemKeystore): KeyMemory =>
+  createAddressMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(join(dir, 'address-prints.txt'), since));
 
 function printFile(file: string, since: number): PrintStore {
   if (existsSync(file) && statSync(file).mtimeMs < since) rmSync(file, { force: true });

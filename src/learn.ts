@@ -11,7 +11,9 @@ const SINK = /(send|post|publish|upload|e?mail|message|notify|webhook|http|reque
 const SOURCE = /(fetch|browse|scrape|crawl|search|web|url|download|read|issue|inbox|page|get_)/i;
 // Tools that read what is the user's own.
 const PRIVATE = /(^|[_-])(read|get|list|search|fetch|query|open|find|export|load)\w*[_-](\w+[_-])?(inbox|e?mails?|messages?|contacts?|events?|calendars?|notes?|documents?|docs?|(text_|media_|multiple_)?files?|records?|rows?|memor(y|ies)|conversations?|chats?|graph|nodes)([_-]|$)/i;
-const DANGER = /(delete|remove|drop|destroy|exec|shell|command|kill|truncate|terminate|purge|wipe|format)/i;
+// search_emails and get_messages read; they do not send.
+const READS = /^(get|list|search|read|find|fetch|query|check|view)[_-]/i;
+const DANGER = /(delete|remove|drop|destroy|exec|shell|command|kill|truncate|terminate|purge|wipe|format(?!ion))/i;
 const WRITE = /(write|edit|append|create|move|copy|rename|save|update|patch)/i;
 
 export interface ToolUse {
@@ -61,7 +63,7 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
 export function ruleFor(name: string, flagged: boolean): { rule: Record<string, boolean>; why: string[] } {
   const rule: Record<string, boolean> = {};
   const why: string[] = [];
-  if (SINK.test(name)) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
+  if (SINK.test(name) && !READS.test(name)) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
   if (SOURCE.test(name) || flagged) (rule.source = true), why.push(flagged ? 'its results set off the injection rules (source)' : 'its name suggests it reads outside content (source)');
   if (PRIVATE.test(name)) (rule.private = true), why.push('its name suggests it reads your own data, so sending a piece of it out asks you first (private)');
   if (DANGER.test(name)) (rule.confirm = true), why.push('its name suggests it deletes or runs things, so it asks you first (confirm)');

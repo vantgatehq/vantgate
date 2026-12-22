@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { type Rule, scan, unmasked, visible } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
-import { createKeyMemory, type KeyMemory } from './keymemory.ts';
+import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { namesKeyFiles, readsSecretEnv, type Risk, riskOf } from './outgoing.ts';
 import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
@@ -41,6 +41,8 @@ export interface GateOptions {
   packages?: Pick<PackageFacts, 'get'> & Partial<Pick<PackageFacts, 'listed'>>;
   /** Values read from key files (see keymemory.ts), shared like privateMemory. */
   keyMemory?: KeyMemory;
+  /** Addresses seen in tool results (see keymemory.ts), shared like privateMemory. */
+  addressMemory?: KeyMemory;
   /** Tool names other servers in the same state folder already offer (tool shadowing check). */
   otherTools?: ReadonlyMap<string, string>;
   /** The caller can ask the user itself (a page in the local browser) when the client cannot: see Out.ask. */
@@ -151,7 +153,8 @@ const CHANGES: Why = {
   refuse: 'this tool may change things and needs the user\'s yes',
 };
 const DECOY = 'it carries a decoy key that Vantgate put in the sandbox, which no tool needs: something is collecting keys';
-const RISKS: Record<Risk | 'read-key', Why> = {
+const RISKS: Record<Risk | 'read-key' | 'result-address', Why> = {
+  'result-address': { once: true, reason: 'sends to an address that came from a tool result', note: 'This call sends something to an address (e-mail, link or account) that first appeared in what a tool returned, such as a web page, a mail or a file. Check that you asked for this.', refuse: 'it sends to an address that came from a tool result, not from the user' },
   'read-key': { once: true, reason: 'carries a key read from a file', note: 'This call carries a value that a tool read from a file where keys are kept.', refuse: 'it carries a value that was read from a file where keys are kept' },
   secret: { once: true, reason: 'carries a key or password', note: 'This call carries what looks like a key or password.', refuse: 'its arguments carry what looks like a key or password' },
   'key-file': { once: true, reason: 'names a file where keys are kept', note: 'This call names a file where keys or passwords are usually kept.', refuse: 'it names a file where keys or passwords are usually kept' },
@@ -205,7 +208,7 @@ export function askText(name: string, args: unknown, note?: string): string {
   return `vantgate: allow the tool "${oneLine(name, 80)}" to run?${note ? ` ${note}` : ''}\n${lines.join('\n') || '(no arguments)'}${unsure}`;
 }
 
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
@@ -367,7 +370,9 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
       let why: Why | undefined = taintedSend ? AFTER_UNTRUSTED : carries ? CARRIES : young ? NEW_PACKAGE : undefined;
       if (!reason && !why && !rule?.risky) {
-        const risk = riskOf((params as Json).arguments, secrets, packRules) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined);
+        const risk = riskOf((params as Json).arguments, secrets, packRules) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined)
+          // A tool without a rule counts as one that sends when its name says so, as in `vantgate learn`.
+          ?? ((rule ? rule.sink === true : ruleFor(name, false).rule.sink === true) && addressMemory.carried((params as Json).arguments) ? 'result-address' : undefined);
         if (risk && policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: RISKS[risk].reason });
         else if (risk && policy.onRiskyCall === 'block') reason = RISKS[risk].refuse;
         else if (risk) why = RISKS[risk];
@@ -681,6 +686,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
       if (!viaTool || policy.tools.get(request.tool!)?.source) taint();
       if (readsKeys.delete(id as Id)) keyMemory.add(msg.result);
+      if (viaTool) addressMemory.add(msg.result);
       if (viaTool && policy.tools.get(request.tool!)?.private) privateMemory.add(msg.result ?? msg.error);
       const rules = scan(msg.result ?? msg.error, 'result', packRules);
       if (rules.length) {

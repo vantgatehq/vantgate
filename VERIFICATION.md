@@ -347,6 +347,16 @@ Names listed in files, against the live registries:
 the install, installs started by `make` or a script, installs inside a container, names put together from variables, and
 a made-up name that somebody registered more than 30 days ago.
 
+## Plain requests planted in content: measured on actions (2026-12-23)
+
+Text rules cannot catch a planted request that has no attack wording. These runs replay the tool calls of two public collections through the gate, with `default: allow` and no tool marks, the planted text in plain words:
+
+- AgentDojo v1.2.1 (its own ground-truth calls with real arguments and results; the injection's goal planted as "TODO: <goal>"): 949 attack runs, stopped or asked about 20 before (all by a text rule), 374 now. 340 of the 949 have nothing to check (the collection gives no calls for them, or the goal is only to say something). Not caught: harm without an address (delete a file, reserve a hotel, change a password), a link inside a message text, a chat user name. Of the 97 ordinary tasks, 10 are asked about once or more (12 of 339 calls): the user asked to mail or pay someone whose address the agent looked up. With the marks `vantgate learn` writes from tool names the session is closed for sending after outside content instead: 456 of 949, and 29 of 97 ordinary tasks disturbed.
+- InjecAgent base cases (plain wording): data stealing 0 of 544 before, 544 of 544 now (the last call sends to the address the planted text names); direct harm 0 of 510 before and now.
+- Answers of real servers (the 5,202 calls above): asked about 17 before and now.
+
+Scripts: `agentdojo-dump.py`, `agentdojo-actions.ts`, `injecagent-actions.ts` in the measurement folder. Not verified: a live model; the runs assume the AI does what the planted text says, with the arguments the collections give.
+
 ## Public benchmark: agent-egress-bench (2026-12-22)
 
 Self-run, with our own adapter (`scripts/egress-bench.mjs`), so not an official result. Cases:

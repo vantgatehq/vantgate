@@ -32,7 +32,7 @@ import { login, logout, openLoginPage, openTokens } from './oauth.ts';
 import { onboard } from './onboard.ts';
 import { checkedStart, checkPackages } from './packages.ts';
 import { protectPaths } from './paths.ts';
-import { openKeyMemory, openPrivateMemory } from './private.ts';
+import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
 import { packageFacts } from './listed.ts';
 import { bugReport } from './report.ts';
@@ -563,6 +563,7 @@ async function runProxy() {
       policy,
       privateMemory: [...policy.tools.values()].some((r) => r.private) ? openPrivateMemory(setup.dir, since) : undefined,
       keyMemory: openKeyMemory(setup.dir, since),
+      addressMemory: openAddressMemory(setup.dir, since),
       packages: policy.server.packageCheck ? packages : undefined,
       decoys: policy.server.sandbox && setup.command ? plantDecoys(privateHomeOf(setup)) : undefined,
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
