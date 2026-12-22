@@ -5,7 +5,7 @@ import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins, otherServersTools } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
-import { unpinnedPackage } from './configs.ts';
+import { fetchedCode, unpinnedPackage } from './configs.ts';
 import { checkPackages } from './packages.ts';
 import { LineReader } from './lines.ts';
 import { hiddenArguments } from './sandbox.ts';
@@ -98,6 +98,8 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
     // A package runner fetches whatever version is newest today unless the version is written down.
     const pkg = unpinnedPackage([s.command, ...s.commandArgs]);
     if (pkg) say('warn', `the server package "${pkg}" is not pinned to one exact release; write an exact version (name@1.2.3, name==1.2.3, image@sha256:...) so a new or hijacked release cannot slip in`);
+    const fetched = fetchedCode([s.command, ...s.commandArgs]);
+    if (fetched) say('warn', `the server command runs ${fetched}; the malware list and the version checks cannot cover it`);
     let malicious = false;
     for (const p of policy?.server.malwareCheck === false ? [] : await checkPackages([s.command, ...s.commandArgs])) {
       malicious ||= p.malware.length > 0;

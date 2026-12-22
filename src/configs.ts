@@ -259,6 +259,43 @@ export function unpinnedPackage(cmd: string[]): string | undefined {
   return runnerPackages(cmd).find((p) => !p.exact)?.spec;
 }
 
+const DOWNLOAD_AND_RUN = [
+  /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|;&\n]{0,300}\|\s*(sudo\s+)?(sh|bash|zsh|dash|python3?|node|iex|invoke-expression)\b/i,
+  /\b(sh|bash|zsh|python3?|node)\b[^\n]{0,60}(<\(|\$\()\s*(curl|wget)\b/i,
+];
+const FROM_ADDRESS = /^(git\+|github:|gitlab:|bitbucket:|gist:)\S|^(git|https?|ssh):\/\/\S|^git@[\w.-]+:\S/i;
+
+/**
+ * What a server command fetches from an address and runs: code that no registry lists, so the malware list,
+ * the age of a release and a pinned version say nothing about it. Returns words for a message, or undefined.
+ * An address that is only an argument of the server (npx mcp-remote https://...) is not one.
+ * shortcut: npx's "user/repo" short form for GitHub is not recognized, since a relative path looks the same.
+ */
+export function fetchedCode(cmd: string[]): string | undefined {
+  if (DOWNLOAD_AND_RUN.some((re) => re.test(cmd.join(' ')))) return 'a script that is downloaded and run when the server starts';
+  const words = cmd.map((w) => base(w));
+  const at = words.findIndex((w) => /^(npx|uvx|bunx|pnpx|pipx|pnpm|yarn|npm|bun|uv|deno|pip|pip3)$/.test(w));
+  if (at < 0) return undefined;
+  // The package is the first word that is not an option, or what --from, -p, --package or --with names.
+  const named: string[] = [];
+  let first: string | undefined;
+  for (let i = at + 1; i < cmd.length; i++) {
+    const w = cmd[i]!;
+    const eq = /^--(from|package|with|spec)=(.+)$/.exec(w);
+    if (eq) named.push(eq[2]!);
+    else if (/^(--from|-p|--package|--with|--spec)$/.test(w)) named.push(cmd[++i] ?? '');
+    else if (!w.startsWith('-') && !/^(dlx|exec|x|run|tool|install|create)$/.test(w)) {
+      first = w;
+      break;
+    }
+  }
+  const source = [...named, ...(first === undefined ? [] : [first])].find((w) => FROM_ADDRESS.test(w));
+  if (!source) return undefined;
+  // The host only: the rest of an address may hold a token.
+  const host = /^(?:git\+)?(?:[a-z]+:\/\/)?(?:[^@/\s]+@)?([\w.-]+)/i.exec(source.replace(/^(github|gitlab|bitbucket|gist):.*/i, '$1'))?.[1];
+  return `code fetched from ${host ?? 'an address'}, not from a package registry`;
+}
+
 const SECRET_NAME = /token|secret|passw|api[_-]?key|private[_-]?key|credential|^pat$|auth/i;
 const isReference = (v: string) => /^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^%[A-Z_][A-Z0-9_]*%$/i.test(v.trim());
 const INTERPRETERS = ['node', 'deno', 'bun', 'python', 'python3', 'py', 'sh', 'bash', 'powershell', 'pwsh', 'tsx', 'ts-node'];
@@ -282,6 +319,8 @@ function checkCommand(cmd: string[], project: boolean, say: (level: Level, text:
       p !== undefined && !isAbsolute(p) && !p.startsWith('${') && (/^\.{1,2}[\\/]/.test(p) || /[\\/]/.test(p) || /\.(m?js|cjs|ts|py|sh|ps1|bat|cmd)$/i.test(p));
     if (local(target)) say('warn', `runs ${target} from inside this project; anyone who can change the repository changes what runs on your machine`);
   }
+  const fetched = fetchedCode(cmd);
+  if (fetched) say('warn', `runs ${fetched}; the malware list and the version checks cannot cover it, and whoever controls that address controls what runs. Use a released package with an exact version`);
   const pkg = unpinnedPackage(cmd);
   if (pkg) say('warn', `the package "${pkg}" is not pinned to one exact release, so every start may fetch a newer one (a hijacked release would run too); write an exact version such as name@1.2.3, name==1.2.3, or an image@sha256:... digest`);
 }

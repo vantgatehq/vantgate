@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
-import { audit, clientServers, unpinnedPackage, wrapConfig } from './configs.ts';
+import { audit, clientServers, fetchedCode, unpinnedPackage, wrapConfig } from './configs.ts';
 import { explain } from './explain.ts';
 import { doctor } from './doctor.ts';
 import { feedbackUrl } from './feedback.ts';
@@ -571,6 +571,11 @@ async function runProxy() {
     audit({ event: 'start', version, policy: createHash('sha256').update(readFileSync(setup.policyFile)).digest('hex').slice(0, 12), learning: policy.learnUntil !== undefined && Date.now() < policy.learnUntil ? true : undefined, server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });
     if (policy.server.sandbox && command) for (const p of hiddenArguments(policy.server.sandbox, commandArgs, setup.penv.home)) console.error(`vantgate: the server is given ${p}, which the sandbox hides; add it to server.sandbox.read or write.`);
     // A package runner without one exact release fetches whatever is newest, a hijacked release included.
+    const fetched = command ? fetchedCode([command, ...commandArgs]) : undefined;
+    if (fetched) {
+      audit({ event: 'server', decision: 'warn', reason: 'server command fetches code from an address and runs it' });
+      console.error(`vantgate: the server command runs ${fetched}. The malware list and the version checks cannot cover it; whoever controls that address controls what runs here.`);
+    }
     const loose = command ? unpinnedPackage([command, ...commandArgs]) : undefined;
     if (loose) {
       audit({ event: 'server', decision: policy.server.requirePinned ? 'block' : 'warn', reason: 'server package not pinned to an exact release' });

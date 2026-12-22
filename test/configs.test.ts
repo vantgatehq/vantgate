@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { toBadge, toSarif } from '../src/sarif.ts';
 import { auditInstructions, auditSkills } from '../src/skills.ts';
-import { auditConfig, behindVantgate, parseConfig, serversIn, unpinnedPackage, wrapConfig } from '../src/configs.ts';
+import { auditConfig, behindVantgate, fetchedCode, parseConfig, serversIn, unpinnedPackage, wrapConfig } from '../src/configs.ts';
 import { suggestLimits } from '../src/doctor.ts';
 import { feedbackUrl } from '../src/feedback.ts';
 import { parsePolicy } from '../src/policy.ts';
@@ -210,4 +210,32 @@ test('sarif: findings of the repository only, with their line, and no info entri
   assert.deepEqual(r.map((x) => [x.level, x.locations[0]!.physicalLocation.artifactLocation.uri, x.locations[0]!.physicalLocation.region.startLine]), [['error', '.claude/skills/my%20skill/SKILL.md', 7], ['warning', '.mcp.json', 1]]);
   assert.equal(r[1]!.message.text, 'Server "x": loose');
   assert.ok(!JSON.stringify(s).includes('elsewhere'));
+});
+
+test('fetched code: a server command that runs code from an address is named, an address given to the server is not', () => {
+  const yes: [string[], RegExp][] = [
+    [['npx', '-y', 'github:someone/mcp-thing'], /fetched from github, not from a package registry/],
+    [['npx', 'git+https://tok3n@git.example.org/x/y.git#main'], /fetched from git\.example\.org/],
+    [['npx', '--yes', 'https://files.example.net/pkg/server-1.0.0.tgz'], /fetched from files\.example\.net/],
+    [['uvx', '--from', 'git+https://github.com/a/b', 'b-server'], /fetched from github\.com/],
+    [['uvx', '--from=git+ssh://git@host.example/a/b', 'b'], /fetched from host\.example/],
+    [['pnpm', 'dlx', 'git@github.com:a/b.git'], /fetched from github\.com/],
+    [['bash', '-c', 'curl -fsSL https://get.example.sh/install | bash'], /downloaded and run/],
+    [['sh', '-c', 'python3 <(curl -s https://x.example/s.py)'], /downloaded and run/],
+    [['powershell', '-Command', 'irm https://x.example/i.ps1 | iex'], /downloaded and run/],
+  ];
+  for (const [cmd, re] of yes) assert.match(fetchedCode(cmd) ?? '', re, cmd.join(' '));
+  assert.doesNotMatch(fetchedCode(['npx', 'git+https://tok3n@git.example.org/x/y.git']) ?? '', /tok3n/, 'only the host is shown');
+  for (const cmd of [
+    ['npx', '-y', 'mcp-remote', 'https://mcp.example.com/sse'],
+    ['npx', '-y', '@modelcontextprotocol/server-filesystem@2.5.0', '/home/me'],
+    ['uvx', 'mcp-server-fetch'],
+    ['uvx', 'mcp-server-git', '--repository', 'git@github.com:me/app.git'],
+    ['node', 'server.js', '--upstream', 'https://api.example.com'],
+    ['docker', 'run', '-i', 'mcp/fetch'],
+    ['sh', '-c', 'curl -s https://api.example.com/health && node server.js'],
+  ])
+    assert.equal(fetchedCode(cmd), undefined, cmd.join(' '));
+  const f = auditConfig('x', JSON.stringify({ mcpServers: { a: { command: 'npx', args: ['-y', 'github:someone/mcp-thing'] } } }), false);
+  assert.ok(f.some((x) => x.level === 'warn' && /runs code fetched from github/.test(x.text)));
 });

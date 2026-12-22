@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New warning: a server command that fetches code from an address and runs it (`npx github:user/repo`, `uvx --from git+https://...`, a tarball URL, `curl ... | sh`) is named by `vantgate audit`, `vantgate doctor` and at start. Such code is in no registry, so the malware list and the version checks cannot cover it. Only the host is shown. An address that is just an argument of the server (`npx mcp-remote https://...`) is not affected.
+
 - New risky call: a command that pushes every branch of a repository (`git push --all` or `--mirror`) to an address written out in the command, adds a remote and pushes all to it in one go, or bundles all branches and uploads the bundle. It is asked about like the other risky calls (`onRiskyCall`). A push to a remote the repository already knows by name is not affected.
 
 - Option injection: arguments named `model`, `profile`, `provider`, `engine`, `agent`, `user`, `host`, `package` and `config` are now checked like paths and refs (a value that starts with `-` is refused), and a one-word argument such as `model` or `branch` is refused when an option follows a space (`gpt-5 --yolo`). `options: true` for the argument allows it, as before.
