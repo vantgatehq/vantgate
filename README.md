@@ -269,6 +269,14 @@ This is for one file, such as a project's; `vantgate setup` does your own client
 
 Files with comments (VS Code allows them) are refused, because a rewrite would lose the comments. A remote server that sends its own headers is left as it is: move its token to `secrets.env` and `server.bearer` first.
 
+### Claude Code's own Bash tool
+
+Claude Code's Bash tool does not go through an MCP server, so the proxy never sees it. The Claude Code plugin adds a hook that checks its install commands the same way: a package name the registry does not know is refused, a very new or scoped one is asked about. It runs `npx -y vantgate@<version> hook` before each Bash call that the AI makes (from the release after 0.1.8):
+
+```
+/plugin install vantgate --marketplace vantgatehq/vantgate
+```
+
 ### Checking a remote server before you add it
 
 ```

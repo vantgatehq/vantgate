@@ -1,0 +1,12 @@
+{
+  "name": "vantgate",
+  "description": "Vantgate for Claude Code",
+  "owner": { "name": "Vantgate" },
+  "plugins": [
+    {
+      "name": "vantgate",
+      "source": "./plugins/vantgate",
+      "description": "Stops installs of package names an AI made up"
+    }
+  ]
+}

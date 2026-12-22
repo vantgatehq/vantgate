@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vantgate hook` and a Claude Code plugin (`plugins/vantgate`, marketplace in `.claude-plugin`): the same made-up package check for Claude Code's own Bash tool.
 - Packages an AI made up: a call that installs an npm or PyPI package the registry does not know is refused; a scoped name or a package less than 30 days old is asked about.
 - The decoy AWS key never starts with a slash, which made it go unnoticed about one time in 30.
 - `vantgate report`: the audit log as a Markdown report for audits, with the integrity of the log and what was stopped by OWASP Agentic Top 10 risk.

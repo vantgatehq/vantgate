@@ -51,6 +51,7 @@ const USAGE = `usage:
   vantgate bugs [--dir <state dir>]
   vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
   vantgate bugs send [--dir <state dir>]
+  vantgate hook   (a Claude Code PreToolUse hook for its Bash tool: refuses installs of package names that do not exist)
   vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown)
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   vantgate report [--days <n>] [--dir <state dir>]   (the audit log as evidence in Markdown, by OWASP Agentic Top 10 risk; 30 days unless given)
@@ -102,12 +103,26 @@ if (argv[0] === 'feedback') {
   }
   process.exit(0);
 }
-const sub = ['probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'report', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['hook', 'probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'report', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
+}
+if (sub === 'hook') {
+  // Claude Code PreToolUse hook (see plugins/vantgate): reads the call from stdin. Anything unexpected lets the call go on.
+  let text = '';
+  for await (const chunk of process.stdin) text += chunk;
+  const { bashHook } = await import('./hook.ts');
+  let out: object | undefined;
+  try {
+    out = await bashHook(JSON.parse(text));
+  } catch {
+    out = undefined;
+  }
+  if (out) process.stdout.write(JSON.stringify(out) + '\n');
+  process.exit(0);
 }
 if (sub === 'probe') {
   // A remote server checked from outside; needs no policy or state folder.

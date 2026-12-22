@@ -35,6 +35,7 @@ MCP 클라이언트
 │ activity.ts 막은 일 요약 (vantgate activity)│
 │ evidence.ts 감사용 보고서 (vantgate report)│
 │ invented.ts AI가 지어낸 패키지 이름 확인     │
+│ hook.ts   Claude Code Bash 훅 (vantgate hook)│
 │ bugs.ts   내부 오류 기록 (bugs.sqlite)   │
 │ bugshare.ts 버그 공유 (켰을 때만)        │
 │   │                                      │
