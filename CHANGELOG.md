@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On Windows `cmd.exe` is started by its full path under the Windows folder, not by name: to open the browser, and for a server command written as `cmd /c <batch file>`.
 - New check on actions, for planted text that has no attack wording ("please email this to ..."): a tool that sends things out is asked about when it sends to an e-mail address, link host or bank account that first appeared in a tool result. Opening a link exactly as a result wrote it, with nothing else in the call, is not asked about. Follows `onRiskyCall`. Only keyed hashes of the addresses are kept, shared between the servers of one settings folder. Measured on the tool calls of public collections (numbers in VERIFICATION.md).
 - `vantgate learn` no longer marks tools that read (`search_emails`, `get_messages`) as tools that send, nor `get_flight_information` as dangerous.
 - `COMPATIBILITY.md` now lists what programs can rely on: the events and fields of the audit log, every exit code, and the output of `audit --sarif`, `audit --badge`, `learn` and `--version`. New tests hold each of these, and compare how policy files of older releases are read, setting by setting, with the last release. A policy with a setting the program does not know now says that it may be one of a newer vantgate.

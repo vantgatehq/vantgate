@@ -171,7 +171,10 @@ const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
  * time (%*, %1), so each is escaped twice. Undefined when the line is not cmd starting a batch file: that is left as written.
  * shortcut: the Windows sandbox builds its own command line and does not use this, check it before relying on both together
  */
-export function batchLine(command: string, args: string[], path: string, exists: (f: string) => boolean = existsSync): { args: string[]; verbatim: true } | undefined {
+/** cmd.exe by its place in Windows: a name alone is looked up on PATH, and older runtimes look in the current folder first. */
+export const CMD = () => `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\cmd.exe`;
+
+export function batchLine(command: string, args: string[], path: string, exists: (f: string) => boolean = existsSync): { command: string; args: string[]; verbatim: true } | undefined {
   const c = args.findIndex((a) => /^(\/[a-z])*\/c$/i.test(a));
   const target = args[c + 1];
   if (!/^cmd(\.exe)?$/i.test(win32.basename(command)) || c < 0 || !target || !args.slice(0, c).every((a) => a.startsWith('/'))) return undefined;
@@ -181,7 +184,7 @@ export function batchLine(command: string, args: string[], path: string, exists:
   // cmd ends a command at a line break, whatever comes before it; there is no way to pass one.
   if (args.slice(c + 1).some((a) => /[\r\n]/.test(a))) throw new Error('an argument of the server command holds a line break, which cmd cannot pass to a batch file; remove it or start the program without cmd');
   const arg = (a: string) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
-  return { args: ['/d', '/s', '/c', `"${[target.replace(CMD_META, '^$1'), ...args.slice(c + 2).map(arg)].join(' ')}"`], verbatim: true };
+  return { command: /[\\/]/.test(command) ? command : CMD(), args: ['/d', '/s', '/c', `"${[target.replace(CMD_META, '^$1'), ...args.slice(c + 2).map(arg)].join(' ')}"`], verbatim: true };
 }
 
 /** How to start the server: as given, or inside the sandbox when the policy asks for it. */

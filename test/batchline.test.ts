@@ -48,6 +48,16 @@ test('batchLine: arguments reach a batch-file server unchanged and none runs as 
   }
 });
 
+test('Windows helper programs are started by their full path, never by name alone', async () => {
+  const { readdirSync, readFileSync, existsSync } = await import('node:fs');
+  const { CMD } = await import('../src/setup.ts');
+  for (const f of readdirSync('src')) assert.doesNotMatch(readFileSync(`src/${f}`, 'utf8'), /\['(cmd|powershell|pwsh)(\.exe)?', \[|spawn(Sync)?\('(cmd|powershell|pwsh|taskkill|icacls)/, f);
+  assert.match(CMD(), /^[A-Za-z]:\\.*\\System32\\cmd\.exe$/);
+  if (process.platform === 'win32') assert.ok(existsSync(CMD()));
+  assert.equal(batchLine('cmd', ['/c', 'npx', 'x'], 'C:\\bin', (f) => f.endsWith('npx.cmd'))?.command, CMD());
+  assert.equal(batchLine('D:\\tools\\cmd.exe', ['/c', 'npx', 'x'], 'C:\\bin', (f) => f.endsWith('npx.cmd'))?.command, 'D:\\tools\\cmd.exe');
+});
+
 test('batchLine: a dot in the name and switches written together do not get around it', () => {
   assert.ok(batchLine('cmd', ['/c', 'my.tool', 'a&b'], 'C:\\bin', (f) => f.endsWith('my.tool.cmd'))?.verbatim);
   assert.ok(batchLine('cmd', ['/d/c', 'npx', 'a&b'], 'C:\\bin', (f) => f.endsWith('npx.cmd'))?.verbatim);

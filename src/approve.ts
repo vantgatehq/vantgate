@@ -5,6 +5,7 @@
 // token sent in a custom header, which another web page cannot add without a CORS preflight that
 // this server never grants. No answer in time counts as no.
 
+import { CMD } from './setup.ts';
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -53,7 +54,7 @@ for (const yes of [true, false]) document.getElementById(yes ? 'yes' : 'no').onc
 export function openInBrowser(url: string, failed: () => void) {
   // Under Node's test runner no window is opened on the developer's screen: the question counts as not asked, which is a no.
   if (process.env.NODE_TEST_CONTEXT) return failed();
-  const [cmd, a] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+  const [cmd, a] = process.platform === 'win32' ? [CMD(), ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
   try {
     spawn(cmd, a as string[], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).on('error', failed).unref();
   } catch {

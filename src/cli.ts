@@ -40,7 +40,7 @@ import { openPins, otherServersTools, printable } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
-import { childEnv, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
+import { childEnv, CMD, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code and Cline configs behind vantgate; without --write it only shows what it would do)
@@ -99,7 +99,7 @@ if (argv[0] === 'feedback') {
   const url = feedbackUrl(version, kind);
   process.stdout.write(`Tell us what works, what does not and what is missing (a GitHub account is needed; nothing is sent until you submit the form):\n${url}\n`);
   if (!argv.includes('--no-open')) {
-    const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+    const [cmd, args] = process.platform === 'win32' ? [CMD(), ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
     try {
       spawn(cmd, args as string[], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).on('error', () => {}).unref();
     } catch {
