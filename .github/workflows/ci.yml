@@ -40,6 +40,11 @@ jobs:
           grep -q 'tool read_text_file' doctor.txt && exit 0
           (echo '{"jsonrpc":"2.0","id":1,"method":"ping"}'; sleep 20) | node src/cli.ts --dir "$HOME/sbx-state" -- npx -y --loglevel verbose @modelcontextprotocol/server-filesystem@2.5.0 "$HOME/sbx/data"
           exit 1
+      # Login tokens sealed with a key in the Linux keyring (GNOME Keyring through secret-tool), as on a desktop.
+      - if: runner.os == 'Linux' && matrix.node == '24'
+        run: |
+          sudo apt-get install -y -q gnome-keyring libsecret-tools dbus
+          dbus-run-session -- sh -c 'eval "$(printf "" | gnome-keyring-daemon --unlock --components=secrets)" && VANTGATE_EXPECT_KEYRING=1 node --test --test-name-pattern=keystore test/oauth.test.ts'
       - run: npm run test:dist
 
   # Real MCP servers, run directly and through vantgate: nothing hidden, blocked or changed.

@@ -231,7 +231,7 @@ test('cli: login and logout run end to end and never print the token', async () 
 test('keystore: the real one of this system keeps a key, or says it cannot', { skip: process.platform === 'linux' && !process.env.DBUS_SESSION_BUS_ADDRESS }, () => {
   const file = tmpFile();
   const sealed = seal(file, 'secret text', undefined, systemKeystore);
-  if (process.platform !== 'linux') assert.ok(sealed, 'Windows and macOS always have one');
+  if (process.platform !== 'linux' || process.env.VANTGATE_EXPECT_KEYRING) assert.ok(sealed, 'Windows and macOS always have one, and CI starts GNOME Keyring on Linux');
   if (!sealed) return;
   assert.ok(!sealed.includes('secret'));
   assert.equal(unseal(file, sealed, systemKeystore), 'secret text');
