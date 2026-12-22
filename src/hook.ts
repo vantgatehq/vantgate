@@ -4,8 +4,9 @@
 
 import { lookUp, type Fact } from './invented.ts';
 import { allNames, MOST } from './listed.ts';
+import { netFetch } from './netproxy.ts';
 
-export async function bashHook(input: unknown, doFetch: typeof fetch = fetch): Promise<object | undefined> {
+export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch): Promise<object | undefined> {
   const i = input as { cwd?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } } | null;
   if (i?.tool_name !== 'Bash' || typeof i.tool_input?.command !== 'string') return undefined;
   // Not vantgate itself: this hook is that package already running, and its own skills (/vantgate:setup) would be asked about for its first 30 days.

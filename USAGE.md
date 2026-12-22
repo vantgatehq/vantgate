@@ -86,7 +86,7 @@ The short version is in the [README](README.md). This page has every command in 
 
    Pin the server package to a version. Without one, `npx` fetches whatever is newest on every start, and `doctor` warns about it.
 
-4. For a remote server, give its URL with `--url` instead of a command. Vantgate still talks to your client over stdio and sends each message to the server over Streamable HTTP (2026-07-28, or the 2025-11-25 binding with sessions). Only `https` is accepted, except for `localhost`. If the server is on your private network (an address such as `10.x` or `192.168.x`), allow that with `server.allowPrivateNetwork: true`; cloud metadata addresses are always refused.
+4. For a remote server, give its URL with `--url` instead of a command. Vantgate still talks to your client over stdio and sends each message to the server over Streamable HTTP (2026-07-28, or the 2025-11-25 binding with sessions). Only `https` is accepted, except for `localhost`. If the server is on your private network (an address such as `10.x` or `192.168.x`), allow that with `server.allowPrivateNetwork: true`; cloud metadata addresses are always refused. Behind a company proxy (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) Vantgate goes through it, to remote servers and to the package registries and malware list. If this computer cannot look the server's name up itself, Vantgate cannot tell whether it is a private address and refuses it until you set `server.allowPrivateNetwork: true`.
 
    ```
    vantgate doctor --url https://mcp.example.com/mcp

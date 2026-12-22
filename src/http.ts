@@ -5,11 +5,9 @@
 // and Mcp-Name headers) and the 2025-11-25 one (Mcp-Session-Id from initialize).
 
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
-import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { proxyFor, request } from './netproxy.ts';
 import type { Tokens } from './oauth.ts';
 import { argumentText, headerParams } from './xheaders.ts';
 
@@ -61,7 +59,13 @@ export async function addressProblem(url: string, allowPrivate: boolean, lookup:
   try {
     addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host);
   } catch {
-    return `cannot resolve ${host}`;
+    // Behind some proxies only the proxy can look names up. Where it would connect is then unknown, so that needs the user's word.
+    try {
+      if (!proxyFor(url)) return `cannot resolve ${host}`;
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return allowPrivate ? undefined : `cannot resolve ${host} on this computer, only the network proxy can, so whether it is a private address is unknown; set server.allowPrivateNetwork: true in the policy if you trust this server`;
   }
   if (!addrs.length) return `cannot resolve ${host}`;
   for (let { address, family } of addrs) {
@@ -80,43 +84,31 @@ export async function addressProblem(url: string, allowPrivate: boolean, lookup:
  * fetch for one request, made over node:http(s) with a lookup that checks the addresses it connects to.
  * The name is resolved once, those addresses are checked, and the socket goes to one of them, so a DNS
  * answer that changes between the check and the connection (rebinding) cannot reach a blocked address.
+ * Behind a network proxy the proxy resolves the name again; netproxy.ts says what stands in for the pinned address.
  * Redirects are refused, as with fetch's redirect: 'error'.
  */
 export function pinnedFetch(allowPrivate: boolean, lookup: Lookup = systemLookup): typeof fetch {
-  return ((input: string | URL, init: RequestInit = {}) =>
-    new Promise<Response>(async (resolve, reject) => {
-      const url = new URL(String(input));
-      // node never calls lookup for an address written as an IP, so check that here.
-      const literal = isIP(url.hostname.replace(/^\[|\]$/g, '')) ? await addressProblem(url.href, allowPrivate, lookup) : undefined;
-      if (literal) return reject(Object.assign(new Error(literal), { name: 'BlockedAddress' }));
-      const checkedLookup = (host: string, opts: { all?: boolean }, cb: (...a: unknown[]) => void) => {
-        lookup(host).then(async (addrs) => {
-          const bad = await addressProblem(url.href, allowPrivate, async () => addrs);
-          if (bad) return cb(Object.assign(new Error(bad), { name: 'BlockedAddress' }));
-          if (opts.all) cb(null, addrs);
-          else cb(null, addrs[0]!.address, addrs[0]!.family);
-        }, (e) => cb(e));
-      };
-      const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
-        method: init.method ?? 'GET',
-        headers: init.headers as Record<string, string>,
-        signal: init.signal ?? undefined,
-        lookup: checkedLookup as never,
-      }, (res) => {
-        const status = res.statusCode ?? 0;
-        if (status >= 300 && status < 400) {
-          res.destroy();
-          return reject(new TypeError('redirect refused'));
-        }
-        const headers = new Headers();
-        for (let i = 0; i < res.rawHeaders.length; i += 2) headers.append(res.rawHeaders[i]!, res.rawHeaders[i + 1]!);
-        const empty = [204, 205, 304].includes(status);
-        if (empty) res.resume();
-        resolve(new Response(empty ? null : (Readable.toWeb(res) as ReadableStream), { status, headers }));
-      });
-      req.on('error', reject);
-      req.end(typeof init.body === 'string' ? init.body : undefined);
-    })) as typeof fetch;
+  return (async (input: string | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    // node never calls lookup for an address written as an IP, so check that here.
+    // Through a network proxy it is never called at all.
+    const literal = isIP(url.hostname.replace(/^\[|\]$/g, '')) || proxyFor(url) ? await addressProblem(url.href, allowPrivate, lookup) : undefined;
+    if (literal) throw Object.assign(new Error(literal), { name: 'BlockedAddress' });
+    const checkedLookup = (host: string, opts: { all?: boolean }, cb: (...a: unknown[]) => void) => {
+      lookup(host).then(async (addrs) => {
+        const bad = await addressProblem(url.href, allowPrivate, async () => addrs);
+        if (bad) return cb(Object.assign(new Error(bad), { name: 'BlockedAddress' }));
+        if (opts.all) cb(null, addrs);
+        else cb(null, addrs[0]!.address, addrs[0]!.family);
+      }, (e) => cb(e));
+    };
+    const res = await request(url, init, checkedLookup);
+    if (res.status >= 300 && res.status < 400) {
+      void res.body?.cancel().catch(() => {});
+      throw new TypeError('redirect refused');
+    }
+    return res;
+  }) as typeof fetch;
 }
 
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
@@ -405,7 +397,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       if (res.status === 404 && session) session = undefined; // the old binding: the session expired
     } catch (e) {
       if (abort.signal.aborted) return;
-      errorFor(id, `cannot reach the server (${(e as Error).name})`);
+      errorFor(id, (e as Error).name === 'ProxyProblem' ? (e as Error).message : `cannot reach the server (${(e as Error).name})`);
     } finally {
       if (id !== undefined) open.delete(id);
     }

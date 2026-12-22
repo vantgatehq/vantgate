@@ -28,6 +28,7 @@ import { listSessions, openChanges, planRollback, rollback } from './changes.ts'
 import { type Approvals, createApprovals } from './approve.ts';
 import { createGate, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
+import { netFetch } from './netproxy.ts';
 import { login, logout, openLoginPage, openTokens } from './oauth.ts';
 import { onboard } from './onboard.ts';
 import { checkedStart, checkPackages } from './packages.ts';
@@ -383,7 +384,7 @@ if (sub === 'init') {
       if (!from) fail('pack install needs a file or an https URL');
       let text: string;
       if (/^https:\/\//.test(from)) {
-        const res = await fetch(from, { signal: AbortSignal.timeout(30_000) });
+        const res = await netFetch(from, { signal: AbortSignal.timeout(30_000) });
         if (!res.ok) fail(`could not download the pack (HTTP ${res.status})`);
         text = await res.text();
       } else if (/^[a-z]+:/i.test(from) && !/^[a-z]:[\\/]/i.test(from)) fail('only https URLs and local files are accepted');

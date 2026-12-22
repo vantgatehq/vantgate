@@ -119,7 +119,7 @@ MCP 서버 (자식 프로세스)
 - `classifier.command`, `classifier.timeoutSeconds`: 규칙을 통과한 결과를 판정할 외부 프로그램(인자 목록, 셸 없음)과 대기 시간(기본 10초). 표준 입력으로 `{"id","text"}` 한 줄, 표준 출력으로 `{"id","malicious"}` 한 줄. 판정이 차단이거나 시간 안에 답이 없으면 차단
 - `learnUntil`: 학습 모드가 끝나는 시각(예: `2026-12-23T09:00:00Z`). 그때까지 정책에 없는 도구도 허용하고 `learning: true`로 기록. 지나면 다시 차단
 - `tools.<이름>.backup`: 부르기 전에 인자에 적힌 파일(`path`, `source`, `destination` 등 맨 위 인자)을 상태 폴더의 `changes/<세션>/`에 복사. 복사 실패 시 호출 차단
-- `server.allowPrivateNetwork`: 원격 서버 주소가 사설망 주소로 풀려도 되는지(기본 false). 메타데이터·링크 로컬 주소는 항상 거부, 이 PC 주소는 `localhost`·`127.x`로 직접 적었을 때만 허용
+- `server.allowPrivateNetwork`: 원격 서버 주소가 사설망 주소로 풀려도 되는지(기본 false). 메타데이터·링크 로컬 주소는 항상 거부, 이 PC 주소는 `localhost`·`127.x`로 직접 적었을 때만 허용. 네트워크 프록시 뒤에서는(`netproxy.ts`) 이 PC가 조회한 주소로 검사한 뒤 이름으로 터널을 요청하므로, 실제로 접속할 주소는 프록시가 고름. 그래서 상대가 그 이름의 올바른 인증서를 보인 뒤에만 요청을 보냄(`NODE_TLS_REJECT_UNAUTHORIZED=0`이어도). 이 PC가 조회하지 못하는 이름은 이 설정을 켜야 허용. `localhost`는 프록시로 보내지 않음
 - `limits.maxMessageBytes`, `limits.maxDepth`, `limits.callTimeoutSeconds`
 - `tools.<이름>`: `action`(allow/deny), `args.<인자>.pattern`(정규식), `args.<인자>.under`(이 폴더들 안의 절대 경로만, `..` 정리 후), `args.<인자>.hosts`(이 호스트의 http(s) URL만, `*.도메인`은 하위 도메인), `source`, `sink`, `perMinute`(60초 안의 최대 호출 수), `confirm`(호출마다 사용자 확인)
 

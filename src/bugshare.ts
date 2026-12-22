@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BugRow, BugStore } from './bugs.ts';
+import { netFetch } from './netproxy.ts';
 
 /**
  * Sharing recorded bugs with the project's collector (server/collector.ts). Off until the
@@ -147,7 +148,7 @@ export async function shareBugs(store: BugStore, config: ShareConfig, timeoutMs 
   if (!built) return 0;
   const { payload, rows } = built;
   try {
-    const res = await fetch(new URL('/v1/bugs', config.endpoint), {
+    const res = await netFetch(new URL('/v1/bugs', config.endpoint), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),

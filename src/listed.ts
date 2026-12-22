@@ -6,6 +6,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { installsIn, lookUp, type Fact, type Wanted } from './invented.ts';
+import { netFetch } from './netproxy.ts';
 
 /** Names looked up for one call. shortcut: a longer list without a lock file is checked up to here. */
 export const MOST = 200;
@@ -168,7 +169,7 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
 }
 
 /** The answers so far, for the gate; `prepare` looks up what a call would install before the gate sees it. */
-export function packageFacts(cwd?: string, doFetch: typeof fetch = fetch) {
+export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch) {
   const known = new Map<string, Fact>();
   const listed = new Map<string, Wanted[]>();
   const key = (w: Wanted) => `${w.ecosystem}:${w.name.toLowerCase()}`;

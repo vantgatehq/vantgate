@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { type RunnerPackage, runnerPackages } from './configs.ts';
 import { readLimited } from './http.ts';
+import { netFetch } from './netproxy.ts';
 
 export interface PackageVerdict {
   /** name@version, as looked up. */
@@ -178,7 +179,7 @@ async function suspects(doFetch: typeof fetch, ecosystem: string, all: Pkg[], si
 }
 
 /** Looks up every package a server command would fetch, and what those depend on. Empty when the command is not a package runner. */
-export async function checkPackages(cmd: string[], { doFetch = fetch, timeoutMs = 5000, now = Date.now(), cache = npmCache(), plan = planned }: { doFetch?: typeof fetch; timeoutMs?: number; now?: number; cache?: string; plan?: typeof planned } = {}): Promise<PackageVerdict[]> {
+export async function checkPackages(cmd: string[], { doFetch = netFetch, timeoutMs = 5000, now = Date.now(), cache = npmCache(), plan = planned }: { doFetch?: typeof fetch; timeoutMs?: number; now?: number; cache?: string; plan?: typeof planned } = {}): Promise<PackageVerdict[]> {
   const packages = runnerPackages(cmd);
   const before = packages.some((p) => p.ecosystem === 'npm') ? installed(cache, packages.map((p) => p.spec)) : [];
   const verdicts = await Promise.all(
