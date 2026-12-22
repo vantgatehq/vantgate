@@ -197,7 +197,9 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     for (const name of all) {
       if (otherTools.has(name)) say('warn', `tool ${name}: another server in this settings folder has a tool with the same name, so a call meant for one may reach the other`);
       const rule = policy.tools.get(name);
-      if (!rule && policy.default === 'deny') say('info', `tool ${name}: not in the policy, so blocked and hidden`);
+      const learning = policy.learnUntil !== undefined && Date.now() < policy.learnUntil;
+      if (!rule && policy.default === 'deny' && learning && kept.has(name)) say('info', `tool ${name}: not in the policy; allowed and recorded while learning mode is on, blocked and hidden after it`);
+      else if (!rule && policy.default === 'deny') say('info', `tool ${name}: not in the policy, so blocked and hidden`);
       else if (rule?.action === 'deny') say('info', `tool ${name}: denied by the policy, so hidden`);
       else if (!kept.has(name)) say('warn', `tool ${name}: hidden (its definition looks like an injection, changed since it was pinned, appeared after the list was approved, or copies another server's tool; see vantgate pins)`);
       else if (!rule) say('warn', `tool ${name}: not in the policy, so allowed`);

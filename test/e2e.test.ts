@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -190,6 +190,10 @@ test('cli: doctor talks to servers of both protocol eras', async () => {
     assert.doesNotMatch(out, /CHANGED/); // text such as "changed" in a real server's reply once tripped this
     assert.match(out, /tool echo: allowed/);
     assert.match(out, /tool add: hidden/);
+    // In learning mode the same tool is let through, and doctor says so.
+    writeFileSync(join(dir, 'policy.yaml'), `default: deny\nlearnUntil: ${new Date(Date.now() + 86_400_000).toISOString()}\nserver: { env: [FAKE_MODERN] }\ntools:\n  echo: {}\n`);
+    const q = spawnSync(process.execPath, [CLI, 'doctor', '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { encoding: 'utf8', env: { ...process.env, FAKE_MODERN: modern ? '1' : '0' } });
+    assert.match(q.stdout, /tool delete_all: not in the policy; allowed and recorded while learning mode is on/);
     assert.match(out, /tool delete_all: not in the policy, so blocked and hidden/);
   }
 });
