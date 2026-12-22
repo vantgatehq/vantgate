@@ -33,6 +33,7 @@
     "dist",
     "presets",
     "vantgate.example.yaml",
+    "vantgate.example.ko.yaml",
     "examples",
     "CHANGELOG.md",
     "VERIFICATION.md",

@@ -118,3 +118,11 @@ test('approval page: shows the exact arguments, needs the token and the right Ho
   assert.equal(showValue({ a: 'x\u0007' }), '{\n  "a": "x\\u0007"\n}', 'control characters stay escaped');
   a.close();
 });
+
+test('the example policy and its Korean copy say the same thing, and the English one has no Korean beyond the link line', () => {
+  const en = readFileSync(join(import.meta.dirname, '..', 'vantgate.example.yaml'), 'utf8');
+  const ko = readFileSync(join(import.meta.dirname, '..', 'vantgate.example.ko.yaml'), 'utf8');
+  const shape = (v: unknown): unknown => (v instanceof Map ? Object.fromEntries([...v].map(([k, x]) => [k, shape(x)])) : v instanceof RegExp ? String(v) : Array.isArray(v) ? v.map(shape) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)])) : v);
+  assert.deepEqual(shape(parsePolicy(en)), shape(parsePolicy(ko)));
+  assert.deepEqual(en.split('\n').filter((l) => /[\uac00-\ud7a3]/.test(l)).map((l) => l.slice(0, 8)), ['# 한국어 설명']);
+});
