@@ -172,6 +172,25 @@ test('login: a forged callback is ignored and a changed login server is refused'
   s.close();
 });
 
+test('login: a login page of one host whose answer goes to another says so', async () => {
+  const s = await fake();
+  const other = await fake({ as: { token_endpoint: `${s.base.replace('127.0.0.1', 'localhost')}/token` } });
+  let html = '';
+  let told = '';
+  const go = (url: string, clientSecret?: string) => login({ url, file: tmpFile(), fetch: pinnedFetch(false), checkAddress: async () => undefined, keystore, clientId: clientSecret && 'mine', clientSecret, say: (t) => (told += `${t}\n`), open: async (p) => {
+    html = await (await fetch(p)).text();
+    await browse(p);
+  } });
+  await go(other.url, 'my-client-secret').catch(() => {});
+  assert.match(html, /and your client secret then goes to another address: <b>localhost:\d+<\/b>/);
+  assert.match(told, /goes to another address: localhost/);
+  told = '';
+  await go(s.url);
+  assert.doesNotMatch(html + told, /another address/);
+  s.close();
+  other.close();
+});
+
 test('login: resource must cover the server URL', () => {
   const u = 'https://a.example/team/mcp';
   for (const ok of [u, 'https://a.example', 'https://a.example/', 'https://a.example/team']) assert.equal(resourceCovers(ok, u), true, ok);

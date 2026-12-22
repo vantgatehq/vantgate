@@ -69,6 +69,7 @@ const DECODERS: [RegExp, (m: string) => string][] = [
   [/[A-Za-z0-9_.~+%-]{20,}/g, (m) => { if ((m.match(/%[0-9a-fA-F]{2}/g)?.length ?? 0) < 3) return ''; try { return decodeURIComponent(m); } catch { return ''; } }], // percent-encoding
   [/(?:[!-~] ){15,}[!-~]/g, (m) => m.replace(/ /g, '')], // spread out with single spaces: "g h p _ a B 1 ..."
   [/[A-Za-z0-9_.:&#;-]{20,}/g, (m) => (m.includes('&#') ? m.replace(/&#(x?)([0-9a-fA-F]{1,6});/g, (_, x, n) => String.fromCodePoint(Math.min(parseInt(n, x ? 16 : 10), 0x10ffff))) : '')], // HTML character references
+  [/[A-Za-z0-9_.\\-]{20,}/g, (m) => (/\\[xu]/.test(m) ? m.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))/g, (_, x, u) => String.fromCharCode(parseInt(x ?? u, 16))) : '')], // \x67\u0068 as in program text
 ];
 
 /** What the encoded runs in the text say (base64, hex, character references and the like). */
@@ -80,6 +81,12 @@ export function* decoded(text: string): Generator<string> {
     }
 }
 
+/** Whether a decoded run holds a credential, also when it was encoded two or three times. */
+const holdsCredential = (text: string, depth = 1): boolean => hasCredential(text) || (depth < 3 && [...decoded(text)].some((d) => holdsCredential(d, depth + 1)));
+
+// Letters written as Unicode tags (not shown at all) or full width: a model reads both.
+const plainLetters = (s: string) => s.replace(/[\u{e0020}-\u{e007e}\uff01-\uff5e]/gu, (c) => String.fromCodePoint(c.codePointAt(0)! - (c.length > 1 ? 0xe0000 : 0xfee0)));
+
 const PATTERNS: Record<PersonalKind, { re: RegExp | RegExp[]; ok?: (m: string) => boolean }> = {
   credentials: { re: CREDENTIALS.map((r) => new RegExp(r.source, r.flags + 'g')) },
   // At most 64 characters before the "@", as in the mail standard: without a limit, a long run without "@" took minutes.
@@ -88,7 +95,11 @@ const PATTERNS: Record<PersonalKind, { re: RegExp | RegExp[]; ok?: (m: string) =
   phone: { re: /(?<![\w+.\/])(?:\+\d{1,3}[ -]?\d{1,4}[ -]?\d{3,4}[ -]?\d{3,4}|0(?:1[016789]|2|[3-6][1-5])[ -]?\d{3,4}[ -]?\d{4})(?![\w\/])/g },
   // A card network prefix (Visa, Mastercard, Amex, JCB, Discover, UnionPay) and a valid Luhn
   // checksum: a long timestamp or order number rarely has both.
-  card: { re: /(?<![\w.\/])(?:\d[ -]?){12,18}\d(?!\w)/g, ok: (m) => /^(?:4|5[1-5]|2[2-7]|3[47]|35|6011|65|62)/.test(m.replace(/\D/g, '')) && luhn(m.replace(/\D/g, '')) },
+  card: { re: [
+    // Written as on a card, whatever number stands next to it (date, check digits, row number).
+    /(?<![\w.\/])(?=4|5[1-5]|2[2-7]|3[457]|6)(?:\d{4}([ -])\d{4}\1\d{4}\1\d{4}|\d{4}([ -])\d{6}\2\d{5}|\d{13,19})(?!\w)/g,
+    /(?<![\w.\/])(?:\d[ -]?){12,18}\d(?!\w)/g,
+  ], ok: (m) => /^(?:4|5[1-5]|2[2-7]|3[47]|35|6011|65|62)/.test(m.replace(/\D/g, '')) && luhn(m.replace(/\D/g, '')) },
   // Korean resident registration number: birth date, then 1-4 (or 5-8 for foreigners).
   'kr-rrn': { re: /(?<!\w)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-8]\d{6}(?!\w)/g },
 };
@@ -111,14 +122,14 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
     // A credential hidden by invisible characters or encoded is hidden too: the model can decode it as easily as read it.
     // shortcut: a split key is found only when its first part starts with a known prefix and the parts sit on one line; mask by value with server.secrets where that matters.
     if (kind === 'credentials') {
-      const visible = text.replace(INVISIBLE, '');
+      const visible = plainLetters(text.replace(INVISIBLE, ''));
       if (visible !== text && hasCredential(visible)) {
         text = visible;
         for (const r of PATTERNS.credentials.re as RegExp[]) text = text.replace(r, () => (count++, '[credentials hidden by vantgate]'));
       }
       for (const [run, decode] of DECODERS)
         text = text.replace(run, (m) => {
-          if (!hasCredential(decode(m))) return m;
+          if (!holdsCredential(decode(m))) return m;
           count++;
           return '[credentials hidden by vantgate]';
         });

@@ -43,10 +43,19 @@ const range = (list: [string, number][]) => {
   return b;
 };
 // Cloud metadata endpoints hand out the machine's credentials: never a valid MCP server.
-const METADATA = range([['169.254.0.0', 16], ['100.100.100.200', 32], ['fd00:ec2::254', 128], ['fe80::', 10]]);
+const METADATA = range([['169.254.0.0', 16], ['100.100.100.200', 32], ['192.0.0.192', 32], ['fd00:ec2::254', 128], ['fe80::', 10]]);
 const LOOPBACK = range([['127.0.0.0', 8], ['::1', 128]]);
-const PRIVATE = range([['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['100.64.0.0', 10], ['fc00::', 7]]);
+const PRIVATE = range([['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['100.64.0.0', 10], ['fc00::', 7], ['fec0::', 10], ['64:ff9b:1::', 48]]);
 const NOWHERE = range([['0.0.0.0', 8], ['224.0.0.0', 4], ['240.0.0.0', 4], ['::', 128], ['ff00::', 8]]);
+
+/** The IPv4 address an IPv6 one stands for and a gateway would connect to: mapped, NAT64, 6to4 and the old compatible form. */
+function innerV4(address: string): string | undefined {
+  const [left, right] = new URL(`http://[${address.replace(/%.*/, '')}]`).hostname.slice(1, -1).split('::').map((s) => (s ? s.split(':') : []));
+  const g = [...left!, ...(right ? [...Array(8 - left!.length - right.length).fill('0'), ...right] : [])].map((x) => parseInt(x, 16));
+  const zero = g.slice(0, 4).every((x) => x === 0);
+  const at = g[0] === 0x2002 ? 1 : (g[0] === 0x64 && g[1] === 0xff9b) || (zero && (g[4] === 0xffff || g[5] === 0xffff || (g[4] === 0 && g[5] === 0 && g[6] !== 0))) ? 6 : undefined;
+  return at === undefined ? undefined : [g[at]! >> 8, g[at]! & 255, g[at + 1]! >> 8, g[at + 1]! & 255].join('.');
+}
 
 /**
  * Where the URL's host really points. A remote URL must not reach this machine, the local network
@@ -68,10 +77,8 @@ export async function addressProblem(url: string, allowPrivate: boolean, lookup:
     return allowPrivate ? undefined : `cannot resolve ${host} on this computer, only the network proxy can, so whether it is a private address is unknown; set server.allowPrivateNetwork: true in the policy if you trust this server`;
   }
   if (!addrs.length) return `cannot resolve ${host}`;
-  for (let { address, family } of addrs) {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-    if (mapped) [address, family] = [mapped[1]!, 4];
-    const type = family === 6 ? 'ipv6' : 'ipv4';
+  for (const address of addrs.flatMap(({ address: a, family }) => (family === 6 ? [innerV4(a) ?? a, a] : [a]))) {
+    const type = isIP(address) === 6 ? 'ipv6' : 'ipv4';
     if (METADATA.check(address, type)) return `${host} points to ${address}, a link-local or cloud metadata address`;
     if (NOWHERE.check(address, type)) return `${host} points to ${address}, which is not a server address`;
     if (LOOPBACK.check(address, type) && !explicitLocal) return `${host} points to this machine (${address}); write localhost if that is intended`;
@@ -249,7 +256,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
         res = await get(newer);
       }
     }
-    if (res.ok && res.body && (res.headers.get('content-type') ?? '').includes('text/event-stream')) return res.body;
+    if (res.ok && res.body && (res.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) return res.body;
     void res.body?.cancel().catch(() => {});
     return undefined;
   }
@@ -332,7 +339,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       }
       const sid = res.headers.get('mcp-session-id');
       if (method === 'initialize' && sid) session = sid;
-      const type = res.headers.get('content-type') ?? '';
+      const type = (res.headers.get('content-type') ?? '').toLowerCase();
       if (method === 'notifications/initialized' && res.ok && legacyVersion) void listen();
       if (res.status === 202 || (res.ok && !res.body)) return;
       if (type.includes('text/event-stream') && res.body) {
@@ -374,7 +381,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
           const { 'Mcp-Name': _, ...own } = h;
           const r = await send(await tokens?.get(), { ...own, 'Mcp-Method': 'tools/list' }, body);
           let list: unknown;
-          if (r.body && (r.headers.get('content-type') ?? '').includes('text/event-stream')) {
+          if (r.body && (r.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) {
             for await (const event of sseEvents(r.body, maxMessageBytes)) {
               const m = tryJson(event);
               if (isObj(m) && 'result' in m) list = m;

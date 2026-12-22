@@ -220,6 +220,9 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
   const verifier = randomBytes(32).toString('base64url');
   const page = `/${randomBytes(16).toString('hex')}`;
   let authorizationUrl = '';
+  // The login page can be a well-known one while the answer goes somewhere else: then the user is told where.
+  const [loginHost, tokenHost, issuerHost] = [d.authorizationEndpoint, d.tokenEndpoint, d.issuer].map((x) => new URL(x).host) as [string, string, string];
+  const others = [...new Set([issuerHost, tokenHost])].filter((h) => h !== loginHost);
   let host = '';
   let settle: { ok: (code: string) => void; bad: (e: Error) => void };
   const answered = new Promise<string>((ok, bad) => (settle = { ok, bad }));
@@ -234,8 +237,8 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     const u = new URL(req.url ?? '/', `http://${host}`);
     if (req.method !== 'GET') return reply(405, 'Not allowed.');
     if (u.pathname === page) {
-      return reply(200, `<h1>Log in to an MCP server</h1><p>The server <b>${esc(new URL(url).host)}</b> sends you to this login page:</p><p><b>${esc(new URL(authorizationUrl).host)}</b></p>` +
-        `<p>Permissions asked for: ${d.scopes.length ? esc(d.scopes.join(', ')) : 'none named'}</p><p>Continue only if you know this address.</p><p><a href="${esc(authorizationUrl)}">Continue to ${esc(new URL(authorizationUrl).host)}</a></p>`);
+      return reply(200, `<h1>Log in to an MCP server</h1><p>The server <b>${esc(new URL(url).host)}</b> sends you to this login page:</p><p><b>${esc(new URL(authorizationUrl).host)}</b></p>${others.length ? `<p>The login itself${clientSecret ? ' and your client secret' : ''} then goes to another address: <b>${esc(others.join(', '))}</b></p>` : ''}` +
+        `<p>Permissions asked for: ${d.scopes.length ? esc(d.scopes.join(', ')) : 'none named'}</p><p>Continue only if you know ${others.length ? 'these addresses' : 'this address'}.</p><p><a href="${esc(authorizationUrl)}">Continue to ${esc(new URL(authorizationUrl).host)}</a></p>`);
     }
     if (u.pathname !== '/callback') return reply(404, 'Not found.');
     const one = (k: string) => (u.searchParams.getAll(k).length === 1 ? u.searchParams.get(k)! : undefined);
@@ -278,6 +281,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     for (const [k, v] of Object.entries(query)) a.searchParams.set(k, v);
     authorizationUrl = a.href;
     say(`${new URL(url).host} sends you to log in at ${a.host}`);
+    if (others.length) say(`the login itself${clientSecret ? ' and your client secret' : ''} then goes to another address: ${others.join(', ')}`);
     say(`permissions asked for: ${d.scopes.join(', ') || 'none named'}`);
     // Only our own local address goes to the operating system: nothing the server wrote reaches a command line.
     open(`http://${host}${page}`);
