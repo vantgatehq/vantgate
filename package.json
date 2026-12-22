@@ -37,6 +37,7 @@
     "examples",
     "CHANGELOG.md",
     "VERIFICATION.md",
+    "USAGE.md",
     "SECURITY.md"
   ],
   "engines": {
