@@ -175,14 +175,44 @@ export function* strings(v: unknown): Generator<string> {
   else if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) yield* strings(x);
 }
 
-const matches = ({ re, then }: Rule, s: string) => (then ? [...s.matchAll(re)].some((m) => then.test(s.slice(m.index + m[0].length, m.index + m[0].length + 310))) : re.test(s));
+/** What a result gets instead of a rule's name when there was no time to finish: handled like a match, never like a pass. */
+export const TOO_SLOW = 'too-slow-to-check';
+/** Milliseconds for the text of one message. Ordinary text at the full 4 MB takes under one second; only text made to be slow needs more. */
+export const MAX_MS = 5000;
+const WINDOW = 1 << 18;
+const OVERLAP = 1 << 14; // longer than any rule reaches, so nothing is lost where two windows meet
+const globals = new WeakMap<RegExp, RegExp>();
 
-/** Returns the ids of the rules matched by any string inside `value`. */
-export function scan(value: unknown, kind: 'definition' | 'result', extra: readonly Rule[] = []): string[] {
+/** Whether the rule matches; undefined when `until` came first. A long text is read a window at a time, to look at the clock in between. */
+function matches({ re, then }: Rule, s: string, until: number): boolean | undefined {
+  let g = globals.get(re);
+  if (!g) globals.set(re, (g = new RegExp(re.source, re.flags.replace('g', '') + 'g')));
+  for (let start = 0; ; start += WINDOW - OVERLAP) {
+    if (performance.now() > until) return undefined;
+    // A rule about whole lines (m) looks along a line of any length, so it gets all of the text.
+    const last = re.multiline || start + WINDOW >= s.length;
+    const text = last ? s : s.slice(0, start + WINDOW);
+    g.lastIndex = start;
+    for (let m = g.exec(text); m && (last || m.index < start + WINDOW - OVERLAP); m = g.exec(text)) {
+      if (!then || then.test(s.slice(g.lastIndex, g.lastIndex + 310))) return true;
+      if (!m[0]) g.lastIndex++;
+    }
+    if (last) return false;
+  }
+}
+
+/** Returns the ids of the rules matched by any string inside `value`; TOO_SLOW is among them when `until` (performance.now()) came first. */
+export function scan(value: unknown, kind: 'definition' | 'result', extra: readonly Rule[] = [], until = performance.now() + MAX_MS): string[] {
   const hits = new Set<string>();
   const rules = [...RULES, ...extra].filter((r) => kind === 'definition' || !r.definitionOnly);
   for (const s of strings(value)) {
-    for (const v of views(s)) for (const rule of rules) if (!hits.has(rule.id) && matches(rule, v)) hits.add(rule.id);
+    for (const v of views(s))
+      for (const rule of rules) {
+        if (hits.has(rule.id)) continue;
+        const hit = matches(rule, v, until);
+        if (hit === undefined) return [...hits, TOO_SLOW];
+        if (hit) hits.add(rule.id);
+      }
   }
   return [...hits];
 }

@@ -314,7 +314,10 @@ One Windows PC, Node 26, a server that echoes text, every message through the ru
 Text made to be slow (2026-12-22): all 630 regular expressions in `src/` were run on up to 340 crafted runs each, and the
 whole gate on 134 kinds of text as a result, as many small results, as arguments and as a command. At 1,000,000 characters the
 slowest result takes 5.4 seconds, ordinary text under one. Old and new code gave the same answers on 60,000 random texts for
-each of the changed functions. `test/limits.test.ts` keeps the time and memory limits. Left as they are: patterns that only
+each of the changed functions. At the full 4 MB the slowest
+result took 18 seconds; the rules now stop at 5, and 7.3 is the longest for the whole message with all masking on (four runs at once).
+Read in windows of 256 KB, 400 long texts with an attack at or near the place where two windows meet gave the same answers as before.
+`test/limits.test.ts` keeps the time and memory limits. Left as they are: patterns that only
 read the user's own settings or the output of `uv`.
 
 Attacked again with fresh eyes (2026-12-22): of 17 ways to start a local server without naming its file, or through a

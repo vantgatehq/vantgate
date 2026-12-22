@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { type Rule, scan, unmasked, visible } from './detect.ts';
+import { type Rule, MAX_MS, scan, TOO_SLOW, unmasked, visible } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
@@ -234,6 +234,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   };
   const isTainted = () => tainted || (sharedTaint?.get() ?? false);
   let serverChanged = false;
+  let until = 0; // when the check of the message at hand ends: all its parts share the time
   // Confirmation (tools.<name>.confirm). The yes is bound to the exact call: requestState is an HMAC of
   // the tool name and arguments under a key that never leaves this process.
   const confirmKey = randomBytes(32);
@@ -485,7 +486,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, reason: 'look-alike letters in the name' });
       if (policy.onInjection === 'block') return 'its name is written with look-alike or invisible letters';
     }
-    const rules = scan(tool, 'definition', packRules);
+    const rules = scan(tool, 'definition', packRules, until);
     if (rules.length) {
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, rules });
       if (policy.onInjection === 'block') return `its definition looks like a prompt injection (${rules.join(', ')})`;
@@ -555,11 +556,12 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     const masked = maskPersonalData(msg);
     if (masked) audit({ event: 'redact', from: 'server', kind: 'personal', count: masked });
     const { id, method } = msg;
+    until = performance.now() + MAX_MS;
 
     if (typeof method === 'string') {
       if (!('id' in msg)) {
         if (!isNotification(method)) return {};
-        const rules = scan(msg.params, 'result', packRules);
+        const rules = scan(msg.params, 'result', packRules, until);
         if (rules.length) {
           audit({ event: 'notification', decision: policy.onInjection, rules });
           taint();
@@ -648,7 +650,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       if (result.nextCursor === undefined) listSeen = true;
       // Text beside the tools that a client may show the model.
       for (const [key, value] of Object.entries(result)) {
-        const rules = key === 'tools' ? [] : scan(value, 'definition', packRules);
+        const rules = key === 'tools' ? [] : scan(value, 'definition', packRules, until);
         if (!rules.length) continue;
         audit({ event: 'server', decision: policy.onInjection, reason: 'instructions look like a prompt injection', rules });
         if (policy.onInjection === 'block') delete result[key];
@@ -659,7 +661,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     // Text a client puts in front of the model without anyone calling a tool: the server's own
     // instructions, and the descriptions of prompts and resources. Held to the same rules as tool definitions.
     if (isObj(result) && typeof result.instructions === 'string') {
-      const rules = scan(result.instructions, 'definition', packRules);
+      const rules = scan(result.instructions, 'definition', packRules, until);
       if (rules.length) {
         audit({ event: 'server', decision: policy.onInjection, reason: 'instructions look like a prompt injection', rules });
         if (policy.onInjection === 'block') delete result.instructions;
@@ -668,13 +670,13 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     const listKey = LISTS[request.method];
     if (listKey && isObj(result) && Array.isArray(result[listKey])) {
       result[listKey] = (result[listKey] as unknown[]).filter((item) => {
-        const rules = scan(item, 'definition', packRules);
+        const rules = scan(item, 'definition', packRules, until);
         if (rules.length) audit({ event: 'list', method: request.method, decision: policy.onInjection, rules });
         return !rules.length || policy.onInjection !== 'block';
       });
     }
     if (!CONTENT.has(request.method)) {
-      const rules = scan(msg.result ?? msg.error, 'result', packRules);
+      const rules = scan(msg.result ?? msg.error, 'result', packRules, until);
       if (rules.length) {
         audit({ event: 'result', method: request.method, decision: policy.onInjection, rules });
         if (policy.onInjection === 'block') return { toClient: error(id, -32603, `Blocked: the response looks like a prompt injection (${rules.join(', ')}).`) };
@@ -691,14 +693,14 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       if (readsKeys.delete(id as Id)) keyMemory.add(msg.result);
       if (viaTool) addressMemory.add(msg.result);
       if (viaTool && policy.tools.get(request.tool!)?.private) privateMemory.add(msg.result ?? msg.error);
-      const rules = scan(msg.result ?? msg.error, 'result', packRules);
+      const rules = scan(msg.result ?? msg.error, 'result', packRules, until);
       if (rules.length) {
         taint();
         // A tool may have its own setting; the session counts as tainted either way.
         const mode = (viaTool && policy.tools.get(request.tool!)?.onInjection) || policy.onInjection;
         audit({ event: 'result', method: request.method, tool: request.tool, decision: mode, rules });
         if (mode === 'block')
-          return { toClient: withhold(`the response was withheld because it looks like a prompt injection (${rules.join(', ')})`) };
+          return { toClient: withhold(`the response was withheld because it ${rules[0] === TOO_SLOW ? 'took too long to check' : 'looks like a prompt injection'} (${rules.join(', ')})`) };
       } else if (policy.classifier && msg.result !== undefined) {
         const text = [...readableText(msg.result)].join('\n');
         if (text.trim())
