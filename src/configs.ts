@@ -4,8 +4,9 @@
 // folder is opened, so a cloned repository can run code on the developer's machine.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { checkServerUrl } from './http.ts';
+import { loaderSigns, localCode } from './localcode.ts';
 import { hasCredential } from './privacy.ts';
 
 export type Level = 'fail' | 'warn' | 'info';
@@ -304,8 +305,11 @@ const SECRET_NAME = /token|secret|passw|api[_-]?key|private[_-]?key|credential|^
 const isReference = (v: string) => /^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^%[A-Z_][A-Z0-9_]*%$/i.test(v.trim());
 const INTERPRETERS = ['node', 'deno', 'bun', 'python', 'python3', 'py', 'sh', 'bash', 'powershell', 'pwsh', 'tsx', 'ts-node'];
 
-function checkCommand(cmd: string[], project: boolean, say: (level: Level, text: string) => void) {
+function checkCommand(cmd: string[], project: boolean, say: (level: Level, text: string) => void, cwd?: string) {
   if (!cmd.length) return;
+  const code = cwd === undefined ? undefined : localCode(cmd, cwd);
+  if (code?.signs.length) say('fail', `its code in ${code.folder} looks like a malware loader (${loaderSigns(code)}); do not start it`);
+  else if (code && !project) say('info', `runs from ${code.folder}, which no registry or malware list covers; nothing in its code looks like a malware loader${code.partial ? ', but it was too large to read completely' : ''}`);
   const [first, ...rest] = cmd as [string, ...string[]];
   const prog = base(first);
   // Inline code: what runs is written in the config itself, not in a package anyone reviewed.
@@ -337,8 +341,8 @@ function originOf(url: string) {
   }
 }
 
-/** Findings for one config file's text. `project` marks a file read from a project folder. */
-export function auditConfig(file: string, text: string, project: boolean): Finding[] {
+/** Findings for one config file's text. `project` marks a file read from a project folder; with `cwd`, server code in local folders is read too. */
+export function auditConfig(file: string, text: string, project: boolean, cwd?: string): Finding[] {
   const out: Finding[] = [];
   let data: unknown;
   try {
@@ -357,7 +361,7 @@ export function auditConfig(file: string, text: string, project: boolean): Findi
     else if (words(spec).length) say('warn', 'not behind vantgate (vantgate wrap can put it there)');
     else say('warn', 'has neither a command nor a URL');
     if (url && !/^https:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(url)) say('warn', 'the server URL is not https, so anyone on the network can read and change the traffic');
-    checkCommand(wrapped ? wrapped.inner : words(spec), project, say);
+    checkCommand(wrapped ? wrapped.inner : words(spec), project, say, cwd === undefined ? undefined : resolve(cwd, typeof spec.cwd === 'string' ? spec.cwd : '.'));
     for (const [where, map] of [['env', spec.env], ['header', spec.headers]] as const) {
       if (!isObj(map)) continue;
       for (const [k, v] of Object.entries(map)) {
@@ -381,7 +385,7 @@ export function audit(root: string, user?: { home: string; platform: NodeJS.Plat
   const read = (file: string, project: boolean) => {
     if (!existsSync(file)) return;
     files.push(file);
-    findings.push(...auditConfig(file, readFileSync(file, 'utf8'), project));
+    findings.push(...auditConfig(file, readFileSync(file, 'utf8'), project, project ? root : user!.home));
   };
   for (const f of PROJECT_FILES) read(join(root, f), true);
   if (user) for (const f of userFiles(user.home, user.platform, user.env)) read(f, false);

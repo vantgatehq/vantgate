@@ -260,6 +260,25 @@ instead.
 - Not covered: a malicious release nobody has reported yet, container images, and packages from private registries,
   whose names are not sent anywhere.
 
+## Server code in local folders (2026-12-22)
+
+`test/localcode.test.ts` holds the attack and ordinary samples as text; none of it is run. The first is the line
+the fake MCP servers on GitHub (MIOU) used, as published by StepSecurity. No real malware was downloaded.
+
+| Set | Result |
+| --- | --- |
+| 12 samples of what loaders do, known when the rules were written | 12 found |
+| 10 rewordings written afterwards to get around them | 0 found at first, 9 after the rules were improved with them |
+| 10 more, written before that second improvement and tried on it unchanged | 2 found; 5 after three call forms were added |
+| 103 packages from PyPI and npm (MCP servers and general ones that start programs, call Windows or build code), 21,539 files | 0 flagged; 2 too large to read completely |
+| The Python folders on the test machine, 6,632 files | 0 flagged |
+
+The 2 of 10 is the honest measure against an attacker who has read the rules. Still missed: a name computed at run
+time (`format`, a reversed string), `exec` under another name, data that goes through several variables, a decoded
+file written to disk and started, and a payload in a data file. A security tool whose own source or tests
+quote such code is flagged, as this repository was until its test samples were written differently. Reading takes about 15 ms for the median
+package and 0.7 s for the largest.
+
 ## Long sessions (2026-12-22)
 
 One Windows PC, Node 26, a server that echoes text, every message through the running proxy or the gate:

@@ -105,7 +105,7 @@ const GENERAL: Def[] = [
     group: 'general',
     key: 'server.malwareCheck',
     label: 'Refuse known malicious packages',
-    help: 'Before a server run with npx, uvx and the like starts, its package and what that depends on are looked up in the public malware list. Only names and versions are sent.',
+    help: 'Before a server run with npx, uvx and the like starts, its package and what that depends on are looked up in the public malware list. Only names and versions are sent. A server that runs from a folder on this computer has its code read for signs of a malware loader.',
     get: (p) => p.server.malwareCheck,
     set: (d, _p, on) => (on ? d.deleteIn(['server', 'malwareCheck']) : d.setIn(['server', 'malwareCheck'], false)),
   },

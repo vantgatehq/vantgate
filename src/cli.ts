@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
+import { loaderSigns, localCode } from './localcode.ts';
 import { audit, clientServers, fetchedCode, unpinnedPackage, wrapConfig } from './configs.ts';
 import { explain } from './explain.ts';
 import { doctor } from './doctor.ts';
@@ -590,6 +591,15 @@ async function runProxy() {
     if (fetched) {
       audit({ event: 'server', decision: 'warn', reason: 'server command fetches code from an address and runs it' });
       console.error(`vantgate: the server command runs ${fetched}. The malware list and the version checks cannot cover it; whoever controls that address controls what runs here.`);
+    }
+    // Code in a folder of this computer runs as soon as it starts, before there is a message to check.
+    const local = command && policy.server.malwareCheck ? localCode([command, ...commandArgs], setup.penv.cwd) : undefined;
+    if (local?.signs.length) {
+      const boxed = policy.server.sandbox !== undefined;
+      audit({ event: 'server', decision: boxed ? 'warn' : 'block', reason: 'server code in a local folder looks like a malware loader', signs: [...new Set(local.signs.map((x) => x.what))] });
+      const what = `the server's code in ${local.folder} looks like a malware loader (${loaderSigns(local)})`;
+      if (!boxed) throw new Error(`${what}, so it was not started. If you have read that code and trust it, set server.sandbox in the policy to run it shut in, or server.malwareCheck: false to run it as it is.`);
+      console.error(`vantgate: ${what}. It runs in the sandbox.`);
     }
     const loose = command ? unpinnedPackage([command, ...commandArgs]) : undefined;
     if (loose) {

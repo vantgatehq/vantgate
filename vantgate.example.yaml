@@ -56,7 +56,8 @@ server:
   # Default false: warn only. Pinned examples: name@1.2.3, name==1.2.3, image@sha256:...
   # requirePinned: false
   # Do not start a server package run with npx, uvx and the like when it is on the public malware list (osv.dev).
-  # Only package names and versions are sent. false turns it off.
+  # Only package names and versions are sent. A server run from a local folder has its code read for signs of a
+  # malware loader instead. false turns both off.
   # malwareCheck: true
   # Run the server in the operating system's sandbox (Linux needs bubblewrap; macOS and Windows need nothing installed).
   # The server sees only the folders listed here, system programs and a home folder of its own. Without

@@ -47,7 +47,8 @@ server:
   # 서버 명령이 정확한 버전 하나로 고정되지 않은 패키지(npx, uvx, docker run 등)를 실행하면 시작하지 않음 (기본 false: 경고만).
   # 고정 예: name@1.2.3, name==1.2.3, image@sha256:...
   # requirePinned: false
-  # npx, uvx 등으로 실행하는 서버 패키지가 공개 악성 목록(osv.dev)에 있으면 시작하지 않음. 패키지 이름과 버전만 전송. 끄려면 false
+  # npx, uvx 등으로 실행하는 서버 패키지가 공개 악성 목록(osv.dev)에 있으면 시작하지 않음. 패키지 이름과 버전만 전송.
+  # 로컬 폴더의 코드로 도는 서버는 대신 그 코드에 악성 로더의 흔적이 있는지 읽어 봄. 둘 다 끄려면 false
   # malwareCheck: true
   # 서버를 운영체제의 격리 환경에서 실행 (Linux는 bubblewrap 설치 필요, macOS는 그대로 됨. Windows는 아직 안 되며 켜면 시작하지 않음).
   # 적은 폴더와 시스템 프로그램, 서버 전용 홈 폴더만 보이고, network: true가 없으면 인터넷과 내부망에 접속하지 못합니다.

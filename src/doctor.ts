@@ -6,6 +6,7 @@ import { createGate } from './gate.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { fetchedCode, unpinnedPackage } from './configs.ts';
+import { loaderSigns, localCode } from './localcode.ts';
 import { checkPackages } from './packages.ts';
 import { LineReader } from './lines.ts';
 import { hiddenArguments } from './sandbox.ts';
@@ -101,6 +102,11 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
     const fetched = fetchedCode([s.command, ...s.commandArgs]);
     if (fetched) say('warn', `the server command runs ${fetched}; the malware list and the version checks cannot cover it`);
     let malicious = false;
+    const local = localCode([s.command, ...s.commandArgs], s.penv.cwd);
+    if (local?.signs.length) {
+      malicious = !box && policy?.server.malwareCheck !== false;
+      say(malicious ? 'fail' : 'warn', `the server's code in ${local.folder} looks like a malware loader (${loaderSigns(local)})${malicious ? '; it was not started' : ''}`);
+    } else if (local) say('info', `the server runs from ${local.folder}, which no registry or malware list covers; nothing in its code looks like a malware loader${local.partial ? ', but it was too large to read completely' : ''}${box ? '' : '. If you did not write it, server.sandbox keeps it away from your files'}`);
     for (const p of policy?.server.malwareCheck === false ? [] : await checkPackages([s.command, ...s.commandArgs])) {
       malicious ||= p.malware.length > 0;
       if (p.malware.length) say('fail', `the server package ${p.what} is reported as malicious: ${p.malware.join(', ')}; it was not started`);
