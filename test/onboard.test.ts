@@ -166,3 +166,27 @@ test('start: the home folder or / as working folder is fine, a project or a serv
   assert.ok(at(join(home, 'state')) > 0);
   assert.ok(at(home, [home]) > 0);
 });
+
+test('records: a key written in the server command or URL is not copied into the audit log, the pins file or reports', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-rec-'));
+  const secret = ['myserver', '--api-key=sk-live-abcdefghijklmnop1234567890', '--token', 'SECRETTOKENVALUE123456', '-e', 'DB_PASSWORD=hunter2hunter2', 'postgres://app:pw12345678@db.example/x', '--port', '8080'];
+  const s = resolveSetup({ dir }, secret);
+  assert.equal(s.server, 'myserver --api-key=[hidden] --token [hidden] -e DB_PASSWORD=[hidden] [hidden] --port 8080');
+  assert.equal(s.program, 'myserver [hidden]');
+  assert.deepEqual(s.commandArgs, secret.slice(1), 'the server itself still gets the real arguments');
+  const plain = ['npx', '-y', '@modelcontextprotocol/server-filesystem@2.5.0', '/home/me/notes'];
+  assert.equal(resolveSetup({ dir }, plain).server, plain.join(' '), 'a command without secrets is recorded as it is');
+  const u = resolveSetup({ dir, url: 'https://mcp.example/mcp?api_key=abcdef123456&team=7' }, []);
+  assert.equal(u.server, 'https://mcp.example/mcp?api_key=[hidden]&team=[hidden]');
+  assert.equal(u.url, 'https://mcp.example/mcp?api_key=abcdef123456&team=7');
+  // Through the real proxy: nothing of the key reaches the state folder.
+  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n');
+  const fake = join(import.meta.dirname, 'fake-server.ts');
+  spawnSync(process.execPath, [join(import.meta.dirname, '..', 'src', 'cli.ts'), '--dir', dir, '--', process.execPath, fake, '--api-key=sk-live-abcdefghijklmnop1234567890', '--token', 'SECRETTOKENVALUE123456'], {
+    input: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n',
+    timeout: 30_000,
+  });
+  const written = readdirSync(dir).filter((f) => f !== 'policy.yaml' && statSync(join(dir, f)).isFile());
+  assert.ok(written.includes('audit.jsonl') && written.some((f) => f.startsWith('pins-')), written.join());
+  for (const f of written) assert.doesNotMatch(readFileSync(join(dir, f), 'utf8'), /sk-live|SECRETTOKEN/, f);
+});

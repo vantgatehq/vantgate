@@ -6,6 +6,7 @@ import { openAudit } from './audit.ts';
 import { runnerPackages } from './configs.ts';
 import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
+import { hasCredential } from './privacy.ts';
 import { type Launch, sandboxed } from './sandbox.ts';
 
 /** Where everything lives for one proxied server. Shared by the proxy and `vantgate doctor`. */
@@ -22,12 +23,31 @@ export interface Setup {
   loginFile: string;
   command: string | undefined;
   commandArgs: string[];
-  /** The server command line, or its URL for a remote server; names its pins file. */
+  /** The server command line, or its URL for a remote server, as it is written into records: without secrets (see withoutSecrets). */
   server: string;
   /** The server without version and arguments, to tell another copy of it from another program. */
   program: string;
   /** A remote MCP server (Streamable HTTP) instead of a command. */
   url: string | undefined;
+}
+
+const SECRET_NAME = /key|token|secret|passw(or)?d|auth|credential|bearer/i;
+
+/**
+ * The server command or URL as it is written into records (audit log, pins, change history, reports): the value of an
+ * option or variable whose name says it is a secret, a key in a published format (a URL with a password is one) and the values
+ * of a URL's query are left out.
+ * shortcut: a secret given as a bare argument in a format of its own is not recognized; pass secrets through `server.env` instead.
+ */
+export function withoutSecrets(args: string[]): string[] {
+  return args.map((a, i) => {
+    if (/^https?:\/\//i.test(a)) return hasCredential(a) ? '[hidden]' : a.replace(/([?&][^=&#]+)=[^&#]*/g, '$1=[hidden]');
+    const named = /^(-{0,2}[^=\s]+)=/.exec(a);
+    if (named && SECRET_NAME.test(named[1]!)) return `${named[1]}=[hidden]`;
+    const before = args[i - 1];
+    if (before !== undefined && /^--?[^=\s]+$/.test(before) && SECRET_NAME.test(before) && !a.startsWith('-')) return '[hidden]';
+    return hasCredential(a) ? '[hidden]' : a;
+  });
 }
 
 /** What runs, without version and arguments: the same program started twice may offer the same tools. */
@@ -54,8 +74,8 @@ export function resolveSetup(options: { policy?: string; dir?: string; url?: str
     loginFile: join(dir, `login-${key}.json`),
     command,
     commandArgs,
-    server,
-    program: programOf(options.url, positionals),
+    server: withoutSecrets(options.url === undefined ? positionals : [options.url]).join(' '),
+    program: programOf(options.url, withoutSecrets(positionals)),
     url: options.url,
   };
 }
