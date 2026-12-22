@@ -119,9 +119,55 @@ const names = (re: RegExp, s: string) => re.test(s) || re.test(tidy(s));
 // A wildcard in a key folder (cat ~/.aws/cred*).
 const KEY_GLOB = /[\\/\s"']\.(aws|gnupg)[\\/][^\s"'\\/]*[*?[]/;
 
+// A wildcard that spells a key file (cat ~/.a?s/cred*, .e?v): the pattern is tried on the real names, the way a shell would.
+const GLOB_KEYS = '.ssh/id_rsa .ssh/id_dsa .ssh/id_ecdsa .ssh/id_ed25519 .env .env.local .env.production .aws/credentials .netrc .pgpass .git-credentials .npmrc .pypirc .docker/config.json .kube/config .gnupg/private-keys-v1.d .gnupg/secring.gpg gcloud/application_default_credentials.json etc/shadow id_rsa id_ed25519 .env.dev .env.test'
+  .split(' ')
+  .map((k) => k.split('/'));
+function part(glob: string): { re: RegExp; letters: number } | undefined {
+  let re = '';
+  let letters = 0;
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    // A wildcard at the start of a name never stands for its leading dot.
+    if (c === '*') re += i ? '.*' : '(?!\\.).*';
+    else if (c === '?') re += i ? '.' : '[^.]';
+    else if (c === '[') {
+      const end = glob.indexOf(']', i + 2);
+      if (end < 0) return undefined;
+      re += `[${glob.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`;
+      i = end;
+    } else {
+      re += c.replace(/[.+^${}()|\\]/g, '\\$&');
+      if (/\w/.test(c)) letters++;
+    }
+  }
+  try {
+    return { re: new RegExp(`^${re}$`, 'i'), letters };
+  } catch {
+    return undefined;
+  }
+}
+// Enough of the name must be written out: half the letters of the file's name (.e?v, sha*), or half of the folder's and two of the file's
+// (.a?s/cr*). `.??*`, `.git*`, `/etc/s*` and `~/.*/config` are ordinary.
+const letters = (s: string) => s.replace(/\W/g, '').length;
+function globsKeyFile(command: string): boolean {
+  for (const word of command.split(/[\s"'=;|&<>()]+/)) {
+    if (!/[*?[]/.test(word) || word.length > 200) continue;
+    const parts = word.split(/[\\/]+/).filter(Boolean).map(part);
+    if (parts.includes(undefined)) continue;
+    for (const key of GLOB_KEYS) {
+      const tail = parts.slice(-key.length) as { re: RegExp; letters: number }[];
+      if (tail.length !== key.length || tail.some((t) => !t.letters) || !tail.every((t, i) => t.re.test(key[i]!))) continue;
+      const file = tail.at(-1)!.letters;
+      if (file > 1 && (file * 2 >= letters(key.at(-1)!) || (key.length > 1 && tail[0]!.letters * 2 >= letters(key[0]!)))) return true;
+    }
+  }
+  return false;
+}
+
 // A shell drops quotes and backslashes: ~/.ss""h/id_r\sa is ~/.ssh/id_rsa.
-// shortcut: wildcards (.e*v) and names put together from variables are not worked out; policy `under` rules and the sandbox are the real limit.
-export const namesKeyFile = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
+// shortcut: names put together from variables or braces ({a,b}) are not worked out; policy `under` rules and the sandbox are the real limit.
+export const namesKeyFile = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
 
 /** Whether a path, URL or command in the arguments names a key file. */
 export function namesKeyFiles(args: unknown): boolean {
