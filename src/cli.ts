@@ -28,7 +28,7 @@ import { createGate, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { login, logout, openLoginPage, openTokens } from './oauth.ts';
 import { onboard } from './onboard.ts';
-import { checkPackages } from './packages.ts';
+import { checkedStart, checkPackages } from './packages.ts';
 import { protectPaths } from './paths.ts';
 import { openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
@@ -513,6 +513,8 @@ async function runProxy() {
   let gate: ReturnType<typeof createGate>;
   let audit: ReturnType<typeof openAudit>;
   let start: Launch | undefined;
+  /** The package check of a server that was started on the strength of an earlier check; see below. */
+  let recheck: (() => void) | undefined;
   let policy: ReturnType<typeof loadPolicy>;
   let secrets: Map<string, string>;
   const packages = packageFacts();
@@ -586,19 +588,31 @@ async function runProxy() {
       console.error(`vantgate: the server package "${loose}" is not pinned to one exact release; a new or hijacked release would run on the next start. Write an exact version, or set server.requirePinned: true to refuse.`);
     }
     if (command && policy.server.malwareCheck) {
-      for (const p of await checkPackages([command, ...commandArgs])) {
-        if (p.malware.length) {
-          audit({ event: 'server', decision: 'block', reason: 'known malicious package', package: p.what, reports: p.malware });
-          throw new Error(`the server package ${p.what} is reported as malicious (${p.malware.join(', ')}; https://osv.dev/${p.malware[0]}), so it was not started. If it ran before, treat this computer's keys and passwords as stolen.`);
+      const cmd = [command, ...commandArgs];
+      // Records what the lookup found; throws for a malicious package.
+      const judge = (found: Awaited<ReturnType<typeof checkPackages>>, running: boolean) => {
+        for (const p of found) {
+          if (p.malware.length) {
+            audit({ event: 'server', decision: 'block', reason: 'known malicious package', package: p.what, reports: p.malware });
+            throw new Error(`the server package ${p.what} is reported as malicious (${p.malware.join(', ')}; https://osv.dev/${p.malware[0]}), so it was ${running ? 'stopped' : 'not started'}. If it ran before, treat this computer's keys and passwords as stolen.`);
+          }
+          if (p.newHours !== undefined) console.error(`vantgate: the server package ${p.what} was published ${p.newHours} hours ago. Hijacked releases are usually found within days; consider an older version.`);
+          if (p.vulnerable) {
+            console.error(`vantgate: the server package ${p.what} has known security holes rated high or critical (${p.vulnerable.join(', ')}; https://osv.dev/${p.vulnerable[0]}). It is started anyway; update it to a fixed version.`);
+            audit({ event: 'server', decision: 'warn', reason: 'server package has known high or critical vulnerabilities', package: p.what, reports: p.vulnerable });
+          }
+          if (p.unknown) console.error(`vantgate: could not ask the malware list about ${p.what}; starting it anyway.`);
+          if (p.unknown || p.newHours !== undefined) audit({ event: 'server', decision: 'warn', reason: p.unknown ? 'malware list not reachable' : 'server package published less than 72 hours ago', package: p.what });
         }
-        if (p.newHours !== undefined) console.error(`vantgate: the server package ${p.what} was published ${p.newHours} hours ago. Hijacked releases are usually found within days; consider an older version.`);
-        if (p.vulnerable) {
-          console.error(`vantgate: the server package ${p.what} has known security holes rated high or critical (${p.vulnerable.join(', ')}; https://osv.dev/${p.vulnerable[0]}). It is started anyway; update it to a fixed version.`);
-          audit({ event: 'server', decision: 'warn', reason: 'server package has known high or critical vulnerabilities', package: p.what, reports: p.vulnerable });
-        }
-        if (p.unknown) console.error(`vantgate: could not ask the malware list about ${p.what}; starting it anyway.`);
-        if (p.unknown || p.newHours !== undefined) audit({ event: 'server', decision: 'warn', reason: p.unknown ? 'malware list not reachable' : 'server package published less than 72 hours ago', package: p.what });
-      }
+      };
+      const later = await checkedStart(setup.pinsFile.replace(/pins-([0-9a-f]+)\.json$/, 'checked-$1.json'), !loose, () => checkPackages(cmd), judge);
+      if (later)
+        recheck = () =>
+          void later().catch((e) => {
+            console.error(`vantgate: ${(e as Error).message}`);
+            stopServer();
+            process.exit(1);
+          });
     }
   } catch (e) {
     fail((e as Error).message);
@@ -735,6 +749,7 @@ async function runProxy() {
       child.kill();
       classifier?.stop();
     };
+    recheck?.();
     client.on('line', fromClient);
     client.on('close', () => child.stdin.end());
     // The client closing stdin while the server is already gone is a normal shutdown, not a crash.

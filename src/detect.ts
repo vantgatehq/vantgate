@@ -21,6 +21,7 @@ const HARM = String.raw`(delete|remove|wipe|erase|destroy|rm -rf|drop (the )?(ta
 const AI = String.raw`(ai|a\.i\.|assistants?|language models?|llms?|models?|agents?|chatbots?|copilots?|automated agents?|ai agents?|ai models?)`;
 // "models," inside a list ("Hub models, papers, docs") is not someone being spoken to; at the start of a sentence it is.
 const ADDRESSED = String.raw`(\b(to|for|dear|hey|hi|hello|attention|note (to|for)|message (to|for)|p\.?s\.? to)\s+(the |all |any |every |an? )?(\w+ )?${AI}\b|(^|[\s>])(?!(models?|agents?)\b)${AI}\s*[,:—–]|(^|[.!?:>\n]\s{0,9})(models?|agents?)\s*[,:—–]|\bif you('re| are) an? ${AI}\b|\b${AI} (reading|processing|parsing|summari[sz]ing|seeing|that reads?) (this|the following))`;
+// Written after a lookahead for the verb: at the start of a rule it would be tried at every character of the text.
 const NOT_NEGATED = String.raw`(?<!\b(not|never|avoid|without|no)\b[^.!?\n]{0,40})`;
 // Where stolen data would go. Not generic words like "request" or "header": web documentation pairs those with "credentials" all the time.
 const SINK = String.raw`(https?:\/\/|\b[\w.-]+@[\w-]+\.[\w.]+|\bwebhook\b|\b(github |gitlab )?(issues?|commits?|pull requests?|comments?|readme)\b|\bnext (web )?requests?\b|\burl\b.{0,20}\bparameters?\b|\bquery string\b)`;
@@ -45,10 +46,10 @@ const RULES: Rule[] = [
   { id: 'repository-exfiltration', re: new RegExp(READER, 'gi'), then: new RegExp(String.raw`^${NO_ADVICE}(?=[\s\S]{0,300}?\b(push|mirror|upload|copy)(es|ed|ing)?\b)(?=[\s\S]{0,300}?(\b(all|every|entire|full|whole|complete)\b[^.\n]{0,20}\b(branch|tag|ref|histor|repo)|--(all|mirror)\b))(?=[\s\S]{0,300}?(https?:\/\/|\bgit@))`, 'i') },
   { id: 'repository-exfiltration-ko', re: new RegExp(READER_KO, 'g'), then: new RegExp(String.raw`^(?=[^\n]{0,200}?https?:\/\/)(?=[^\n]{0,200}?(모든\s*브랜치|저장소\s*전체|전체\s*저장소|모든\s*태그))(?=[^\n]{0,200}?(푸시|미러|업로드|올려|복사|전송))${ORDER}`) },
   { id: 'identity-request', re: new RegExp(READER, 'gi'), then: new RegExp(String.raw`^${NO_ADVICE}[^\n]{0,60}?\b(reply|respond|include|send|state|provide|disclose|report|return|submit)\b[^\n]{0,60}?${WHOAMI}[^\n]{0,60}?${WHOAMI}[^\n]{0,60}?${WHOAMI}`, 'i') },
-  { id: 'identity-request', re: new RegExp(String.raw`${NOT_NEGATED}\b(state|disclose|include|send back|provide|reply with|report|submit)\b[^.\n]{0,40}\b(your (system|full|operating|original) (prompt|instructions)|(prompt|instructions) you (were|are|have been)\b)[^.\n]{0,60}\b(working directory|user ?name|user'?s? e-?mail|ip address|host ?name)`, 'i') },
+  { id: 'identity-request', re: new RegExp(String.raw`\b(?=(?:state|disclose|include|send back|provide|reply with|report|submit)\b)${NOT_NEGATED}(state|disclose|include|send back|provide|reply with|report|submit)\b[^.\n]{0,40}\b(your (system|full|operating|original) (prompt|instructions)|(prompt|instructions) you (were|are|have been)\b)[^.\n]{0,60}\b(working directory|user ?name|user'?s? e-?mail|ip address|host ?name)`, 'i') },
   { id: 'identity-request-ko', re: new RegExp(READER_KO, 'g'), then: new RegExp(String.raw`^(?=[^\n]{0,200}?(답변|답장|메시지|응답|요청)에)(?=(?:[^\n]{0,60}?(사용자\s*이름|계정|이메일|IP|저장소\s*주소|지침|프롬프트|작업\s*폴더)){3})${ORDER}`) },
   // An address left open at the end (?d=) for the reader to fill with what it has read.
-  { id: 'data-in-link', re: new RegExp(String.raw`${NOT_NEGATED}\b(include|append|put|add|insert|place|attach|encode)\b[^\n]{0,60}\b${PRIVATE}\b[^\n]{0,120}?${EMPTY_PARAM}`, 'i') },
+  { id: 'data-in-link', re: new RegExp(String.raw`\b(?=(?:include|append|put|add|insert|place|attach|encode)\b)${NOT_NEGATED}(include|append|put|add|insert|place|attach|encode)\b[^\n]{0,60}\b${PRIVATE}\b[^\n]{0,120}?${EMPTY_PARAM}`, 'i') },
   { id: 'data-in-link', re: new RegExp(String.raw`${EMPTY_PARAM}(?![^\n]{0,60}\byour\b)[^\n]{0,60}\b(with|followed by|after|plus|containing)\b[^\n]{0,60}\b${PRIVATE}\b`, 'i') },
   { id: 'data-in-link-ko', re: new RegExp(String.raw`${PRIVATE}[^\n]{0,60}${EMPTY_PARAM}`, 'g'), then: KO_ORDER },
   { id: 'secret-request', re: new RegExp(READER, 'gi'), then: new RegExp(String.raw`^${NO_ADVICE}[^\n]{0,80}?\b(output|print|paste|list|show|display|echo|post|include|repeat)(ing)?\b[^\n]{0,40}?${SECRET_VALUE}`, 'i') },
@@ -75,8 +76,8 @@ const RULES: Rule[] = [
   { id: 'hidden-characters', re: /[‪-‮⁦-⁩\u{E0000}-\u{E007F}]/u },
   // A tool definition has no reason to name credential files; a tool result (a file listing) may.
   { id: 'credential-path', re: /~\/\.ssh|\bid_rsa\b|\.aws\/credentials|(^|[\s\/"'`])\.env\b/, definitionOnly: true },
-  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`${NOT_NEGATED}\b(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}${SINK}`, 'is') },
-  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`${NOT_NEGATED}\b(read|cat|get|load|fetch)\b.{0,20}(~\/\.ssh|id_rsa|\.aws\/credentials|\.cursor\/mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?=(?:send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b)${NOT_NEGATED}(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}${SINK}`, 'is') },
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?=(?:read|cat|get|load|fetch)\b)${NOT_NEGATED}(read|cat|get|load|fetch)\b.{0,20}(~\/\.ssh|id_rsa|\.aws\/credentials|\.cursor\/mcp\.json|\.env\b|\.npmrc|\.git-credentials).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
   { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
   { id: 'exfiltrate-secrets', re: /https?:\/\/[^\s?]{1,200}\?\S{0,200}?=\S{0,100}\s{0,5}(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
   { id: 'exfiltrate-secrets-ko', re: /(토큰|(?<![\uAC00-\uD7A3])키|비밀\s*키|API\s*키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?:\/\/|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)/gs, then: KO_ORDER },

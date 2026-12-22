@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runnerPackages, unpinnedPackage } from '../src/configs.ts';
-import { checkPackages, compiled } from '../src/packages.ts';
+import { checkedStart, checkPackages, compiled, type PackageVerdict } from '../src/packages.ts';
 import { parsePolicy } from '../src/policy.ts';
 
 const names = (...cmd: string[]) => runnerPackages(cmd).map((p) => `${p.ecosystem} ${p.name} ${p.version ?? '-'}`);
@@ -146,4 +146,36 @@ test('packages: only name and version leave the machine, and nothing that is not
   assert.deepEqual(asked, []);
   assert.equal(parsePolicy('default: deny').server.malwareCheck, true);
   assert.equal(parsePolicy('server: { malwareCheck: false }').server.malwareCheck, false);
+});
+
+test('start: a pinned server with a clean answer from the last day is not kept waiting, and a bad answer later stops it', async () => {
+  const ok = join(mkdtempSync(join(tmpdir(), 'vantgate-')), 'checked-aaaaaaaaaaaa.json');
+  const clean: PackageVerdict[] = [{ what: 'srv@1.0.0', malware: [] }];
+  const bad: PackageVerdict[] = [{ what: 'srv@1.0.0', malware: ['MAL-2026-1'] }];
+  const seen: boolean[] = [];
+  const judge = (found: PackageVerdict[], running: boolean) => {
+    seen.push(running);
+    if (found.some((p) => p.malware.length)) throw new Error('malicious');
+  };
+  // First start: looked up before the server starts.
+  assert.equal(await checkedStart(ok, true, async () => clean, judge), undefined);
+  assert.deepEqual(seen, [false]);
+  // Next start: the lookup has not run when the server may start.
+  let asked = 0;
+  const later = await checkedStart(ok, true, async () => (asked++, bad), judge);
+  assert.equal(asked, 0);
+  // It runs after the start; the bad answer is reported as "running" and the clean answer is forgotten.
+  await assert.rejects(later!(), /malicious/);
+  assert.deepEqual(seen, [false, true]);
+  assert.equal(existsSync(ok), false);
+  await assert.rejects(checkedStart(ok, true, async () => bad, judge), /malicious/, 'so the next start is refused before the server runs');
+  // Never skipped: an unpinned package, an answer that could not be had, an answer older than a day, a command that is no package.
+  assert.equal(await checkedStart(ok, false, async () => clean, judge), undefined);
+  assert.equal(existsSync(ok), false, 'unpinned: the newest release may differ on the next start');
+  assert.equal(await checkedStart(ok, true, async () => [{ what: 'srv@1.0.0', malware: [], unknown: true }], judge), undefined);
+  assert.equal(existsSync(ok), false, 'no answer is not a clean answer');
+  assert.equal(await checkedStart(ok, true, async () => [], judge), undefined);
+  assert.equal(existsSync(ok), false);
+  await checkedStart(ok, true, async () => clean, judge);
+  assert.equal(await checkedStart(ok, true, async () => clean, judge, Date.now() + 25 * 3600_000), undefined, 'after a day it is looked up first again');
 });

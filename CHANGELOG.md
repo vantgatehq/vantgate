@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Faster start. The lookup of the server package in the malware list took about 0.8 s on every start, and the server waited for it. A server pinned to exact releases that got a clean answer within the last day now starts at once; the lookup runs while the server is running, and a bad answer stops the server. The first start of a day, an unpinned package and a lookup that got no answer wait as before. Measured on Windows with `npx @modelcontextprotocol/server-filesystem@2.5.0`: 2.36 s before, 1.54 s after, 1.34 s without Vantgate (median of 7).
+- Faster checks of answers. Three rules tried their "not negated" test at every character; they now try it only where their verb stands. A 100 KB answer of ordinary documents: 209 ms before, 121 ms after (median). The same attack and ordinary-text collections give the same results before and after.
+
 ## 0.1.12 (beta, 2026-12-22)
 
 **One change needs action.** On a computer without a working keystore (a Linux machine without a keyring) `vantgate login` no longer stores the login as a plain file by itself. Run it with `--plain-file` to keep the old behaviour. A plain login file you already have keeps working, so nothing breaks until you log in again. Windows and macOS always have a keystore and are not affected.

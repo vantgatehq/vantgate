@@ -7,7 +7,7 @@
 // release, which it lacks for many recent ones.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { type RunnerPackage, runnerPackages } from './configs.ts';
@@ -224,4 +224,37 @@ export async function checkPackages(cmd: string[], { doFetch = fetch, timeoutMs 
       }),
   );
   return verdicts.flat();
+}
+
+/**
+ * The lookup takes most of a second, and the server waits for it. A server pinned to exact releases that got a
+ * clean answer within the last day is not kept waiting: this returns at once with a function that looks it up
+ * again while the server runs, and that rejects (after forgetting the clean answer) when `judge` throws.
+ * Otherwise the lookup is judged here, before the server starts, and nothing is returned.
+ * `okFile` holds nothing; its time is the time of the last clean answer.
+ */
+export async function checkedStart(okFile: string, pinned: boolean, look: () => Promise<PackageVerdict[]>, judge: (found: PackageVerdict[], running: boolean) => void, now = Date.now()): Promise<(() => Promise<void>) | undefined> {
+  const settle = (found: PackageVerdict[], running: boolean) => {
+    try {
+      judge(found, running);
+    } catch (e) {
+      rmSync(okFile, { force: true });
+      throw e;
+    }
+    try {
+      // An answer that could not be had is not a clean one; the old time stays.
+      if (pinned && found.length > 0 && found.every((p) => !p.malware.length && !p.unknown)) writeFileSync(okFile, '');
+    } catch {
+      // the next start looks it up first again
+    }
+  };
+  let fresh = false;
+  try {
+    fresh = pinned && now - statSync(okFile).mtimeMs < 864e5;
+  } catch {
+    // never checked
+  }
+  if (fresh) return async () => settle(await look(), true);
+  settle(await look(), false);
+  return undefined;
 }
