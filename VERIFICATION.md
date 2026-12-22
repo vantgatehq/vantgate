@@ -414,4 +414,10 @@ took only tokens made of the RFC 6750 characters. With that fixed the login was 
 listed the server's 64 tools, and through the proxy `initialize`, `tools/list` and four read-only
 calls answered in 3 seconds in all, none of them held back. Nothing was written to the workspace.
 
+A first count of false alarms in real use, with 0.1.10 from npm: 30 searches of that Notion
+workspace through the proxy (15 English and 15 Korean everyday words). 30 answers passed, 0 were
+held back. The answers were small, 21,208 characters in all, because the workspace given to the
+test is nearly empty, so this says little yet. The target for 1.0 is 1% or less over real work;
+`vantgate activity` shows the share for whoever runs it.
+
 Not done yet: Claude Desktop, Cursor and VS Code, macOS and Linux clients, and other remote servers.
