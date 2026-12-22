@@ -68,7 +68,7 @@ export interface WindowsBox {
 // Node's own realpath looks at every folder above a file, the drive root too, which a container cannot read.
 const REALPATH = `const fs = require('fs');
 const own = fs.realpathSync;
-fs.realpathSync = Object.assign((p, o) => { try { return own(p, o); } catch (e) { if (e.code !== 'EPERM') throw e; return own.native(p, typeof o === 'string' || (o && o.encoding) ? o : undefined); } }, { native: own.native });
+fs.realpathSync = Object.assign((p, o) => { try { return own(p, o); } catch { return own.native(p, typeof o === 'string' || (o && o.encoding) ? o : undefined); } }, { native: own.native });
 const cb = fs.realpath;
 fs.realpath = Object.assign((p, o, f) => cb.native(p, typeof o === 'function' ? undefined : o, typeof o === 'function' ? o : f), { native: cb.native });
 `;

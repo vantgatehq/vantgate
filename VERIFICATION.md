@@ -239,7 +239,7 @@ server ends when Vantgate is ended from outside, and a folder removed from the p
 next start. The real filesystem server (`@modelcontextprotocol/server-filesystem`) started inside it with `node`,
 read a file in its allowed folder, and could not read a folder it had been told to serve but the policy hides.
 
-What it does not do: the user's registry can be read (also by every app from the Store), `npx` from a Node installed
+What it does not do: the user's registry can be read on a Windows 11 PC (it is open to every app from the Store there; on GitHub's Windows Server machines it was not), `npx` from a Node installed
 in `C:\Program Files` needs one change as administrator, a Node server that starts another program and reads its
 output hangs, and a folder that may only be read cannot lie in a writable one. Deny rules are not used: Windows does
 not apply them to a container, which we saw in a test, so Vantgate's own files in a granted folder are cut off from it

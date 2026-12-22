@@ -133,7 +133,6 @@ require('readline').createInterface({ input: process.stdin }).on('line', async (
   r['own home'] = can(() => fs.writeFileSync(os.homedir() + '/kept.txt', 'x'));
   r['temp'] = can(() => fs.mkdtempSync(os.tmpdir() + '/t-'));
   r['realpath'] = can(() => fs.realpathSync(s.read.work));
-  r['registry'] = spawnSync('reg', ['query', 'HKCU\\\\Environment'], { stdio: 'ignore' }).status === 0;
   r['localhost'] = await connect({ host: '127.0.0.1', port: s.port });
   r['pipe'] = await connect({ path: s.pipe });
   r['internet'] = await connect({ host: '1.1.1.1', port: 443 });
@@ -141,7 +140,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', async (
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: r }) + '\\n');
 });`;
 
-test('sandbox (Windows): the command line and the plan', () => {
+test('sandbox (Windows): the command line and the plan', { skip: process.platform !== 'win32' && 'Windows paths' }, () => {
   assert.deepEqual(['a', 'a b', '', 'a"b', 'C:\\x y\\', 'a\\"b'].map(quoteArg), ['a', '"a b"', '""', '"a\\"b"', '"C:\\x y\\\\"', '"a\\\\\\"b"']);
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-plan-'));
   const [rw, ro, state] = ['rw', 'rw2', 'state'].map((d) => (mkdirSync(join(dir, d)), join(dir, d))) as [string, string, string];
@@ -202,8 +201,6 @@ test('sandbox (Windows): what a server in it can reach', { skip: process.platfor
       'read home': false, 'read work': true, 'read out': true, 'read outside': false, 'read state': false, 'read policy': false,
       'write home': false, 'write work': false, 'write out': true, 'write outside': false, 'write state': false, 'write system': false,
       'child reads home': false, 'own home': true, temp: true, realpath: true, localhost: false, pipe: false, internet: false,
-      // shortcut: Windows lets every container read the user's registry (see winbox.ts).
-      registry: true,
     };
     const judged = (r: Record<string, boolean>) => ({ ...r, ...Object.fromEntries(Object.entries(spec.write).map(([k, p]) => [`write ${k}`, existsSync(p)])) });
     assert.deepEqual(judged(await ask(false)), want);
