@@ -1,0 +1,110 @@
+// Terminal output for people: colour, alignment and wrapping, and `vantgate activity` in the user's
+// language. Used only when stdout is a terminal: piped or redirected output stays the plain English
+// text it was, so scripts and bug reports that read it keep working.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { styleText } from 'node:util';
+import { type Activity, nameList } from './activity.ts';
+import { actText } from './acttext.ts';
+import { matchLang, UI_TEXT } from './uitext.ts';
+
+export const isTerminal = () => process.stdout.isTTY === true;
+
+type Format = Parameters<typeof styleText>[0];
+/** Colour that goes away by itself with NO_COLOR or a terminal without colours. */
+const paint = (format: Format, text: string) => styleText(format, text, { stream: process.stdout });
+
+// Characters two columns wide. shortcut: the main CJK blocks only, use a width table if other scripts are added
+const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
+export const columns = (s: string) => [...s].reduce((n, c) => n + (WIDE.test(c) ? 2 : 1), 0);
+
+/** Breaks at spaces, and between Chinese or Japanese characters; a word longer than the line is left whole. */
+export function wrap(text: string, width: number): string[] {
+  const parts = text.match(/ +|[\u3041-\u9fff\uff00-\uff60\u3000-\u303f][\u3001\u3002\u300d\u300f\uff01\uff09\uff0c\uff1a\uff1b\uff1f\u30fc]*|[^ \u3000-\u9fff\uff00-\uff60]+/g) ?? [];
+  const lines: string[] = [];
+  let line = '';
+  for (const p of parts) {
+    if (line.trim() && columns(line + p.trimEnd()) > width) {
+      lines.push(line.trimEnd());
+      line = p.trimStart();
+    } else line += p;
+  }
+  if (line.trim() || !lines.length) lines.push(line.trimEnd());
+  return lines;
+}
+
+/** The width to write in: the terminal's, but at most 100 so that lines stay readable. */
+const room = () => Math.max(40, Math.min(100, process.stdout.columns || 80));
+
+/** `text` wrapped so that every line starts at column `indent`; the first line starts with `lead`. */
+const hang = (lead: string, text: string, indent: number, format?: Format) =>
+  wrap(text, room() - indent)
+    .map((l, i) => (i ? ' '.repeat(indent) : lead) + (format ? paint(format, l) : l))
+    .join('\n');
+
+/** --lang, then VANTGATE_LANG, then the language picked on the settings page, then the system's; English otherwise. */
+export function pickLang(dir: string, flag?: string): string {
+  const file = join(dir, 'lang');
+  const saved = existsSync(file) ? readFileSync(file, 'utf8').trim() : undefined;
+  return matchLang(flag) ?? matchLang(process.env.VANTGATE_LANG) ?? matchLang(saved) ?? matchLang(Intl.DateTimeFormat().resolvedOptions().locale) ?? 'en';
+}
+
+const LOOK: Record<string, [string, Format]> = { ' ok ': ['ok  ', 'green'], warn: ['warn', 'yellow'], FAIL: ['FAIL', ['red', 'bold']], info: ['    ', 'dim'] };
+
+/** Prints doctor's lines ("[ ok ] text") for a terminal, and a count at the end. A line without a mark is a heading. */
+export function doctorView(out: (text: string) => void = (t) => void process.stdout.write(t)) {
+  const count: Record<string, number> = { ' ok ': 0, warn: 0, FAIL: 0, info: 0 };
+  return {
+    line(line: string) {
+      const m = /^\[( ok |warn|FAIL|info)\] (.*)$/s.exec(line);
+      if (!m) return out(line.trim() ? `${paint('bold', line)}\n` : '\n');
+      const [, mark, text] = m as unknown as [string, string, string];
+      count[mark]!++;
+      const [word, format] = LOOK[mark]!;
+      const lead = `  ${paint(format, word)}  `;
+      const dim = mark === 'info' ? 'dim' : undefined;
+      // A policy line to copy: neither wrapped nor dimmed.
+      if (mark === 'info' && text.startsWith('  ')) return out(`        ${paint('cyan', text.trim())}\n`);
+      const tool = /^tool ([^:]+): (.*)$/s.exec(text);
+      if (tool && columns(tool[1]!) <= 24) return out(`${hang(`${lead}${tool[1]!}${' '.repeat(26 - columns(tool[1]!))}`, tool[2]!, 34, dim)}\n`);
+      out(`${hang(lead, text, 8, dim)}\n`);
+    },
+    end() {
+      const part = (n: number, word: string, format: Format) => paint(n ? format : 'dim', `${n} ${word}`);
+      out(`\n${part(count.FAIL!, 'failed', ['red', 'bold'])}   ${part(count.warn!, count.warn === 1 ? 'warning' : 'warnings', 'yellow')}   ${part(count[' ok ']!, 'ok', 'green')}\n`);
+    },
+  };
+}
+
+/** `vantgate activity` for a terminal: in the user's language, wrapped, times in the local zone. */
+export function activityView(a: Activity, days: number, lang: string): string {
+  const t = (key: string, values: Record<string, string | number> = {}) => (UI_TEXT[lang]?.[key] ?? UI_TEXT.en![key]!).replace(/\{(\w+)\}/g, (all, k: string) => String(values[k] ?? all));
+  const sum = (stopped: boolean) => a.groups.filter((g) => g.stopped === stopped).reduce((n, g) => n + g.count, 0);
+  const stat = (n: number, key: string, format: Format) => `${paint(n ? format : 'dim', String(n))} ${paint('dim', t(key))}`;
+  const lines = [paint('bold', t('activity', { days })), [stat(a.calls, 'a.calls', 'bold'), stat(sum(true), 'a.stopped', 'red'), stat(sum(false), 'a.warned', 'yellow'), stat(a.masked, 'a.masked', 'bold')].join('   ')];
+  const { allowed, denied, notPossible } = a.asked;
+  if (allowed + denied + notPossible) lines.push(hang('', t('a.asked', a.asked), 0, 'dim'));
+  if (a.flagged && a.calls) lines.push(hang('', t('a.flagged', { n: a.flagged, calls: a.calls, share: ((100 * a.flagged) / a.calls).toFixed(1) }), 0, 'dim'));
+  if (a.hidden) lines.push(hang('', t('a.hidden', { n: a.hidden }), 0, 'dim'));
+  for (const stopped of [true, false]) {
+    const some = a.groups.filter((g) => g.stopped === stopped);
+    if (some.length) lines.push('', paint('bold', t(stopped ? 'a.h.stopped' : 'a.h.warned')));
+    for (const g of some) {
+      lines.push(hang(`${paint(stopped ? 'red' : 'yellow', String(g.count).padStart(5))}  `, actText(lang, g.what), 7));
+      // Tool, package and server names are a server's or client's words: summarize made them printable.
+      const about = [nameList(g.names), ...(g.programs.length ? [`[${g.programs.join(', ')}]`] : [])].filter(Boolean).join('  ');
+      if (about) lines.push(hang('       ', about, 7, 'cyan'));
+      lines.push(hang('       ', actText(lang, g.advice), 7, 'dim'), `       ${paint('dim', t('a.last', { when: new Date(g.last).toLocaleString(lang) }))}`, '');
+    }
+    if (some.length) lines.pop();
+  }
+  if (!a.groups.length) lines.push('', t('a.none'));
+  return `${lines.join('\n')}\n`;
+}
+
+/** `vantgate explain` for a terminal. The verdict words stay English: people search for them. */
+export function explainView(r: { verdict: string; why: string }, tool: string, policyFile: string): string {
+  const colour: Format = r.verdict === 'BLOCKED' ? ['red', 'bold'] : r.verdict === 'ALLOWED' ? ['green', 'bold'] : ['yellow', 'bold'];
+  return [`${paint(colour, r.verdict)}  ${tool}`, hang(`  ${paint('dim', 'why     ')}`, r.why, 10), hang(`  ${paint('dim', 'policy  ')}`, policyFile, 10), hang(`  ${paint('dim', 'not covered  ')}`, 'tools held back because they changed, and what happened earlier in a session', 15, 'dim')].join('\n') + '\n';
+}

@@ -20,6 +20,7 @@ import { toBadge, toSarif } from './sarif.ts';
 import { auditSkills } from './skills.ts';
 import { startUi } from './ui.ts';
 import { activityText, summarize } from './activity.ts';
+import { activityView, doctorView, explainView, isTerminal, pickLang } from './term.ts';
 import { learningNotice, setLearning, suggest } from './learn.ts';
 import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
@@ -45,7 +46,7 @@ const USAGE = `usage:
   vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate)
-  vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
+  vantgate activity [--days <n>] [--lang <code>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong; in a terminal also in ko, ja, zh-Hans, es or pt-BR)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
   vantgate audit [--user] [--sarif | --badge] [<project folder>]   (checks the MCP servers in client config files, and skills and rule files for hidden instructions)
@@ -238,21 +239,27 @@ if (sub === 'init') {
     process.exitCode = 1;
   }
 } else if (sub === 'doctor') {
-  let code = await doctor(setup);
+  // In a terminal the same lines are aligned and coloured; piped output is unchanged.
+  const view = isTerminal() ? doctorView() : undefined;
+  const out = (line: string) => (view ? view.line(line) : void process.stdout.write(`${line}\n`));
+  let code = await doctor(setup, out);
   if (!setup.command && !setup.url) {
     // Without a server it goes on to every server that setup put behind vantgate.
     const { behind, outside } = clientServers(homedir(), process.platform, process.env);
-    if (!behind.length) process.stdout.write('[info] no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to check one server\n');
+    if (!behind.length) out('[info] no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to check one server');
     for (const w of behind) {
-      process.stdout.write(`\n${w.name} (${w.file})\n`);
-      code = Math.max(code, await doctor(resolveSetup({ policy: args.values.policy, dir: args.values.dir, url: w.url }, w.inner), undefined, true));
+      out('');
+      out(`${w.name} (${w.file})`);
+      code = Math.max(code, await doctor(resolveSetup({ policy: args.values.policy, dir: args.values.dir, url: w.url }, w.inner), out, true));
     }
     // What was not looked at is said, not passed over as fine.
-    process.stdout.write('\nWhat this covers\n');
-    for (const o of outside) process.stdout.write(`[warn] ${o.name} (${o.file}) is not behind vantgate: its calls are not checked or logged; "vantgate setup" shows why\n`);
-    process.stdout.write(`[info] ${behind.length} ${behind.length === 1 ? 'server is' : 'servers are'} behind vantgate and ${behind.length === 1 ? 'was' : 'were each'} started once above; ${outside.length} ${outside.length === 1 ? 'is' : 'are'} not\n`);
-    process.stdout.write("[info] not looked at: project config files (run \"vantgate audit\" in the project), servers added to a client after this check, and what a client does without MCP, such as its own shell, file and web tools\n");
+    out('');
+    out('What this covers');
+    for (const o of outside) out(`[warn] ${o.name} (${o.file}) is not behind vantgate: its calls are not checked or logged; "vantgate setup" shows why`);
+    out(`[info] ${behind.length} ${behind.length === 1 ? 'server is' : 'servers are'} behind vantgate and ${behind.length === 1 ? 'was' : 'were each'} started once above; ${outside.length} ${outside.length === 1 ? 'is' : 'are'} not`);
+    out("[info] not looked at: project config files (run \"vantgate audit\" in the project), servers added to a client after this check, and what a client does without MCP, such as its own shell, file and web tools");
   }
+  view?.end();
   process.exitCode = code;
 } else if (sub === 'export-log') {
   const log = readAudit(setup.auditFile);
@@ -429,7 +436,8 @@ if (sub === 'init') {
     const policy = loadPolicy(setup.policyFile);
     const own = [setup.dir, setup.policyFile];
     const r = explain(policy, tool, given, { isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv), realpath: followLinks, packRules: currentPack(pkgRoot, setup.dir).rules, isStopped: () => existsSync(setup.stopFile) });
-    process.stdout.write(`${r.verdict}: ${r.why}\n(policy: ${setup.policyFile}. Not covered: tools held back because they changed, and what happened earlier in a session.)\n`);
+    if (isTerminal()) process.stdout.write(explainView(r, tool, setup.policyFile));
+    else process.stdout.write(`${r.verdict}: ${r.why}\n(policy: ${setup.policyFile}. Not covered: tools held back because they changed, and what happened earlier in a session.)\n`);
     process.exitCode = r.verdict === 'BLOCKED' ? 1 : 0;
   } catch (e) {
     fail((e as Error).message);
@@ -443,7 +451,7 @@ if (sub === 'init') {
     process.stdout.write(`Nothing recorded yet in ${setup.dir}. The log starts once a client runs a server through vantgate; "vantgate setup" puts your servers behind it.\n`);
     process.exit(0);
   }
-  process.stdout.write(activityText(summarize(log, since), days));
+  process.stdout.write(isTerminal() ? activityView(summarize(log, since), days, pickLang(setup.dir, sub === 'activity' ? args.values.lang : undefined)) : activityText(summarize(log, since), days));
   const check = verifyAudit(setup.auditFile);
   if (!check.ok) process.stdout.write(`\nThe audit log was changed by something else (${check.reason}), so this may not be complete. See: vantgate verify-log\n`);
 } else if (sub === 'report') {

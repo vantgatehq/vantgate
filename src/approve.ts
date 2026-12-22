@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { UI_SCRIPT, UI_STYLE } from './uitext.ts';
 
 export interface Approvals {
   /** `note` is vantgate's own sentence on why it asks, never text from a server. */
@@ -19,13 +20,23 @@ export interface Approvals {
 const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
 export const showValue = (args: unknown) => JSON.stringify(args ?? {}, null, 2).replace(HIDDEN, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 
-const PAGE = `<!doctype html><meta charset="utf-8"><title>vantgate: approve a tool call?</title>
-<meta name="viewport" content="width=device-width, initial-scale=1"><style>body{font:15px system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem}pre{background:#f4f4f4;padding:1rem;white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto}button{font-size:1rem;padding:.5rem 1.5rem;margin-right:1rem}</style>
-<h1>Allow this tool call?</h1><p>An AI tool wants to run <b id="tool"></b> with these arguments. Check every value before you allow it.</p><p><strong id="note"></strong></p>
-<pre id="args">loading...</pre><p><button id="yes">Allow once</button><button id="no">Deny</button></p><p id="done"></p>
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>vantgate: approve a tool call?</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>${UI_STYLE}
+body{max-width:52rem}h1{margin:0 0 .5rem}dl{display:grid;grid-template-columns:auto 1fr;gap:.5rem 1rem;margin:1rem 0}dt{color:var(--dim)}dd{margin:0;min-width:0}
+#tool{font-weight:600}#note{color:var(--warn);font-weight:600}#note:empty{display:none}
+pre{font-family:var(--mono);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:1rem;margin:0;white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto}
+.buttons{display:flex;gap:.75rem;flex-wrap:wrap}.buttons button{min-height:2.75rem;padding:.4rem 1.5rem}
+</style></head><body>
+<h1 id="title"></h1><p id="lead"></p><p id="note"></p>
+<dl><dt id="ltool"></dt><dd class="mono" id="tool"></dd><dt id="largs"></dt><dd><pre id="args">loading...</pre></dd></dl>
+<p class="buttons"><button id="no" class="primary"></button><button id="yes"></button></p><p id="done" role="status"></p>
 <script>
-const p = new URLSearchParams(location.hash.slice(1)), t = p.get('t'), id = p.get('id');
-const call = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-vantgate-token': t, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json());
+${UI_SCRIPT}
+lang = pickLang(navigator.languages || [navigator.language]);
+document.documentElement.lang = lang;
+for (const [id, key] of [['title', 'ap.title'], ['lead', 'ap.lead'], ['ltool', 'ap.tool'], ['largs', 'ap.args'], ['yes', 'ap.allow'], ['no', 'ap.deny']]) document.getElementById(id).textContent = t(key);
+const p = new URLSearchParams(location.hash.slice(1)), token = p.get('t'), id = p.get('id');
+const call = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-vantgate-token': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json());
 call('/request?id=' + encodeURIComponent(id)).then((r) => {
   if (r.error) { document.getElementById('args').textContent = r.error; return; }
   document.getElementById('tool').textContent = r.tool;
@@ -33,10 +44,10 @@ call('/request?id=' + encodeURIComponent(id)).then((r) => {
   document.getElementById('args').textContent = r.args;
 });
 for (const yes of [true, false]) document.getElementById(yes ? 'yes' : 'no').onclick = () => call('/answer', { id, yes }).then((r) => {
-  document.getElementById('done').textContent = r.error ?? (yes ? 'Allowed. You can close this tab.' : 'Denied. You can close this tab.');
+  document.getElementById('done').textContent = r.error ?? t(yes ? 'ap.allowed' : 'ap.denied');
   document.querySelectorAll('button').forEach((b) => (b.disabled = true));
 });
-</script>`;
+</script></body></html>`;
 
 /** Opens one of vantgate's own local addresses. Never pass a URL that came from a server: it reaches a command line. */
 export function openInBrowser(url: string, failed: () => void) {

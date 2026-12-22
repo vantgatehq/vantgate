@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In a terminal, `vantgate doctor`, `vantgate activity` and `vantgate explain` are aligned, wrapped and coloured (colour goes away with `NO_COLOR`); piped or redirected output is the same plain English text as before. `vantgate activity` and the settings and approval pages are also in Korean, Japanese, Simplified Chinese, Spanish and Brazilian Portuguese: `--lang <code>`, `VANTGATE_LANG`, the language picked on the settings page, or the system's. The settings page shows the policy key each switch writes. Seen in PowerShell and cmd on Windows 11 with Korean text: lines aligned.
 - The Claude Code plugin now sets Vantgate up as well: `/vantgate:setup` shows the plan of `vantgate setup`, asks, then installs and writes (`/vantgate:setup undo` goes back), and `/vantgate:doctor` sums up `vantgate doctor` and `vantgate activity`. Setup can only be started by you, not by Claude. Run in Claude Code 2.1.355: both skills loaded and ran; writing from inside a running Claude Code session was not tried.
 - Fixed: the plugin's hook asked about `vantgate` itself (`npx -y vantgate@...`), because the package is less than 30 days old. It no longer looks up its own name.
 - New: a Claude Desktop extension, built with `node scripts/build-mcpb.mjs` (`vantgate-<version>.mcpb`, about 0.5 MB, MCPB manifest 0.3). Three tools that only read: `vantgate_setup_preview`, `vantgate_doctor`, `vantgate_activity`. Nothing a model sends reaches the command line except a checked number of days. Not tried in the real Claude Desktop yet.

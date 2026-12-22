@@ -2,19 +2,38 @@
 
 [![npm](https://img.shields.io/npm/v/vantgate)](https://www.npmjs.com/package/vantgate) [![ci](https://github.com/vantgatehq/vantgate/actions/workflows/ci.yml/badge.svg)](https://github.com/vantgatehq/vantgate/actions/workflows/ci.yml) [![vantgate audit](https://github.com/vantgatehq/vantgate/actions/workflows/audit.yml/badge.svg)](https://github.com/vantgatehq/vantgate/actions/workflows/audit.yml)
 
-**Beta.** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
+English · [한국어](README.ko.md)
 
-This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
+**A security proxy for MCP servers.** Vantgate sits between your AI agent (Claude Code, Cursor, or any other MCP client) and the server and checks every message in both directions. It blocks what your policy does not allow, filters hidden instructions, keeps your secrets away from the model, and records every decision in a tamper-evident log. You change neither the server nor the client.
+
+```
+npm install -g vantgate   # Node.js 22.18 or newer
+vantgate setup            # shows which of your servers it would put behind Vantgate
+vantgate setup --write    # does it; every old config file is kept
+```
+
+Then see what it stopped, why, and what to do when that was wrong:
+
+```
+$ vantgate activity
+Last 7 days
+135 tool calls   9 stopped   3 warned about   14 details masked
+
+Stopped
+    6  Tools that are not in your policy
+       delete_note (4), export_all (2)  [office]
+       Need one? Add it under tools in the policy, or let vantgate learn suggest entries.
+
+    1  Sending data out after reading content from strangers
+       send_email  [office]
+       Check what the AI tried to send. Restart the MCP client for a clean session.
+```
+
+`vantgate ui` opens a local settings page, and `vantgate doctor` checks your setup. The page and `vantgate activity` also come in Korean, Japanese, Simplified Chinese, Spanish and Brazilian Portuguese; commands, policy keys and logs stay in English. More in [Install](#install), [Quick start](#quick-start) and [USAGE.md](USAGE.md).
+
+**Beta.** Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
 
 Vantgate speaks both protocol eras: servers that start with `initialize` (2025-11-25 and earlier) and servers that implement the 2026-07-28 specification (`server/discover`, per-request `_meta`, input requests inside results, `subscriptions/listen` and the tasks extension).
-
-[한국어 README](README.ko.md)
-
-**New in 0.1.12:** safer defaults after an outside security review. A login is never stored unencrypted unless you choose `--plain-file`; a key written in the server command no longer lands in the audit log; `vantgate doctor` names the servers that are not behind Vantgate and what it did not check; [PRIVACY.md](PRIVACY.md) lists everything that is stored or leaves the computer. New warnings and checks: a server version with a known high or critical security hole, a server command that runs code fetched from an address, `git push --all` to an address written in the command, an option smuggled into an argument such as `model` (`gpt-5 --yolo`). `vantgate setup` also reads VS Code and Cline, and `vantgate pins` shows what changed in a tool that is held back. On Linux without a keyring, add `--plain-file` to `vantgate login`.
-
-**In 0.1.11:** easier to set up and to live with. `vantgate doctor` with nothing after it starts every server that `vantgate setup` put behind Vantgate and says whether each one answers, and what to do when it does not. An error at start prints its reason only, and a block notice points to `vantgate activity`. Five wordings in ordinary documents that were held back as injections are let through (found by scanning 1,960 real files), and one tool can be set to `onInjection: warn` when its harmless results keep being held back. Fixed: `doctor` could end with no message when a server had already stopped.
-
-**In 0.1.9:** package names an AI made up are refused before they install; `vantgate login` works with servers that ask for a login only on use, that need a client secret, or that later want more permissions; a network proxy the server is not told about is named with the fix; learning mode says when it is about to end; `npx vantgate setup` previews before you install. The policy file, the demo and the design document are now in English. All changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Why you might want it
 
@@ -69,6 +88,14 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 | ASI08 Cascading failures | Partly | Call limits, shared taint between servers, `stop` for everything at once. |
 | ASI09 Human trust exploitation | Partly | Questions show the real tool and arguments. Whether you read them is up to you. |
 | ASI10 Rogue agents | Partly | The policy holds whatever the model wants, and the log shows what was tried. Behaviour is not analysed. |
+
+## What's new
+
+**New in 0.1.12:** safer defaults after an outside security review. A login is never stored unencrypted unless you choose `--plain-file`; a key written in the server command no longer lands in the audit log; `vantgate doctor` names the servers that are not behind Vantgate and what it did not check; [PRIVACY.md](PRIVACY.md) lists everything that is stored or leaves the computer. New warnings and checks: a server version with a known high or critical security hole, a server command that runs code fetched from an address, `git push --all` to an address written in the command, an option smuggled into an argument such as `model` (`gpt-5 --yolo`). `vantgate setup` also reads VS Code and Cline, and `vantgate pins` shows what changed in a tool that is held back. On Linux without a keyring, add `--plain-file` to `vantgate login`.
+
+**In 0.1.11:** easier to set up and to live with. `vantgate doctor` with nothing after it starts every server that `vantgate setup` put behind Vantgate and says whether each one answers, and what to do when it does not. An error at start prints its reason only, and a block notice points to `vantgate activity`. Five wordings in ordinary documents that were held back as injections are let through (found by scanning 1,960 real files), and one tool can be set to `onInjection: warn` when its harmless results keep being held back. Fixed: `doctor` could end with no message when a server had already stopped.
+
+**In 0.1.9:** package names an AI made up are refused before they install; `vantgate login` works with servers that ask for a login only on use, that need a client secret, or that later want more permissions; a network proxy the server is not told about is named with the fix; learning mode says when it is about to end; `npx vantgate setup` previews before you install. The policy file, the demo and the design document are now in English. All changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Genuine releases
 

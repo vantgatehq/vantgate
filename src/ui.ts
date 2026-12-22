@@ -9,15 +9,20 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 import { openAudit, readAudit } from './audit.ts';
 import { nameList, summarize } from './activity.ts';
+import { actText } from './acttext.ts';
 import { parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
 import { type Setup, setStopped } from './setup.ts';
+import { matchLang, UI_LANGS, UI_SCRIPT, UI_STYLE } from './uitext.ts';
+import { join } from 'node:path';
 
 export interface Switch {
   id: string;
   group: 'general' | 'masking' | 'tools';
   label: string;
   help: string;
+  /** The policy key the switch writes, as shown beside it. */
+  key: string;
   /** true means the protection is on. */
   on: boolean;
 }
@@ -27,6 +32,7 @@ interface Def {
   group: Switch['group'];
   label: string;
   help: string;
+  key: string;
   get: (p: Policy) => boolean;
   set: (doc: Document, p: Policy, on: boolean) => void;
 }
@@ -43,6 +49,7 @@ const GENERAL: Def[] = [
   {
     id: 'default-deny',
     group: 'general',
+    key: 'default',
     label: 'Block tools the policy does not list',
     help: 'Off lets the model call any tool the server offers, not only the ones named below.',
     get: (p) => p.default === 'deny',
@@ -51,6 +58,7 @@ const GENERAL: Def[] = [
   {
     id: 'injection',
     group: 'general',
+    key: 'onInjection',
     label: 'Block hidden instructions',
     help: 'Tool descriptions and results that look like instructions to the model are blocked. Off only records them in the audit log.',
     get: (p) => p.onInjection === 'block',
@@ -59,6 +67,7 @@ const GENERAL: Def[] = [
   {
     id: 'tool-change',
     group: 'general',
+    key: 'onToolChange',
     label: 'Block tools that change or appear later',
     help: 'A tool whose definition changes after you first approved it, or a new tool, is blocked. Off only records it.',
     get: (p) => p.onToolChange === 'block',
@@ -67,6 +76,7 @@ const GENERAL: Def[] = [
   {
     id: 'risky-call',
     group: 'general',
+    key: 'onRiskyCall',
     label: 'Ask before a call that handles keys or hides what it runs',
     help: 'You are asked before a tool gets a key or password, opens a file where keys are kept (.env, .ssh, .aws and the like), or runs a command written to hide what it does. Off only records it.',
     get: (p) => p.onRiskyCall !== 'warn',
@@ -75,6 +85,7 @@ const GENERAL: Def[] = [
   {
     id: 'ask-changes',
     group: 'general',
+    key: 'askFor',
     label: 'Ask before tools that can change things',
     help: 'For tools your policy does not list: you are asked unless the server marks the tool as read-only. The mark is the server\'s own word.',
     get: (p) => p.askFor === 'changes',
@@ -83,6 +94,7 @@ const GENERAL: Def[] = [
   {
     id: 'private-network',
     group: 'general',
+    key: 'server.allowPrivateNetwork',
     label: 'Block remote servers on the private network',
     help: 'A remote server URL that resolves to 10.x, 172.16.x, 192.168.x and similar is refused. Cloud metadata addresses stay blocked either way.',
     get: (p) => !p.server.allowPrivateNetwork,
@@ -91,6 +103,7 @@ const GENERAL: Def[] = [
   {
     id: 'malware-check',
     group: 'general',
+    key: 'server.malwareCheck',
     label: 'Refuse known malicious packages',
     help: 'Before a server run with npx, uvx and the like starts, its package and what that depends on are looked up in the public malware list. Only names and versions are sent.',
     get: (p) => p.server.malwareCheck,
@@ -99,6 +112,7 @@ const GENERAL: Def[] = [
   {
     id: 'require-pinned',
     group: 'general',
+    key: 'server.requirePinned',
     label: 'Start only servers with a fixed version',
     help: 'A server package without one exact version is refused, so a new or hijacked release cannot slip in. Off only warns.',
     get: (p) => p.server.requirePinned,
@@ -107,6 +121,7 @@ const GENERAL: Def[] = [
   ...MASKS.map(([kind, label, help]): Def => ({
     id: `mask-${kind}`,
     group: 'masking',
+    key: `redact: ${kind}`,
     label,
     help,
     get: (p) => p.redact.includes(kind),
@@ -138,6 +153,7 @@ function toolDefs(p: Policy): Def[] {
       {
         id: `tool-deny:${name}`,
         group: 'tools',
+        key: 'action: deny',
         label: `Block ${name}`,
         help: 'The tool is blocked and left out of the tool list the model sees.',
         get: (q) => q.tools.get(name)!.action === 'deny',
@@ -146,6 +162,7 @@ function toolDefs(p: Policy): Def[] {
       {
         id: `tool-confirm:${name}`,
         group: 'tools',
+        key: 'confirm',
         label: `Ask me before ${name} runs`,
         help: 'You see the arguments and approve each call. Clients that cannot ask get a refusal.',
         get: (q) => q.tools.get(name)!.confirm,
@@ -154,6 +171,7 @@ function toolDefs(p: Policy): Def[] {
       ...MARKS.map(([key, label, help]): Def => ({
         id: `tool-${key}:${name}`,
         group: 'tools',
+        key,
         label: `${name} ${label}`,
         help,
         get: (q) => q.tools.get(name)![key],
@@ -168,7 +186,7 @@ const defsFor = (p: Policy) => [...GENERAL, ...toolDefs(p)];
 
 export function switches(text: string): Switch[] {
   const p = parsePolicy(text);
-  return defsFor(p).map(({ id, group, label, help, get }) => ({ id, group, label, help, on: get(p) }));
+  return defsFor(p).map(({ id, group, label, help, key, get }) => ({ id, group, label, help, key, on: get(p) }));
 }
 
 /** The policy text with one switch changed; throws if the switch is unknown or the result is not a valid policy. */
@@ -190,77 +208,168 @@ const ACTIVITY_DAYS = 7;
 const PAGE = (nonce: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vantgate settings</title>
-<style>
-body{font:15px/1.5 system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#1d1d1f;background:#fafafa}
-h1{font-size:1.4rem;margin:0 0 .25rem}#file{overflow-wrap:anywhere}h2{font-size:1rem;margin:2rem 0 .5rem;color:#555}
-.note{color:#555;margin:0 0 1rem}.row{display:flex;gap:1rem;align-items:flex-start;padding:.75rem 1rem;background:#fff;border:1px solid #e3e3e3;border-radius:8px;margin:.4rem 0}
-.row div{flex:1}.row b{display:block;font-weight:600}.row small{color:#666}
-.off{border-color:#e0a800;background:#fffbea}
-input[type=checkbox]{width:2.6rem;height:1.4rem;margin-top:.15rem;accent-color:#1a7f37;cursor:pointer}
-button{font:inherit;padding:.4rem 1rem;border-radius:6px;border:1px solid #888;background:#fff;cursor:pointer}button.danger{background:#b3261e;border-color:#b3261e;color:#fff}
-#status{position:sticky;top:0;padding:.5rem 1rem;border-radius:6px;display:none}
-#status.ok{display:block;background:#e6f4ea}#status.err{display:block;background:#fde7e9}
+<style>${UI_STYLE}
+.top{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+h1{display:flex;align-items:center;gap:.5rem}h1 svg{width:20px;height:20px}
+#file{margin:.25rem 0 0}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.7rem 1rem;border:1px solid var(--line);border-radius:8px;background:var(--soft);margin:1rem 0}
+.bar span{flex:1;min-width:12rem}.bar.stopped{border-color:var(--bad)}
+.rows{border:1px solid var(--line);border-radius:8px;overflow-x:auto}
+.row{display:grid;grid-template-columns:auto 1fr auto;gap:.1rem 1rem;align-items:start;padding:.65rem 1rem;border-top:1px solid var(--line);cursor:pointer}
+.row:first-child{border-top:0}.row>div{min-width:0}.row b{font-weight:600;display:block}.row small,.legend{color:var(--dim);font-size:.9em}
+.row .mono{color:var(--dim);white-space:nowrap}
+.row.off{background:var(--warnbg)}.pill{font:600 .75em var(--mono);color:var(--warn);border:1px solid var(--warn);border-radius:4px;padding:0 .35rem;margin-left:.5rem;text-transform:uppercase}
+.sw{appearance:none;width:34px;height:20px;border-radius:10px;background:var(--line);border:1px solid var(--dim);position:relative;margin:.15rem 0 0;cursor:pointer;flex:none}
+.sw::after{content:"";position:absolute;top:1px;left:1px;width:16px;height:16px;border-radius:50%;background:var(--bg);border:1px solid var(--dim)}
+.sw:checked{background:var(--accent);border-color:var(--accent)}.sw:checked::after{left:15px;border-color:var(--bg)}
+table{width:100%;min-width:36rem;border-collapse:collapse}td.mono{white-space:nowrap}th,td{padding:.55rem .75rem;border-top:1px solid var(--line);text-align:center;vertical-align:top}
+tr:first-child th{border-top:0;background:var(--soft);font-weight:600}th:first-child,td:first-child{text-align:left}
+th .mono{display:block;font-weight:400;color:var(--dim)}td input{width:1.1rem;height:1.1rem;accent-color:var(--accent);cursor:pointer}
+.legend{margin:.6rem 0 0;padding:0;list-style:none}.legend b{color:var(--text)}
+.stats{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem;margin:0 0 .6rem}.stats b{font:600 1.15em var(--mono)}
+.act{cursor:default;grid-template-columns:3.5rem 1fr auto}.act .n{font:600 1em var(--mono);text-align:right;color:var(--bad)}.act.off .n{color:var(--warn)}
+#filter{width:100%;margin-top:2rem}
+#status{position:sticky;top:.5rem;padding:.5rem 1rem;border-radius:6px;display:none;border:1px solid var(--line);margin-top:.75rem;background:var(--soft)}
+#status.ok{display:block;border-color:var(--accent)}#status.err{display:block;border-color:var(--bad);color:var(--bad)}
+.foot{margin:1.5rem 0 0}.foot p{margin:.25rem 0}[hidden]{display:none!important}
+@media (max-width:600px){.row{grid-template-columns:auto 1fr}.row>.mono{grid-column:2;white-space:normal}}
 </style></head><body>
-<h1>Vantgate settings</h1>
-<p class="note" id="file"></p>
-<p class="note">Changes are saved to the policy file and recorded in the audit log. Restart your MCP client so running proxies pick them up. Message size limits, strict message checks, path checks, cloud metadata blocking and the audit log are always on.</p>
-<div id="status"></div><p id="stopline"><button id="stop"></button> <span id="stopnote"></span></p><section id="activity"></section><div id="list"></div>
+<div class="top"><h1><svg viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"><path d="M10 9 24 41M54 9 40 41"/></g><circle cx="32" cy="53" r="5.5" fill="var(--accent)"/></svg><span id="title"></span></h1><select id="lang"></select></div>
+<p class="mono dim" id="file"></p>
+<div id="status" role="status"></div>
+<div class="bar" id="bar"><strong id="summary"></strong><span class="dim" id="stopnote"></span><button id="stop"></button></div>
+<section id="activity"></section>
+<input type="search" id="filter">
+<div id="list"></div>
+<div class="foot dim"><p id="note"></p><p id="always"></p></div>
 <script nonce="${nonce}">
+${UI_SCRIPT}
 const token = new URLSearchParams(location.hash.slice(1)).get('t');
-const titles = { general: 'Protections', masking: 'Hide data from the model', tools: 'Tools in your policy' };
-const status = (cls, text) => { const s = document.getElementById('status'); s.className = cls; s.textContent = text; };
+const $ = (id) => document.getElementById(id);
+const status = (cls, text) => { $('status').className = cls; $('status').textContent = text; };
 async function call(method, body, path = '/api/switches') {
   const res = await fetch(path, { method, headers: { 'content-type': 'application/json', 'x-vantgate-token': token }, body: body && JSON.stringify(body) });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error);
   return data;
 }
-function add(parent, tag, text, cls) { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; parent.append(n); return n; }
-function showActivity({ days, activity: a }) {
-  const box = document.getElementById('activity');
-  add(box, 'h2', 'Last ' + days + ' days');
-  add(box, 'p', a.calls + ' tool calls, ' + a.masked + ' secrets or personal details masked.' + (a.asked.allowed + a.asked.denied ? ' You allowed ' + a.asked.allowed + ' and refused ' + a.asked.denied + ' of the calls you were asked about.' : '') + (a.hidden ? ' Your policy hides ' + a.hidden + ' tools from the AI.' : ''), 'note');
-  if (!a.groups.length) add(box, 'p', 'Nothing was stopped.', 'note');
+function add(parent, tag, text, cls) { const n = document.createElement(tag); if (text !== undefined && text !== '') n.textContent = text; if (cls) n.className = cls; parent.append(n); return n; }
+const words = (s, part) => (T[lang] && T[lang][s.id.split(':')[0] + '.' + part]) || T.en[s.id.split(':')[0] + '.' + part] || s[part];
+let data, act;
+function save(s, box) {
+  return async () => {
+    if (!box.checked && s.group !== 'tools' && !confirm(t('confirmOff', { label: words(s, 'label') }))) { box.checked = true; return; }
+    try { data = await call('POST', { id: s.id, on: box.checked }); render(); status('ok', t('saved')); }
+    catch (e) { box.checked = !box.checked; status('err', t('notSaved', { error: e.message })); }
+  };
+}
+function showActivity() {
+  const box = $('activity');
+  box.replaceChildren();
+  if (!act) return;
+  const a = act.activity;
+  const sum = (stopped) => a.groups.filter((g) => g.stopped === stopped).reduce((n, g) => n + g.count, 0);
+  add(box, 'h2', t('activity', { days: act.days }));
+  const stats = add(box, 'p', '', 'stats');
+  for (const [n, key] of [[a.calls, 'a.calls'], [sum(true), 'a.stopped'], [sum(false), 'a.warned'], [a.masked, 'a.masked']]) { const s = add(stats, 'span'); add(s, 'b', String(n)); s.append(' ' + t(key)); }
+  if (!a.groups.length) { add(box, 'p', t('a.none'), 'dim'); return; }
+  const rows = add(box, 'div', '', 'rows');
   for (const g of a.groups) {
-    const text = add(add(box, 'div', '', 'row' + (g.stopped ? '' : ' off')), 'div');
-    add(text, 'b', g.what + ': ' + g.count + (g.stopped ? ' stopped' : ' warned about'));
-    if (g.list) add(text, 'div', g.list);
-    add(text, 'small', 'Last ' + new Date(g.last).toLocaleString() + '. ' + g.advice);
+    const row = add(rows, 'div', '', 'row act' + (g.stopped ? '' : ' off'));
+    add(row, 'span', String(g.count), 'n');
+    const text = add(row, 'div');
+    add(text, 'b', g.what);
+    if (g.list) add(text, 'div', g.list, 'mono');
+    add(text, 'small', g.advice);
+    add(row, 'span', t('a.last', { when: new Date(g.last).toLocaleString(lang) }), 'mono');
   }
 }
-function render({ file, switches, stopped }) {
-  const button = document.getElementById('stop');
-  button.textContent = stopped ? 'Resume tool calls' : 'Stop everything';
-  button.className = stopped ? '' : 'danger';
-  document.getElementById('stopnote').textContent = stopped ? 'Stopped: every tool call is blocked.' : 'Blocks every tool call of every server at once, until you resume.';
+function render() {
+  document.documentElement.lang = lang;
+  document.title = t('title');
+  $('title').textContent = t('title');
+  $('lang').setAttribute('aria-label', t('lang'));
+  $('filter').placeholder = t('filter');
+  $('filter').setAttribute('aria-label', t('filter'));
+  $('note').textContent = t('note');
+  $('always').textContent = t('always');
+  showActivity();
+  if (!data) return;
+  const { file, switches, stopped } = data;
+  const guards = switches.filter((s) => s.group !== 'tools');
+  $('summary').textContent = t('summary', { on: guards.filter((s) => s.on).length, all: guards.length });
+  $('bar').className = 'bar' + (stopped ? ' stopped' : '');
+  const button = $('stop');
+  button.textContent = t(stopped ? 'resume' : 'stop');
+  button.className = stopped ? 'primary' : 'danger';
+  $('stopnote').textContent = t(stopped ? 'stoppedNote' : 'stopNote');
   button.onclick = async () => {
-    try { render(await call('POST', { on: !stopped }, '/api/stop')); status('ok', stopped ? 'Tool calls work again.' : 'Stopped. This works at once, without a restart.'); }
-    catch (e) { status('err', 'Not done: ' + e.message); }
+    try { data = await call('POST', { on: !stopped }, '/api/stop'); render(); status('ok', t(stopped ? 'resumeDone' : 'stopDone')); }
+    catch (e) { status('err', t('notDone', { error: e.message })); }
   };
-  document.getElementById('file').textContent = 'Policy file: ' + file;
-  const list = document.getElementById('list');
+  $('file').textContent = t('file') + ': ' + file;
+  const list = $('list');
   list.replaceChildren();
-  for (const group of ['general', 'masking', 'tools']) {
-    const items = switches.filter((s) => s.group === group);
-    if (!items.length) continue;
-    const h = document.createElement('h2'); h.textContent = titles[group]; list.append(h);
-    for (const s of items) {
-      const row = document.createElement('label'); row.className = 'row' + (s.on || group === 'tools' ? '' : ' off');
-      const box = document.createElement('input'); box.type = 'checkbox'; box.checked = s.on; box.setAttribute('aria-label', s.label);
-      const text = document.createElement('div');
-      const b = document.createElement('b'); b.textContent = s.label;
-      const small = document.createElement('small'); small.textContent = s.help;
-      text.append(b, small); row.append(box, text); list.append(row);
-      box.addEventListener('change', async () => {
-        if (!box.checked && group !== 'tools' && !confirm('Turn off "' + s.label + '"? This lowers your protection.')) { box.checked = true; return; }
-        try { render(await call('POST', { id: s.id, on: box.checked })); status('ok', 'Saved. Restart your MCP client to apply.'); }
-        catch (e) { box.checked = !box.checked; status('err', 'Not saved: ' + e.message); }
-      });
+  for (const group of ['general', 'masking']) {
+    const section = add(list, 'section');
+    add(section, 'h2', t('g.' + group));
+    const rows = add(section, 'div', '', 'rows');
+    for (const s of guards.filter((x) => x.group === group)) {
+      const row = add(rows, 'label', '', 'row' + (s.on ? '' : ' off'));
+      const box = add(row, 'input', '', 'sw'); box.type = 'checkbox'; box.checked = s.on;
+      const text = add(row, 'div');
+      const b = add(text, 'b', words(s, 'label'));
+      if (!s.on) add(b, 'span', t('off'), 'pill');
+      add(text, 'small', words(s, 'help'));
+      add(row, 'span', s.key, 'mono');
+      row.dataset.find = (words(s, 'label') + ' ' + words(s, 'help') + ' ' + s.key + ' ' + s.label).toLowerCase();
+      box.addEventListener('change', save(s, box));
     }
   }
+  const tools = switches.filter((s) => s.group === 'tools');
+  if (tools.length) {
+    const section = add(list, 'section');
+    add(section, 'h2', t('g.tools'));
+    const table = add(add(section, 'div', '', 'rows'), 'table');
+    const kinds = [...new Set(tools.map((s) => s.id.split(':')[0]))];
+    const head = add(table, 'tr');
+    add(head, 'th', t('tool'));
+    for (const kind of kinds) { const s = tools.find((x) => x.id.startsWith(kind + ':')); add(add(head, 'th', words(s, 'label')), 'span', s.key, 'mono'); }
+    for (const name of new Set(tools.map((s) => s.id.slice(s.id.indexOf(':') + 1)))) {
+      const tr = add(table, 'tr', '', 'find');
+      add(tr, 'td', name, 'mono');
+      tr.dataset.find = name.toLowerCase();
+      for (const kind of kinds) {
+        const s = tools.find((x) => x.id === kind + ':' + name);
+        const box = add(add(tr, 'td'), 'input'); box.type = 'checkbox'; box.checked = s.on; box.setAttribute('aria-label', name + ': ' + words(s, 'label'));
+        box.addEventListener('change', save(s, box));
+      }
+    }
+    const legend = add(section, 'ul', '', 'legend');
+    for (const kind of kinds) { const s = tools.find((x) => x.id.startsWith(kind + ':')); const li = add(legend, 'li'); add(li, 'b', words(s, 'label')); li.append(' ' + words(s, 'help')); }
+  }
+  add(list, 'p', t('noMatch'), 'dim').id = 'nomatch';
+  filter();
 }
-call('GET').then(render, (e) => status('err', e.message));
-call('GET', undefined, '/api/activity').then(showActivity, () => {});
+function filter() {
+  const q = $('filter').value.trim().toLowerCase();
+  let shown = 0;
+  for (const section of $('list').querySelectorAll('section')) {
+    let some = 0;
+    for (const row of section.querySelectorAll('[data-find]')) { row.hidden = !row.dataset.find.includes(q); if (!row.hidden) some++; }
+    section.hidden = !some;
+    shown += some;
+  }
+  if ($('nomatch')) $('nomatch').hidden = shown > 0;
+}
+for (const code of Object.keys(LANGS)) { const o = add($('lang'), 'option', LANGS[code]); o.value = code; }
+$('lang').addEventListener('change', () => { lang = $('lang').value; render(); loadActivity(); call('POST', { lang }, '/api/lang').catch(() => {}); });
+$('filter').addEventListener('input', filter);
+addEventListener('keydown', (e) => { if (e.key === '/' && document.activeElement !== $('filter')) { e.preventDefault(); $('filter').focus(); } });
+lang = pickLang(navigator.languages || [navigator.language]);
+render();
+call('GET').then((d) => { data = d; lang = d.lang || lang; $('lang').value = lang; render(); }, (e) => status('err', e.message)).then(loadActivity);
+const loadActivity = () => call('GET', undefined, '/api/activity?lang=' + lang).then((a) => { act = a; showActivity(); }, () => {});
 </script></body></html>`;
 
 /** Starts the settings page and resolves with its address once it listens. */
@@ -269,7 +378,10 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
   const audit = openAudit(setup.auditFile);
   let host = '';
   const json = (res: ServerResponse, code: number, body: unknown) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
-  const state = () => ({ file: setup.policyFile, stopped: existsSync(setup.stopFile), switches: switches(readFileSync(setup.policyFile, 'utf8')) });
+  const langFile = join(setup.dir, 'lang');
+  // The language picked on this page; `vantgate ui` gets a new port, so the browser cannot remember it.
+  const savedLang = () => (existsSync(langFile) ? matchLang(readFileSync(langFile, 'utf8').trim()) : undefined) ?? null;
+  const state = () => ({ file: setup.policyFile, lang: savedLang(), stopped: existsSync(setup.stopFile), switches: switches(readFileSync(setup.policyFile, 'utf8')) });
   const tokenOk = (req: IncomingMessage) => {
     const got = Buffer.from(String(req.headers['x-vantgate-token'] ?? ''));
     return got.length === token.length && timingSafeEqual(got, Buffer.from(token));
@@ -278,7 +390,8 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
   const server = createServer(async (req, res) => {
     // A page on another site that points a name at 127.0.0.1 (DNS rebinding) sends its own Host.
     if (req.headers.host !== host) return json(res, 421, { error: 'wrong host' });
-    const path = new URL(req.url ?? '/', 'http://x').pathname;
+    const asked = new URL(req.url ?? '/', 'http://x');
+    const path = asked.pathname;
     if (req.method === 'GET' && path === '/') {
       const nonce = randomBytes(16).toString('base64');
       return res
@@ -289,13 +402,14 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
         })
         .end(PAGE(nonce));
     }
-    if (path !== '/api/switches' && path !== '/api/activity' && path !== '/api/stop') return json(res, 404, { error: 'not found' });
+    if (path !== '/api/switches' && path !== '/api/activity' && path !== '/api/stop' && path !== '/api/lang') return json(res, 404, { error: 'not found' });
     if (!tokenOk(req)) return json(res, 403, { error: 'this page is out of date; open the address vantgate ui printed' });
     if (path === '/api/activity') {
       if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
+      const lang = matchLang(asked.searchParams.get('lang') ?? undefined) ?? 'en';
       const since = Date.now() - ACTIVITY_DAYS * 864e5;
       const activity = summarize(readAudit(setup.auditFile, since), since);
-      return json(res, 200, { days: ACTIVITY_DAYS, activity: { ...activity, groups: activity.groups.map((g) => ({ ...g, names: undefined, list: [nameList(g.names), g.programs.length ? `on ${g.programs.join(', ')}` : ''].filter(Boolean).join(' ') })) } });
+      return json(res, 200, { days: ACTIVITY_DAYS, activity: { ...activity, groups: activity.groups.map((g) => ({ ...g, what: actText(lang, g.what), advice: actText(lang, g.advice), names: undefined, list: [nameList(g.names), g.programs.length ? `on ${g.programs.join(', ')}` : ''].filter(Boolean).join(' ') })) } });
     }
     if (!existsSync(setup.policyFile)) return json(res, 409, { error: `no policy file at ${setup.policyFile}; run "vantgate init" first` });
     try {
@@ -306,7 +420,12 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
         body += chunk;
         if (body.length > 4096) return json(res, 413, { error: 'request too large' });
       }
-      const { id, on } = JSON.parse(body) as { id: unknown; on: unknown };
+      const { id, on, lang } = JSON.parse(body) as { id: unknown; on: unknown; lang: unknown };
+      if (path === '/api/lang') {
+        if (typeof lang !== 'string' || !Object.hasOwn(UI_LANGS, lang)) return json(res, 400, { error: 'unknown language' });
+        writeFileSync(langFile, `${lang}\n`, { mode: 0o600 });
+        return json(res, 200, state());
+      }
       if (path === '/api/stop') {
         if (typeof on !== 'boolean') return json(res, 400, { error: 'bad request' });
         setStopped(setup, on, 'ui');

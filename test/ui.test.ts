@@ -8,6 +8,7 @@ import { parsePolicy } from '../src/policy.ts';
 import { resolveSetup } from '../src/setup.ts';
 import { applySwitch, startUi, switches } from '../src/ui.ts';
 import { createApprovals, showValue } from '../src/approve.ts';
+import { matchLang, UI_LANGS, UI_TEXT } from '../src/uitext.ts';
 
 const POLICY = `# my policy
 default: deny # keep this
@@ -125,4 +126,36 @@ test('the example policy and its Korean copy say the same thing, and the English
   const shape = (v: unknown): unknown => (v instanceof Map ? Object.fromEntries([...v].map(([k, x]) => [k, shape(x)])) : v instanceof RegExp ? String(v) : Array.isArray(v) ? v.map(shape) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)])) : v);
   assert.deepEqual(shape(parsePolicy(en)), shape(parsePolicy(ko)));
   assert.deepEqual(en.split('\n').filter((l) => /[\uac00-\ud7a3]/.test(l)).map((l) => l.slice(0, 8)), ['# 한국어 설명']);
+});
+
+test('ui text: every language has every sentence, with the same {blanks}, and a system language maps to one we have', () => {
+  const ids = switches('{}').map((s) => s.id).flatMap((id) => [`${id}.label`, `${id}.help`]);
+  const keys = [...new Set([...Object.keys(UI_TEXT.en!), ...ids])].sort();
+  const blanks = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join();
+  assert.deepEqual(Object.keys(UI_TEXT), Object.keys(UI_LANGS));
+  for (const [lang, words] of Object.entries(UI_TEXT)) {
+    if (lang === 'en') continue;
+    assert.deepEqual(Object.keys(words).sort(), keys, lang);
+    for (const [k, v] of Object.entries(words)) if (UI_TEXT.en![k]) assert.equal(blanks(v), blanks(UI_TEXT.en![k]!), `${lang} ${k}`);
+  }
+  assert.deepEqual(['ko_KR.UTF-8', 'pt', 'zh-CN', 'zh-TW', 'fr', undefined].map(matchLang), ['ko', 'pt-BR', 'zh-Hans', undefined, undefined, undefined]);
+});
+
+test('ui: the language picked on the page is kept in the state folder, and only a known one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-ui-'));
+  writeFileSync(join(dir, 'policy.yaml'), POLICY);
+  const ui = await startUi(resolveSetup({ dir }, []), {});
+  const { host, hash } = new URL(ui.url);
+  const headers = { 'x-vantgate-token': new URLSearchParams(hash.slice(1)).get('t')!, 'content-type': 'application/json' };
+  const post = (lang: string) => fetch(`http://${host}/api/lang`, { method: 'POST', headers, body: JSON.stringify({ lang }) });
+  try {
+    assert.equal((await post('../x')).status, 400);
+    assert.equal(((await (await post('ko')).json()) as { lang: string }).lang, 'ko');
+    assert.equal(readFileSync(join(dir, 'lang'), 'utf8'), 'ko\n');
+    const page = await (await fetch(`http://${host}/`)).text();
+    assert.match(page, /"pt-BR":\{/);
+    assert.doesNotMatch(page, /\$\{/);
+  } finally {
+    ui.close();
+  }
 });

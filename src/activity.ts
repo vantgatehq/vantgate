@@ -36,7 +36,7 @@ const NOT_YOU = 'Nothing to do unless something you need is missing.';
 const FALSE_ALARM = 'If this was harmless, report it with: vantgate feedback --false-positive';
 
 /** [event, words in the reason (or any), title, advice]; the first that fits is used. */
-const KINDS: [string, RegExp, string, string][] = [
+export const KINDS: [string, RegExp, string, string][] = [
   ['call', /not listed in the policy/, 'Tools that are not in your policy', 'Need one? Add it under tools in the policy, or let vantgate learn suggest entries.'],
   ['call', /denied by the policy/, 'Tools your policy blocks', 'Meant to be. To allow one, change its action in the policy or with vantgate ui.'],
   ['call', /read untrusted content/, 'Sending data out after reading content from strangers', 'Check what the AI tried to send. Restart the MCP client for a clean session.'],
