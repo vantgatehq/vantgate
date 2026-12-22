@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { openInBrowser } from './approve.ts';
 import { readLimited } from './http.ts';
 import { forgetKey, isSealedText, type Keystore, keystoreWorks, seal, systemKeystore, unseal } from './keystore.ts';
+import { OTHER_USER, sameUser } from './peer.ts';
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -228,6 +229,8 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", connection: 'close' })
         .end(`<!doctype html><meta charset="utf-8"><title>vantgate login</title><body style="font:15px system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem">${html}`);
     if (req.headers.host !== host) return reply(421, 'Wrong host.');
+    // Otherwise another account could finish this login with its own, and the user would work in a stranger's account.
+    if (!sameUser(req.socket)) return reply(403, OTHER_USER);
     const u = new URL(req.url ?? '/', `http://${host}`);
     if (req.method !== 'GET') return reply(405, 'Not allowed.');
     if (u.pathname === page) {

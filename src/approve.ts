@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { visible } from './detect.ts';
+import { OTHER_USER, sameUser } from './peer.ts';
 import { UI_SCRIPT, UI_STYLE } from './uitext.ts';
 
 export interface Approvals {
@@ -77,6 +78,7 @@ export function createApprovals({ open = true, timeoutMs }: { open?: boolean | (
   };
   const server = createServer(async (req, res) => {
     if (req.headers.host !== host) return json(res, 421, { error: 'wrong host' });
+    if (!sameUser(req.socket)) return json(res, 403, { error: OTHER_USER });
     const url = new URL(req.url ?? '/', `http://${host}`);
     if (req.method === 'GET' && url.pathname === '/') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'" }).end(PAGE);
     if (!tokenOk(req)) return json(res, 403, { error: 'missing or wrong token' });

@@ -10,6 +10,7 @@ import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 import { openAudit, readAudit } from './audit.ts';
 import { nameList, summarize } from './activity.ts';
 import { actText } from './acttext.ts';
+import { OTHER_USER, sameUser } from './peer.ts';
 import { parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
 import { CMD, type Setup, setStopped } from './setup.ts';
@@ -390,6 +391,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
   const server = createServer(async (req, res) => {
     // A page on another site that points a name at 127.0.0.1 (DNS rebinding) sends its own Host.
     if (req.headers.host !== host) return json(res, 421, { error: 'wrong host' });
+    if (!sameUser(req.socket)) return json(res, 403, { error: OTHER_USER });
     const asked = new URL(req.url ?? '/', 'http://x');
     const path = asked.pathname;
     if (req.method === 'GET' && path === '/') {
