@@ -222,7 +222,8 @@ export function proxyHint(policy: Policy, env: NodeJS.ProcessEnv): string | unde
 export function foreignState(dir: string, uid = process.getuid?.()): string | undefined {
   // Windows folders inherit the access rules of the profile. root may use a folder of the user it works for (sudo, a container volume).
   if (!uid || !existsSync(dir)) return;
-  const names = isInside(homedir(), realPath(dir), process.platform) ? [] : readdirSync(dir).map((n) => join(dir, n));
+  // Both sides resolved: on macOS a home or temp folder can be reached through a link (/var is /private/var).
+  const names = isInside(realPath(homedir()), realPath(dir), process.platform) ? [] : readdirSync(dir).map((n) => join(dir, n));
   for (const f of [dir, ...names]) {
     const owner = (f === dir ? statSync(f) : lstatSync(f, { throwIfNoEntry: false }))?.uid;
     if (owner !== undefined && owner !== uid && owner !== 0) return `${f} belongs to another account of this computer (uid ${owner}), which could change what vantgate allows; delete it or use another state folder (--dir)`;
@@ -234,7 +235,7 @@ export function closedMode(dir: string, uid = process.getuid?.()): { now: number
   if (uid === undefined || !existsSync(dir)) return;
   const now = statSync(dir).mode & 0o7777;
   // Others may need to read a home folder, or a system folder root was pointed at; nobody else needs to write there.
-  const shared = isInside(homedir(), realPath(dir), process.platform) || (uid === 0 && !existsSync(join(dir, 'policy.yaml')));
+  const shared = isInside(realPath(homedir()), realPath(dir), process.platform) || (uid === 0 && !existsSync(join(dir, 'policy.yaml')));
   return { now, want: now & 0o1000 ? now : now & (shared ? ~0o022 : ~0o077) };
 }
 

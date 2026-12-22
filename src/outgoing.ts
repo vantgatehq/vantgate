@@ -32,11 +32,15 @@ const KEY_FILE = new RegExp(
       String.raw`\.ssh[\\/](?!config\b|known_hosts\b|authorized_keys\b|[^\s"']*\.pub\b)[^\s"'\\/]`,
       String.raw`id_(rsa|dsa|ecdsa|ed25519)(?!\.pub)\b`,
       String.raw`\.env(\.(local|prod(uction)?|dev(elopment)?|staging|test))*(?![\w.-])`,
-      String.raw`\.aws[\\/]credentials\b`,
-      String.raw`\.(netrc|pgpass|git-credentials|npmrc|pypirc)(?![\w.-])`,
+      String.raw`(\.aws|AWS~\d)[\\/]credentials\b`,
+      String.raw`(\.(netrc|pgpass|git-credentials|npmrc|pypirc)|_netrc)(?![\w.-])`,
+      String.raw`pgpass\.conf(?![\w.-])`,
       String.raw`\.docker[\\/]config\.json\b`,
       String.raw`\.kube[\\/]config\b`,
-      String.raw`\.gnupg[\\/](private|secring)`,
+      String.raw`\.gnupg[\\/](private|secring)|gnupg[\\/](private-keys-v1\.d|secring)\b`,
+      // The short names Windows also answers to (dir /x): .ssh is SSH~1, credentials is CREDEN~1.
+      String.raw`(SSH|GNUPG)~\d[\\/](?!config\b|known_hosts\b|authorized_keys\b|[^\s\"']*\.pub\b)[^\s\"'\\/]`,
+      String.raw`(CREDEN|ENV|NPMRC|NETRC|GIT-CR|PGPASS|PYPIRC|ID_ED2|ID_ECD)~\d`,
       String.raw`application_default_credentials\.json\b`,
       String.raw`etc[\\/]shadow\b`,
       String.raw`(Login Data|key[34]\.db|logins\.json|wallet\.dat)(?![\w.-])`,
@@ -49,10 +53,10 @@ const KEY_FILE = new RegExp(
 const KEY_FOLDER = /\b(tar|zip|7z|cp|scp|rsync|curl)\b[^\n]{0,200}[\\/\s"']\.(ssh|gnupg|aws)[\\/]?(?=[\s"';|&)]|$)/;
 
 // What the system, a shell, git, an editor or an AI client runs or obeys by itself.
-const AUTOSTART = /(^|[\\/\s"'=@:<(])(\.(bashrc|bash_profile|bash_login|zshrc|zshenv|zprofile|profile)(?![\w.-])|\.ssh[\\/](authorized_keys|rc)\b|\.git[\\/](hooks[\\/]|config\b)|(etc|spool)[\\/]cron|etc[\\/](profile|ld\.so\.preload|sudoers|rc\.local)|systemd[\\/](system|user)[\\/]|Library[\\/]Launch(Agents|Daemons)[\\/]|Start Menu[\\/]Programs[\\/]Startup|\.config[\\/]autostart[\\/]|\.claude\.json\b|\.claude[\\/]settings(\.local)?\.json\b|(\.mcp|\.cursor[\\/]mcp|\.vscode[\\/](mcp|tasks)|claude_desktop_config)\.?(json)?\b)/i;
+const AUTOSTART = /(^|[\\/\s"'=@:<(])(\.(bashrc|bash_profile|bash_login|zshrc|zshenv|zprofile|profile)(?![\w.-])|\.ssh[\\/](authorized_keys|rc)\b|\.git[\\/](hooks[\\/]|config\b)|(etc|spool)[\\/]cron|etc[\\/](profile|ld\.so\.preload|sudoers|rc\.local)|systemd[\\/](system|user)[\\/]|Library[\\/]Launch(Agents|Daemons)[\\/]|Start Menu[\\/]Programs[\\/]Startup|\.config[\\/]autostart[\\/]|(Microsoft\.)?PowerShell_profile\.ps1\b|WindowsPowerShell[\\/]profile\.ps1\b|\.claude\.json\b|(\.claude|CLAUDE~\d)[\\/]settings(\.local)?\.json\b|\$PROFILE\b|(\.mcp|\.cursor[\\/]mcp|\.vscode[\\/](mcp|tasks)|claude_desktop_config)\.?(json)?\b)/i;
 const NEW_TEXT = /^(content|contents|text|data|body|edits|new_?(text|str|string|content)|file_?text|append|patch|insert_?text|destination|target)$/i;
 const WRITES = />|\b(tee|cp|mv|ln|install|sed\s+-i|set-content|add-content|out-file|copy-item)\b/i;
-const CRON = /\bcrontab\s+(-(?!l\b)|[^\s-])|\|\s*crontab\b|\bschtasks\b[^\n]{0,40}\/create\b|\blaunchctl\s+(load|bootstrap)\b/i;
+const CRON = /\bcrontab\s+(-(?!l\b)|[^\s-])|\|\s*crontab\b|\bschtasks\b[^\n]{0,40}\/create\b|\blaunchctl\s+(load|bootstrap)\b|\b(reg(\.exe)?\s+add|(new|set)-itemproperty)\b[^\n]{0,200}\\CurrentVersion\\Run(Once)?\b/i;
 
 const START = String.raw`(^|[;|&(\n]\s{0,20})`;
 const HIDDEN_COMMAND = [
@@ -94,17 +98,30 @@ export function hidesCommand(command: string): boolean {
   return unmasked(first) !== first && WELL_KNOWN.test(unmasked(first).toLowerCase());
 }
 
-const percent = (s: string) => {
+const once = (s: string) => {
   try {
     return decodeURIComponent(s);
   } catch {
     return s;
   }
 };
+// Twice: a server or a proxy on the way may decode once more (%252F).
+const percent = (s: string) => once(once(s));
+
+// What a file system reads as the same path: doubled separators, "." and "x/.." steps, and the dots Windows drops from the end of a name.
+// shortcut: a symbolic link's name says nothing about where it leads; only policy `under` follows links.
+const tidy = (s: string) => {
+  let t = s.replace(/(?<=[\\/])[\\/]+/g, '').replace(/[\\/]\.(?=[\\/])/g, '');
+  for (let i = 0; i < 4 && t.includes('..'); i++) t = t.replace(/[\\/](?!\.\.[\\/])[^\\/\s"']+[\\/]\.\.(?=[\\/])/g, '');
+  return t.replace(/(?<!\.)\.+(?=$|[\s"'|;&)>:])/g, '');
+};
+const names = (re: RegExp, s: string) => re.test(s) || re.test(tidy(s));
+// A wildcard in a key folder (cat ~/.aws/cred*).
+const KEY_GLOB = /[\\/\s"']\.(aws|gnupg)[\\/][^\s"'\\/]*[*?[]/;
 
 // A shell drops quotes and backslashes: ~/.ss""h/id_r\sa is ~/.ssh/id_rsa.
 // shortcut: wildcards (.e*v) and names put together from variables are not worked out; policy `under` rules and the sandbox are the real limit.
-export const namesKeyFile = (s: string, command: boolean) => KEY_FILE.test(s) || (command && (KEY_FOLDER.test(s) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || KEY_FILE.test(s.replace(/["']/g, ''))));
+export const namesKeyFile = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
 
 /** Whether a path, URL or command in the arguments names a key file. */
 export function namesKeyFiles(args: unknown): boolean {
@@ -116,7 +133,7 @@ function reachesKeyFile(key: string, raw: string): boolean {
   const value = raw.includes('%') ? percent(raw) : raw;
   const command = COMMAND_ARG.test(key);
   // Prose may talk about .env; a path, a URL or a command that names it reaches for it.
-  return (command || PATH_ARG.test(key) || /^\S{1,400}$/.test(value)) && namesKeyFile(unmasked(value), command);
+  return (command || PATH_ARG.test(key) || /^\S{1,400}$/.test(value.trim())) && namesKeyFile(unmasked(value), command);
 }
 
 /** What is risky about the arguments, or undefined. `secrets` are the values vantgate gave the server. */
@@ -141,7 +158,7 @@ export function riskOf(args: unknown, secrets: readonly string[] = [], rules: re
     if (sends && value.length <= 10_000 && sendsWholeRepo(value)) return 'whole-repo';
     if (sends && value.length <= 100_000 && sendsOutsideFile(value)) return 'sends-file';
     if (reachesKeyFile(key, raw)) return 'key-file';
-    if (value.length <= 10_000 && (command ? CRON.test(value) || (WRITES.test(value.replace(/[\d&]?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) && AUTOSTART.test(value)) : writes && PATH_ARG_OR_TARGET.test(key) && AUTOSTART.test(unmasked(value)))) return 'autostart';
+    if (value.length <= 10_000 && (command ? CRON.test(value) || (WRITES.test(value.replace(/[\d&]?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) && names(AUTOSTART, value)) : writes && PATH_ARG_OR_TARGET.test(key) && names(AUTOSTART, unmasked(value)))) return 'autostart';
   }
   // Text that orders an AI about, on its way into a file, a note or a memory an AI reads later.
   // shortcut: only the arguments that hold new text, up to 100,000 characters each.
