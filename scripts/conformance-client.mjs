@@ -1,7 +1,6 @@
 // The client side of the official MCP conformance tests (github.com/modelcontextprotocol/conformance), with
 // Vantgate in the middle: the test server is reached through the proxy, and auth/ scenarios log in with vantgate login.
 // Usage: VG=<vantgate folder> npx @modelcontextprotocol/conformance@0.2.0 client --command "node scripts/conformance-client.mjs" --suite all --spec-version 2026-07-28 -o results
-// Failures caused by this driver, not by Vantgate: http-custom-headers (sends "x" for booleans), json-schema-2020-12-preservation (does not echo the schema).
 // Where Vantgate tells the user to run "vantgate login" again (more permissions wanted, login server changed), this
 // driver does what that user would do, once. Vantgate itself never logs in again on its own.
 import { spawn } from 'node:child_process';
@@ -48,6 +47,18 @@ async function login() {
   return r.code;
 }
 
+/** A value of the declared type; strings follow what the parameter's description says it is for (spaces, control characters...). */
+function sample(tool, name, schema, tools) {
+  if (name === 'schema' && tool.name.endsWith('_echo')) return tools[0].inputSchema; // hands a tool's schema back as it arrived
+  if (schema.type === 'boolean') return tool.name.endsWith('_null') ? null : true;
+  if (schema.type === 'integer') return 1;
+  if (schema.type === 'number') return 1.5;
+  if (schema.type !== 'string') return 'x';
+  const d = String(schema.description ?? '').toLowerCase();
+  for (const [hint, value] of [['empty', ''], ['non-ascii', 'h\u00e9llo \ud55c\uae00'], ['leading/trailing', ' x '], ['leading space', ' x'], ['trailing space', 'x '], ['internal space', 'a b'], ['control char', 'a\u0001b'], ['carriage return', 'a\r\nb'], ['leading tab', '\tx']]) if (d.includes(hint)) return value;
+  return 'x';
+}
+
 /** One session through the proxy: lists the tools and calls each. True when Vantgate said a new login is needed. */
 async function session() {
   const p = spawn(process.execPath, [CLI, '--dir', dir, '--url', url], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -73,7 +84,7 @@ async function session() {
   const replies = [await ask('tools/list')];
   console.error('LIST', JSON.stringify(replies[0]).slice(0, 300));
   for (const t of replies[0].result?.tools ?? []) {
-    const args = Object.fromEntries(Object.entries(t.inputSchema?.properties ?? {}).map(([k, v]) => [k, v.type === 'number' || v.type === 'integer' ? 1 : 'x']));
+    const args = Object.fromEntries(Object.entries(t.inputSchema?.properties ?? {}).map(([k, v]) => [k, sample(t, k, v, replies[0].result.tools)]));
     let reply = await ask('tools/call', { name: t.name, arguments: args });
     // The server asks for input inside its result: answer every question and send the call again, with its state as given.
     if (reply.result?.resultType === 'input_required') {
