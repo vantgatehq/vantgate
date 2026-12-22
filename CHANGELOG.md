@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.12 (beta, 2026-12-22)
+
+**One change needs action.** On a computer without a working keystore (a Linux machine without a keyring) `vantgate login` no longer stores the login as a plain file by itself. Run it with `--plain-file` to keep the old behaviour. A plain login file you already have keeps working, so nothing breaks until you log in again. Windows and macOS always have a keystore and are not affected.
+
 - `vantgate pins` shows what changed in a tool that is held back: the description before and now, and the parameter names that were added or removed. For that the pins file keeps each tool's description and parameter names. Tools pinned by an earlier version get them the next time the server runs.
 
 - New policy setting `onTaintedSend: ask`: after a session read untrusted content, a tool marked `sink` is not refused outright; you are asked about that one call, and about every later one again. The default (`block`) is unchanged. Where the client cannot ask, the call is refused.

@@ -25,7 +25,7 @@ It helps if the report has:
 - how to reproduce it, if possible in a form that fits `ATTACKS` in `test/attacks.test.ts`
 - the effect: what leaks or what is bypassed
 
-What Vantgate stores and what leaves your computer is listed in [PRIVACY.md](PRIVACY.md).
+What Vantgate stores and what leaves your computer is listed in [PRIVACY.md](https://github.com/vantgatehq/vantgate/blob/main/PRIVACY.md).
 
 ## Out of scope
 
