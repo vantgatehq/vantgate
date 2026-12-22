@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openInBrowser } from './approve.ts';
 import { readLimited } from './http.ts';
-import { forgetKey, type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
+import { forgetKey, isSealedText, type Keystore, keystoreWorks, seal, systemKeystore, unseal } from './keystore.ts';
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -195,13 +195,17 @@ export interface LoginOptions {
   /** Callback port; any free one by default. */
   port?: number;
   keystore?: Keystore;
+  /** The user's own choice (--plain-file) to store the login unencrypted where the system has no keystore. */
+  plainFile?: boolean;
   open: (url: string) => void;
   say: (text: string) => void;
   timeoutMs?: number;
 }
 
 /** Runs the whole login in the user's browser and stores the token. */
-export async function login({ url, file, fetch: doFetch, checkAddress, clientId, clientSecret, port = 0, keystore = systemKeystore, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
+export async function login({ url, file, fetch: doFetch, checkAddress, clientId, clientSecret, port = 0, keystore = systemKeystore, plainFile = false, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
+  // Before the browser opens: a login that cannot be stored the way the user expects is not started.
+  if (!plainFile && !keystoreWorks(file, keystore)) throw new Error(NO_KEYSTORE);
   const old = readLogin(file, url, keystore);
   // What the last login had and what the server said was missing since are asked for again, so nothing is lost.
   const d = await discover(url, doFetch, old?.issuer, [...(old?.scopes ?? []), ...(old?.wanted ?? [])]);
@@ -277,7 +281,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     const code = await answered;
     const tokens = readTokens(await form(doFetch, d.tokenEndpoint, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: d.resource }));
     const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens, scopes: d.scopes };
-    say(saveLogin(file, done, keystore) ? `the login is stored encrypted; its key is kept by ${keystore.name}` : 'this system has no working keystore (on Linux: secret-tool and a running keyring), so the login is stored as a plain file that only your user can read');
+    say(saveLogin(file, done, keystore, plainFile) ? `the login is stored encrypted; its key is kept by ${keystore.name}` : 'as you chose with --plain-file, the login is stored as a plain file that only your user can read');
     return done;
   } finally {
     clearTimeout(timer);
@@ -298,10 +302,23 @@ export function readLogin(file: string, url: string, store: Keystore = systemKey
   return l;
 }
 
-/** Returns whether it was stored encrypted. */
-function saveLogin(file: string, l: Login, store: Keystore): boolean {
+const NO_KEYSTORE =
+  'this system has no working keystore (on Linux: secret-tool and a running keyring), so the login cannot be stored encrypted and nothing was stored. To store it as a plain file that only your user can read, run the login again with --plain-file';
+
+/** Whether the stored login is encrypted; undefined when there is none. */
+export function loginIsEncrypted(file: string): boolean | undefined {
+  return existsSync(file) ? isSealedText(readFileSync(file, 'utf8')) : undefined;
+}
+
+/**
+ * Returns whether it was stored encrypted. Without a keystore it writes a plain file only when the
+ * user chose that (`plainOk`) or the file is already plain; an encrypted file is never replaced by a plain one.
+ */
+function saveLogin(file: string, l: Login, store: Keystore, plainOk = false): boolean {
   const plain = JSON.stringify(l);
-  const sealed = seal(file, plain, existsSync(file) ? readFileSync(file, 'utf8') : undefined, store);
+  const current = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+  const sealed = seal(file, plain, current, store);
+  if (sealed === undefined && !plainOk && (current === undefined || isSealedText(current))) throw new Error(NO_KEYSTORE);
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, (sealed ?? plain) + '\n', { mode: 0o600 });
   renameSync(tmp, file);
@@ -374,7 +391,12 @@ export function openTokens(file: string, url: string, doFetch: typeof fetch, onT
     want(challenge) {
       const l = read();
       const wanted = challengedScopes(challenge);
-      if (l && wanted.some((x) => !l.wanted?.includes(x))) saveLogin(file, { ...l, wanted: scopeNames([...(l.wanted ?? []), ...wanted]) }, store);
+      if (!l || !wanted.some((x) => !l.wanted?.includes(x))) return;
+      try {
+        saveLogin(file, { ...l, wanted: scopeNames([...(l.wanted ?? []), ...wanted]) }, store);
+      } catch {
+        // no keystore right now: the note is lost, the stored login stays as it is
+      }
     },
     async get() {
       const l = read();

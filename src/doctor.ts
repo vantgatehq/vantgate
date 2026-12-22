@@ -10,7 +10,7 @@ import { checkPackages } from './packages.ts';
 import { LineReader } from './lines.ts';
 import { hiddenArguments } from './sandbox.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
-import { openTokens } from './oauth.ts';
+import { loginIsEncrypted, openTokens } from './oauth.ts';
 import { learningNotice } from './learn.ts';
 import { childEnv, launch, loadSecrets, locationProblems, proxyHint, type Setup } from './setup.ts';
 
@@ -146,6 +146,8 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   if (s.url) {
     const headers: Record<string, string> = {};
     if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
+    const encrypted = policy.server.bearer ? undefined : loginIsEncrypted(s.loginFile);
+    if (encrypted !== undefined) say(encrypted ? 'ok' : 'warn', encrypted ? 'the stored login is encrypted' : 'the stored login is a plain file that only your user can read; where the system has a keystore, log in again to store it encrypted');
     const tokens = policy.server.bearer ? undefined : openTokens(s.loginFile, s.url, pinnedFetch(policy.server.allowPrivateNetwork), () => {});
     const up = createHttpUpstream({ url: s.url, headers, tokens, onMessage: onLine, maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
     sendLine = up.send;

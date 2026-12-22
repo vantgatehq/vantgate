@@ -85,6 +85,27 @@ export function seal(file: string, plain: string, current: string | undefined, s
   return JSON.stringify({ sealed: 1, kid: kidOf(key), wrapped, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') } satisfies Sealed);
 }
 
+/** Whether a login for `file` could be stored encrypted here. Asked before the browser opens, with a key of its own that is removed again. */
+export function keystoreWorks(file: string, store: Keystore): boolean {
+  const probe = `${file}.probe`;
+  const ok = seal(probe, 'probe', undefined, store) !== undefined;
+  try {
+    store.remove(idOf(probe));
+  } catch {
+    // nothing was kept
+  }
+  return ok;
+}
+
+/** Whether the text of a login file is encrypted. */
+export const isSealedText = (text: string): boolean => {
+  try {
+    return isSealed(JSON.parse(text));
+  } catch {
+    return false;
+  }
+};
+
 /** The plain text of a login file, sealed or not. Throws when the key is gone or the file was changed. */
 export function unseal(file: string, text: string, store: Keystore): string {
   const s: unknown = JSON.parse(text);

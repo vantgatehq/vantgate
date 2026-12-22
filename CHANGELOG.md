@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Changed, safer default: on a system without a working keystore `vantgate login` no longer stores the login as a plain file by itself. It stops before the browser opens and says so; `--plain-file` stores it unencrypted (readable by your user only) when you choose that. A plain login file written by an earlier version keeps working. `vantgate doctor --url` says whether the stored login is encrypted. (From an outside security review, item 01.)
+
 ## 0.1.11 (beta, 2026-12-22)
 
 - A block notice now ends with where to look: `vantgate activity` shows what was stopped and what to do about it. The AI reads the notice and can pass that on.

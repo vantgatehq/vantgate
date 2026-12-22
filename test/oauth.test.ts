@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { addressProblem, pinnedFetch } from '../src/http.ts';
 import { type Keystore, seal, systemKeystore, unseal } from '../src/keystore.ts';
-import { discover, login, logout, openTokens, readLogin, resourceCovers } from '../src/oauth.ts';
+import { discover, login, loginIsEncrypted, logout, openTokens, readLogin, resourceCovers } from '../src/oauth.ts';
 import { resolveSetup } from '../src/setup.ts';
 
 const CLI = process.env.VANTGATE_CLI ?? join(import.meta.dirname, '..', 'src/cli.ts');
@@ -305,7 +305,7 @@ test('keystore: the real one of this system keeps a key, or says it cannot', { s
   systemKeystore.remove(`login-${createHash('sha256').update(join(file, '..')).digest('hex').slice(0, 12)}`);
 });
 
-test('keystore: a changed file, a lost key and a replaced key are refused; no keystore means a plain file', async () => {
+test('keystore: a changed file, a lost key and a replaced key are refused; without a keystore nothing is stored unless the user chooses a plain file', async () => {
   const file = tmpFile();
   const s = await fake();
   await run(s.url, file);
@@ -319,8 +319,25 @@ test('keystore: a changed file, a lost key and a replaced key are refused; no ke
 
   const none: Keystore = { name: 'none', put: () => assert.fail('no keyring'), get: () => assert.fail('no keyring'), remove: () => {} };
   let told = '';
-  await login({ url: s.url, file, fetch: pinnedFetch(false), checkAddress: async () => undefined, keystore: none, open: (p) => void browse(p), say: (t) => (told += t) });
-  assert.match(told, /plain file/);
+  let opened = 0;
+  const go = (f: string, plainFile?: boolean) => login({ url: s.url, file: f, fetch: pinnedFetch(false), checkAddress: async () => undefined, keystore: none, plainFile, open: (p) => (opened++, void browse(p)), say: (t) => (told += t) });
+  await assert.rejects(go(file), /no working keystore.*nothing was stored.*--plain-file/);
+  assert.deepEqual([opened, existsSync(file)], [0, false], 'refused before the browser opens, and no file is written');
+  await go(file, true);
+  assert.match(told, /as you chose with --plain-file/);
+  assert.doesNotMatch(told, /access-token/);
   assert.equal(readLogin(file, s.url, none)!.accessToken, 'access-token-2');
+  assert.equal(loginIsEncrypted(file), false);
+
+  // A plain file from an earlier version keeps working and stays plain.
+  assert.equal(typeof (await openTokens(file, s.url, pinnedFetch(false), () => {}, none).renew('access-token-2')), 'string');
+  assert.equal(loginIsEncrypted(file), false);
+  // An encrypted login is left as it is when a new login cannot be stored encrypted.
+  const kept = tmpFile();
+  await run(s.url, kept);
+  const before = readFileSync(kept, 'utf8');
+  await assert.rejects(go(kept), /no working keystore/);
+  assert.equal(readFileSync(kept, 'utf8'), before);
+  assert.equal(loginIsEncrypted(kept), true);
   s.close();
 });
