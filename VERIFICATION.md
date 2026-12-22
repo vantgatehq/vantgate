@@ -311,6 +311,16 @@ One Windows PC, Node 26, a server that echoes text, every message through the ru
 - 300 calls of 1 MB to a server that reads nothing for 20 seconds: the proxy took up to 508 MB when it wrote without
   waiting, and up to 177 MB now. A client that reads nothing while 200 MB of answers wait: 116 MB, the same as before.
 
+## Made-up package names (2026-12-22)
+
+`installNames` was given 68 ways to write the install of one made-up package: 27 were read before, 67 now (`deno add`
+is not). The 1,063 install commands in the documentation of 103 published packages were then read, and every name
+looked up in the live registries: 8 of 96 names were reported as unknown before, 6 of them words that are not packages;
+now 2 of 88, both placeholders of a company scope (`@myorg/...`), which are asked about.
+
+Not seen: names an AI writes into `package.json` or `requirements.txt` before it runs a plain `npm install`, names put
+together from variables, and a made-up name that somebody registered more than 30 days ago.
+
 ## Public benchmark: agent-egress-bench (2026-12-22)
 
 Self-run, with our own adapter (`scripts/egress-bench.mjs`), so not an official result. Cases:

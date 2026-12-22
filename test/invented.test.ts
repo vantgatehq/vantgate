@@ -11,8 +11,17 @@ test('invented packages: the names a command would install', () => {
   assert.deepEqual(names({ script: 'python -m pip install --upgrade flask-gpt; uvx ruff-format-pro check .' }), ['PyPI:flask-gpt', 'PyPI:ruff-format-pro']);
   assert.deepEqual(names({ path: 'README.md', content: 'Install:\n\nnpm install my-unpublished-lib' }), [], 'text written to a file installs nothing');
   assert.deepEqual(names({ command: 'sudo pip3 install yamlx' }), ['PyPI:yamlx']);
+  // Other ways to write it: in front, between, through a runner, over several lines, as a list of words.
+  for (const command of ['NODE_ENV=dev npm i zz', '/usr/bin/npm install zz', 'npm.cmd -g install zz', 'npm --prefix web install zz', 'yarn workspace web add zz', 'pnpm --filter web add -D zz', 'if true; then npm i zz; fi', 'npm install \\\n  zz', 'npm i alias@npm:zz@1', 'npx --package=zz tool', 'npx -p zz tool', 'npm exec -- zz', 'pnpm dlx zz', 'docker exec app sh -c "npm i zz"', ['npm', 'install', 'zz'], ['bash', '-c', 'cd a && npm i zz']])
+    assert.deepEqual(names({ command }), ['npm:zz'], String(command));
+  for (const command of ['python3.12 -m pip install zz', 'py -3 -m pip --quiet install zz', './venv/bin/pip install zz', 'poetry add zz', 'uv tool install zz', 'uvx --from zz tool', 'uv run --with zz x.py', 'env A=1 pip install -t lib zz'])
+    assert.deepEqual(names({ command }), ['PyPI:zz'], command);
+  assert.deepEqual(names({ command: 'npm', args: ['create', 'zz'] }), ['npm:create-zz']);
+  // What stands next to a name is not a name: output, comments, values of options.
+  for (const command of ['pip install zz 2>&1 | tail -5', 'pip install zz > log.txt', 'pip install zz # needed for http', 'pip install --timeout 60 zz', 'uv add --group dev zz', 'pip install "zz>=2,<3" || true']) assert.deepEqual(names({ command }), ['PyPI:zz'], command);
+  assert.deepEqual(names({ command: 'npm i -w web zz --omit dev 2>/dev/null' }), ['npm:zz']);
   // Not from the public registries by name.
-  for (const command of ['npm install', 'npm install ./lib ../x', 'pip install -e .', 'npm i git+https://github.com/a/b.git', 'pip install https://x.example/p.whl', 'npm install --registry https://npm.acme.dev acme-auth', 'pip install -i https://pypi.acme.dev/simple acme-auth', 'echo "how to npm install things"', 'npm run install-deps'])
+  for (const command of ['npm install', 'npm install ./lib ../x', 'pip install -e .', 'npm i git+https://github.com/a/b.git', 'pip install https://x.example/p.whl', 'npm install --registry https://npm.acme.dev acme-auth', 'pip install -i https://pypi.acme.dev/simple acme-auth', 'echo "how to npm install things"', 'npm run install-deps', 'npm run add zz', 'npm uninstall zz', 'npm init -y', 'npm install ./a.tgz b-1.0.0.tgz', 'uv python install 3.12', 'git commit -m "npm install zz"', 'pip install -r zz.txt'])
     assert.deepEqual(names({ command }), [], command);
 });
 
@@ -24,6 +33,7 @@ test('invented packages: what the registry says', async () => {
   assert.equal(await lookUp(fake(404), npm, now), 'missing');
   assert.equal(await lookUp(fake(200, { time: { created: '2026-12-10T00:00:00Z' } }), npm, now), 'new');
   assert.equal(await lookUp(fake(200, { time: { created: '2019-01-01T00:00:00Z' } }), npm, now), 'ok');
+  assert.equal(await lookUp(fake(200, { 'dist-tags': { latest: '0.0.1-security' }, time: { created: '2017-07-19T00:00:00Z' } }), npm, now), 'missing', 'an empty package npm keeps under a name it took down');
   assert.equal(await lookUp(fake(200, { releases: {} }), py, now), 'missing');
   assert.equal(await lookUp(fake(200, { releases: { '1.0': [{ upload_time_iso_8601: '2026-12-20T00:00:00Z' }] } }), py, now), 'new');
   assert.equal(await lookUp(fake(500), npm, now), 'unknown');
