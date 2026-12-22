@@ -37,12 +37,16 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
   } catch {
     // no Store build on this computer
   }
+  // VS Code keeps its user files next to Claude Desktop's folder; the Cline extension keeps its servers in VS Code's storage.
+  const code = join(desktop, '..', 'Code', 'User');
   return [
     join(home, '.claude.json'),
     join(desktop, 'claude_desktop_config.json'),
     join(home, '.cursor', 'mcp.json'),
     join(home, '.gemini', 'settings.json'),
     join(home, '.codeium', 'windsurf', 'mcp_config.json'),
+    join(code, 'mcp.json'),
+    join(code, 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json'),
     ...storeIds.map((id) => join(store!, id, 'claude_desktop_config.json')),
   ];
 }

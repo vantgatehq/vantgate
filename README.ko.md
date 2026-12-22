@@ -55,7 +55,7 @@ npm install -g vantgate
 ## 빠른 시작
 
 ```
-vantgate setup            # Claude, Cursor, Gemini CLI, Windsurf 설정에서 감쌀 서버를 보여 주기만 함
+vantgate setup            # Claude, Cursor, Gemini CLI, Windsurf, VS Code, Cline 설정에서 감쌀 서버를 보여 주기만 함
 vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-vantgate로 남음
 ```
 

@@ -190,3 +190,18 @@ test('records: a key written in the server command or URL is not copied into the
   assert.ok(written.includes('audit.jsonl') && written.some((f) => f.startsWith('pins-')), written.join());
   for (const f of written) assert.doesNotMatch(readFileSync(join(dir, f), 'utf8'), /sk-live|SECRETTOKEN/, f);
 });
+
+test('setup: the user files of VS Code and Cline are found on each system, and their format is wrapped', () => {
+  const at = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) => userFiles('/h', platform, env).map((p) => p.replaceAll('\\', '/'));
+  const tail = ['Code/User/mcp.json', 'Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json'];
+  for (const t of tail) {
+    assert.ok(at('win32', { APPDATA: '/h/AppData/Roaming' }).includes(`/h/AppData/Roaming/${t}`), t);
+    assert.ok(at('darwin', {}).includes(`/h/Library/Application Support/${t}`), t);
+    assert.ok(at('linux', {}).includes(`/h/.config/${t}`), t);
+  }
+  // VS Code writes "servers" with a type; Cline writes "mcpServers" with its own switches. Both keep their other fields.
+  const vscode = wrapConfig(JSON.stringify({ servers: { fs: { type: 'stdio', command: 'npx', args: ['-y', 'pkg@1.0.0'] } }, inputs: [] }), 'linux');
+  assert.deepEqual(JSON.parse(vscode.text), { servers: { fs: { type: 'stdio', command: 'vantgate', args: ['--', 'npx', '-y', 'pkg@1.0.0'] } }, inputs: [] });
+  const cline = wrapConfig(JSON.stringify({ mcpServers: { fs: { command: 'npx', args: ['-y', 'pkg@1.0.0'], disabled: false, autoApprove: ['read'] } } }), 'linux');
+  assert.deepEqual(JSON.parse(cline.text).mcpServers.fs, { command: 'vantgate', args: ['--', 'npx', '-y', 'pkg@1.0.0'], disabled: false, autoApprove: ['read'] });
+});

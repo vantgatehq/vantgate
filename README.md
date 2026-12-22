@@ -104,7 +104,7 @@ On Windows PowerShell, if `vantgate` is refused with "running scripts is disable
 ## Quick start
 
 ```
-vantgate setup            # shows which servers of your Claude, Cursor, Gemini CLI and Windsurf configs it would put behind Vantgate
+vantgate setup            # shows which servers of your Claude, Cursor, Gemini CLI, Windsurf, VS Code and Cline configs it would put behind Vantgate
 vantgate setup --write    # does it; each old file is kept as <file>.before-vantgate
 ```
 

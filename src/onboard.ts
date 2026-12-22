@@ -85,7 +85,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       servers++; // unread, so do not say there are none
     }
   }
-  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI and Windsurf)'], changed: false };
+  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code and Cline)'], changed: false };
 
   // The policy goes first: a client that starts vantgate without one gets no server at all.
   let policy: string | undefined;
