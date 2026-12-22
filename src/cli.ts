@@ -71,9 +71,10 @@ experimental (these may change before 1.0):
   vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
   vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)`;
 
-function fail(message: string): never {
+function fail(message: string, wrongArguments = false): never {
   // stdout carries protocol messages only; everything for humans goes to stderr.
-  console.error(`vantgate: ${message}\n${USAGE}`);
+  // Only the reason: the list of commands after it would hide it in a client's log.
+  console.error(`vantgate: ${message}${wrongArguments ? '\nRun "vantgate --help" for the commands.' : ''}`);
   process.exit(2);
 }
 
@@ -109,7 +110,7 @@ let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
-  fail((e as Error).message);
+  fail((e as Error).message, true);
 }
 if (sub === 'hook') {
   // Claude Code PreToolUse hook (see plugins/vantgate): reads the call from stdin. Anything unexpected lets the call go on.
@@ -481,8 +482,8 @@ if (sub === 'init') {
 
 async function runProxy() {
   const { command, commandArgs, url } = setup;
-  if (!command && !url) fail('missing server command or --url');
-  if (command && url) fail('give either a server command or --url, not both');
+  if (!command && !url) fail('missing server command or --url', true);
+  if (command && url) fail('give either a server command or --url, not both', true);
   // Node refuses to start .cmd and .bat files without a shell on Windows (spawn EINVAL); say how to run them.
   if (command && process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)) fail(`${basename(command)} is a batch file, which Windows only runs through cmd; write the server command as: cmd /c ${basename(command).replace(/\.(cmd|bat)$/i, '')} ...`);
   const badUrl = url && checkServerUrl(url);
@@ -693,7 +694,9 @@ async function runProxy() {
     // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
     const child = spawn(start!.command, start!.args, { stdio: ['pipe', 'pipe', 'inherit'], env: start!.env, cwd: start!.cwd });
     child.on('error', (e) => {
-      console.error(`vantgate: cannot start the server: ${e.message}`);
+      // On Windows npx and npm are batch files, which only cmd can start.
+      const batch = process.platform === 'win32' && (e as NodeJS.ErrnoException).code === 'ENOENT' && !/[\\/.]/.test(start!.command);
+      console.error(`vantgate: cannot start the server: ${e.message}${batch ? `\nIf ${start!.command} is a batch file (npx and npm are), write the server command as: cmd /c ${start!.command} ...` : ''}`);
       process.exit(1);
     });
     toServer = client.into(child.stdin);

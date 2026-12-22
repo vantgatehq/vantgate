@@ -366,8 +366,14 @@ the model measured above). The time grows with the size of the answer, about 0.3
 `node scripts/measure-start.mjs` (after `npm run build`) starts a small test server 15 times alone
 and 15 times through the built proxy, and times the answer to `initialize`. On Windows 11, Node 26:
 90 ms alone (81 to 95), 397 ms through the proxy (379 to 458). So the proxy adds about 0.3 seconds
-to each start. A server started through `npx` takes seconds by itself; the proxy's share is small
-there, but the two add up against a client's start timeout.
+to each start.
+
+A server started through `npx` is a different case, because the package and what it depends on are
+looked up in the malware list before it starts. `@modelcontextprotocol/server-filesystem@2.5.0`,
+already in npx's cache, median of 7 starts on the same computer: 2.1 seconds alone, 3.2 seconds
+through the proxy, 2.5 seconds through the proxy with `server.malwareCheck: false`. So the lookup
+costs about 0.7 seconds of each start, and it depends on the network: a package with a larger tree
+took 2 to 5 seconds in one try. The lookup gives up after 5 seconds and the server starts anyway.
 
 ## Platforms of the latest changes (2026-12-22)
 

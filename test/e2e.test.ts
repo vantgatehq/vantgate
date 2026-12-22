@@ -255,3 +255,15 @@ test('cli: untrusted content read through one server blocks sink tools of anothe
   assert.equal((await elsewhere.request(1, 'tools/call', call)).isError, undefined, 'a separate settings folder is not affected');
   await Promise.all([reader.stop(), sender.stop(), elsewhere.stop()]);
 });
+
+test('cli: an error prints its reason without the list of commands', () => {
+  const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
+  const wrong = run('pack', 'nope');
+  assert.equal(wrong.status, 2);
+  assert.equal(wrong.stderr.trim(), 'vantgate: unknown pack command "nope"');
+  assert.equal(wrong.stdout, '');
+  const args = run('--bogus');
+  assert.match(args.stderr, /Unknown option '--bogus'/);
+  assert.match(args.stderr, /Run "vantgate --help" for the commands\.\s*$/);
+  assert.doesNotMatch(args.stderr, /vantgate setup/);
+});

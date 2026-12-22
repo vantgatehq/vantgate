@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An error at start prints the reason only. Before, the whole list of commands followed it, which hid the reason in a client's log.
+- Windows: when the server command is `npx` or `npm` written without `cmd /c`, the error says how to write it.
+
 - Fixed: `vantgate doctor` could end with no message when the server had already stopped before doctor wrote to it (seen on macOS in CI). It now reports the stopped server.
 
 - Fewer false alarms on ordinary documents. 1,753 real documentation and AI skill files on one computer (16 million characters) were scanned; five wordings that are not attacks are let through now, such as "the script will silently remove them", "override the filter setting" and the placeholder `[system]` in a usage line. Detection on every attack set is unchanged.
