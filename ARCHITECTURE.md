@@ -154,7 +154,23 @@ Written down, not hidden. Measured numbers are in [VERIFICATION.md](VERIFICATION
 
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
-## 8. Specification
+## 8. When you change a part
+
+What each part answers for, and what to run after changing it. Run the whole suite before a merge in any case; this table says where a mistake shows first.
+
+| Part | Answers for | Run after a change | Also check |
+|---|---|---|---|
+| `gate.ts`, `policy.ts` | Every allow, block and ask decision. No I/O in the gate, so it can be tested without a server | `test/gate.test.ts`, `test/attacks.test.ts`, `test/learn.test.ts` | A policy file written for the previous version still loads (COMPATIBILITY.md) |
+| `detect.ts` | The built-in injection rules | `test/corpus.test.ts` (its floors only go up), `scripts/measure-docs.ts` for false alarms | The numbers in VERIFICATION.md |
+| `oauth.ts`, `keystore.ts`, `http.ts` | Logins to remote servers and where the token goes | `test/oauth.test.ts`, `test/http.test.ts` | All three systems in CI: each has its own keystore |
+| `audit.ts`, `evidence.ts`, `receipt.ts` | The audit log, its hash chain and the report | `test/evidence.test.ts`, `test/receipt.test.ts`, the state test in `test/gate.test.ts` | A log written by the previous release is still read and verified |
+| `sandbox.ts`, `winbox.ts` | Running the server with less access | `test/sandbox.test.ts` | Linux and macOS run only in CI; Windows needs a real Windows machine |
+| `configs.ts`, `onboard.ts`, `setup.ts` | Reading and rewriting client configs, names of state files | `test/onboard.test.ts`, `test/configs.test.ts` | State files keep their names; `setup --undo` restores every file |
+| `cli.ts`, `doctor.ts` | Commands, and that stdout carries only protocol messages | `test/e2e.test.ts`, `npm run test:dist` | The command list in USAGE.md |
+
+To go back to an earlier version: `npm install -g vantgate@<version>`. The state folder is kept. A policy with a `version` line newer than that program reads is refused with a message, not misread; `vantgate setup --undo` puts the client configs back as they were before setup.
+
+## 9. Specification
 
 The stdio transport and the tools pages of the MCP specification, version 2026-07-28:
 

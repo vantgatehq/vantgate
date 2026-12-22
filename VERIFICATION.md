@@ -392,6 +392,25 @@ tested in CI at commit fc5f242.
 
 ## Used in a real client (2026-12-22)
 
+What was checked with which client, at a glance. "Automated" means our own test client or the official
+conformance tool, not the named client. A row holds for the version it names only; a later version
+inherits nothing until it is checked again.
+
+| System | Client and version | MCP server | Vantgate | Automated | Real use | Day and limits |
+|---|---|---|---|---|---|---|
+| Windows 11 | Claude Code 2.1.353 | `@modelcontextprotocol/server-filesystem@2.5.0` (npx) | 0.1.9 | suite passed | Done by hand once: setup, read, a blocked hidden instruction, activity | 2026-12-22. One server, one session |
+| Windows 11 | none (our test client, a real login in the browser) | Notion hosted server (remote) | 0.1.10 | suite passed | Login stored, 64 tools listed, 30 read-only searches passed | 2026-12-22. No real client; read-only; a nearly empty workspace |
+| Windows 11 | none (our test client) | The same filesystem server | 0.1.11 | same tools and same reply as without Vantgate | not done | 2026-12-22 |
+| Linux (CI) | none (our test client) | Ten real servers (`scripts/compat.mjs`) | 0.1.11 | same tools and same replies as without Vantgate | not done | 2026-12-22. No real client |
+| Linux, macOS, Windows (CI) | none (official conformance tool) | Its own | 0.1.11 | see "Official MCP conformance tests" | not done | 2026-12-22 |
+| any | Claude Desktop, Cursor, VS Code, Gemini CLI, Windsurf | any | any | config files are written and read back in tests | **not done** | Not verified |
+| macOS, Linux | any real client | any | any | | **not done** | Not verified |
+
+Before a release: install from the packed file, update over the previous version with its state folder
+(`test/corpus/state-0.1.10`, read by `test/gate.test.ts`), keep an existing policy and client config (`test/onboard.test.ts`), one ordinary
+call and one blocked call (`test/e2e.test.ts`), and `vantgate setup --undo`. A real client is used by hand
+when the change touches what a client sees.
+
 Vantgate 0.1.9 from npm, Claude Code 2.1.353, Windows 11, Node 26, with
 `@modelcontextprotocol/server-filesystem@2.5.0` started through `npx`. Done by hand, once:
 
