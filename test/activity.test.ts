@@ -38,7 +38,7 @@ test('activity: counts, reasons and what to do, attacks first', () => {
   assert.equal(a.masked, 3);
   assert.equal(a.flagged, 1);
   assert.equal(a.hidden, 1);
-  assert.deepEqual(a.groups.map((g) => [g.stopped, g.count, g.names[0]?.name.slice(0, 9)]), [[true, 1, 'fetch'], [true, 2, 'send'], [true, 1, 'read_file'], [true, 1, 'a\\u{1b}[2'], [false, 1, undefined]]);
+  assert.deepEqual(a.groups.map((g) => [g.stopped, g.count, g.names[0]?.name.slice(0, 9)]), [[true, 1, 'fetch'], [true, 2, 'send'], [true, 1, 'read_file'], [true, 1, 'send'], [true, 1, 'a\\u{1b}[2'], [false, 1, undefined]]);
   const text = activityText(a, 7);
   assert.match(text, /fetch on srv\n/);
   assert.match(text, /hidden instructions: 1 of 5 tool calls \(20\.0%\)/);
@@ -66,4 +66,17 @@ test('activity: the settings page shows it, only with its token', async () => {
   } finally {
     ui.close();
   }
+});
+
+test('activity: a call stopped by a no to a question is listed under the reason for the question', () => {
+  const ts = new Date().toISOString();
+  const log = [
+    { ts, program: 'p', event: 'confirm', tool: 'echo', decision: 'ask', reason: 'carries a key or password' },
+    { ts, program: 'p', event: 'confirm', tool: 'echo', decision: 'block' },
+    { ts, program: 'p', event: 'confirm', tool: 'send', decision: 'ask' },
+    { ts, program: 'p', event: 'confirm', tool: 'send', decision: 'block' },
+  ].map((e) => JSON.stringify(e)).join('\n');
+  const a = summarize(log, 0);
+  assert.deepEqual(a.groups.map((g) => [g.what, g.stopped, g.names[0]!.name]), [['Calls that carry a key, open a key file or hide what they run', true, 'echo'], ['Calls you were asked about and did not allow', true, 'send']]);
+  assert.doesNotMatch(activityText(a, 7), /Nothing was stopped/);
 });

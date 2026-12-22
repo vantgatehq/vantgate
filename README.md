@@ -81,7 +81,7 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 | ASI01 Agent goal hijack | Partly | Hidden instructions in tool descriptions and results are looked for; after an untrusted read, `sink` tools are blocked. New wordings can pass. |
 | ASI02 Tool misuse | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
 | ASI03 Identity and privilege abuse | Partly | Servers get only the secrets you name; keys are masked in results and asked about in arguments. Accounts and their rights are not managed. |
-| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know. A bad package nobody has reported yet can pass. |
+| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know (in a command or in the file it installs from), and a read of the code of a server that runs from a local folder. A bad package nobody has reported yet can pass. |
 | ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS, Windows), asking before hidden commands. What an allowed command does is not analysed. |
 | ASI06 Memory and context poisoning | Partly | Only what comes in through MCP results. The client's own memory is not seen. |
 | ASI07 Insecure communication between agents | No | |

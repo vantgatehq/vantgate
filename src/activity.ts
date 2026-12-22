@@ -50,6 +50,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['call', /times in the last minute/, 'Too many calls in one minute', 'A loop, usually. Raise perMinute for the tool if the pace was right.'],
   ['call', /definition changed|copies a tool|appeared after/, 'Tools held back because they are new or changed', 'Review them with vantgate pins, then accept the ones you trust.'],
   ['call', /prompt injection/, 'Calls to tools with hidden instructions in their description', `Do not use this server until you know why. ${FALSE_ALARM}`],
+  ['call', /not approved/, 'Calls you were asked about and did not allow', 'If you saw no question, your client answered no by itself: it cannot show one when it runs without a window.'],
   ['call', /./, 'Calls to tools that were held back', 'vantgate pins shows tools that are new or changed.'],
   ['stopped', /.?/, 'Everything, because you used vantgate stop', 'Turn it back on with vantgate resume.'],
   ['result', /classifier-no-answer/, 'Answers the classifier did not judge in time', 'Check that the program under classifier in the policy still runs.'],
@@ -89,6 +90,7 @@ export const plain = (s: string) => {
 export function summarize(auditText: string, since: number): Activity {
   const out: Activity = { calls: 0, flagged: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, masked: 0, hidden: 0, groups: [] };
   const hidden = new Set<unknown>();
+  const asks = new Map<string, string>();
   const groups = new Map<string, Omit<Group, 'names' | 'programs'> & { names: Map<string, number>; programs: Set<string> }>();
   for (const line of auditText.split('\n')) {
     let e: Entry;
@@ -101,18 +103,22 @@ export function summarize(auditText: string, since: number): Activity {
     if (e.event === 'call') out.calls++;
     if (e.event === 'result' && typeof e.tool === 'string') out.flagged++;
     if (e.event === 'redact' && typeof e.count === 'number') out.masked += e.count;
+    let { event, reason } = e;
     if (e.event === 'confirm') {
       if (e.decision === 'allow') out.asked.allowed++;
       else if (e.decision === 'block') out.asked[/cannot ask/.test(String(e.reason)) ? 'notPossible' : 'denied']++;
+      // A no has no reason of its own: it is listed under why the question was asked.
+      if (e.decision === 'ask') asks.set(`${e.program} ${e.tool}`, String(e.reason ?? ''));
+      else if (e.decision === 'block' && !e.reason) [event, reason] = ['call', `${asks.get(`${e.program} ${e.tool}`) ?? ''} not approved`];
     }
     if (e.event === 'list' && /denied by the policy/.test(String(e.reason))) {
       hidden.add(e.tool);
       continue;
     }
-    const stopped = e.decision === 'block' || e.event === 'timeout' || e.event === 'drop';
+    const stopped = e.decision === 'block' || event === 'timeout' || event === 'drop';
     if (!stopped && e.decision !== 'warn') continue;
-    const why = `${e.reason ?? ''} ${Array.isArray(e.rules) ? e.rules.join(' ') : ''}`;
-    const kind = KINDS.find(([event, words]) => event === e.event && words.test(why));
+    const why = `${reason ?? ''} ${Array.isArray(e.rules) ? e.rules.join(' ') : ''}`;
+    const kind = KINDS.find(([of, words]) => of === event && words.test(why));
     if (!kind) continue;
     const [, , what, advice] = kind;
     const key = `${stopped} ${what}`;
