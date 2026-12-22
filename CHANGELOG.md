@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fewer false alarms on documentation and agent instruction files read through real servers (held back: 102 → 78 of 5,202 answers), with the public attack sets unchanged (3,135 caught). Each narrowed rule has tests with its exception bent into an attack.
 - New switch: `server.packageCheck: false` stops the lookups of package names at the public registries. A registry of your own named in the environment (`npm_config_@scope:registry`, `npm_config_userconfig`) now also keeps a name from being sent. PRIVACY.md says which names are sent.
 - Fixed: the question a client shows before a call that needs your yes cut the arguments at 800 characters without saying so and sent invisible characters as they were, so an argument could be hidden behind a long one. The question now names the tool first, lists the arguments shortest first (an address or a path before a long text), keeps the start and the end of a long value with the number of characters left out, counts and names arguments it leaves out, and writes characters that do not show or that turn text around as `\u{...}`. Not solved: the middle of a long value is not shown; the question says so and tells you to say no when you cannot tell what the call does. The approval page in the browser still shows every character.
 - Made-up package names, Windows: `cmd /c npm i x`, `cmd /c "..."` and `powershell -Command "..."` are read too.
