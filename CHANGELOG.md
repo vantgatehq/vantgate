@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `vantgate pins` shows what changed in a tool that is held back: the description before and now, and the parameter names that were added or removed. For that the pins file keeps each tool's description and parameter names. Tools pinned by an earlier version get them the next time the server runs.
+
 - New policy setting `onTaintedSend: ask`: after a session read untrusted content, a tool marked `sink` is not refused outright; you are asked about that one call, and about every later one again. The default (`block`) is unchanged. Where the client cannot ask, the call is refused.
 
 - `vantgate setup`, `vantgate doctor` and `vantgate audit --user` now also read the user files of VS Code (`Code/User/mcp.json`) and of the Cline extension (`cline_mcp_settings.json` in VS Code's storage). Not tested with the real programs yet. Codex keeps its servers in a TOML file, which setup does not rewrite; put those behind Vantgate by hand.

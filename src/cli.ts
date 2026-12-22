@@ -271,7 +271,10 @@ if (sub === 'init') {
   } else {
     const held = pins.pending();
     if (!held.size) process.stdout.write('no tools are held back\n');
-    for (const [n, kind] of held) process.stdout.write(`${n}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies a tool another server already offers' : 'added after the tool list was approved'}\n`);
+    for (const [n, kind] of held) {
+      process.stdout.write(`${n}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies a tool another server already offers' : 'added after the tool list was approved'}\n`);
+      for (const l of pins.changes(n)) process.stdout.write(`    ${l}\n`);
+    }
     if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>  (--accept-all approves every one listed)\n');
   }
 } else if (sub === 'verify-log') {
