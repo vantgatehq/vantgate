@@ -7,7 +7,8 @@ import { installNames, lookUp, type Fact } from './invented.ts';
 export async function bashHook(input: unknown, doFetch: typeof fetch = fetch): Promise<object | undefined> {
   const i = input as { tool_name?: unknown; tool_input?: { command?: unknown } } | null;
   if (i?.tool_name !== 'Bash' || typeof i.tool_input?.command !== 'string') return undefined;
-  const wanted = installNames({ command: i.tool_input.command }).slice(0, 10);
+  // Not vantgate itself: this hook is that package already running, and its own skills (/vantgate:setup) would be asked about for its first 30 days.
+  const wanted = installNames({ command: i.tool_input.command }).filter((w) => !(w.ecosystem === 'npm' && w.name === 'vantgate')).slice(0, 10);
   const facts: Fact[] = await Promise.all(wanted.map(async (w) => {
     const f = await lookUp(doFetch, w);
     // A scoped npm name may live on a company's own registry.

@@ -18,6 +18,10 @@ test('hook: Claude Code Bash calls that install made-up or new packages', async 
   assert.equal(((await run('npm i @acme/private')) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'ask');
   assert.equal(await run('npm install express && npm test'), undefined);
   assert.equal(await run('ls -la'), undefined);
+  // The plugin's own skills run vantgate; a registry that calls it brand new does not make the hook ask about itself.
+  const young = (async () => Response.json({ time: { created: new Date().toISOString() } })) as typeof fetch;
+  assert.equal(await bashHook({ tool_name: 'Bash', tool_input: { command: 'npx -y vantgate@0.1.12 doctor && npm install -g vantgate@0.1.12' } }, young), undefined);
+  assert.equal(((await bashHook({ tool_name: 'Bash', tool_input: { command: 'npm i vantgate vantgate-pro' } }, young)) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason.includes('vantgate-pro (npm)'), true);
   assert.equal(await run('pip install huggingface-cli', 'Write'), undefined);
   assert.equal(await bashHook(null), undefined);
 });

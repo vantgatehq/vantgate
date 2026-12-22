@@ -172,6 +172,23 @@ Claude Code's Bash tool does not go through an MCP server, so the proxy never se
 /plugin install vantgate --marketplace vantgatehq/vantgate
 ```
 
+After the next release the same plugin also sets Vantgate up from inside Claude Code:
+
+- `/vantgate:setup` shows which servers `vantgate setup` would put behind Vantgate, asks you, then installs the command and writes. `/vantgate:setup undo` takes it out again. Only you can start it; Claude cannot run it on its own.
+- `/vantgate:doctor` runs `vantgate doctor` and `vantgate activity` and sums them up.
+
+Restart Claude Code after setup. MCP servers that come with another plugin are not in your config files, so setup does not reach them. The hook does not ask about `vantgate` itself.
+
+## Claude Desktop extension
+
+`vantgate-<version>.mcpb` is a desktop extension (MCPB manifest 0.3) with Vantgate inside. Build it with `node scripts/build-mcpb.mjs`, then open the file with Claude Desktop, or drag it into Settings > Extensions. It adds three tools that only read:
+
+- `vantgate_setup_preview`: which servers would be put behind Vantgate, as `vantgate setup` shows it.
+- `vantgate_doctor`: checks the servers behind Vantgate and lists the ones that are not.
+- `vantgate_activity`: what was stopped lately (`days`, 1 to 90).
+
+No tool changes a config or the policy: something Claude read could otherwise switch the protection off. To apply the plan, run `vantgate setup --write` yourself in a terminal. It needs a Claude Desktop whose Node.js is 22.18 or newer. Servers installed as desktop extensions are not in `claude_desktop_config.json`, so setup does not reach them. Not tested in the real Claude Desktop yet.
+
 ## Checking a remote server before you add it
 
 ```

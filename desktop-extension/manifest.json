@@ -1,0 +1,34 @@
+{
+  "manifest_version": "0.3",
+  "name": "vantgate",
+  "display_name": "Vantgate",
+  "version": "0.1.12",
+  "description": "Shows which of your MCP servers are protected by the Vantgate security proxy, and what it stopped",
+  "long_description": "Vantgate is a security proxy that runs in front of MCP servers: it checks tool calls against your policy, holds back prompt injection in answers, masks secrets and keeps a tamper-evident log.\n\nThis extension adds three tools that only read. Ask Claude \"are my MCP servers protected?\" to see which servers are behind Vantgate and which are not, \"preview Vantgate setup\" to see the plan for putting them behind it, and \"what did Vantgate stop?\" for the last days of its log.\n\nIt does not change your configuration. The one step that does, `vantgate setup --write`, is yours to run in a terminal, so that nothing Claude reads can switch the protection on or off. Servers installed as desktop extensions are not covered by setup.\n\nBeta. Nothing leaves your computer, except that the check of a server's package asks the public package registries and the OSV malware list about the package name and version.",
+  "author": { "name": "Vantgate", "url": "https://github.com/vantgatehq/vantgate" },
+  "repository": { "type": "git", "url": "https://github.com/vantgatehq/vantgate" },
+  "homepage": "https://github.com/vantgatehq/vantgate",
+  "documentation": "https://github.com/vantgatehq/vantgate/blob/main/USAGE.md",
+  "support": "https://github.com/vantgatehq/vantgate/issues",
+  "icon": "icon.png",
+  "license": "FSL-1.1-MIT",
+  "keywords": ["mcp", "security", "proxy", "prompt-injection", "audit-log"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {}
+    }
+  },
+  "tools": [
+    { "name": "vantgate_setup_preview", "description": "Shows which MCP servers would be put behind Vantgate. Changes nothing." },
+    { "name": "vantgate_doctor", "description": "Checks the servers behind Vantgate and lists the ones that are not." },
+    { "name": "vantgate_activity", "description": "Lists what Vantgate stopped or warned about lately." }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": { "node": ">=22.18.0" }
+  }
+}

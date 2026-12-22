@@ -122,7 +122,8 @@ What stays the same between versions is in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 - [Setting it up by hand](USAGE.md#setting-it-up-by-hand)
 - [Checking the MCP configs on your machine](USAGE.md#checking-the-mcp-configs-on-your-machine)
-- [Claude Code's own Bash tool](USAGE.md#claude-codes-own-bash-tool)
+- [Claude Code's own Bash tool](USAGE.md#claude-codes-own-bash-tool), and the Claude Code plugin: `/plugin install vantgate --marketplace vantgatehq/vantgate`
+- [Claude Desktop extension](USAGE.md#claude-desktop-extension)
 - [Checking a remote server before you add it](USAGE.md#checking-a-remote-server-before-you-add-it)
 - [What was stopped, and why](USAGE.md#what-was-stopped-and-why)
 - [A report for audits](USAGE.md#a-report-for-audits)

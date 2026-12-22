@@ -133,6 +133,8 @@ vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-v
 
 Claude Code의 Bash 도구는 MCP를 거치지 않아 프록시가 보지 못합니다. Claude Code 플러그인을 설치하면 Bash 호출마다 같은 방식으로 설치 명령을 검사합니다(레지스트리에 없는 이름은 거부, 새 패키지나 scope 이름은 물어봄). 0.1.9부터 동작합니다: `/plugin install vantgate --marketplace vantgatehq/vantgate`
 
+다음 버전부터 같은 플러그인에 `/vantgate:setup`(계획을 보여 주고 물어본 뒤 `vantgate setup --write` 실행, `undo`로 되돌리기)과 `/vantgate:doctor`(점검과 최근 차단 내역 요약)가 들어갑니다. Claude Desktop용 확장(`.mcpb`, 읽기만 하는 도구 3개)은 `node scripts/build-mcpb.mjs`로 만듭니다. 자세한 내용은 [USAGE.md](USAGE.md#claude-desktop-extension)에 있습니다.
+
 ## 원격 서버를 추가하기 전에 검사하기
 
 `vantgate probe --url https://mcp.example.com/mcp > report.md`는 원격 MCP 서버를 밖에서 클라이언트처럼 검사해 1쪽짜리 Markdown 보고서를 냅니다. 로그인이 필요한지, OAuth 로그인 설정(PKCE, 클라이언트 등록 방식), 프로토콜 버전, 그리고 로그인 없이 답하는 서버라면 Vantgate가 막을 도구와 읽기 전용 표시가 있는 도구를 보여 줍니다. 도구를 호출하지 않고 아무것도 저장하지 않습니다. 문제가 있으면 1로 끝납니다. 도구를 실제로 불렀을 때 하는 일과 로그인 뒤의 내용은 보지 못합니다.
