@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Smaller package: the built files no longer carry source comments. With the six languages and the wallet word list added since 0.1.12, the package is 691 KB unpacked (0.1.12: 642 KB) and the download 236 KB (0.1.12: 220 KB). No new dependency.
 - In a terminal, `vantgate doctor`, `vantgate activity` and `vantgate explain` are aligned, wrapped and coloured (colour goes away with `NO_COLOR`); piped or redirected output is the same plain English text as before. `vantgate activity` and the settings and approval pages are also in Korean, Japanese, Simplified Chinese, Spanish and Brazilian Portuguese: `--lang <code>`, `VANTGATE_LANG`, the language picked on the settings page, or the system's. The settings page shows the policy key each switch writes. Seen in PowerShell and cmd on Windows 11 with Korean text: lines aligned.
 - The Claude Code plugin now sets Vantgate up as well: `/vantgate:setup` shows the plan of `vantgate setup`, asks, then installs and writes (`/vantgate:setup undo` goes back), and `/vantgate:doctor` sums up `vantgate doctor` and `vantgate activity`. Setup can only be started by you, not by Claude. Run in Claude Code 2.1.355: both skills loaded and ran; writing from inside a running Claude Code session was not tried.
 - Fixed: the plugin's hook asked about `vantgate` itself (`npx -y vantgate@...`), because the package is less than 30 days old. It no longer looks up its own name.
