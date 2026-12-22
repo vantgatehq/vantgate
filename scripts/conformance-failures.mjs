@@ -1,5 +1,6 @@
 // Prints each failed check of a conformance run (results/<scenario>-<time>/checks.json), with what the client printed.
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+if (!existsSync('results')) throw new Error('no results folder: run the tests with -o results');
 for (const d of readdirSync('results')) {
   const checks = JSON.parse(readFileSync(`results/${d}/checks.json`, 'utf8'));
   const bad = checks.filter((c) => c.status !== 'SUCCESS' && c.status !== 'INFO');

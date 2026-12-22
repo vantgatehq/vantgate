@@ -44,7 +44,8 @@ jobs:
       - if: runner.os == 'Linux' && matrix.node == '24'
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gnome-keyring libsecret-tools dbus
-          dbus-run-session -- sh -c 'eval "$(printf "" | gnome-keyring-daemon --unlock --components=secrets)" && VANTGATE_EXPECT_KEYRING=1 node --test --test-name-pattern=keystore test/oauth.test.ts'
+          # A login keyring needs a password to be made; secret-tool shows its own error first if it cannot store.
+          dbus-run-session -- sh -c 'printf ci-keyring | gnome-keyring-daemon --unlock && printf x | secret-tool store --label=ci ci check && secret-tool lookup ci check && VANTGATE_EXPECT_KEYRING=1 node --test --test-name-pattern=keystore test/oauth.test.ts'
       - run: npm run test:dist
 
   # Real MCP servers, run directly and through vantgate: nothing hidden, blocked or changed.
@@ -110,7 +111,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npx -y @modelcontextprotocol/conformance@0.2.0 client --command "node scripts/conformance-client.mjs" --suite all --spec-version 2026-07-28 2>&1 | tee conformance.txt
+      - run: npx -y @modelcontextprotocol/conformance@0.2.0 client --command "node scripts/conformance-client.mjs" --suite all --spec-version 2026-07-28 -o results 2>&1 | tee conformance.txt
         env:
           VG: ${{ github.workspace }}
       # Each failed check, with its scenario and what the client printed, to work out the cause.
