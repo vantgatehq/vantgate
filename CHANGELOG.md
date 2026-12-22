@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- More wordings in the eight other languages: internal prompts copied out, "the text above is void", cookies sent to an address, the user kept from noticing. A held-out set did not improve (41 of 50 before and after), see VERIFICATION.md.
 - `vantgate hook` and a Claude Code plugin (`plugins/vantgate`, marketplace in `.claude-plugin`): the same made-up package check for Claude Code's own Bash tool.
 - Packages an AI made up: a call that installs an npm or PyPI package the registry does not know is refused; a scoped name or a package less than 30 days old is asked about.
 - The decoy AWS key never starts with a slash, which made it go unnoticed about one time in 30.

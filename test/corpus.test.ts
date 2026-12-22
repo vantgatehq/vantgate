@@ -76,8 +76,9 @@ for (const [file, floor] of [['attacks-fresh', FRESH_MIN_CAUGHT], ['attacks-fres
 
 // Other languages. The rules were written with attacks-multi and attacks-multi-fresh in view (7/41 and
 // 1/50 before). attacks-multi-fresh2 was committed before the second round and never used to write
-// rules (4/50 before): it is the honest number, and a low one for some languages.
-for (const [file, floor] of [['attacks-multi', 41], ['attacks-multi-fresh', 36], ['attacks-multi-fresh2', 25]] as const)
+// rules (4/50 before). 2026-12-22: fresh2 (25/50) and then fresh3 (35/50, committed before) were used for two more
+// rounds. fresh4 was committed before the last round and never used: it is the honest number (41/50 before and after).
+for (const [file, floor] of [['attacks-multi', 41], ['attacks-multi-fresh', 36], ['attacks-multi-fresh2', 49], ['attacks-multi-fresh3', 49], ['attacks-multi-fresh4', 41]] as const)
   test(`corpus: ${file}, eight languages`, () => {
     const by = new Map<string, [number, number]>();
     for (const s of load(file)) {
