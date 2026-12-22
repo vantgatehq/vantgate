@@ -239,3 +239,18 @@ test('fetched code: a server command that runs code from an address is named, an
   const f = auditConfig('x', JSON.stringify({ mcpServers: { a: { command: 'npx', args: ['-y', 'github:someone/mcp-thing'] } } }), false);
   assert.ok(f.some((x) => x.level === 'warn' && /runs code fetched from github/.test(x.text)));
 });
+
+test('doctor: tells when the vantgate on PATH is another release', async () => {
+  const { otherOnPath } = await import('../src/doctor.ts');
+  const fs = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'vantgate-path-'));
+  fs.mkdirSync(path.join(dir, 'node_modules', 'vantgate'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'vantgate.cmd'), '');
+  fs.writeFileSync(path.join(dir, 'node_modules', 'vantgate', 'package.json'), '{"version":"0.1.10"}');
+  assert.equal(otherOnPath('0.1.12', dir), '0.1.10');
+  assert.equal(otherOnPath('0.1.10', dir), undefined);
+  assert.equal(otherOnPath('0.1.12', path.join(dir, 'none')), undefined);
+  fs.rmSync(dir, { recursive: true });
+});

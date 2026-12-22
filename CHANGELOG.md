@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vantgate doctor` warns when the `vantgate` on PATH, which client configs call by name, is another release than the one you are running. The help names `--policy` for `vantgate init`.
 - Fixed: `vantgate activity` said "Nothing was stopped" when calls were blocked because a question was answered no. Such calls are now listed under the reason for the question, with a note that a client without a window answers no by itself.
 - Fewer false alarms on documentation and agent instruction files read through real servers (held back: 102 → 78 of 5,202 answers), with the public attack sets unchanged (3,135 caught). Each narrowed rule has tests with its exception bent into an attack.
 - New switch: `server.packageCheck: false` stops the lookups of package names at the public registries. A registry of your own named in the environment (`npm_config_@scope:registry`, `npm_config_userconfig`) now also keeps a name from being sent. PRIVACY.md says which names are sent.

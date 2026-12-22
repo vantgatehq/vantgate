@@ -11,7 +11,7 @@ import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { audit, clientServers, fetchedCode, unpinnedPackage, wrapConfig } from './configs.ts';
 import { explain } from './explain.ts';
-import { doctor } from './doctor.ts';
+import { doctor, otherOnPath } from './doctor.ts';
 import { feedbackUrl } from './feedback.ts';
 import { startClassifier } from './classifier.ts';
 import { parseStrict } from './json.ts';
@@ -57,7 +57,7 @@ const USAGE = `usage:
 experimental (these may change before 1.0):
   vantgate login --url <https url> [--client-id <id>] [--port <n>] [--no-open] [--plain-file]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
   vantgate logout --url <https url>
-  vantgate init [--preset <name>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
+  vantgate init [--preset <name>] [--policy <file>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
   vantgate feedback [--bug | --false-positive | --feature] [--no-open]   (opens a GitHub form with the version filled in; nothing is sent until you submit it)
   vantgate bug-report [--dir <state dir>] [-- <server command> [args...]]
   vantgate bugs [--dir <state dir>]
@@ -243,6 +243,8 @@ if (sub === 'init') {
   // In a terminal the same lines are aligned and coloured; piped output is unchanged.
   const view = isTerminal() ? doctorView() : undefined;
   const out = (line: string) => (view ? view.line(line) : void process.stdout.write(`${line}\n`));
+  const other = otherOnPath(version);
+  if (other) out(`[warn] your client configs start vantgate from PATH, which is release ${other}; this is ${version}. Update it with: npm install -g vantgate@latest`);
   let code = await doctor(setup, out);
   if (!setup.command && !setup.url) {
     // Without a server it goes on to every server that setup put behind vantgate.

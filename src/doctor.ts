@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
-import { basename, isAbsolute } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
@@ -16,6 +16,25 @@ import { learningNotice } from './learn.ts';
 import { childEnv, launch, loadSecrets, locationProblems, proxyHint, type Setup, stopTree } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
+/** The release of the `vantgate` that client configs call by name, when it is not this one. */
+export function otherOnPath(mine: string, path = process.env.PATH ?? ''): string | undefined {
+  for (const d of path.split(delimiter).filter(Boolean)) {
+    const bin = ['vantgate.cmd', 'vantgate'].map((f) => join(d, f)).find((f) => existsSync(f));
+    if (!bin) continue;
+    // npm on Windows puts the package next to the .cmd file; elsewhere the name is a link into the package.
+    for (const pkg of [join(d, 'node_modules', 'vantgate', 'package.json'), join(dirname(realpathSync(bin)), '..', 'package.json')]) {
+      try {
+        const v: unknown = JSON.parse(readFileSync(pkg, 'utf8')).version;
+        if (typeof v === 'string') return v === mine ? undefined : v;
+      } catch {
+        // not there: try the other place
+      }
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
 const MARK: Record<Level, string> = { ok: '[ ok ]', warn: '[warn]', fail: '[FAIL]', info: '[info]' };
 
 /**
