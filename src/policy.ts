@@ -273,8 +273,8 @@ const isAbsolutePath = (p: string) => posix.isAbsolute(p) || /^[a-z]:[\\/]/i.tes
 const isWindowsPath = (p: string) => /^[a-z]:[\\/]/i.test(p) || p.startsWith('\\\\');
 /** "." and ".." resolved, one separator, no trailing separator; Windows paths lower-cased (case-insensitive there). */
 function normalizePath(p: string): string {
-  if (isWindowsPath(p)) return win32.normalize(p).replace(/\\+$/, '').toLowerCase();
-  return posix.normalize(p).replace(/\/+$/, '') || '/';
+  if (isWindowsPath(p)) return win32.normalize(p).replace(/(?<!\\)\\+$/, '').toLowerCase();
+  return posix.normalize(p).replace(/(?<!\/)\/+$/, '') || '/';
 }
 
 /**

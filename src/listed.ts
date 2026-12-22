@@ -13,7 +13,10 @@ export const MOST = 200;
 type Read = (path: string) => string;
 const LOCKS = { npm: ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock'], PyPI: ['uv.lock', 'poetry.lock', 'pdm.lock'], 'crates.io': ['Cargo.lock'] };
 /** Only files that are lists of packages by their name: what is in them is sent to the registry. */
-const REQUIREMENTS = /(^|[\\/])([\w.-]*(req|dep|constraint|package)[\w.-]*|[\w.-]*(req|dep)[\w.-]*[\\/][\w.-]+)\.(txt|in)$/i;
+const isRequirements = (path: string) => {
+  const [file = '', dir = ''] = path.split(/[\\/]/).slice(-2).reverse();
+  return /^[\w.-]+\.(txt|in)$/i.test(file) && (/req|dep|constraint|package/i.test(file) || (/^[\w.-]+$/.test(dir) && /req|dep/i.test(dir)));
+};
 
 /** The text of an ordinary file, or '' (no share on another computer: opening one sends Windows credentials there). */
 const fromDisk: Read = (path) => {
@@ -29,18 +32,18 @@ function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read,
   const home = homedir();
   if (ecosystem === 'crates.io') {
     const files = [...dirs.map((d) => join(d, '.cargo')), env.CARGO_HOME ?? join(home, '.cargo')].flatMap((d) => [join(d, 'config.toml'), join(d, 'config')]);
-    const own = Boolean(env.CARGO_REGISTRY_DEFAULT) || files.some((f) => /^\s*(replace-with|default|registry\.default)\s*=/m.test(read(f).replace(/^\s*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')));
+    const own = Boolean(env.CARGO_REGISTRY_DEFAULT) || files.some((f) => /^[^\S\n]*(replace-with|default|registry\.default)\s*=/m.test(read(f).replace(/^[^\S\n]*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')));
     return () => own;
   }
   if (ecosystem === 'PyPI') {
     const files = [env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA ?? home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml'), ...dirs.map((d) => join(d, 'uv.toml'))];
-    const own = Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k]) || files.some((f) => f && /^\s*((extra-)?index-url\s*=|\[\[index\]\])/m.test(read(f)));
+    const own = Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k]) || files.some((f) => f && /^[^\S\n]*((extra-)?index-url\s*=|\[\[index\]\])/m.test(read(f)));
     return () => own;
   }
   // npm also takes its settings from the environment (npm_config_@scope:registry) and from a file named there.
   const fromEnv = Object.keys(env).flatMap((k) => (/^npm_config_(@[^:]+:)?registry$/i.test(k) && env[k] ? [`${k.slice(11)}=${env[k]}`] : []));
   const rc = [...[...dirs, home].flatMap((d) => ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml'].map((f) => read(join(d, f)))), ...[env.npm_config_userconfig, env.NPM_CONFIG_USERCONFIG, env.npm_config_globalconfig].map((f) => (f ? read(f) : '')), ...fromEnv].join('\n');
-  const own = [...[...rc.matchAll(/^\s*(?:registry|npmRegistryServer)\s*[=: ]\s*(.+)$/gm)].map((m) => m[1])].some((u) => u && !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u));
+  const own = [...[...rc.matchAll(/^[^\S\n]*(?:registry|npmRegistryServer)(?:\s*[=:]| )\s*(.+)$/gm)].map((m) => m[1])].some((u) => u && !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u));
   return (name) => own || (name.startsWith('@') && (rc.includes(`${name.split('/')[0]}:registry`) || /npmScopes:|\[install\.scopes\]/.test(rc)));
 }
 
@@ -61,10 +64,10 @@ function fromPackageJson(text: string): { name?: string; workspaces: string[]; n
 }
 
 /** The name at the start of a Python requirement, unless it says where else to get it (name @ https://...). */
-const requirement = (line: string) => /^\s*([a-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*(?:$|[<>=!~;(])/i.exec(line)?.[1];
+const requirement = (line: string) => /^\s*([a-z0-9][\w.-]*)\s*(?:\[[^\]]*\]\s*)?(?:$|[<>=!~;(])/i.exec(line)?.[1];
 
 function fromRequirements(path: string, read: Read, depth = 0): string[] | undefined {
-  if (depth > 4 || !REQUIREMENTS.test(path)) return [];
+  if (depth > 4 || !isRequirements(path)) return [];
   const names: string[] = [];
   for (const line of read(path).replace(/\\\r?\n/g, ' ').split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, '').trim())) {
     if (/^(-i|--(extra-)?index-url|--find-links|-f|--no-index)\b/.test(line)) return undefined;
@@ -80,7 +83,7 @@ function fromRequirements(path: string, read: Read, depth = 0): string[] | undef
 
 // shortcut: reads the usual layout of pyproject.toml, line by line, not all of TOML; a file written otherwise gives fewer names.
 function fromPyproject(text: string): string[] | undefined {
-  if (/^\s*\[\[tool\.(uv\.index|poetry\.source|pdm\.source)\]\]/m.test(text)) return undefined;
+  if (/^[^\S\n]*\[\[tool\.(uv\.index|poetry\.source|pdm\.source)\]\]/m.test(text)) return undefined;
   const names: string[] = [];
   const elsewhere = new Set<string>();
   let table = '';
@@ -116,7 +119,7 @@ const upward = (dir: string): string[] => (dirname(dir) === dir ? [dir] : [dir, 
 
 /** The project's package.json, or with workspaces those of all its parts, which are installed together. */
 function npmNames(dir: string, read: Read): string[] {
-  const members = (d: string) => [...fromPackageJson(read(join(d, 'package.json'))).workspaces, ...[...read(join(d, 'pnpm-workspace.yaml')).matchAll(/^\s*-\s*['"]?([^'"\s#]+)/gm)].map((m) => m[1]!)];
+  const members = (d: string) => [...fromPackageJson(read(join(d, 'package.json'))).workspaces, ...[...read(join(d, 'pnpm-workspace.yaml')).matchAll(/^[^\S\n]*-\s*['"]?([^'"\s#]+)/gm)].map((m) => m[1]!)];
   const root = upward(dir).find((d) => members(d).length) ?? dir;
   const dirs = members(root).filter((w) => !w.startsWith('!') && !/^([\\/]|\.\.)/.test(w)).flatMap((w) => {
     const at = join(root, w.replace(/\/?\*.*$/, ''));
@@ -158,7 +161,7 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
     const found = (kind === 'package.json' ? npmNames(dirname(path), read) : kind === 'pyproject.toml' ? fromPyproject(read(path)) : fromRequirements(path, read)) ?? [];
     if (!found.length) continue;
     const lock = kind === 'package.json' || kind === 'pyproject.toml' ? dirs.flatMap((d) => LOCKS[ecosystem].map((f) => join(d, f)).filter((f) => existsSync(f)).map(read)).join('\n') : '';
-    const locked = new Set((lock.match(/(?:@[\w.-]+\/)?[\w.-]+(?=["'@:\s])/g) ?? []).map((n) => n.toLowerCase()));
+    const locked = new Set((lock.match(/(?:@[\w.-]+\/|(?<![\w.-]))[\w.-]+(?=["'@:\s])/g) ?? []).map((n) => n.toLowerCase()));
     add(ecosystem, found.filter((n) => !locked.has(n.toLowerCase()) && !(ecosystem === 'PyPI' && locked.has(n.toLowerCase().replace(/[-_.]+/g, '-')))), dirs);
   }
   return [...out.values()];

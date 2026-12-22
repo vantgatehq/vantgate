@@ -22,7 +22,7 @@ export function isInside(child: string, parent: string, platform: NodeJS.Platfor
 }
 
 const fold = (s: string, platform: NodeJS.Platform) => (caseInsensitive(platform) ? s.toLowerCase() : s);
-const slashes = (s: string) => s.replace(/\\/g, '/').replace(/\/+$/, '');
+const slashes = (s: string) => s.replace(/\\/g, '/').replace(/(?<!\/)\/+$/, '');
 
 /** Expands %VAR%, $VAR, ${VAR}, $env:VAR and a leading ~, so a path written with them is still recognised. */
 function expand(s: string, { env, home }: PathEnv): string {

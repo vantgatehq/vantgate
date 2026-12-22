@@ -15,7 +15,7 @@ import { decoded } from './privacy.ts';
 
 const PIECE = 32;
 const WINDOW = 17;
-const MAX_PRINTS = 2_000_000;
+export const MAX_PRINTS = 2_000_000;
 const MAX_FILE = 24 * 1024 * 1024;
 
 export interface PrivateMemory {

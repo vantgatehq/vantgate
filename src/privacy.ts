@@ -31,7 +31,7 @@ const CREDENTIALS = [
   /\bsk-(?!ecdsa-|ssh-)(?:ant-[a-z0-9]+-|proj-|(?=[a-z_-]{0,40}[A-Z\d]))[A-Za-z0-9_-]{32,}/, // Anthropic, OpenAI; not sk-learn-...
   /\bAIza[0-9A-Za-z_-]{35}/, // Google API key
   /\bnpm_[A-Za-z0-9]{36}\b/, // npm
-  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, // JWT
+  /\beyJ(?:(?!-eyJ)[A-Za-z0-9_-]){8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, // JWT; a first part is read up to the next place one could start, or a run of them would be read once from each
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/, // private key block
   /(?<=AccountKey=)[A-Za-z0-9+/=]{40,}/, // Azure storage
   /(?<=authorization:\s{0,9}bearer\s{1,9})[A-Za-z0-9._~+/-]{16,}=*/i, // bearer header written out
@@ -142,7 +142,13 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
       if (hasCredential(reversed)) {
         const spans: [number, number][] = [];
         for (const r of PATTERNS.credentials.re as RegExp[]) for (const m of reversed.matchAll(r)) spans.push([text.length - m.index - m[0].length, text.length - m.index]);
-        for (const [a, b] of spans.sort((x, y) => y[0] - x[0])) if (!text.slice(a, b).includes('[credentials hidden')) (text = text.slice(0, a) + '[credentials hidden by vantgate]' + text.slice(b)), count++;
+        const parts: string[] = [];
+        let end = text.length;
+        for (const [a, b] of spans.sort((x, y) => y[0] - x[0])) {
+          if (b <= end) parts.push(text.slice(b, end), '[credentials hidden by vantgate]'), count++;
+          end = Math.min(a, end);
+        }
+        text = text.slice(0, end) + parts.reverse().join('');
       }
     }
   }

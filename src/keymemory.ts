@@ -4,7 +4,7 @@
 
 import { hash, randomBytes } from 'node:crypto';
 import type { PrintStore } from './private.ts';
-import { forms } from './private.ts';
+import { forms, MAX_PRINTS } from './private.ts';
 
 export interface KeyMemory {
   /** Remembers the values in the result of a call that read a key file. */
@@ -68,6 +68,8 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
     add(result) {
       const fresh = [...new Set([...strings(result)].flatMap(valuesOf).map(print))].filter((p) => !known.has(p));
       for (const p of fresh) known.add(p);
+      // The oldest go first, as in private.ts: a server that names new addresses without end must not fill the memory.
+      for (const p of known) if (known.size <= MAX_PRINTS) break; else known.delete(p);
       if (fresh.length) share?.write(fresh);
     },
     carried(args) {
@@ -104,4 +106,4 @@ export function createAddressMemory(key: Buffer = randomBytes(32), share?: Print
 }
 const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : typeof v === 'object' && v !== null ? Object.values(v).flatMap(texts) : []);
 const LINK = /\bhttps?:\/\/[^\s"'<>\\)\]]{1,2000}/gi;
-const whole = (link: string) => link.toLowerCase().replace(/[.,;:!?/]+$/, '');
+const whole = (link: string) => link.toLowerCase().replace(/(?<![.,;:!?/])[.,;:!?/]+$/, '');

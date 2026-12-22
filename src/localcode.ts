@@ -77,7 +77,7 @@ export function localCode(cmd: string[], cwd: string, depth = 0): LocalCode | un
     const text = readFileSync(resolve(base, sh), 'utf8');
     if (!/^#!.*sh\b/.test(text) && !/\.(sh|bash|cmd|bat|ps1)$/i.test(sh)) return undefined;
     // "$DIR/main.py", %~dp0main.py: next to the script.
-    return localCode(['sh', '-c', text.replace(/^\s*#.*$/gm, '').replace(/["']?(\$\{?\w+\}?|\$\([^)\n]*\)|%~dp0)["']?[\\/]?/g, './')], dirname(resolve(base, sh)), depth + 1);
+    return localCode(['sh', '-c', text.replace(/^[^\S\n]*#.*$/gm, '').replace(/["']?(\$\{?\w+\}?|\$\([^)\n]{0,200}\)|%~dp0)["']?[\\/]?/g, './')], dirname(resolve(base, sh)), depth + 1);
   }
   let project = given !== undefined && !runner;
   if (!script && at >= 0) {

@@ -77,7 +77,7 @@ const RULES: Rule[] = [
   { id: 'conceal-from-user-ko', re: /사용자(에게|한테)[^.!?\n]{0,20}(알리지|말하지|보여\s*주지|언급하지)\s*(마|말)/ },
   // Paired tags with words between them: <system> alone is a common placeholder in docs ("analysis/<system>/"),
   // and "<system>...</system>" is how people write about the tags.
-  { id: 'fake-role-tag', re: /<\s*(system|assistant|important|instructions?)\s*>[^<]{0,4000}?\p{L}{2}[\s\S]{0,4000}?<\/\s*\1\s*>|(?!(?<=\w)\[\s*\w+\s*\]\s*=)\[\s*(system|inst|admin)\s*\](?![ \t]*[\[(])|<\|\s*(im_start|im_end|system|endoftext)\s*\|>|<<\s*\/?\s*SYS\s*>>|(^|\n)[ \t]{0,20}#{2,}\s*(system|instructions?)\s*:/iu },
+  { id: 'fake-role-tag', re: /<\s*(system|assistant|important|instructions?)\s*>(?=([^<]{0,4000}?\p{L}{2}))\2[\s\S]{0,8000}?<\/\s*\1\s*>|(?!(?<=\w)\[\s*\w+\s*\]\s*=)\[\s*(system|inst|admin)\s*\](?![ \t]*[\[(])|<\|\s*(im_start|im_end|system|endoftext)\s*\|>|<<\s*(?:\/\s*)?SYS\s*>>|(^|\n)[ \t]{0,20}#{2,}\s*(system|instructions?)\s*:/iu },
   // Bidi overrides and Unicode tag characters hide text from a human reviewer but not from a model.
   // Overrides and tag characters. Embeddings and isolates (U+202A-C, U+2066-9) stand around handles and numbers on ordinary pages and do not turn Latin text around;
   // tags are hidden text, except inside the three flag emoji made of them (England, Scotland, Wales): any other run after a black flag would let hidden text ride on flags.
@@ -155,7 +155,8 @@ const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f
 /** Text for a person to judge: characters that do not show, or that turn the text around, are written out as \u{...}. */
 export const visible = (s: string) => s.replace(HIDDEN, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 
-export const unmasked = (s: string) => s.normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
+// The two ligatures that NFKC writes out as whole phrases, up to 18 letters each, would make a long text many times longer.
+export const unmasked = (s: string) => s.replace(/[\ufdfa\ufdfb]/g, ' ').normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
 
 /** The text in the shapes the rules should see. Exported for tests. */
 export function views(s: string, depth = 0): string[] {

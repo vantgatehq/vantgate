@@ -71,7 +71,7 @@ function listsIn(command: string, dir: string[]): List[] {
 
 /** The words of a simple command from its package tool on, that tool under its usual name. */
 function wordsOf(command: string, inContainer = true): string[] {
-  const words = (command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, ''));
+  const words = (command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, '').slice(0, 1000)); // no package is named with more
   let at = words.findIndex((w) => w && !/^(-|[A-Za-z_]\w*=)/.test(w)); // past A=1
   const first = toolOf(words[at]);
   if (TEXT.test(first) || (!inContainer && words.some((w) => ELSEWHERE.test(w)))) return [];
@@ -94,7 +94,7 @@ const toolOf = (word = '') => {
 };
 
 /** cat > file <<EOF, its lines, EOF. */
-const HEREDOC = /^([^\n]*?)<<-?\s*(['"]?)([A-Za-z_]\w*)\2([^\n]*)\n([\s\S]*?)\n\s*\3(?=\s|$)/gm;
+const HEREDOC = /^([^\n]*?)<<-?\s*(['"]?)([A-Za-z_]\w*)\b\2([^\n]*)\n([\s\S]*?)\n[^\S\n]*\3(?=\s|$)/gm;
 
 /** What one simple command (no pipes, no ;) installs or runs from a registry. */
 function namesIn(command: string): Wanted[] {
@@ -133,15 +133,15 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; wri
   let base = '';
   const read = (whole: string, depth = 0) => {
     let dir: string[] = [];
+    const wentTo = [/(?:^|[\n;&])[^\S\n]*cd\s+["']?([^\s"';&]+)/.exec(whole)?.[1] ?? ''];
     // cat > requirements.txt <<EOF: what is written to such a file is a list or a text, not commands.
     // shortcut: more than 50 are left as they are; matching each to its end would take too long.
     const text = whole.split('<<', 52).length > 51 ? whole : whole.replace(HEREDOC, (all, first: string, _q, _end, second: string, body: string) => {
       const file = /(?:>|\btee\s)\s*["']?([^\s"'<>|&;]+\.(?:json|txt|in|toml|md|rst|ya?ml))\b/.exec(`${first} ${second}`)?.[1];
       if (!file) return all;
-      written.push({ dir: [/(?:^|[\n;&])\s*cd\s+["']?([^\s"';&]+)/.exec(whole)?.[1] ?? ''], file, text: body });
+      written.push({ dir: wentTo, file, text: body });
       return `${first} ${second}\n`;
     });
-    const wentTo = [/(?:^|[\n;&])\s*cd\s+["']?([^\s"';&]+)/.exec(whole)?.[1] ?? ''];
     // echo x >> requirements.txt
     for (const m of text.matchAll(/\b(?:echo|printf)\s+(?:-\w+\s+)?("[^"]*"|'[^']*'|[^\s"'<>|;&]+)\s*(>>?)\s*["']?([^\s"'<>|;&]+\.(?:txt|in|json))\b/g)) written.push({ dir: wentTo, file: m[3]!, text: `\n${m[1]!.replace(/^["']|["']$/g, '').replaceAll('\\n', '\n')}\n`, more: m[2] === '>>' });
     // pip install $(cat list.txt), xargs pip install < list.txt
@@ -156,12 +156,12 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; wri
       if (new RegExp(`\\balias\\s+${name}=`).test(shell)) shell = shell.replace(new RegExp(`(^|[;&|\\n]\\s*)${name}(?=\\s)`, 'g'), (_, before: string) => before + v);
     }
     // for p in a b; do npm i $p; echo a | xargs npm i; echo "npm i a" | sh
-    if (shell.length < 20_000) shell = shell.replace(/\bfor\s+(\w+)\s+in\s+([^;\n]+)([\s\S]{0,2000}?)\bdone\b/g, (_, name: string, list: string, body: string) => body.replace(new RegExp(`\\$\\{?${name}\\b\\}?`, 'g'), () => (list.slice(0, 1000))));
+    if (shell.length < 20_000) shell = shell.replace(/\bfor\s+(\w+)\s+in\s+([^\s;][^;\n]*)([;\n][\s\S]{0,2000}?)\bdone\b/g, (_, name: string, list: string, body: string) => body.replace(new RegExp(`\\$\\{?${name}\\b\\}?`, 'g'), () => (list.slice(0, 1000))));
     shell = shell.replace(/\becho\s+([^|;&\n]{1,500})\|\s*xargs\s+([^|;&\n]{1,500})/g, '$2 $1').replace(/\b(?:echo|printf)\s+("[^"]*"|'[^']*')\s*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/g, 'eval $1');
     // Continued lines are one; where output goes and what a comment says is not a package.
     const plain = shell.replace(/[\\`]\r?\n/g, ' ').replace(/(^|\s)#[^\n]*/g, '$1').replace(/(^|\s)(?:\d?>&\d|&?\d?>>?\s*[^\s;|&]+|<\s*[^\s;|&<>()]+)/g, '$1 ');
     for (const part of plain.match(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g) ?? []) {
-      const to = /^\s*(?:cd|pushd)\s+["']?([^"']+?)["']?\s*$/.exec(part)?.[1];
+      const to = /^(?:cd|pushd)\s+["']?([^"']+)["']?$/.exec(part.trim())?.[1];
       if (to && dir.length < 20) dir = [...dir, to];
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;

@@ -311,6 +311,12 @@ One Windows PC, Node 26, a server that echoes text, every message through the ru
 - 300 calls of 1 MB to a server that reads nothing for 20 seconds: the proxy took up to 508 MB when it wrote without
   waiting, and up to 177 MB now. A client that reads nothing while 200 MB of answers wait: 116 MB, the same as before.
 
+Text made to be slow (2026-12-22): all 630 regular expressions in `src/` were run on up to 340 crafted runs each, and the
+whole gate on 134 kinds of text as a result, as many small results, as arguments and as a command. At 1,000,000 characters the
+slowest result takes 5.4 seconds, ordinary text under one. Old and new code gave the same answers on 60,000 random texts for
+each of the changed functions. `test/limits.test.ts` keeps the time and memory limits. Left as they are: patterns that only
+read the user's own settings or the output of `uv`.
+
 Attacked again with fresh eyes (2026-12-22): of 17 ways to start a local server without naming its file, or through a
 shell, none was read before and all are now; of 40 more, written after that, 25 were read at first and 36 now. Nine
 ways to hide code from the reader (a false `pyvenv.cfg`, a link, padding, other encodings, `curl | sh`) worked before and none

@@ -171,21 +171,27 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number): AsyncG
   const decoder = new TextDecoder();
   let buf = '';
   let data: string[] = [];
+  let size = 0; // of `data`, a line that is empty too: an event of those only would never reach the limit
   for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+    const end = /\r\n|\r|\n/g;
+    end.lastIndex = buf.length; // what is left from the last chunk has no line end in it
     buf += decoder.decode(chunk, { stream: true });
-    if (buf.length + data.reduce((n, d) => n + d.length, 0) > max) throw new Error('an SSE event is larger than the message limit');
-    let i: number;
-    while ((i = buf.search(/\r\n|\r|\n/)) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + (buf.startsWith('\r\n', i) ? 2 : 1));
+    if (buf.length + size > max) throw new Error('an SSE event is larger than the message limit');
+    let start = 0;
+    for (let m = end.exec(buf); m; m = end.exec(buf)) {
+      const line = buf.slice(start, m.index);
+      start = end.lastIndex;
       if (line === '') {
         if (data.length) yield data.join('\n');
         data = [];
+        size = 0;
       } else if (line.startsWith('data:')) {
         data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
+        size += line.length;
       }
       // event:, id:, retry: and comments are ignored: there is no resumption in this binding.
     }
+    buf = buf.slice(start);
   }
   if (data.length) yield data.join('\n');
 }

@@ -65,7 +65,7 @@ export function ruleFor(name: string, flagged: boolean): { rule: Record<string, 
   const why: string[] = [];
   if (SINK.test(name) && !READS.test(name)) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
   if (SOURCE.test(name) || flagged) (rule.source = true), why.push(flagged ? 'its results set off the injection rules (source)' : 'its name suggests it reads outside content (source)');
-  if (PRIVATE.test(name)) (rule.private = true), why.push('its name suggests it reads your own data, so sending a piece of it out asks you first (private)');
+  if (PRIVATE.test(name.slice(0, 200))) (rule.private = true), why.push('its name suggests it reads your own data, so sending a piece of it out asks you first (private)');
   if (DANGER.test(name)) (rule.confirm = true), why.push('its name suggests it deletes or runs things, so it asks you first (confirm)');
   else if (WRITE.test(name)) (rule.backup = true), why.push('its name suggests it changes files, so they are backed up first (backup)');
   return { rule, why };
