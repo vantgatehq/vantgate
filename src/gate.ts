@@ -126,6 +126,11 @@ interface Why {
   /** The same call is not asked about twice in a session. */
   once?: true;
 }
+const AFTER_UNTRUSTED: Why = {
+  reason: 'sends data out after untrusted content was read',
+  note: 'This session read content from outside, which may carry hidden instructions, and this tool can send data out. Allow it only if you asked for exactly this.',
+  refuse: 'it sends data out after this session read untrusted content',
+};
 const CARRIES: Why = {
   reason: 'carries data read from a private tool',
   note: 'This call would send out text or numbers that came from one of your private tools.',
@@ -305,7 +310,9 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       // A tool that learning mode lets through has no rule yet: its name decides whether it sends data out,
       // the same guess `vantgate learn` writes into the policy, so the taint rule is not off while learning.
       const sink = rule ? rule.sink : learning() && ruleFor(name, false).rule.sink === true;
-      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (sink && isTainted() ? TAINTED : undefined);
+      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (sink && policy.onTaintedSend === 'block' && isTainted() ? TAINTED : undefined);
+      // With onTaintedSend: ask the user decides about this one call; every later one is asked about again.
+      const taintedSend = !reason && sink === true && isTainted();
       if (!reason && decoys?.carried((params as Json).arguments)) {
         reason = DECOY;
         audit({ event: 'decoy', tool });
@@ -322,7 +329,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
         }
       }
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
-      let why: Why | undefined = carries ? CARRIES : young ? NEW_PACKAGE : undefined;
+      let why: Why | undefined = taintedSend ? AFTER_UNTRUSTED : carries ? CARRIES : young ? NEW_PACKAGE : undefined;
       if (!reason && !why && !rule?.risky) {
         const risk = riskOf((params as Json).arguments, secrets) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined);
         if (risk && policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: RISKS[risk].reason });

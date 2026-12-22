@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New policy setting `onTaintedSend: ask`: after a session read untrusted content, a tool marked `sink` is not refused outright; you are asked about that one call, and about every later one again. The default (`block`) is unchanged. Where the client cannot ask, the call is refused.
+
 - `vantgate setup`, `vantgate doctor` and `vantgate audit --user` now also read the user files of VS Code (`Code/User/mcp.json`) and of the Cline extension (`cline_mcp_settings.json` in VS Code's storage). Not tested with the real programs yet. Codex keeps its servers in a TOML file, which setup does not rewrite; put those behind Vantgate by hand.
 
 - New warning: a server command that fetches code from an address and runs it (`npx github:user/repo`, `uvx --from git+https://...`, a tarball URL, `curl ... | sh`) is named by `vantgate audit`, `vantgate doctor` and at start. Such code is in no registry, so the malware list and the version checks cannot cover it. Only the host is shown. An address that is just an argument of the server (`npx mcp-remote https://...`) is not affected.

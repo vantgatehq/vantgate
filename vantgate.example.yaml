@@ -24,6 +24,10 @@ onToolChange: block
 # If you cannot be asked, the call is blocked. For a tool that is meant to do such things, write risky: true under tools.
 onRiskyCall: ask
 
+# A tool marked `sink`, called after the session read untrusted content: block (the default) refuses it
+# until the client restarts; ask puts each such call to you.
+# onTaintedSend: ask
+
 # Ask before a tool that is not under "tools" below runs. destructive: tools the server marks as destructive.
 # changes: every tool without a read-only mark. Without this line, only tools marked destructive are asked about. off turns it off.
 # askFor: changes

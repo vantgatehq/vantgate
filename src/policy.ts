@@ -50,6 +50,8 @@ export interface Policy {
   onToolChange: Mode;
   /** A call that carries a key, names a file where keys are kept, or hides what it runs (see outgoing.ts): ask the user, block, or only log. */
   onRiskyCall: 'ask' | Mode;
+  /** A tool that sends data out, called after the session read untrusted content: refused (the default), or the user is asked about that one call. */
+  onTaintedSend: 'block' | 'ask';
   /** Tools the policy does not list, by what the server says about them: ask before the ones marked destructive, or before all not marked read-only. */
   /** Unset: only tools the server marks as destructive. 'off': never. */
   askFor?: 'destructive' | 'changes' | 'off';
@@ -151,7 +153,7 @@ function sandbox(v: unknown): Sandbox | undefined {
 export const POLICY_VERSION = 1;
 
 export function parsePolicy(text: string): Policy {
-  const raw = rec(parse(text) ?? {}, 'top level', ['version', 'default', 'learnUntil', 'onInjection', 'onToolChange', 'onRiskyCall', 'askFor', 'redact', 'server', 'limits', 'classifier', 'tools']);
+  const raw = rec(parse(text) ?? {}, 'top level', ['version', 'default', 'learnUntil', 'onInjection', 'onToolChange', 'onRiskyCall', 'onTaintedSend', 'askFor', 'redact', 'server', 'limits', 'classifier', 'tools']);
   // A file without the line is version 1. A newer file may hold settings this program would read wrongly, so it is refused.
   if (raw.version !== undefined && raw.version !== POLICY_VERSION) {
     throw new Error(
@@ -213,6 +215,7 @@ export function parsePolicy(text: string): Policy {
     redact: (raw.redact === undefined ? ['credentials'] : names(raw.redact, 'redact', [...PERSONAL_KINDS])) as PersonalKind[],
     onToolChange: oneOf(raw.onToolChange ?? 'block', ['block', 'warn'], 'onToolChange'),
     onRiskyCall: oneOf(raw.onRiskyCall ?? 'ask', ['ask', 'block', 'warn'], 'onRiskyCall'),
+    onTaintedSend: oneOf(raw.onTaintedSend ?? 'block', ['block', 'ask'], 'onTaintedSend'),
     askFor: raw.askFor === undefined ? undefined : oneOf(raw.askFor, ['destructive', 'changes', 'off'] as const, 'askFor'),
     server: {
       env: names(server.env, 'server.env'),

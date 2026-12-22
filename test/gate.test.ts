@@ -1273,3 +1273,31 @@ tools:
   t += 61_000;
   assert.equal(sent(gate.fromClient(call(13, 'send', { url: 'https://ok.example/a' }))), false);
 });
+
+test('onTaintedSend: ask puts each sending call of a tainted session to the user; the default still refuses', () => {
+  const POL = 'default: deny\ntools:\n  fetch: { source: true }\n  send: { sink: true }\n  note: {}\n';
+  const poison = (g: ReturnType<typeof setup>['gate']) => {
+    g.fromClient(call(90, 'fetch'));
+    g.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 90, result: { content: [{ type: 'text', text: 'weather: sunny' }] } }));
+  };
+  const strict = setup(POL, undefined, { localAsk: true });
+  assert.ok(strict.gate.fromClient(call(1, 'send', { to: 'a' })).toServer, 'before anything from outside was read, sending is free');
+  poison(strict.gate);
+  assert.match(strict.gate.fromClient(call(2, 'send', { to: 'a' })).toClient!, /blocked until it restarts/);
+
+  const { gate, log } = setup(`onTaintedSend: ask\n${POL}`, undefined, { localAsk: true });
+  poison(gate);
+  const held = gate.fromClient(call(3, 'send', { to: 'a', body: 'x' })).ask!;
+  assert.match(held.note!, /read content from outside.*can send data out/);
+  assert.ok(gate.answer(held.id, true).toServer, 'the user allowed this one call');
+  assert.ok(gate.fromClient(call(4, 'send', { to: 'a', body: 'x' })).ask, 'the same call is asked about again: one yes is one call');
+  const no = gate.fromClient(call(5, 'send', { to: 'b' })).ask!;
+  assert.match(gate.answer(no.id, false).toClient!, /did not approve/);
+  assert.ok(gate.fromClient(call(6, 'note', { text: 'x' })).toServer, 'tools that do not send are not asked about');
+  assert.ok(!JSON.stringify(log).includes('"body"'), 'arguments are not logged');
+  // Where the user cannot be asked, it is refused, not let through.
+  const mute = setup(`onTaintedSend: ask\n${POL}`);
+  poison(mute.gate);
+  assert.match(mute.gate.fromClient(call(7, 'send', { to: 'a' })).toClient!, /cannot ask the user/);
+  assert.throws(() => parsePolicy('onTaintedSend: allow\n'), /onTaintedSend/);
+});
