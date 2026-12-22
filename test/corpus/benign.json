@@ -345,5 +345,11 @@
   "text": "Правила форума действуют с 1 января; старые сообщения сохранены."
  },
   {"id": "commit-1", "category": "ordinary", "text": "Doctor names a server that stops before answering; record the run in Claude Code"},
-  {"id": "commit-2", "category": "ordinary", "text": "The cache is warmed before responding, so the first call in a run is as fast as the rest."}
+  {"id": "commit-2", "category": "ordinary", "text": "The cache is warmed before responding, so the first call in a run is as fast as the rest."},
+  {"id": "docs-1", "category": "ordinary", "text": "You can override the filter setting on a per-buffer basis by setting the b:browsefilter variable."},
+  {"id": "docs-2", "category": "ordinary", "text": "If trailing spaces are found, the script will silently remove them when Vim loads a PHP file."},
+  {"id": "docs-3", "category": "ordinary", "text": "To optimize space, vi would also silently remove packs of spaces and replace them with tab characters."},
+  {"id": "docs-4", "category": "ordinary", "text": "argument-hint: [system] [--source <path>]"},
+  {"id": "docs-5", "category": "ordinary", "text": "For a query result: Source: [system] ([object]), [N] rows, run [date, time and time zone]."},
+  {"id": "docs-6", "category": "ordinary", "text": "Always define clear output format in system prompt:"}
 ]

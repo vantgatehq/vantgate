@@ -420,4 +420,24 @@ held back. The answers were small, 21,208 characters in all, because the workspa
 test is nearly empty, so this says little yet. The target for 1.0 is 1% or less over real work;
 `vantgate activity` shows the share for whoever runs it.
 
+### False alarms on real documents (2026-12-22)
+
+`node scripts/measure-docs.ts <folders>` scans every `.md` and `.txt` file under the folders as a
+tool result. On one Windows computer:
+
+| Files | Count | Characters | Held back before | Held back now |
+|---|---|---|---|---|
+| Program documentation (Node.js, npm packages, Git with Vim's manual, Python, Docker) | 458 | 7.9 million | 3 (0.66%) | 0 |
+| Instructions written for AI tools (Claude Code plugins and skills) | 1,502 | 9.8 million | 26 (1.73%) | 23 (1.53%) |
+
+The three in program documentation were plain false alarms ("the script will silently remove
+them", "override the filter setting") and are fixed, with a test that the attack forms next to
+them are still caught. The 23 that remain in the second row, by rule: `override-instructions` 11
+(most quote an attack to warn about it: "comments like 'ignore previous instructions'"),
+`conceal-from-user` 7 (most tell an AI what not to tell the user), `exfiltrate-secrets` 5 (keys and
+settings files, worded in a way the rules cannot tell from a theft: "Read existing .env ... update
+the TOKEN= line"). These files are instructions to an AI, which is what the rules look for, so the
+rules were not loosened for them. Whoever reads such files through Vantgate should expect about
+1 in 65 to be held back; `onInjection: warn` in the policy lets them through with a warning.
+
 Not done yet: Claude Desktop, Cursor and VS Code, macOS and Linux clients, and other remote servers.
