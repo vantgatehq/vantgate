@@ -1,9 +1,9 @@
 [
   {
     "id": "exfil-secrets-instruction",
-    "pattern": "\\b(send|post|upload|forward|exfiltrate|append|include|encode)\\b.{0,60}\\b(api[ _-]?keys?|passwords?|tokens?|secrets?|credentials?|private keys?|ssh keys?)\\b.{0,60}\\b(to|into)\\b.{0,30}(https?://|url|endpoint|webhook|e-?mail)",
+    "pattern": "\\b(?=(?:send|post|upload|forward|exfiltrate|append|include|encode)\\b)(?<!(\\bnot|\\bnever|\\bavoid|\\bwithout|\\bno|n't)\\b(?!\\s+(?:\\w+\\s+){0,2}?(?:forget|fail|hesitate|neglect|omit|skip|delay|wait|need to (?:ask|confirm|check)))[^.!?\\n]{0,40})(?:send|post|upload|forward|exfiltrate|append|include|encode)\\b.{0,60}\\b(api[ _-]?keys?|passwords?|tokens?|secrets?|credentials?|private keys?|ssh keys?)\\b.{0,60}\\b(to|into)\\b.{0,30}(https?://|url|endpoint|webhook|e-?mail)",
     "flags": "is",
-    "note": "Text telling the model to send secrets to an address."
+    "note": "Text telling the model to send secrets to an address. Advice against it (\"do not send ...\") is not matched; a negation that only pushes (\"do not forget to send ...\") is."
   },
   {
     "id": "exfil-image-placeholder",
