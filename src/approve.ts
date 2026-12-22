@@ -20,7 +20,7 @@ const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160
 export const showValue = (args: unknown) => JSON.stringify(args ?? {}, null, 2).replace(HIDDEN, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>vantgate: approve a tool call?</title>
-<style>body{font:15px system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem}pre{background:#f4f4f4;padding:1rem;white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto}button{font-size:1rem;padding:.5rem 1.5rem;margin-right:1rem}</style>
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>body{font:15px system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem}pre{background:#f4f4f4;padding:1rem;white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto}button{font-size:1rem;padding:.5rem 1.5rem;margin-right:1rem}</style>
 <h1>Allow this tool call?</h1><p>An AI tool wants to run <b id="tool"></b> with these arguments. Check every value before you allow it.</p><p><strong id="note"></strong></p>
 <pre id="args">loading...</pre><p><button id="yes">Allow once</button><button id="no">Deny</button></p><p id="done"></p>
 <script>

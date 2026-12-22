@@ -192,7 +192,7 @@ const PAGE = (nonce: string) => `<!doctype html>
 <title>Vantgate settings</title>
 <style>
 body{font:15px/1.5 system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#1d1d1f;background:#fafafa}
-h1{font-size:1.4rem;margin:0 0 .25rem}h2{font-size:1rem;margin:2rem 0 .5rem;color:#555}
+h1{font-size:1.4rem;margin:0 0 .25rem}#file{overflow-wrap:anywhere}h2{font-size:1rem;margin:2rem 0 .5rem;color:#555}
 .note{color:#555;margin:0 0 1rem}.row{display:flex;gap:1rem;align-items:flex-start;padding:.75rem 1rem;background:#fff;border:1px solid #e3e3e3;border-radius:8px;margin:.4rem 0}
 .row div{flex:1}.row b{display:block;font-weight:600}.row small{color:#666}
 .off{border-color:#e0a800;background:#fffbea}
