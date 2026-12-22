@@ -747,7 +747,7 @@ async function runProxy() {
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void upstream.close().then(() => finish(0)));
   } else {
     // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
-    const child = spawn(start!.command, start!.args, { stdio: ['pipe', 'pipe', 'inherit'], env: start!.env, cwd: start!.cwd });
+    const child = spawn(start!.command, start!.args, { stdio: ['pipe', 'pipe', 'inherit'], env: start!.env, cwd: start!.cwd, windowsVerbatimArguments: start!.verbatim });
     child.on('error', (e) => {
       // On Windows npx and npm are batch files, which only cmd can start.
       const batch = process.platform === 'win32' && (e as NodeJS.ErrnoException).code === 'ENOENT' && !/[\\/.]/.test(start!.command);

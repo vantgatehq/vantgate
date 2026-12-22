@@ -23,6 +23,8 @@ export interface Launch {
   env: Record<string, string>;
   /** Where to start it, when that is not vantgate's own folder. */
   cwd?: string;
+  /** Windows: `args` is a finished command line for cmd.exe and must not be quoted again. */
+  verbatim?: boolean;
 }
 
 interface Host {

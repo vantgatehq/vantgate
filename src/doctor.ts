@@ -162,7 +162,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     } catch (e) {
       return say('fail', (e as Error).message);
     }
-    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'ignore'], env: start.env, cwd: start.cwd });
+    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'ignore'], env: start.env, cwd: start.cwd, windowsVerbatimArguments: start.verbatim });
     child.on('error', (e: NodeJS.ErrnoException) => ((gone = e.code === 'ENOENT' ? 'not found' : 'could not be started'), wake()));
     // A little later, so that what the server printed last is read first.
     child.on('exit', (code) => setTimeout(() => ((gone = `stopped with exit code ${code}`), wake()), 300));

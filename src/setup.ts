@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, extname, join, resolve } from 'node:path';
 import { openAudit } from './audit.ts';
 import { runnerPackages } from './configs.ts';
 import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
@@ -163,10 +163,31 @@ const BASE_ENV: Record<string, string[]> = {
 /** The sandbox's home folder for this server, kept between starts. */
 export const privateHomeOf = (s: Setup) => join(s.dir, 'sandbox', basename(s.pinsFile, '.json'));
 
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+
+/**
+ * `cmd /c <batch file> <args>` as one command line that cmd.exe cannot misread. Node quotes arguments for programs, not
+ * for cmd: `x&y` or `a"b&c` would run `y` or `c` as a command of their own. A batch file reads its arguments a second
+ * time (%*, %1), so each is escaped twice. Undefined when the line is not cmd starting a batch file: that is left as written.
+ * shortcut: the Windows sandbox builds its own command line and does not use this, check it before relying on both together
+ */
+export function batchLine(command: string, args: string[], path: string, exists: (f: string) => boolean = existsSync): { args: string[]; verbatim: true } | undefined {
+  const c = args.findIndex((a) => /^\/c$/i.test(a));
+  const target = args[c + 1];
+  if (!/^cmd(\.exe)?$/i.test(basename(command)) || c < 0 || !target || !args.slice(0, c).every((a) => a.startsWith('/'))) return undefined;
+  // What cmd would start: the first of .com, .exe, .bat, .cmd in each folder of PATH.
+  const found = extname(target) ? target : ['', ...path.split(delimiter)].flatMap((d) => ['.com', '.exe', '.bat', '.cmd'].map((e) => join(d, target + e))).find((f) => exists(f));
+  if (!found || !/\.(cmd|bat)$/i.test(found)) return undefined;
+  // cmd ends a command at a line break, whatever comes before it; there is no way to pass one.
+  if (args.slice(c + 1).some((a) => /[\r\n]/.test(a))) throw new Error('an argument of the server command holds a line break, which cmd cannot pass to a batch file; remove it or start the program without cmd');
+  const arg = (a: string) => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
+  return { args: ['/d', '/s', '/c', `"${[target.replace(CMD_META, '^$1'), ...args.slice(c + 2).map(arg)].join(' ')}"`], verbatim: true };
+}
+
 /** How to start the server: as given, or inside the sandbox when the policy asks for it. */
 export function launch(s: Setup, policy: Policy, env: Record<string, string>): Launch {
   const plain = { command: s.command!, args: s.commandArgs, env };
-  if (!policy.server.sandbox) return plain;
+  if (!policy.server.sandbox) return { ...plain, ...(s.penv.platform === 'win32' ? batchLine(plain.command, plain.args, env.PATH ?? env.Path ?? '') : {}) };
   const privateHome = privateHomeOf(s);
   return sandboxed(policy.server.sandbox, plain, { platform: s.penv.platform, home: s.penv.home, cwd: s.penv.cwd, own: [s.dir, s.policyFile], privateHome });
 }
