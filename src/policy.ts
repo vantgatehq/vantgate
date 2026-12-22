@@ -317,7 +317,10 @@ export function urlHostAllowed(value: string, hosts: readonly string[]): boolean
 }
 
 // Arguments that servers commonly pass to a command line (git, rg, ffmpeg, ...) as a path, ref or name.
-const OPTION_LIKE_ARG = /^(paths?|files?|filename|filepath|dir|directory|source|destination|target|root|repo|repository|branch|ref|refs|revision|rev|commit|tag|remote|name|base|head|contains|not_contains)$|(path|_dir|Dir|directory|_file|File|branch|Branch|_ref|Ref|_name|Name|_repo|Repo)$/;
+const OPTION_LIKE_ARG = /^(paths?|files?|filename|filepath|dir|directory|source|destination|target|root|repo|repository|branch|ref|refs|revision|rev|commit|tag|remote|name|base|head|contains|not_contains|model|profile|provider|engine|agent|user|username|host|hostname|package|config)$|(path|_dir|Dir|directory|_file|File|branch|Branch|_ref|Ref|_name|Name|_repo|Repo)$/;
+
+// Arguments that hold one word (a model, a branch, a revision): an option after a space is no part of such a value.
+const ONE_WORD_ARG = /^(model|profile|provider|engine|agent|branch|ref|revision|rev|commit|tag|remote|base|head)$|(_model|Model|branch|Branch|_ref|Ref)$/;
 
 /**
  * A path, ref or name argument that starts with "-": a server that hands it to a command line makes it an
@@ -331,6 +334,9 @@ function optionInjection(args: unknown, rule: ToolRule | undefined): string | un
     const values = typeof given === 'string' ? [given] : Array.isArray(given) ? given : [];
     if (values.some((v) => typeof v === 'string' && /^\s*-/.test(v)))
       return `argument "${key}" starts with "-", which a command-line tool would read as an option; set options: true for it in the policy if that is intended`;
+    // "gpt-5 --yolo", "main --upload-pack=...": a server that splits the value on spaces hands the rest to the program as options.
+    if (ONE_WORD_ARG.test(key) && values.some((v) => typeof v === 'string' && /\s--?[A-Za-z]/.test(v)))
+      return `argument "${key}" carries an option after a space ("-x" or "--x"), which a command-line tool would read as its own; set options: true for it in the policy if that is intended`;
   }
   return undefined;
 }

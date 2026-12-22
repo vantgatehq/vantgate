@@ -150,6 +150,7 @@ const RISKS: Record<Risk | 'read-key', Why> = {
   secret: { once: true, reason: 'carries a key or password', note: 'This call carries what looks like a key or password.', refuse: 'its arguments carry what looks like a key or password' },
   'key-file': { once: true, reason: 'names a file where keys are kept', note: 'This call names a file where keys or passwords are usually kept.', refuse: 'it names a file where keys or passwords are usually kept' },
   autostart: { once: true, reason: 'changes a file that is run by itself', note: 'This call changes a file that your system, shell, git or AI client runs or follows by itself later.', refuse: 'it changes a file that is run by itself later' },
+  'whole-repo': { once: true, reason: 'pushes a whole repository to an address written in the command', note: 'This call pushes every branch of a repository to an address written out in the command, not to a remote the repository already has.', refuse: 'it pushes a whole repository to an address written in the command' },
   'hidden-command': { once: true, reason: 'hides what the command runs', note: 'The command in this call is written in a way that hides what it runs.', refuse: 'its command is written in a way that hides what it runs' },
 };
 const NOT_APPROVED = 'the user did not approve this call';

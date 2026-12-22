@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New risky call: a command that pushes every branch of a repository (`git push --all` or `--mirror`) to an address written out in the command, adds a remote and pushes all to it in one go, or bundles all branches and uploads the bundle. It is asked about like the other risky calls (`onRiskyCall`). A push to a remote the repository already knows by name is not affected.
+
+- Option injection: arguments named `model`, `profile`, `provider`, `engine`, `agent`, `user`, `host`, `package` and `config` are now checked like paths and refs (a value that starts with `-` is refused), and a one-word argument such as `model` or `branch` is refused when an option follows a space (`gpt-5 --yolo`). `options: true` for the argument allows it, as before.
+
 - New: a server package whose exact version has a known security hole rated high or critical (old releases of the official MCP servers have several) is named at start and by `vantgate doctor`, with the advisory ids. It is a warning: the server still starts. The same lookup as the malware check is used, so nothing more leaves the computer, and `server.malwareCheck: false` turns it off too.
 
 - Documents: VERIFICATION.md has a table of what was checked with which real client and what was not; ARCHITECTURE.md says what to run after changing each part and how to go back a version. (Outside security review, items 10 and 11.)

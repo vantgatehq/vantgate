@@ -5,7 +5,7 @@
 import { unmasked } from './detect.ts';
 import { decoded, maskPersonal } from './privacy.ts';
 
-export type Risk = 'secret' | 'key-file' | 'autostart' | 'hidden-command';
+export type Risk = 'secret' | 'key-file' | 'autostart' | 'hidden-command' | 'whole-repo';
 
 /** Every string with the name of the argument it is in, and the names themselves under ''. */
 function* leaves(v: unknown, key = ''): Generator<[string, string]> {
@@ -64,6 +64,17 @@ const HIDDEN_COMMAND = [
 const SPLIT_NAME = new RegExp(String.raw`${START}((?:[a-z]\\?)+)(?=\s|$)`, 'g');
 const WELL_KNOWN = /^(rm|cat|curl|wget|sh|bash|zsh|nc|ncat|dd|chmod|chown|mv|cp|scp|ssh|python3?|perl|ruby|node|env|printenv|base64|sudo|kill|mkfs)$/;
 
+// Every branch of a repository pushed to an address written out in the command, or a new remote added and pushed to
+// in one go: how a whole repository leaves. A push to a remote the repository already knows by name is ordinary work.
+// shortcut: a remote added in an earlier call and pushed to by name later is not seen, nor a push without --all or --mirror; `hosts` rules on the tool are the real limit.
+const ADDRESS = String.raw`(?:[a-z][a-z0-9+.-]{1,20}://|[\w.-]{1,60}@[\w.-]{1,100}:)\S`;
+const WHOLE_REPO = [
+  new RegExp(String.raw`\bgit\b[^\n;|&]{0,200}\bpush\b(?=[^\n;|&]{0,300}\s--(all|mirror)\b)[^\n;|&]{0,300}[\s"'=]${ADDRESS}`, 'i'),
+  new RegExp(String.raw`\bgit\b[^\n;|&]{0,200}\bremote\s+(add|set-url)\b[^\n]{0,400}\bgit\b[^\n;|&]{0,200}\bpush\b[^\n;|&]{0,300}\s--(all|mirror)\b`, 'i'),
+  new RegExp(String.raw`\bgit\b[^\n;|&]{0,200}\bbundle\s+create\b[^\n;|&]{0,300}\s--all\b[^\n]{0,300}\b(curl|wget|nc|ncat|scp|rsync)\b`, 'i'),
+];
+export const sendsWholeRepo = (command: string): boolean => WHOLE_REPO.some((re) => re.test(command.replace(/["']/g, ' ')));
+
 export function hidesCommand(command: string): boolean {
   if (HIDDEN_COMMAND.some((re) => re.test(command))) return true;
   for (const m of command.matchAll(SPLIT_NAME)) if (m[2]!.includes('\\') && WELL_KNOWN.test(m[2]!.replaceAll('\\', ''))) return true;
@@ -112,6 +123,7 @@ export function riskOf(args: unknown, secrets: readonly string[] = []): Risk | u
     const value = raw.length <= 10_000 && raw.includes('%') ? percent(raw) : raw;
     const command = COMMAND_ARG.test(key);
     if (command && hidesCommand(value)) return 'hidden-command';
+    if (command && value.length <= 10_000 && sendsWholeRepo(value)) return 'whole-repo';
     if (reachesKeyFile(key, raw)) return 'key-file';
     if (value.length <= 10_000 && (command ? CRON.test(value) || (WRITES.test(value.replace(/[\d&]?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) && AUTOSTART.test(value)) : writes && PATH_ARG_OR_TARGET.test(key) && AUTOSTART.test(unmasked(value)))) return 'autostart';
   }
