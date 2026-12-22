@@ -35,6 +35,18 @@ export function passEnv(policyText: string, names: string[]): string {
 const onPath = (name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
   (env.PATH ?? env.Path ?? '').split(delimiter).some((d) => d && (platform === 'win32' ? ['.cmd', '.exe'] : ['']).some((ext) => existsSync(join(d, name + ext))));
 
+const NETWORK = /^((https?|all|no)_proxy|node_extra_ca_certs|ssl_cert_(file|dir)|requests_ca_bundle)$/i;
+
+/**
+ * The variables that say how this computer reaches the network. A server started through npx or uvx downloads itself
+ * first, so without them it never answers behind a company proxy. `held`: proxy addresses with a user name or password in them.
+ */
+export function networkEnv(env: NodeJS.ProcessEnv): { pass: string[]; held: string[] } {
+  const set = Object.keys(env).filter((n) => env[n] && NETWORK.test(n)).sort();
+  const held = set.filter((n) => /^(https?|all)_proxy$/i.test(n) && env[n]!.includes('@'));
+  return { pass: set.filter((n) => !held.includes(n)), held };
+}
+
 /** Writes through a symbolic link, keeps the file's mode, and never leaves half a file behind. */
 function replaceFile(file: string, text: string, mode?: number) {
   const target = existsSync(file) ? realpathSync(file) : file;
@@ -90,13 +102,17 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
   // The policy goes first: a client that starts vantgate without one gets no server at all.
   let policy: string | undefined;
   if (!undo && (jobs.length || envNames.size)) {
+    const { pass, held } = networkEnv(env);
+    for (const n of pass) envNames.add(n);
     const fresh = !existsSync(s.policyFile);
     const now = fresh ? setLearning(NEW_POLICY, new Date(Date.now() + days * 864e5)) : readFileSync(s.policyFile, 'utf8');
     const next = passEnv(now, [...envNames].sort());
     if (fresh || next !== now) policy = next;
     lines.push(`${s.policyFile}`);
-    if (fresh) lines.push(`  ${write ? 'created' : 'would be created'}, in learning mode for ${days} days: tools are allowed and logged, every other protection is on`);
+    if (fresh) lines.push(`  ${write ? 'created' : 'would be created'}, in learning mode for ${days} days: tools are allowed and logged, every other protection is on${next === now ? '' : `; your servers get the environment variables they need: ${[...envNames].sort().join(', ')}`}`);
     else lines.push(next === now ? '  your policy is kept as it is' : `  ${write ? 'now passes' : 'would also pass'} the environment variables your servers use: ${[...envNames].sort().join(', ')}`);
+    const kept = held.filter((n) => !parsePolicy(next).server.env.includes(n));
+    if (kept.length) lines.push(`  not passed on, because the address holds a user name or password: ${kept.join(', ')}. A server that has to download something needs it; to allow that, add the name to server.env in this file`);
     if (!fresh && parsePolicy(now).learnUntil === undefined && parsePolicy(now).default === 'deny') lines.push('  it blocks tools it does not list; to learn them from use: vantgate learn --start');
   }
   if (!write) {

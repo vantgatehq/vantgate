@@ -9,6 +9,7 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Tokens } from './oauth.ts';
 import { argumentText, headerParams } from './xheaders.ts';
 
@@ -166,8 +167,20 @@ export async function readLimited(body: ReadableStream<Uint8Array>, max: number)
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** Splits an SSE byte stream into the data of each event. */
-async function* sseEvents(body: ReadableStream<Uint8Array>, max: number): AsyncGenerator<string> {
+class TooLarge extends Error {}
+
+/** Where a stream of the 2025-11-25 binding can be taken up again: the last event id, and the wait the server asked for. */
+interface Place {
+  id?: string;
+  waitMs: number;
+}
+const RETRY_MS = 1000;
+const MAX_RETRY_MS = 60_000;
+/** How often one answer's stream is taken up again before the call counts as failed. */
+const MAX_RESUMES = 50;
+
+/** Splits an SSE byte stream into the data of each event, and notes in `place` how to go on after a break. */
+async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?: Place): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let buf = '';
   let data: string[] = [];
@@ -176,24 +189,29 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number): AsyncG
     const end = /\r\n|\r|\n/g;
     end.lastIndex = buf.length; // what is left from the last chunk has no line end in it
     buf += decoder.decode(chunk, { stream: true });
-    if (buf.length + size > max) throw new Error('an SSE event is larger than the message limit');
+    if (buf.length + size > max) throw new TooLarge('an SSE event is larger than the message limit');
     let start = 0;
     for (let m = end.exec(buf); m; m = end.exec(buf)) {
       const line = buf.slice(start, m.index);
       start = end.lastIndex;
       if (line === '') {
-        if (data.length) yield data.join('\n');
+        // An event without data only carries an id to go on from.
+        if (data.some(Boolean)) yield data.join('\n');
         data = [];
         size = 0;
       } else if (line.startsWith('data:')) {
         data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
         size += line.length;
+      } else if (place && /^id: ?[\x21-\x7e]{1,1024}$/.test(line)) {
+        place.id = line.replace(/^id: ?/, '');
+      } else if (place && /^retry: ?\d{1,9}$/.test(line)) {
+        place.waitMs = Math.min(Number(line.replace(/^retry: ?/, '')), MAX_RETRY_MS);
       }
-      // event:, id:, retry: and comments are ignored: there is no resumption in this binding.
+      // event: and comments are ignored.
     }
     buf = buf.slice(start);
   }
-  if (data.length) yield data.join('\n');
+  if (data.some(Boolean)) yield data.join('\n');
 }
 
 export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageBytes, fetch: givenFetch, allowPrivateNetwork = false, lookup = systemLookup, tokens }: HttpOptions): HttpUpstream {
@@ -206,9 +224,63 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
     const tools = isObj(answer) && isObj(answer.result) && Array.isArray(answer.result.tools) ? answer.result.tools : [];
     for (const t of tools) if (isObj(t) && typeof t.name === 'string') mirrored.set(t.name, headerParams(t.inputSchema) ?? []);
   };
+  /** The protocol version from the answer to initialize; every later request names it. */
+  const agree = (answer: unknown) => {
+    if (isObj(answer) && isObj(answer.result) && typeof answer.result.protocolVersion === 'string') legacyVersion = answer.result.protocolVersion;
+  };
   const errorFor = (id: unknown, message: string) => {
     if (id !== undefined) onMessage(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message } }));
   };
+
+  /** The GET stream of the 2025-11-25 binding: from the start, or from an event id. Undefined when the server has none. */
+  async function getStream(place: Place, signal: AbortSignal): Promise<ReadableStream<Uint8Array> | undefined> {
+    if (await addressProblem(url, allowPrivateNetwork, lookup)) return undefined;
+    const get = (token?: string) =>
+      doFetch(url, {
+        headers: {
+          ...headers,
+          Accept: 'text/event-stream',
+          ...(legacyVersion && { 'MCP-Protocol-Version': legacyVersion }),
+          ...(session && { 'Mcp-Session-Id': session }),
+          ...(place.id !== undefined && { 'Last-Event-ID': place.id }),
+          ...(token && { Authorization: `Bearer ${token}` }),
+        },
+        redirect: 'error',
+        signal,
+      });
+    const token = await tokens?.get();
+    let res = await get(token);
+    if (res.status === 401 && token) {
+      const newer = await tokens!.renew(token);
+      if (newer && newer !== token) {
+        void res.body?.cancel().catch(() => {});
+        res = await get(newer);
+      }
+    }
+    if (res.ok && res.body && (res.headers.get('content-type') ?? '').includes('text/event-stream')) return res.body;
+    void res.body?.cancel().catch(() => {});
+    return undefined;
+  }
+
+  const listening = new AbortController();
+  /** What the server sends on its own (a changed tool list, a question outside a call) comes on a GET stream, open for the whole session. */
+  async function listen(): Promise<void> {
+    const place: Place = { waitMs: RETRY_MS };
+    let wait = 0;
+    while (!listening.signal.aborted) {
+      const began = Date.now();
+      try {
+        const body = await getStream(place, listening.signal);
+        if (!body) return; // most servers have none and answer 405
+        for await (const event of sseEvents(body, maxMessageBytes, place)) onMessage(event);
+      } catch {
+        // broken off: taken up again below
+      }
+      // A stream that ends at once every time is asked for less and less often.
+      wait = Math.min(Math.max(place.waitMs, RETRY_MS, Date.now() - began > MAX_RETRY_MS ? 0 : wait * 2), MAX_RETRY_MS);
+      await sleep(wait, undefined, { signal: listening.signal, ref: false }).catch(() => {});
+    }
+  }
 
   async function post(line: string, again = false): Promise<void> {
     const msg = JSON.parse(line) as Json;
@@ -269,16 +341,32 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       const sid = res.headers.get('mcp-session-id');
       if (method === 'initialize' && sid) session = sid;
       const type = res.headers.get('content-type') ?? '';
+      if (method === 'notifications/initialized' && res.ok && legacyVersion) void listen();
       if (res.status === 202 || (res.ok && !res.body)) return;
       if (type.includes('text/event-stream') && res.body) {
         let answered = false;
-        for await (const event of sseEvents(res.body, maxMessageBytes)) {
-          const m = tryJson(event);
-          if (method === 'tools/list') learn(m);
-          answered ||= isObj(m) && !('method' in m) && m.id === id;
-          onMessage(event);
+        const place: Place = { waitMs: RETRY_MS };
+        let body: ReadableStream<Uint8Array> | undefined = res.body;
+        for (let resumed = 0; body; resumed++) {
+          try {
+            for await (const event of sseEvents(body, maxMessageBytes, place)) {
+              const m = tryJson(event);
+              if (method === 'tools/list') learn(m);
+              if (method === 'initialize') agree(m);
+              answered ||= isObj(m) && !('method' in m) && m.id === id;
+              onMessage(event);
+              // A stream taken up again may stay open after the answer.
+              if (answered && resumed) break;
+            }
+          } catch (e) {
+            if (abort.signal.aborted || place.id === undefined || e instanceof TooLarge) throw e;
+          }
+          // A server of the 2025-11-25 binding may close the stream before it answers and let us come back for the rest.
+          if (answered || id === undefined || !legacyVersion || place.id === undefined || resumed >= MAX_RESUMES) break;
+          await sleep(place.waitMs, undefined, { signal: abort.signal, ref: false });
+          body = await getStream(place, abort.signal);
         }
-        // Streams cannot be resumed: without this the client would wait until the time limit.
+        // Without this the client would wait until the time limit.
         if (!answered) errorFor(id, 'the server closed the connection before it answered');
         return;
       }
@@ -311,7 +399,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
         if (method === 'tools/list') learn(parsed);
         // An HTTP error may carry a JSON-RPC error without an id; it answers this request, so give it the id.
         if (id !== undefined && isObj(parsed.error) && (parsed.id === undefined || parsed.id === null)) text = JSON.stringify({ ...parsed, id });
-        if (method === 'initialize' && isObj(parsed.result) && typeof parsed.result.protocolVersion === 'string') legacyVersion = parsed.result.protocolVersion;
+        if (method === 'initialize') agree(parsed);
         onMessage(text);
       } else errorFor(id, `the server answered HTTP ${res.status}`);
       if (res.status === 404 && session) session = undefined; // the old binding: the session expired
@@ -328,6 +416,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       void post(line);
     },
     async close() {
+      listening.abort();
       for (const a of open.values()) a.abort();
       if (session) {
         const token = await tokens?.get().catch(() => undefined);

@@ -6,7 +6,7 @@ import { delimiter, dirname, join, parse } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { unwrapConfig, userFiles, wrapConfig } from '../src/configs.ts';
-import { passEnv } from '../src/onboard.ts';
+import { networkEnv, passEnv } from '../src/onboard.ts';
 import { parsePolicy } from '../src/policy.ts';
 import { locationProblems, resolveSetup, stopTree } from '../src/setup.ts';
 
@@ -26,6 +26,7 @@ function account() {
   }
   const state = join(home, 'state');
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'), VANTGATE_HOME: state };
+  for (const n of [...networkEnv(env).pass, ...networkEnv(env).held]) delete env[n]; // the test machine's own network
   const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path')!;
   env[pathKey] = bin + delimiter + env[pathKey];
   const [claude, desktop, cursor, , windsurf] = userFiles(home, process.platform, env) as [string, string, string, string, string];
@@ -236,4 +237,20 @@ test('stop: on Windows the program a launcher started is stopped too, not only t
   stopTree(child);
   for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(alive(), false, 'the real server is gone');
+});
+
+test('setup: behind a company proxy the servers are told how to reach the network, but not a proxy password', () => {
+  assert.deepEqual(networkEnv({ HTTPS_PROXY: 'http://proxy.corp:8080', http_proxy: 'http://me:pw@proxy.corp:8080', no_proxy: 'localhost', NODE_EXTRA_CA_CERTS: '/ca.pem', ALL_PROXY: '', PATH: '/bin', MY_PROXY: 'x' }), { pass: ['HTTPS_PROXY', 'NODE_EXTRA_CA_CERTS', 'no_proxy'], held: ['http_proxy'] });
+  const a = account();
+  writeFileSync(a.claude, JSON.stringify({ mcpServers: { files: { command: 'npx', args: ['-y', 'some-server@1.0.0'] } } }));
+  a.env.HTTPS_PROXY = 'http://proxy.corp:8080';
+  a.env.ALL_PROXY = 'http://me:not-to-print@proxy.corp:8080';
+  assert.match(a.run('setup').out, /would be created.*your servers get the environment variables they need: HTTPS_PROXY/);
+  const r = a.run('setup', '--write');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /not passed on, because the address holds a user name or password: ALL_PROXY/);
+  assert.doesNotMatch(r.out, /not-to-print/);
+  const policy = readFileSync(join(a.state, 'policy.yaml'), 'utf8');
+  assert.deepEqual(parsePolicy(policy).server.env, ['HTTPS_PROXY']);
+  assert.doesNotMatch(policy, /proxy\.corp/, 'names only, no values');
 });

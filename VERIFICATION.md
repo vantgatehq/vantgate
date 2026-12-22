@@ -436,7 +436,21 @@ The two warnings that remain:
 - `auth/basic-cimd`: Vantgate does not use a Client ID Metadata Document as its client id. It
   registers itself with the login server, or takes `--client-id`. A known limit.
 
-Last run on Linux in CI (commit fc5f242). It has not been run on Windows or macOS.
+Since 0.1.12 `vantgate login` stores nothing where there is no keystore, so on a machine without one the
+script's logins failed until it passed `--plain-file`. With that, and run for the older protocol
+versions for the first time (Linux, Node 22, 2026-12-22):
+
+| `--spec-version` | Passed | Failed | Warnings |
+|---|---|---|---|
+| 2026-07-28 | 405 | 0 | 2 |
+| 2025-11-25, before | 252 | 7 | 1 |
+| 2025-11-25, after | 260 | 0 | 1 |
+| 2025-06-18 | 60 | 0 | 0 |
+
+One of the 7 was a stream Vantgate did not take up again. The other six needed two things: the GET stream
+Vantgate did not open, and a script that says it can answer questions and gives back the defaults.
+CI runs the first two versions on every push and fails on anything but the warnings listed in
+`scripts/conformance-expected.yml`. The tests have not been run on Windows or macOS.
 
 ## Time added to a tool call (2026-12-22)
 
@@ -493,6 +507,7 @@ inherits nothing until it is checked again.
 | Windows 11 | Claude Code 2.1.353 | `@modelcontextprotocol/server-filesystem@2.5.0` (npx) | 0.1.9 | suite passed | Done by hand once: setup, read, a blocked hidden instruction, activity | 2026-12-22. One server, one session |
 | Windows 11 | none (our test client, a real login in the browser) | Notion hosted server (remote) | 0.1.10 | suite passed | Login stored, 64 tools listed, 30 read-only searches passed | 2026-12-22. No real client; read-only; a nearly empty workspace |
 | Windows 11 | none (our test client) | The same filesystem server | 0.1.11 | same tools and same reply as without Vantgate | not done | 2026-12-22 |
+| Linux | Claude Code 2.1.356 (`claude mcp list`: starts the server and connects) | `@modelcontextprotocol/server-filesystem@2.5.0` (npx, behind a network proxy) | main after 0.1.12, installed from the packed file into an empty home folder | suite passed | Setup, connect, doctor, undo. Reading an ordinary file and one with a hidden instruction with our test client: the first passed, the second was held back | 2026-12-22. No model was used |
 | Linux (CI) | none (our test client) | Ten real servers (`scripts/compat.mjs`) | 0.1.11 | same tools and same replies as without Vantgate | not done | 2026-12-22. No real client |
 | Linux, macOS, Windows (CI) | none (official conformance tool) | Its own | 0.1.11 | see "Official MCP conformance tests" | not done | 2026-12-22 |
 | any | Claude Desktop, Cursor, VS Code, Gemini CLI, Windsurf | any | any | config files are written and read back in tests | **not done** | Not verified |

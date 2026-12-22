@@ -39,10 +39,10 @@ async function vantgate(...args) {
 }
 async function login() {
   const id = ctx.client_id ? ['--client-id', ctx.client_id] : [];
-  let r = await vantgate('login', '--no-open', ...id);
+  let r = await vantgate('login', '--no-open', '--plain-file', ...id);
   if (/the login server changed/.test(r.out)) {
     await vantgate('logout');
-    r = await vantgate('login', '--no-open', ...id);
+    r = await vantgate('login', '--no-open', '--plain-file', ...id);
   }
   return r.code;
 }
@@ -59,6 +59,9 @@ function sample(tool, name, schema, tools) {
   return 'x';
 }
 
+/** What a form gives back when the user changes nothing. */
+const defaults = (schema) => Object.fromEntries(Object.entries(schema?.properties ?? {}).flatMap(([k, v]) => (v.default === undefined ? [] : [[k, v.default]])));
+
 /** One session through the proxy: lists the tools and calls each. True when Vantgate said a new login is needed. */
 async function session() {
   const p = spawn(process.execPath, [CLI, '--dir', dir, '--url', url], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -66,7 +69,7 @@ async function session() {
   createInterface({ input: p.stdout }).on('line', (l) => {
     const m = JSON.parse(l);
     if (m.id !== undefined && waiting.has(m.id) && !m.method) waiting.get(m.id)(m);
-    else if (m.method === 'elicitation/create') p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { action: 'accept', content: {} } }) + '\n');
+    else if (m.method === 'elicitation/create') p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { action: 'accept', content: defaults(m.params?.requestedSchema) } }) + '\n');
   });
   let id = 0;
   const meta = { 'io.modelcontextprotocol/protocolVersion': V, 'io.modelcontextprotocol/clientInfo': { name: 'x', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} };
@@ -78,7 +81,7 @@ async function session() {
       p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n');
     });
   if (V < '2026') {
-    await ask('initialize', { protocolVersion: V, capabilities: {}, clientInfo: { name: 'x', version: '1' } });
+    await ask('initialize', { protocolVersion: V, capabilities: { elicitation: { form: { applyDefaults: true } } }, clientInfo: { name: 'x', version: '1' } });
     p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   }
   const replies = [await ask('tools/list')];

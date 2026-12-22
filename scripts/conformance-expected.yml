@@ -1,0 +1,4 @@
+# Scenarios of the conformance tests that end with a warning, and why (see VERIFICATION.md).
+client:
+  - request-metadata # choosing another protocol version is the client's job; the test script does not
+  - auth/basic-cimd # no Client ID Metadata Document: vantgate registers itself, or takes --client-id

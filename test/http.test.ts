@@ -26,6 +26,7 @@ function fakeServer(legacy: boolean) {
       seen.push({ method: 'DELETE', headers: req.headers });
       return res.writeHead(200).end();
     }
+    if (req.method === 'GET') return res.writeHead(405).end();
     let body = '';
     for await (const c of req) body += c;
     const msg = JSON.parse(body);
@@ -295,4 +296,70 @@ test('http: an error without an id and a stream that breaks off both answer the 
   assert.deepEqual((await s.ask(1, 'server/discover')).error.data.supported, ['2025-11-25']);
   assert.match((await s.ask(2, 'tools/call', { name: 'a', arguments: {} })).error.message, /closed the connection/);
   s.close();
+});
+
+test('http: a 2025-11-25 server may close the stream of a call and hand the answer over later, and send news on its own stream', async () => {
+  const posts: string[] = [];
+  const gets: IncomingMessage['headers'][] = [];
+  const versions = new Set<unknown>();
+  let news: import('node:http').ServerResponse | undefined;
+  const server = createServer(async (req, res) => {
+    const sse = (text: string) => res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 's' }).write(text);
+    if (req.method === 'DELETE') return res.writeHead(200).end();
+    if (req.method === 'GET') {
+      gets.push(req.headers);
+      const last = req.headers['last-event-id'];
+      if (last === undefined) return (news = res), sse(': hello\n\n');
+      if (last === 'forever') return sse('id: forever\nretry: 0\n\n'), res.end();
+      // The first time there is still nothing, only a newer place to go on from. The last stream stays open.
+      if (last === 'a') return sse('id: b\nretry: 5\ndata: \n\n'), res.end();
+      return sse(`id: c\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: 'late' }] } })}\n\n`);
+    }
+    let body = '';
+    for await (const c of req) body += c;
+    const msg = JSON.parse(body);
+    posts.push(msg.method);
+    if (msg.method !== 'initialize') versions.add(req.headers['mcp-protocol-version']);
+    if (msg.id === undefined) return res.writeHead(202).end();
+    // The answer to initialize comes as a stream too, as the official SDK sends it.
+    if (msg.method === 'initialize') return sse(`data: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-11-25', capabilities: {} } })}\n\n`), res.end();
+    sse(msg.params.name === 'endless' ? 'id: forever\nretry: 0\n\n' : msg.params.name === 'slow' ? 'id: a\nretry: 5\ndata: \n\n' : ': no id\n\n');
+    res.end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const got: any[] = [];
+  let wake = () => {};
+  const up = createHttpUpstream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, maxMessageBytes: 1e6, onMessage: (t) => (got.push(JSON.parse(t)), wake()) });
+  const until = async (match: (m: any) => boolean) => {
+    while (!got.some(match)) await new Promise<void>((ok) => (wake = ok));
+    return got.find(match);
+  };
+  const call = (id: number, name: string) => up.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } }));
+
+  up.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } }));
+  await until((m) => m.id === 1);
+  call(2, 'slow');
+  assert.equal((await until((m) => m.id === 2)).result.content[0].text, 'late');
+  assert.deepEqual(gets.map((h) => h['last-event-id']), ['a', 'b']);
+  assert.equal(gets[0]!['mcp-session-id'], 's');
+  assert.equal(got.length, 2, 'an event that only carries an id is not a message');
+
+  up.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+  while (!news) await new Promise((ok) => setTimeout(ok, 5));
+  news.write(`data: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\n`);
+  await until((m) => m.method === 'notifications/tools/list_changed');
+
+  // Without an event id there is nothing to go on from, and a server that never answers is given up on.
+  call(3, 'broken');
+  assert.match((await until((m) => m.id === 3)).error.message, /closed the connection/);
+  gets.length = 0;
+  call(4, 'endless');
+  assert.match((await until((m) => m.id === 4)).error.message, /closed the connection/);
+  assert.equal(gets.length, 50);
+  assert.deepEqual(posts.filter((m) => m === 'tools/call').length, 3, 'a call is never sent twice');
+  assert.deepEqual([...versions], ['2025-11-25']);
+  await up.close();
+  server.closeAllConnections();
+  server.close();
 });
