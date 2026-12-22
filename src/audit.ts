@@ -106,8 +106,8 @@ export function openAudit(file: string, maxBytes = MAX_BYTES): (entry: Record<st
         }
       }
       const line = JSON.stringify({ ts: new Date().toISOString(), ...entry, prev });
-      appendFileSync(file, line + '\n');
-      writeFileSync(head, JSON.stringify({ lines: count + 1, last: sha(line) }) + '\n');
+      appendFileSync(file, line + '\n', { mode: 0o600 });
+      writeFileSync(head, JSON.stringify({ lines: count + 1, last: sha(line) }) + '\n', { mode: 0o600 });
     });
 }
 

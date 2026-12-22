@@ -41,7 +41,7 @@ import { openPins, otherServersTools, printable } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
-import { childEnv, CMD, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
+import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code and Cline configs behind vantgate; without --write it only shows what it would do)
@@ -143,6 +143,13 @@ if (sub === 'probe') {
   process.exit(report.failed ? 1 : 0);
 }
 const setup = resolveSetup(args.values, args.positionals);
+if (sub !== 'doctor') {
+  try {
+    closeStateDir(setup.dir);
+  } catch (e) {
+    fail((e as Error).message);
+  }
+}
 
 if (sub === 'init') {
   // A starting policy in the state folder; an existing one is never overwritten.

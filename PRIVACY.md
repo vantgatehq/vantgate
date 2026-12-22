@@ -18,7 +18,7 @@ Vantgate runs on your computer, between your MCP client and one MCP server. It h
 | Bug records | `bugs.sqlite` | When Vantgate itself fails: the error type, the message with quoted text and long tokens removed, shortened stack lines, a count | Paths, arguments, results, environment | Until you delete it |
 | Decoy keys | `sandbox/<name>/` | Random keys that work nowhere, placed in the sandbox's home folder | Any real key | Until you delete the folder |
 
-The state folder is created for your user only (mode `0700`; on Windows it is under your profile). Another program that runs as you can read it. A proxy cannot protect against that.
+The state folder is created for your user only (mode `0700`; on Windows it is under your profile). A folder you made yourself is closed to other accounts at the next `vantgate` command, and refused when something in it belongs to another account; on Windows, a folder outside your profile (`--dir`) keeps the access rules it has. Another program that runs as you can read it. A proxy cannot protect against that.
 
 ## What leaves your computer
 

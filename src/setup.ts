@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { openAudit } from './audit.ts';
@@ -215,6 +215,39 @@ export function proxyHint(policy: Policy, env: NodeJS.ProcessEnv): string | unde
   if (!names.length) return undefined;
   const all = [...names, ...Object.keys(env).filter((n) => /^no_proxy$/i.test(n) && !policy.server.env.includes(n))].sort();
   return `this computer reaches the network through a proxy (${names.sort().join(', ')}), and the server is not told about it; if the server has to download or reach something, add these names to server.env in the policy: ${all.join(', ')}`;
+}
+
+/** What in the state folder belongs to another account of this computer: that account could set the policy or hide a warning. */
+export function foreignState(dir: string, uid = process.getuid?.()): string | undefined {
+  // Windows folders inherit the access rules of the profile. root may use a folder of the user it works for (sudo, a container volume).
+  if (!uid || !existsSync(dir)) return;
+  const names = isInside(homedir(), realPath(dir), process.platform) ? [] : readdirSync(dir).map((n) => join(dir, n));
+  for (const f of [dir, ...names]) {
+    const owner = (f === dir ? statSync(f) : lstatSync(f, { throwIfNoEntry: false }))?.uid;
+    if (owner !== undefined && owner !== uid && owner !== 0) return `${f} belongs to another account of this computer (uid ${owner}), which could change what vantgate allows; delete it or use another state folder (--dir)`;
+  }
+}
+
+/** The mode a state folder should have. New ones are made with 0700; one made by hand (mkdir, umask 002) can be open to other accounts. */
+export function closedMode(dir: string, uid = process.getuid?.()): { now: number; want: number } | undefined {
+  if (uid === undefined || !existsSync(dir)) return;
+  const now = statSync(dir).mode & 0o7777;
+  // Others may need to read a home folder, or a system folder root was pointed at; nobody else needs to write there.
+  const shared = isInside(homedir(), realPath(dir), process.platform) || (uid === 0 && !existsSync(join(dir, 'policy.yaml')));
+  return { now, want: now & 0o1000 ? now : now & (shared ? ~0o022 : ~0o077) };
+}
+
+/** Closes an existing state folder to the other accounts, before anything in it is read. Throws when it is not the user's own. */
+export function closeStateDir(dir: string): void {
+  const foreign = foreignState(dir);
+  if (foreign) throw new Error(foreign);
+  const m = closedMode(dir);
+  if (!m || m.now === m.want) return;
+  try {
+    chmodSync(dir, m.want);
+  } catch {
+    // Not ours to change (a root-owned volume) or a disk without modes: `vantgate doctor` says so.
+  }
 }
 
 /** `vantgate stop` and `vantgate resume`: every running proxy looks at this file before each message, so it works at once. */

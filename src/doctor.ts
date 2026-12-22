@@ -13,7 +13,7 @@ import { hiddenArguments } from './sandbox.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { loginIsEncrypted, openTokens } from './oauth.ts';
 import { learningNotice } from './learn.ts';
-import { childEnv, launch, loadSecrets, locationProblems, proxyHint, type Setup, stopTree } from './setup.ts';
+import { childEnv, closedMode, foreignState, launch, loadSecrets, locationProblems, proxyHint, type Setup, stopTree } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
 /** The release of the `vantgate` that client configs call by name, when it is not this one. */
@@ -60,6 +60,11 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   const problems = locationProblems(s);
   for (const p of problems) say('fail', p);
   if (!problems.length) say('ok', 'policy and state are outside the project and outside the folders given to the server');
+  const foreign = foreignState(s.dir);
+  if (foreign) say('fail', foreign);
+  const mode = closedMode(s.dir);
+  if (mode && mode.now & 0o022) say('warn', `other accounts of this computer can write in ${s.dir}, so they could change the policy; run chmod 700 on it`);
+  else if (mode && mode.now & 0o044) say('warn', `other accounts of this computer can read ${s.dir} (policy, audit log, copies of changed files); run chmod 700 on it`);
 
   let policy: Policy | undefined;
   try {
