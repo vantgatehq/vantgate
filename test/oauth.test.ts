@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { addressProblem, pinnedFetch } from '../src/http.ts';
-import { type Keystore, seal, systemKeystore, unseal } from '../src/keystore.ts';
+import { type Keystore, keystoreWorks, seal, systemKeystore, unseal } from '../src/keystore.ts';
 import { discover, login, loginIsEncrypted, logout, openTokens, readLogin, resourceCovers } from '../src/oauth.ts';
 import { resolveSetup } from '../src/setup.ts';
 
@@ -286,7 +286,20 @@ test('cli: login and logout run end to end and never print the token', async () 
     const [code] = await once(p, 'close');
     return { code, out };
   };
-  const a = await cli('login', '--no-open');
+  // A machine without a keystore (a Linux runner without a keyring) refuses first, and stores a plain file only when told to.
+  const sealable = keystoreWorks(join(dir, 'x.json'), systemKeystore);
+  try {
+    if (!sealable) {
+      const refused = await cli('login', '--no-open');
+      assert.equal(refused.code, 1, refused.out);
+      assert.match(refused.out, /no working keystore.*--plain-file/);
+    }
+  } catch (e) {
+    s.close(); // or the open server keeps the test run from ending
+    throw e;
+  }
+  const a = await cli('login', '--no-open', ...(sealable ? [] : ['--plain-file']));
+  if (a.code !== 0) s.close();
   assert.equal(a.code, 0, a.out);
   assert.match(a.out, /logged in to 127\.0\.0\.1/);
   assert.doesNotMatch(a.out, /(access|refresh)-token/);
