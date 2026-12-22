@@ -168,10 +168,12 @@ function form(doFetch: typeof fetch, endpoint: string, client: Pick<Login, 'clie
 /** The parts of a token answer we keep. Throws on anything that is not a usable bearer token. */
 function readTokens(r: { status: number; body: Json | undefined }): Pick<Login, 'accessToken' | 'refreshToken' | 'expiresAt'> {
   const token = str(r.body?.access_token);
-  // RFC 6750 characters: the token goes into a header. Short ones could not be masked in replies.
-  if (r.status !== 200 || !token || !/^[A-Za-z0-9._~+/-]{8,}=*$/.test(token) || String(r.body!.token_type).toLowerCase() !== 'bearer') throw new Error(`the login server gave no usable token (HTTP ${r.status})`);
+  // The token goes into a header, so only visible ASCII (real servers use more than the RFC 6750 set, such as ':').
+  // Short ones could not be masked in replies. The reason names the fault, never the token.
+  const why = r.status !== 200 || !token ? 'none in the answer' : token.length < 8 ? 'too short' : !/^[\x21-\x7e]+$/.test(token) ? 'characters that cannot go into a header' : String(r.body!.token_type).toLowerCase() !== 'bearer' ? 'not a bearer token' : undefined;
+  if (why) throw new Error(`the login server gave no usable token (HTTP ${r.status}: ${why})`);
   const seconds = Number(r.body!.expires_in);
-  return { accessToken: token, refreshToken: str(r.body!.refresh_token), expiresAt: seconds > 0 ? Date.now() + seconds * 1000 : undefined };
+  return { accessToken: token!, refreshToken: str(r.body!.refresh_token), expiresAt: seconds > 0 ? Date.now() + seconds * 1000 : undefined };
 }
 
 const same = (a: string, b: string) => {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: `vantgate login` refused access tokens that contain characters such as `:`, so the login to some real servers failed with 'no usable token (HTTP 200)'. Any token of visible ASCII is taken now; the message says why a token is refused.
+
 - `vantgate setup` and `vantgate audit --user` also find the config of the Microsoft Store build of Claude Desktop (`%LOCALAPPDATA%\Claude-Data\<id>\claude_desktop_config.json`).
 
 - Fixed a false alarm: text such as "stops before answering; record the run" was held back as an injection, because "the run" was read as an order. Found when our own commit message was blocked in the real-server test.

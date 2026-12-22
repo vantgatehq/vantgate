@@ -400,4 +400,10 @@ What went wrong on the way, none of it in the checks themselves:
 - The filesystem server replaced the folder from its command line with the folder Claude Code was
   started in (the client's roots), so reads elsewhere were refused by the server.
 
-Not done yet: Claude Desktop, Cursor and VS Code, macOS and Linux clients, and a login to a real remote server.
+A login to a real remote server, the same day: Notion's hosted server (`https://mcp.notion.com/mcp`,
+"Notion MCP 1.2.0"). `vantgate login` of 0.1.9 failed twice with "no usable token (HTTP 200)": it
+took only tokens made of the RFC 6750 characters. With that fixed the login was stored, `doctor`
+listed the server's 64 tools, and through the proxy `initialize`, `tools/list` and four read-only
+calls answered in 3 seconds in all, none of them held back. Nothing was written to the workspace.
+
+Not done yet: Claude Desktop, Cursor and VS Code, macOS and Linux clients, and other remote servers.
