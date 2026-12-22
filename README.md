@@ -1,6 +1,8 @@
 # Vantgate
 
-**Beta (0.1.5).** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
+[![npm](https://img.shields.io/npm/v/vantgate)](https://www.npmjs.com/package/vantgate) [![ci](https://github.com/vantgatehq/vantgate/actions/workflows/ci.yml/badge.svg)](https://github.com/vantgatehq/vantgate/actions/workflows/ci.yml) [![vantgate audit](https://github.com/vantgatehq/vantgate/actions/workflows/audit.yml/badge.svg)](https://github.com/vantgatehq/vantgate/actions/workflows/audit.yml)
+
+**Beta.** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
 
 This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
 
@@ -253,6 +255,8 @@ steps:
   - uses: actions/checkout@v4
   - uses: vantgatehq/vantgate@v0.1.8
 ```
+
+To show the result in your README, use the status badge of that workflow (`https://github.com/<owner>/<repo>/actions/workflows/<file>.yml/badge.svg`). For a badge that also says what was found and when, the Action's output `badge` is a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file (`vantgate audit --badge` prints the same); publish it somewhere public, such as GitHub Pages, and point shields.io at it.
 
 `vantgate audit --sarif` writes the same as a file for other tools. `audit` exits with 1 when it finds something; with `--sarif`, only for the dangerous findings. It never prints the values of secrets it finds. To put every server in a config file behind Vantgate:
 

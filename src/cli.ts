@@ -15,7 +15,7 @@ import { startClassifier } from './classifier.ts';
 import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
 import { fingerprint, type Receipt, readReceipt, receiptText, signReceipt } from './receipt.ts';
-import { toSarif } from './sarif.ts';
+import { toBadge, toSarif } from './sarif.ts';
 import { auditSkills } from './skills.ts';
 import { startUi } from './ui.ts';
 import { activityText, summarize } from './activity.ts';
@@ -57,7 +57,7 @@ const USAGE = `usage:
   vantgate verify-log [--sign | --against <receipt>] [--dir <state dir>]   (--sign prints a signed receipt to keep elsewhere; --against checks the log with it)
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
-  vantgate audit [--user] [--sarif] [<project folder>]   (checks the MCP servers in client config files, and skills and rule files for hidden instructions)
+  vantgate audit [--user] [--sarif | --badge] [<project folder>]   (checks the MCP servers in client config files, and skills and rule files for hidden instructions)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
   vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules)
   vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
@@ -102,7 +102,7 @@ if (argv[0] === 'feedback') {
 const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
 }
@@ -272,6 +272,10 @@ if (sub === 'init') {
     files.push(...new Set(s.findings.map((f) => f.file)));
   }
   const checked = skills.reduce((n, s) => n + s.files.length, 0);
+  if (args.values.badge) {
+    process.stdout.write(JSON.stringify(toBadge(findings)) + '\n');
+    process.exit(0);
+  }
   if (args.values.sarif) {
     process.stdout.write(JSON.stringify(toSarif(findings, root, version), null, 2) + '\n');
     process.exit(findings.some((f) => f.level === 'fail') ? 1 : 0);

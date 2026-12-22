@@ -30,3 +30,11 @@ export function toSarif(findings: Finding[], root: string, version: string) {
     }],
   };
 }
+
+/** A shields.io endpoint badge (https://shields.io/badges/endpoint-badge) for the same findings, with the day of the check. */
+export function toBadge(findings: { level: string }[], day = new Date().toISOString().slice(0, 10)) {
+  const fails = findings.filter((f) => f.level === 'fail').length;
+  const warns = findings.filter((f) => f.level === 'warn').length;
+  const [message, color] = fails ? [`${fails} dangerous`, 'red'] : warns ? [`${warns} to check`, 'yellow'] : ['passed', 'brightgreen'];
+  return { schemaVersion: 1, label: 'vantgate audit', message: `${message} · ${day}`, color };
+}

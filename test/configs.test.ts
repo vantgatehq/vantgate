@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { toSarif } from '../src/sarif.ts';
+import { toBadge, toSarif } from '../src/sarif.ts';
 import { auditInstructions, auditSkills } from '../src/skills.ts';
 import { auditConfig, behindVantgate, parseConfig, serversIn, unpinnedPackage, wrapConfig } from '../src/configs.ts';
 import { suggestLimits } from '../src/doctor.ts';
@@ -198,6 +198,8 @@ test('audit: skills and rule files with hidden instructions, download-and-run or
 
 test('sarif: findings of the repository only, with their line, and no info entries', () => {
   const root = join(tmpdir(), 'repo');
+  assert.deepEqual(toBadge([], '2026-12-22'), { schemaVersion: 1, label: 'vantgate audit', message: 'passed · 2026-12-22', color: 'brightgreen' });
+  assert.deepEqual([toBadge([{ level: 'warn' }, { level: 'info' }]).color, toBadge([{ level: 'warn' }, { level: 'fail' }], 'x').message], ['yellow', '1 dangerous · x']);
   const s = toSarif([
     { file: join(root, '.claude', 'skills', 'my skill', 'SKILL.md'), level: 'fail', text: 'bad', line: 7 },
     { file: join(root, '.mcp.json'), server: 'x', level: 'warn', text: 'loose' },

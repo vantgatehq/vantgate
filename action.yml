@@ -14,6 +14,9 @@ outputs:
   sarif:
     description: The SARIF file with the findings
     value: ${{ steps.audit.outputs.sarif }}
+  badge:
+    description: A shields.io endpoint badge (JSON) with the result and the day of the check
+    value: ${{ steps.audit.outputs.badge }}
 runs:
   using: composite
   steps:
@@ -31,6 +34,8 @@ runs:
         node "$ACTION_PATH/src/cli.ts" audit "$AUDIT_PATH"
         node "$ACTION_PATH/src/cli.ts" audit --sarif "$AUDIT_PATH" > "$RUNNER_TEMP/vantgate.sarif"
         echo "code=$?" >> "$GITHUB_OUTPUT"
+        node "$ACTION_PATH/src/cli.ts" audit --badge "$AUDIT_PATH" > "$RUNNER_TEMP/vantgate-badge.json"
+        echo "badge=$RUNNER_TEMP/vantgate-badge.json" >> "$GITHUB_OUTPUT"
         echo "sarif=$RUNNER_TEMP/vantgate.sarif" >> "$GITHUB_OUTPUT"
       env:
         ACTION_PATH: ${{ github.action_path }}
