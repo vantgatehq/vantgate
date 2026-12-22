@@ -45,12 +45,16 @@ export function openChanges(stateDir: string, server: string, cwd = process.cwd(
   const seen = new Set<string>();
   return {
     session,
-    /** Copies what the call may change. Throws if a copy fails, so the call is not sent unprotected. */
-    backup(tool: string, args: unknown) {
+    /**
+     * Copies what the call may change. Throws if a copy fails, so the call is not sent unprotected.
+     * Returns how many paths it noted and how many of those have no copy (a folder, or a file over 20 MB).
+     */
+    backup(tool: string, args: unknown): { noted: number; notCopied: number } {
       const fresh = pathsIn(args)
         .map((p) => resolve(cwd, p))
         .filter((p) => !seen.has(p));
-      if (!fresh.length) return 0;
+      if (!fresh.length) return { noted: 0, notCopied: 0 };
+      let notCopied = 0;
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       for (const path of fresh) {
         const at = new Date().toISOString();
@@ -66,11 +70,12 @@ export function openChanges(stateDir: string, server: string, cwd = process.cwd(
             entry = { path, before: 'file', copy, tool, at };
           }
         }
+        if (entry.before === 'directory' || entry.before === 'too-large') notCopied++;
         manifest.entries.push(entry);
         seen.add(path);
       }
       writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
-      return fresh.length;
+      return { noted: fresh.length, notCopied };
     },
   };
 }

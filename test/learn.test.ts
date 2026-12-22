@@ -78,9 +78,10 @@ test('changes: a backup tool call is marked, its files are copied, and rollback 
   assert.equal(g.fromClient(call(8, 'read_file', { path: 'a.txt' })).backup, undefined);
   assert.deepEqual(pathsIn({ source: 'a', destination: 'b', paths: ['c', 1], content: 'd' }), ['a', 'b', 'c']);
 
+  assert.deepEqual(openChanges(tmp(), 'test-server', work).backup('write_file', { path: '.' }), { noted: 1, notCopied: 1 }, 'a folder is noted but has no copy, and that is said');
   const c = openChanges(state, 'test-server', work);
-  assert.equal(c.backup('write_file', { path: 'a.txt' }), 1);
-  assert.equal(c.backup('write_file', { path: 'a.txt' }), 0, 'the first copy in a session is the one kept');
+  assert.deepEqual(c.backup('write_file', { path: 'a.txt' }), { noted: 1, notCopied: 0 });
+  assert.equal(c.backup('write_file', { path: 'a.txt' }).noted, 0, 'the first copy in a session is the one kept');
   c.backup('move_file', { source: 'a.txt', destination: 'moved/b.txt' });
   c.backup('create_directory', { path: 'newdir' });
   // What the AI then does:

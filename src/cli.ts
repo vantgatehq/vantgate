@@ -639,8 +639,10 @@ async function runProxy() {
     }
     if (out.backup) {
       try {
-        const n = url ? 0 : changes!.backup(out.backup.tool, out.backup.args);
-        if (n) audit({ event: 'backup', tool: out.backup.tool, files: n, session: changes!.session });
+        const b = url ? { noted: 0, notCopied: 0 } : changes!.backup(out.backup.tool, out.backup.args);
+        // A path without a copy is said, so "the call worked" is not read as "there is a backup".
+        if (b.noted) audit({ event: 'backup', tool: out.backup.tool, files: b.noted - b.notCopied, notCopied: b.notCopied || undefined, session: changes!.session });
+        if (b.notCopied) console.error(`vantgate: ${b.notCopied} path(s) that ${out.backup.tool} names have no backup (a folder, or a file over 20 MB); "vantgate changes ${changes!.session}" lists them`);
         if (url) audit({ event: 'backup', tool: out.backup.tool, skipped: 'remote server' });
       } catch (e) {
         // Fail closed: a call the user asked to protect is not sent without its backup.

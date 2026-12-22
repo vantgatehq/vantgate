@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Backups: the audit entry of a backup now counts only the files that were really copied and names how many paths have no copy (a folder, or a file over 20 MB), and the proxy says so on stderr. Before, those paths were counted as backed up. (Outside security review, item 08.)
+
 - Audit log: the `start` entry now names the Vantgate version, a short hash of the policy file and whether learning mode is on. `vantgate report` says how many servers, versions and policies the period covers, how many calls passed only because of learning mode, and what the record cannot show (servers not behind Vantgate, who the person was). Older logs are read as before. (Outside security review, item 04.)
 
 - New page `PRIVACY.md`: every file Vantgate writes, what it holds and for how long, and every case in which something leaves the computer, with how to turn it off. (Outside security review, item 07.)
