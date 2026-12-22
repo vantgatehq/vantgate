@@ -170,7 +170,8 @@ test('askFor: tools the policy does not list are asked about by what the server 
     gate.fromServer(result(1, { tools }));
     return ['look', 'wipe', 'plain', 'listed', 'never-listed'].filter((name, i) => gate.fromClient(call(10 + i, name, {})).ask);
   };
-  assert.deepEqual(asked(''), []);
+  assert.deepEqual(asked(''), ['wipe'], 'by default only tools the server marks as destructive');
+  assert.deepEqual(asked('askFor: off\n'), []);
   assert.deepEqual(asked('askFor: destructive\n'), ['wipe', 'never-listed']);
   assert.deepEqual(asked('askFor: changes\n'), ['wipe', 'plain', 'never-listed']);
   assert.throws(() => parsePolicy('askFor: everything\n'), /askFor must be one of/);

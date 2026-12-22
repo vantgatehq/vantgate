@@ -20,6 +20,7 @@ onToolChange: block
 onRiskyCall: ask
 
 # 아래 tools에 없는 도구를 쓰기 전에 물어보기. destructive: 서버가 위험하다고 표시한 도구, changes: 읽기 전용 표시가 없는 도구 모두.
+# 적지 않으면 서버가 위험하다고 표시한 도구만 물어봅니다. 끄려면 off.
 # askFor: changes
 
 # 서버가 돌려주는 글에서 가릴 것: credentials(형식이 알려진 API 키·토큰·개인 키·URL 속 비밀번호),

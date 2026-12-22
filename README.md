@@ -306,7 +306,7 @@ You are asked about the same call once per session. Without a way to ask, the ca
 
 `confirm: true` on a tool makes Vantgate ask the user before each call, through the client's own form prompt (elicitation). The question shows the tool and its arguments. On a no, the call is blocked; on a yes, it goes ahead unchanged. The yes is tied to those exact arguments with a key that only Vantgate holds, so the model can't approve its own call. When the client can't show prompts, Vantgate opens a page in your browser instead: it shows the tool and its arguments exactly, with invisible characters spelled out, and has Allow once and Deny buttons. The page is only reachable from this computer, through the address Vantgate opened, with a token that changes every run, so another web page can't approve for you. No answer before the call's time limit counts as Deny. Set `VANTGATE_NO_BROWSER=1` to refuse such calls instead, as on a Linux machine with no desktop.
 
-To be asked about tools the policy does not list, set `askFor`: `destructive` asks before tools the server marks as destructive, `changes` before every tool it does not mark as read-only. The marks are the server's own word, so this helps against accidents, not against a server that lies. Off by default.
+To be asked about tools the policy does not list, set `askFor`: `destructive` asks before tools the server marks as destructive, `changes` before every tool it does not mark as read-only. The marks are the server's own word, so this helps against accidents, not against a server that lies. Without `askFor`, Vantgate asks before tools the server marks as destructive, as long as the server listed them so; `askFor: off` turns that off.
 
 ### Would this call be blocked?
 

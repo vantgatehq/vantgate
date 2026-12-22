@@ -49,7 +49,8 @@ export interface Policy {
   /** A call that carries a key, names a file where keys are kept, or hides what it runs (see outgoing.ts): ask the user, block, or only log. */
   onRiskyCall: 'ask' | Mode;
   /** Tools the policy does not list, by what the server says about them: ask before the ones marked destructive, or before all not marked read-only. */
-  askFor?: 'destructive' | 'changes';
+  /** Unset: only tools the server marks as destructive. 'off': never. */
+  askFor?: 'destructive' | 'changes' | 'off';
   /** Kinds of personal data masked in everything the server sends back. */
   redact: PersonalKind[];
   server: {
@@ -198,7 +199,7 @@ export function parsePolicy(text: string): Policy {
     redact: (raw.redact === undefined ? ['credentials'] : names(raw.redact, 'redact', [...PERSONAL_KINDS])) as PersonalKind[],
     onToolChange: oneOf(raw.onToolChange ?? 'block', ['block', 'warn'], 'onToolChange'),
     onRiskyCall: oneOf(raw.onRiskyCall ?? 'ask', ['ask', 'block', 'warn'], 'onRiskyCall'),
-    askFor: raw.askFor === undefined ? undefined : oneOf(raw.askFor, ['destructive', 'changes'] as const, 'askFor'),
+    askFor: raw.askFor === undefined ? undefined : oneOf(raw.askFor, ['destructive', 'changes', 'off'] as const, 'askFor'),
     server: {
       env: names(server.env, 'server.env'),
       secrets: names(server.secrets, 'server.secrets'),

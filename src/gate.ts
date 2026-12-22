@@ -304,7 +304,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       if (!reason && namesKeyFiles((params as Json).arguments)) readsKeys.add(rid);
       else readsKeys.delete(rid);
       const hint = hints.get(name);
-      if (!reason && !why && !rule && policy.askFor && hint !== 'reads' && !(policy.askFor === 'destructive' && hint === 'unmarked')) why = CHANGES;
+      const askFor = policy.askFor === 'off' ? undefined : policy.askFor;
+      if (!reason && !why && !rule && askFor && hint !== 'reads' && !(askFor === 'destructive' && hint === 'unmarked')) why = CHANGES;
+      // By default only what the server itself marks as destructive, and only when it said so in its list.
+      if (!reason && !why && !rule && policy.askFor === undefined && hint === 'destructive') why = CHANGES;
       if (!reason && (rule?.confirm || why)) {
         const asked = confirm(rid, name, msg, why, rule?.confirm ?? false);
         if (asked) return asked;

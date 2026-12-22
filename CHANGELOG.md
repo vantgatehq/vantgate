@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tools the policy does not list and the server marks as destructive (`destructiveHint`) are asked about by default. `askFor: off` turns this off.
 - Decoy keys: a sandboxed server's home folder holds AWS, GitHub and npm keys that work nowhere. A call that carries one is refused and shown in `vantgate activity`.
 - The sandbox works on Windows too: `server.sandbox` runs the server in an AppContainer, which needs no administrator. It reads and changes only the folders the policy names, has no network unless allowed, and never reaches programs on this computer. Limits are listed in the README.
 - `vantgate verify-log --sign` prints a signed receipt (Ed25519) of where the audit log ends; `--against <receipt>` later shows whether anything before that was changed, also when the whole log was rebuilt.
