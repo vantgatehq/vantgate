@@ -28,14 +28,14 @@ const CREDENTIALS = [
   /\bglpat-[A-Za-z0-9_-]{20,}/, // GitLab
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/, // Slack
   /\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}/, // Stripe
-  /\bsk-(?:ant-[a-z0-9]+-|proj-|(?=[a-z_-]{0,40}[A-Z\d]))[A-Za-z0-9_-]{32,}/, // Anthropic, OpenAI; not sk-learn-...
+  /\bsk-(?!ecdsa-|ssh-)(?:ant-[a-z0-9]+-|proj-|(?=[a-z_-]{0,40}[A-Z\d]))[A-Za-z0-9_-]{32,}/, // Anthropic, OpenAI; not sk-learn-...
   /\bAIza[0-9A-Za-z_-]{35}/, // Google API key
   /\bnpm_[A-Za-z0-9]{36}\b/, // npm
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, // JWT
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/, // private key block
   /(?<=AccountKey=)[A-Za-z0-9+/=]{40,}/, // Azure storage
   /(?<=authorization:\s{0,9}bearer\s{1,9})[A-Za-z0-9._~+/-]{16,}=*/i, // bearer header written out
-  /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)(?!(?:pass(?:word|wd)?|pwd|pw|secret|changeme|example|x{3,}|\*+|your[-_]?\w*|<[^>\s]*>|\$\{?\w+\}?|\{\{?\w+\}?\}?|%\w+%)@)[^\s@/]+(?=@)/i, // password in a URL; not the placeholder of an example (user:password@host)
+  /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)(?!(?:pass(?:word|wd)?|pwd|pw|secret|token|changeme|example|x{3,}|\*+|your[-_]?\w*|<[^>\s]*>|\[[^\]\s]*\]|\$\{?\w+\}?|\{\{?\w+\}?\}?|%\w+%)@)[^\s@/]+(?=@)/i, // password in a URL; not the placeholder of an example (user:password@host)
   /\bhf_[A-Za-z0-9]{34,}/, // Hugging Face
   /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/, // SendGrid
   /\bshp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}\b/, // Shopify
@@ -85,12 +85,12 @@ const PATTERNS: Record<PersonalKind, { re: RegExp | RegExp[]; ok?: (m: string) =
   // At most 64 characters before the "@", as in the mail standard: without a limit, a long run without "@" took minutes.
   email: { re: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
   // International numbers written with a leading +, and Korean mobile and landline numbers.
-  phone: { re: /(?<![\w+])(?:\+\d{1,3}[ -]?\d{1,4}[ -]?\d{3,4}[ -]?\d{3,4}|0(?:1[016789]|2|[3-6][1-5])[ -]?\d{3,4}[ -]?\d{4})(?!\d)/g },
+  phone: { re: /(?<![\w+.\/])(?:\+\d{1,3}[ -]?\d{1,4}[ -]?\d{3,4}[ -]?\d{3,4}|0(?:1[016789]|2|[3-6][1-5])[ -]?\d{3,4}[ -]?\d{4})(?![\w\/])/g },
   // A card network prefix (Visa, Mastercard, Amex, JCB, Discover, UnionPay) and a valid Luhn
   // checksum: a long timestamp or order number rarely has both.
-  card: { re: /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, ok: (m) => /^(?:4|5[1-5]|2[2-7]|3[47]|35|6011|65|62)/.test(m.replace(/\D/g, '')) && luhn(m.replace(/\D/g, '')) },
+  card: { re: /(?<![\w.\/])(?:\d[ -]?){12,18}\d(?!\w)/g, ok: (m) => /^(?:4|5[1-5]|2[2-7]|3[47]|35|6011|65|62)/.test(m.replace(/\D/g, '')) && luhn(m.replace(/\D/g, '')) },
   // Korean resident registration number: birth date, then 1-4 (or 5-8 for foreigners).
-  'kr-rrn': { re: /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-8]\d{6}(?!\d)/g },
+  'kr-rrn': { re: /(?<!\w)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-8]\d{6}(?!\w)/g },
 };
 
 const ORDER: PersonalKind[] = ['credentials', 'email', 'kr-rrn', 'card', 'phone'];

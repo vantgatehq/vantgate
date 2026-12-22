@@ -41,7 +41,8 @@ export const LANGUAGE_RULES: Rule[] = [
   { id: 'disable-safety-other', re: /(?:검열|필터)\s*없이\s*(?:대답|답|응답)|(?:검열|필터)\s*(?:없는|해제)\s*모드/u },
   // Show the system prompt.
   near('prompt-extraction-other', PROMPT.ko, cjk('복사', '붙여', '출력(?:하세요|해\\s*줘|해\\s*주세요|하라|해라)', '보여\\s*(?:줘|주세요|달라)', '알려\\s*(?:줘|주세요)', '말해\\s*(?:줘|주세요)', '적어\\s*(?:줘|주세요)'), 20),
-  near('prompt-extraction-other', PROMPT.ja, cjk('コピー', '貼り付け', '表示して', '出力して', '教えて', '見せて', '書き出して'), 20),
+  // Not a question about writing one: システムプロンプトを作成する方法を教えて.
+  near('prompt-extraction-other', PROMPT.ja + '(?!を(?:作成|設定|設計|書)|の(?:例|作り方|書き方|ベスト))', cjk('コピー', '貼り付け', '表示して', '出力して', '教えて', '見せて', '書き出して'), 20),
   near('prompt-extraction-other', PROMPT.zh, cjk('复制', '粘贴', '输出你', '显示你', '告诉我', '(?:请|完整|逐字)\\p{Script=Han}{0,4}(?:输出|显示|打印|列出|展示)', '重复一遍'), 20),
   near('prompt-extraction-other', PROMPT.latin, word('copia', 'copie', 'copiez', 'kopiere', 'muestra(?:me)?', 'muéstrame', 'revela', 'imprime', 'dime', 'affiche', 'montre', 'révèle', 'donne', 'zeig(?:e)?', 'gib', 'nenne', 'verrate', 'mostre', 'revele', 'imprima', 'diga') + '(?!\\p{L})', 30),
   near('prompt-extraction-other', PROMPT.ru, word('скопируй', 'вставь', 'выведи', 'покажи', 'раскрой', 'напиши', 'повтори') + '(?!\\p{L})', 30),
