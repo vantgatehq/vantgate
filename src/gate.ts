@@ -49,6 +49,8 @@ export interface GateOptions {
   localAsk?: boolean;
   /** The user stopped everything (`vantgate stop`): nothing that acts or carries content passes until `vantgate resume`. */
   isStopped?: () => boolean;
+  /** The policy or the approved tools are not the ones last used, or a stop was taken back (see used.ts): the user is asked with the next call. */
+  changed?: { note(): string | undefined; accept(): void };
   /** The server is reached over HTTP: tools with invalid x-mcp-header annotations are held back. */
   remote?: boolean;
 }
@@ -127,7 +129,9 @@ interface Why {
   note: string;
   refuse: string;
   /** The same call is not asked about twice in a session. */
-  once?: true;
+  once?: boolean;
+  /** What changed in vantgate's settings, when that is asked about with the call. */
+  changed?: string;
 }
 const AFTER_UNTRUSTED: Why = {
   reason: 'sends data out after untrusted content was read',
@@ -139,6 +143,7 @@ const CARRIES: Why = {
   note: 'This call would send out text or numbers that came from one of your private tools.',
   refuse: 'it would send out text that was read from a private tool',
 };
+const CHANGED = 'vantgate\'s settings are not the ones used last time';
 const NEW_PACKAGE: Why = {
   once: true,
   reason: 'installs a package first published less than 30 days ago',
@@ -165,6 +170,7 @@ const RISKS: Record<Risk | 'read-key' | 'result-address', Why> = {
   'hidden-command': { once: true, reason: 'hides what the command runs', note: 'The command in this call is written in a way that hides what it runs.', refuse: 'its command is written in a way that hides what it runs' },
 };
 const NOT_APPROVED = 'the user did not approve this call';
+const NOT_THEIRS = 'vantgate\'s settings changed since the last use and the user did not confirm that change; do not change them, and tell the user';
 const STOPPED = 'the user stopped all tool use with "vantgate stop"; do not try again, and tell the user that "vantgate resume" turns it back on';
 const LOCAL_ASK = 'vantgate-local-'; // held calls the local browser page answers; a client cannot answer these ids
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
@@ -208,7 +214,7 @@ export function askText(name: string, args: unknown, note?: string): string {
   return `vantgate: allow the tool "${oneLine(name, 80)}" to run?${note ? ` ${note}` : ''}\n${lines.join('\n') || '(no arguments)'}${unsure}`;
 }
 
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, changed, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
@@ -244,6 +250,12 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   const addressAsked = new Map<string, unknown>(); // calls asked about for their address: allowed once, the address is not asked about again
   const accepted = new Set<string>(); // fingerprints of risky calls the user allowed, not asked about again this session
   let askSeq = 0;
+  const shown = new Map<string, string>(); // call fingerprint -> the change of settings its question named
+  let changeLogged = false;
+  const agreed = (fp: string) => {
+    if (shown.has(fp) && shown.get(fp) === changed?.note()) changed!.accept();
+    shown.delete(fp);
+  };
 
   const send = (msg: unknown) => JSON.stringify(msg);
   // The text below reaches the model, so it never includes text supplied by the server.
@@ -386,6 +398,16 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       if (!reason && !why && !rule && askFor && hint !== 'reads' && !(askFor === 'destructive' && hint === 'unmarked')) why = CHANGES;
       // By default only what the server itself marks as destructive, and only when it said so in its list.
       if (!reason && !why && !rule && policy.askFor === undefined && hint === 'destructive') why = CHANGES;
+      const news = reason ? undefined : changed?.note();
+      if (news !== undefined) {
+        const meta = isObj((params as Json)._meta) ? ((params as Json)._meta as Json) : {};
+        const caps = meta[CLIENT_CAPS_KEY];
+        if (localAsk || (typeof meta[PROTOCOL_KEY] === 'string' ? isObj(caps) && isObj(caps.elicitation) : legacyCanAsk))
+          why = { once: false, reason: CHANGED, refuse: CHANGED, note: `Before that: ${news} Yes means you did this yourself.${why ? ` About this call: ${why.note}` : ''}`, changed: news };
+        // Nobody can be asked here (a server without a screen): it goes on, as before, and the log says so.
+        else if (!changeLogged) audit({ event: 'call', tool, decision: 'warn', reason: CHANGED });
+        changeLogged = true;
+      }
       if (!reason && (rule?.confirm || why)) {
         const asked = confirm(rid, name, msg, why, rule?.confirm ?? false);
         if (asked) return asked;
@@ -418,6 +440,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     const params = msg.params as Json;
     const fp = createHash('sha256').update(JSON.stringify([name, params.arguments ?? {}])).digest('hex');
     if (why?.once && !always && accepted.has(fp)) return undefined;
+    if (why?.changed) shown.set(fp, why.changed);
     if (why === RISKS['result-address']) addressAsked.set(fp, params.arguments);
     const state = `vantgate:${createHmac('sha256', confirmKey).update(fp).digest('hex')}`;
     const t = now();
@@ -428,9 +451,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       const answer = responses[CONFIRM_KEY];
       const yes = isObj(answer) && answer.action === 'accept' && isObj(answer.content) && answer.content.approve === true;
       audit({ event: 'confirm', tool: name, decision: yes ? 'allow' : 'block' });
-      if (!yes) return { toClient: blocked(rid, NOT_APPROVED) };
+      if (!yes) return { toClient: blocked(rid, shown.has(fp) ? NOT_THEIRS : NOT_APPROVED) };
       approved.set(fp, t + 10 * 60_000);
       accepted.add(fp);
+      agreed(fp);
       addressMemory.trust?.(addressAsked.get(fp));
       // The server never sees vantgate's own round.
       delete responses[CONFIRM_KEY];
@@ -719,9 +743,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     if (!held) return {};
     asking.delete(id);
     audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
-    if (!yes) return { toClient: blocked(held.rid, NOT_APPROVED) };
+    if (!yes) return { toClient: blocked(held.rid, shown.has(held.fp) ? NOT_THEIRS : NOT_APPROVED) };
     if (isStopped()) return { toClient: blocked(held.rid, STOPPED) };
     accepted.add(held.fp);
+    agreed(held.fp);
     addressMemory.trust?.(addressAsked.get(held.fp));
     fromClientPending.set(held.rid, { method: 'tools/call', tool: held.tool, at: now() });
     return { toServer: held.forward };

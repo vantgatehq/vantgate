@@ -15,6 +15,8 @@ export interface Pins {
   check(tool: { name: string; description?: unknown; inputSchema?: unknown }, acceptNew?: boolean): PinState;
   /** How many tools were pinned when the pins file was opened. */
   readonly startSize: number;
+  /** A digest of what is approved: the tools and the server's name and version. */
+  digest(): string;
   /** The server's name and version from initialize (or server/discover), pinned on first sight. */
   checkServer(info: unknown): PinState;
   /** Tools held back because their definition changed, they were added, or they copy another server's tool. */
@@ -122,6 +124,7 @@ export function openPins(file: string, server: string, { readOnly = false, progr
   };
   return {
     startSize: pinned.size,
+    digest: () => hash([[...pinned].sort(), serverInfo ?? null]).slice(0, 12),
     check(tool, acceptNew = true) {
       const h = hash(tool);
       const known = pinned.get(tool.name);

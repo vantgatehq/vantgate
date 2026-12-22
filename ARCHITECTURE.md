@@ -49,7 +49,8 @@ MCP client
 │   ├─ detect.ts   rules for hidden instructions                 │
 │   ├─ paths.ts    recognizes paths of Vantgate's own files      │
 │   ├─ private.ts  compares fingerprints of text that was read   │
-│   └─ pins.ts     pins tool definitions and the server by hash  │
+│   ├─ pins.ts     pins tool definitions and the server by hash  │
+│   └─ used.ts     notices settings that are not the last used   │
 │                                                                │
 │ <state folder>/policy.yaml    the policy                       │
 │ <state folder>/secrets.env    secrets                          │

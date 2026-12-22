@@ -10,6 +10,7 @@ Vantgate runs on your computer, between your MCP client and one MCP server. It h
 |---|---|---|---|---|
 | Audit log | `audit.jsonl` (older parts: `audit.1.jsonl`, ...) | Time, event, method, tool name, the decision, the reason, the names of the rules that matched, the names of environment variables passed to the server, the server command with secrets replaced by `[hidden]` | Tool arguments, tool results, values of environment variables, policy patterns | Until you delete it. A new part starts at 20 MB; old parts are not removed |
 | Tool list | `pins-<hash>.json` | A hash of each tool's definition, the words and the first 600 characters of its description, its parameter names, the server command without secrets | Parameter types and the rest of the definition | Until you delete it |
+| Policy last used | `used-<hash>.yaml` | A copy of your policy file, to show what changed in it | | Replaced when you agree to a change; delete it when you like |
 | Login to a remote server | `login-<hash>.json` | The access and refresh token for one server address | Your password | Until `vantgate logout`. Encrypted with a key the system keeps; a plain file only with `--plain-file` |
 | Secrets you pass to the server | `secrets.env` | What you wrote there | | Until you delete it. Vantgate only reads it |
 | File backups | `changes/<session>/` | A copy of each file (up to 20 MB) that a tool marked `backup: true` was about to change, and its path | Files of tools without `backup: true` | Until you delete the folder. Vantgate does not remove old backups by itself |

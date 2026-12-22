@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { constants, copyFileSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
@@ -37,9 +36,10 @@ import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.t
 import { plantDecoys } from './decoy.ts';
 import { packageFacts } from './listed.ts';
 import { bugReport } from './report.ts';
+import { changedSettings, keepUsed, short } from './used.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
 import { toOtlp } from './otlp.ts';
-import { loadPolicy } from './policy.ts';
+import { loadPolicy, parsePolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
 import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
@@ -541,12 +541,15 @@ async function runProxy() {
   let recheck: (() => void) | undefined;
   let policy: ReturnType<typeof loadPolicy>;
   let secrets: Map<string, string>;
+  let notePins = () => {}; // logs the approved tools when they changed
+  let lookAround = () => {}; // reads the marks other programs can delete
   // The files a remote or container server installs from are not on this computer.
   const packages = packageFacts(setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : setup.penv.cwd);
   const masked: string[] = []; // grows when a login token is renewed; the gate reads it on every reply
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
-    policy = loadPolicy(setup.policyFile);
+    const policyText = readFileSync(setup.policyFile, 'utf8');
+    policy = parsePolicy(policyText);
     secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
     masked.push(...secrets.values());
     makeStateDir(setup.dir);
@@ -560,11 +563,29 @@ async function runProxy() {
     // started or up to 30 minutes before (a server the client starts late); use separate --dir per client to keep them apart.
     const taintFile = join(setup.dir, 'taint.json');
     const since = Date.now() - 30 * 60 * 1000;
+    const pins = openPins(setup.pinsFile, setup.server, { program: setup.program });
+    const used = { auditFile: setup.auditFile, policyFile: setup.policyFile, policy: policyText, server: setup.server, pinsId: short(basename(setup.pinsFile)), pins: pins.digest(), hadPins: pins.startSize > 0 };
+    const mine = { policy: short(policyText), policyId: short(setup.policyFile), pinsId: used.pinsId };
+    let changed = changedSettings(used);
+    let logged = used.pins;
+    notePins = () => {
+      if (changed !== undefined || pins.digest() === logged) return;
+      logged = pins.digest();
+      audit({ event: 'pins', pinsId: used.pinsId, pins: logged });
+    };
+    if (changed === undefined) keepUsed(used);
+    else console.error(`vantgate: ${changed.trim()}\nIf you did not do this, check ${setup.policyFile} and what your AI client ran.`);
+    // What was seen once stays seen: a program that deletes the mark does not undo it for a running proxy.
+    let taintSeen = false;
+    let stopSeen = false;
+    const isStopped = () => existsSync(setup.stopFile) && (stopSeen = true);
+    const [privateMemory, keyMemory, addressMemory] = [[...policy.tools.values()].some((r) => r.private) ? openPrivateMemory(setup.dir, since) : undefined, openKeyMemory(setup.dir, since), openAddressMemory(setup.dir, since)];
     gate = createGate({
       sharedTaint: {
         get: () => {
+          if (taintSeen) return true;
           try {
-            return JSON.parse(readFileSync(taintFile, 'utf8')).at >= since;
+            return (taintSeen = JSON.parse(readFileSync(taintFile, 'utf8')).at >= since);
           } catch {
             return false;
           }
@@ -572,15 +593,15 @@ async function runProxy() {
         set: () => writeFileSync(taintFile, JSON.stringify({ at: Date.now(), server: setup.server }) + '\n'),
       },
       policy,
-      privateMemory: [...policy.tools.values()].some((r) => r.private) ? openPrivateMemory(setup.dir, since) : undefined,
-      keyMemory: openKeyMemory(setup.dir, since),
-      addressMemory: openAddressMemory(setup.dir, since),
+      privateMemory,
+      keyMemory,
+      addressMemory,
       packages: policy.server.packageCheck ? packages : undefined,
       decoys: policy.server.sandbox && setup.command ? plantDecoys(privateHomeOf(setup)) : undefined,
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
       localAsk: !process.env.VANTGATE_NO_BROWSER && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
       packRules: currentPack(pkgRoot, setup.dir).rules,
-      pins: openPins(setup.pinsFile, setup.server, { program: setup.program }),
+      pins,
       // shortcut: read once at start; a server added to the folder later is seen on the next restart.
       otherTools: otherServersTools(setup.dir, setup.pinsFile),
       audit,
@@ -589,9 +610,34 @@ async function runProxy() {
       // server, and not for one run in a container, whose paths are the container's.
       realpath: setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : followLinks,
       secrets: masked,
-      isStopped: () => existsSync(setup.stopFile),
+      isStopped,
+      changed: {
+        note() {
+          // Another proxy of this folder may have been told yes in the meantime.
+          if (changed !== undefined && (changed = changedSettings(used)) === undefined) keepUsed(used);
+          const lifted = stopSeen && !isStopped() ? 'All tool use was stopped with "vantgate stop", and that was taken back.' : undefined;
+          return [changed, lifted].filter(Boolean).join(' ') || undefined;
+        },
+        accept() {
+          stopSeen = false;
+          if (changed === undefined) return;
+          changed = undefined;
+          logged = pins.digest();
+          audit({ event: 'policy-change', via: 'confirm', change: 'accepted', ...mine, pins: logged });
+          keepUsed(used);
+        },
+      },
       remote: Boolean(setup.url),
     });
+    lookAround = () => {
+      if (!isStopped()) gate.isTainted();
+      for (const m of [privateMemory, keyMemory, addressMemory])
+        try {
+          m?.carried({});
+        } catch {
+          // the next call meets the same error, where it is handled
+        }
+    };
     const env = childEnv(policy, secrets, process.env, process.platform);
     if (command) start = launch(setup, policy, env);
     const learnEnds = learningNotice(policy.learnUntil, Date.now());
@@ -599,7 +645,7 @@ async function runProxy() {
     const proxy = command ? proxyHint(policy, process.env) : undefined;
     if (proxy) console.error(`vantgate: ${proxy}`);
     // Which program and which policy judged the entries that follow; the hash names a policy without showing it.
-    audit({ event: 'start', version, policy: createHash('sha256').update(readFileSync(setup.policyFile)).digest('hex').slice(0, 12), learning: policy.learnUntil !== undefined && Date.now() < policy.learnUntil ? true : undefined, server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });
+    audit({ event: 'start', version, ...mine, pins: changed === undefined ? logged : undefined, unconfirmed: changed === undefined ? undefined : true, learning: policy.learnUntil !== undefined && Date.now() < policy.learnUntil ? true : undefined, server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });
     if (policy.server.sandbox && command) for (const p of hiddenArguments(policy.server.sandbox, commandArgs, setup.penv.home)) console.error(`vantgate: the server is given ${p}, which the sandbox hides; add it to server.sandbox.read or write.`);
     // A package runner without one exact release fetches whatever is newest, a hijacked release included.
     const fetched = command ? fetchedCode([command, ...commandArgs]) : undefined;
@@ -727,6 +773,7 @@ async function runProxy() {
   const guarded = (from: string, handle: (line: string) => Out) => (line: string) => {
     try {
       write(handle(line));
+      notePins();
     } catch (e) {
       audit({ event: 'drop', from, reason: `internal error: ${scrubMessage((e as Error).message)}` });
       recordBug(e, `gate.from${from === 'client' ? 'Client' : 'Server'}`);
@@ -752,7 +799,7 @@ async function runProxy() {
   };
   const tooLong = (from: string) => () => audit({ event: 'drop', from, reason: 'message larger than limits.maxMessageBytes' });
   const client = new LineReader(process.stdin, policy.limits.maxMessageBytes, tooLong('client'));
-  const timer = setInterval(() => gate.tick().forEach(write), 1000);
+  const timer = setInterval(() => (lookAround(), gate.tick().forEach(write)), 1000);
   timer.unref();
   const finish = (code: number) => {
     // exitCode, not exit(): lets pending stdout writes flush before the process ends.

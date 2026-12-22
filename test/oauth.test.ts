@@ -14,6 +14,8 @@ import { type Keystore, keystoreWorks, seal, systemKeystore, unseal } from '../s
 import { discover, login, loginIsEncrypted, logout, openTokens, readLogin, resourceCovers } from '../src/oauth.ts';
 import { resolveSetup } from '../src/setup.ts';
 
+process.env.VANTGATE_NO_BROWSER = '1'; // a test never opens a window; the proxies started here take this over
+
 const CLI = process.env.VANTGATE_CLI ?? join(import.meta.dirname, '..', 'src/cli.ts');
 type Json = Record<string, any>;
 

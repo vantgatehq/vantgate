@@ -65,6 +65,25 @@ export function readAudit(file: string, since = 0): string {
   return [...older(file).map((o) => o.file), file].filter((f) => existsSync(f) && statSync(f).mtimeMs >= since).map((f) => readFileSync(f, 'utf8')).join('');
 }
 
+/** The entries on settings (start, pins, policy-change), the newest first. Any other line a proxy wrote comes as { program: true }, unread. */
+export function* newestFirst(file: string): Generator<Record<string, unknown>> {
+  for (const f of [file, ...older(file).map((o) => o.file).reverse()]) {
+    if (!existsSync(f)) continue;
+    for (const line of readFileSync(f, 'utf8').split('\n').reverse()) {
+      if (!line) continue;
+      if (!/"event":"(start|pins|policy-change)"/.test(line)) {
+        if (line.includes('"program":')) yield { program: true };
+        continue;
+      }
+      try {
+        yield JSON.parse(line);
+      } catch {
+        // a damaged line: verify-log reports it
+      }
+    }
+  }
+}
+
 /** The last line of the log and the line count, read from the head file when it agrees with the log. */
 function tail(file: string, head: string): { prev: string; count: number } {
   if (!existsSync(file)) {

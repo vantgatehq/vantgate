@@ -46,7 +46,7 @@ test('cli: proxies a real child process over stdio', async () => {
   const audit = readFileSync(join(dir, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(
     audit.map((e) => `${e.event}:${e.tool}:${e.decision}`),
-    ['start:undefined:undefined', 'tools:undefined:undefined', 'list:delete_all:block', 'list:add:block', 'call:delete_all:block', 'call:echo:allow', 'call:echo:allow', 'result:echo:block'],
+    ['start:undefined:undefined', 'tools:undefined:undefined', 'list:delete_all:block', 'list:add:block', 'pins:undefined:undefined', 'call:delete_all:block', 'call:echo:allow', 'call:echo:allow', 'result:echo:block'],
   );
   assert.deepEqual(audit[0].env.includes('PATH') || audit[0].env.includes('Path'), true);
 
@@ -54,13 +54,15 @@ test('cli: proxies a real child process over stdio', async () => {
   let report = '';
   verify.stdout.on('data', (d) => (report += d));
   assert.equal((await once(verify, 'close'))[0], 0);
-  assert.match(report, /8 lines and the hash chain is intact/);
+  assert.match(report, /9 lines and the hash chain is intact/);
 });
 
 test('cli: stop blocks the calls of a running proxy at once, resume lets them through', async () => {
+  // Nobody can be asked here; used.test.ts covers the question that follows a resume.
+  const env = { ...process.env, VANTGATE_NO_BROWSER: '1' };
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
   writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n');
-  const proxy = spawn(process.execPath, [CLI, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const proxy = spawn(process.execPath, [CLI, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'], env });
   const lines = createInterface({ input: proxy.stdout })[Symbol.asyncIterator]();
   let id = 0;
   const say = async () => {
@@ -203,7 +205,7 @@ test('cli: doctor talks to servers of both protocol eras', async () => {
 function startProxy(dir: string, policyText: string) {
   const policy = join(dir, `policy-${Math.random().toString(36).slice(2)}.yaml`);
   writeFileSync(policy, policyText);
-  const proxy = spawn(process.execPath, [CLI, '--policy', policy, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const proxy = spawn(process.execPath, [CLI, '--policy', policy, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, VANTGATE_NO_BROWSER: '1' } }); // a test never opens a window
   const waiting = new Map<number, (r: { result?: { isError?: boolean; content: { text: string }[] } }) => void>();
   createInterface({ input: proxy.stdout }).on('line', (l) => {
     const msg = JSON.parse(l);

@@ -47,7 +47,8 @@ MCP 클라이언트
 │   ├─ detect.ts  숨은 지시문 탐지 규칙     │
 │   ├─ paths.ts   자기 파일 경로 판별       │
 │   ├─ private.ts 읽은 내용의 지문 비교     │
-│   └─ pins.ts    도구 정의·서버 해시 고정  │
+│   ├─ pins.ts    도구 정의·서버 해시 고정  │
+│   └─ used.ts    지난번과 다른 설정 알아챔 │
 │                                          │
 │ <상태 폴더>/policy.yaml    정책          │
 │ <상태 폴더>/secrets.env    비밀값        │

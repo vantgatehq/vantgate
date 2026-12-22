@@ -328,12 +328,32 @@ server:
 
 The server receives only the basic variables it needs to run (such as `PATH`) plus the ones you list. Anything else in the shell that started Vantgate, such as cloud credentials, stays behind.
 
+## An AI that can run commands
+
+An AI with its own shell runs as you, so it can edit Vantgate's files without going through Vantgate. Two things help:
+
+- **You are asked about changed settings.** When the policy or the approved tools are not the ones used last, the first tool call asks you, with the lines that changed. Say yes if you made the change; you are asked once, for all servers of the state folder. If you did not, say no, put the file back and look at what the AI ran. (For the approved tools: delete the `pins-*.json` file, start again, and approve the tools anew.) Comments and line ends do not count. Where nobody can be asked, the server goes on and the audit log has a `warn` line.
+- **A sandbox around the shell keeps the files out of reach.** Only this also stops a program that knows how Vantgate works: one that rewrites the audit log to fit, empties the whole folder while no server runs, tells `vantgate hook` that you typed an address, or takes Vantgate out of the client's config. Claude Code has one on macOS, Linux and WSL2 ([its documentation](https://code.claude.com/docs/en/sandboxing)). In `~/.claude/settings.json`, with your state folder:
+
+```json
+{
+  "permissions": { "deny": ["Edit(~/.local/state/vantgate/**)"] },
+  "sandbox": {
+    "enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false,
+    "filesystem": { "denyWrite": ["~/.local/state/vantgate", "~/.claude.json", "~/.claude/settings.json"] }
+  }
+}
+```
+
+MCP servers, and so Vantgate itself, run outside that sandbox and keep working.
+
 ## Files in the state folder
 
 - `audit.jsonl`: the decision log. One line per decision with the tool name, allow or block, and the reason. Argument values are never logged. Each line contains the hash of the line before it. Every 20 MB it goes on in a new file (`audit.1.jsonl` is the oldest); nothing is deleted.
 - `private-prints.txt` and `private-key.json`, only with a tool marked `private`: keyed fingerprints of what those tools returned, not the text, so another server's sending tool can recognize it. The key is encrypted by the system where it can be. Fingerprints older than the session are ignored, and an old file is deleted at the next start.
 - `address-prints.txt`: keyed hashes of the e-mail addresses, links and bank accounts that stood in tool results, made with the same `private-key.json`, so a sending tool that sends to one is asked about. The addresses themselves are not kept. `address-trusted.txt` holds the same kind of hashes for addresses you allowed or, with the Claude Code plugin, typed in a request.
 - `key-prints.txt`, only after a tool read a file where keys are kept: keyed hashes of its secret values, made with the same `private-key.json`, so a later call that carries one is recognized.
+- `used-*.yaml`: a copy of the policy last used, to show what changed in it.
 - `audit.jsonl.head`: the hash of the last line and the line count, so truncation is detected too.
 - `pins-*.json`: hashes of the approved tool definitions and of the server's name and version, and of tools held back because they changed or were added. `vantgate pins -- <server command>` lists the held-back tools; after reading a tool in the server, `vantgate pins --accept <tool> -- <server command>` approves exactly the definition that was held back. For a tool that changed, the list shows the description before and now and the parameter names that were added or removed; a change to anything else in the definition is named but not shown. A server whose name or version changed is approved by deleting its pins file.
 - If another server in the same state folder already offers a tool with the same name, the audit log and `vantgate doctor` warn about it (tool shadowing: calls meant for one server may reach the other). The name alone is only a warning. A new tool whose description also repeats the other server's is held back until you approve it with `vantgate pins --accept`; the same package started twice, or in another version, is not.

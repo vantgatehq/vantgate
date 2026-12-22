@@ -156,5 +156,5 @@ test('compat: the audit log writes the events and fields COMPATIBILITY.md lists'
   writeFileSync(join(dir, 'policy.yaml'), 'default: deny\n');
   await run(['--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')]);
   const start = JSON.parse(readFileSync(join(dir, 'audit.jsonl'), 'utf8').split('\n')[0]!);
-  assert.deepEqual(Object.keys(start), ['ts', 'program', 'event', 'version', 'policy', 'server', 'env', 'prev']);
+  assert.deepEqual(Object.keys(start), ['ts', 'program', 'event', 'version', 'policy', 'policyId', 'pinsId', 'pins', 'server', 'env', 'prev']);
 });

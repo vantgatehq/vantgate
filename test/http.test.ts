@@ -10,6 +10,8 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { checkServerUrl, createHttpUpstream, headerValue } from '../src/http.ts';
 
+process.env.VANTGATE_NO_BROWSER = '1'; // a test never opens a window; the proxies started here take this over
+
 const root = join(import.meta.dirname, '..');
 const CLI = process.env.VANTGATE_CLI ?? join(root, 'src/cli.ts');
 const TOKEN = 'tok-live-7f3a9c2e1b';
