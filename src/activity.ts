@@ -21,6 +21,8 @@ export interface Group {
 export interface Activity {
   /** Tool calls the clients made. */
   calls: number;
+  /** Answers of tool calls that detection held back or warned about. */
+  flagged: number;
   /** Questions put to the user, and how they were answered. */
   asked: { allowed: number; denied: number; notPossible: number };
   /** Secrets and personal data cut out of answers. */
@@ -82,7 +84,7 @@ export const plain = (s: string) => {
 };
 
 export function summarize(auditText: string, since: number): Activity {
-  const out: Activity = { calls: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, masked: 0, hidden: 0, groups: [] };
+  const out: Activity = { calls: 0, flagged: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, masked: 0, hidden: 0, groups: [] };
   const hidden = new Set<unknown>();
   const groups = new Map<string, Omit<Group, 'names' | 'programs'> & { names: Map<string, number>; programs: Set<string> }>();
   for (const line of auditText.split('\n')) {
@@ -94,6 +96,7 @@ export function summarize(auditText: string, since: number): Activity {
     }
     if (typeof e !== 'object' || e === null || typeof e.ts !== 'string' || !(Date.parse(e.ts) >= since)) continue;
     if (e.event === 'call') out.calls++;
+    if (e.event === 'result' && typeof e.tool === 'string') out.flagged++;
     if (e.event === 'redact' && typeof e.count === 'number') out.masked += e.count;
     if (e.event === 'confirm') {
       if (e.decision === 'allow') out.asked.allowed++;
@@ -135,6 +138,8 @@ export function activityText(a: Activity, days: number): string {
   const { allowed, denied, notPossible } = a.asked;
   const lines = [`Last ${days} day${days === 1 ? '' : 's'}: ${a.calls} tool calls, ${a.masked} secrets or personal details masked.`];
   if (allowed + denied + notPossible) lines.push(`Questions to you: ${allowed} allowed, ${denied} not allowed${notPossible ? `, ${notPossible} blocked because the client could not ask` : ''}.`);
+  // The share of answers detection stopped: when those answers were harmless, this is the false alarm rate.
+  if (a.flagged && a.calls) lines.push(`Answers held back or warned about for hidden instructions: ${a.flagged} of ${a.calls} tool calls (${((100 * a.flagged) / a.calls).toFixed(1)}%).`);
   if (a.hidden) lines.push(`Tools your policy hides from the AI: ${a.hidden}.`);
   for (const stopped of [true, false]) {
     const some = a.groups.filter((g) => g.stopped === stopped);

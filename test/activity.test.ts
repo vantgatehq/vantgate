@@ -36,10 +36,12 @@ test('activity: counts, reasons and what to do, attacks first', () => {
   assert.equal(a.calls, 5);
   assert.deepEqual(a.asked, { allowed: 1, denied: 1, notPossible: 1 });
   assert.equal(a.masked, 3);
+  assert.equal(a.flagged, 1);
   assert.equal(a.hidden, 1);
   assert.deepEqual(a.groups.map((g) => [g.stopped, g.count, g.names[0]?.name.slice(0, 9)]), [[true, 1, 'fetch'], [true, 2, 'send'], [true, 1, 'read_file'], [true, 1, 'a\\u{1b}[2'], [false, 1, undefined]]);
   const text = activityText(a, 7);
   assert.match(text, /fetch on srv\n/);
+  assert.match(text, /hidden instructions: 1 of 5 tool calls \(20\.0%\)/);
   assert.match(text, /2 {2}Tools that are not in your policy: send \(2\)\n.*vantgate learn/);
   assert.doesNotMatch(text, /[^\n\P{C}]/u, 'no control characters from tool names');
   assert.match(activityText(summarize('', 0), 1), /Last 1 day: 0 tool calls[^]*Nothing was stopped/);

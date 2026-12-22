@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vantgate activity` says what share of tool calls had their answer held back for hidden instructions, so you can see your own false alarm rate.
 - `COMPATIBILITY.md` (a draft for 1.0) says what stays the same between versions. `scripts/measure-speed.ts` measures the time the checks add to a call.
 - The README is shorter (497 to 192 lines); the detailed usage moved to `USAGE.md`.
 - The command list is in two parts: the stable commands (the proxy itself, `setup`, `doctor`, `learn`, `ui`, `activity`, `pins`, `audit`, `stop` and `resume`) and experimental ones, which may change before 1.0.
