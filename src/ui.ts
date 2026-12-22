@@ -369,8 +369,8 @@ $('filter').addEventListener('input', filter);
 addEventListener('keydown', (e) => { if (e.key === '/' && document.activeElement !== $('filter')) { e.preventDefault(); $('filter').focus(); } });
 lang = pickLang(navigator.languages || [navigator.language]);
 render();
-call('GET').then((d) => { data = d; lang = d.lang || lang; $('lang').value = lang; render(); }, (e) => status('err', e.message)).then(loadActivity);
 const loadActivity = () => call('GET', undefined, '/api/activity?lang=' + lang).then((a) => { act = a; showActivity(); }, () => {});
+call('GET').then((d) => { data = d; lang = d.lang || lang; $('lang').value = lang; render(); }, (e) => status('err', e.message)).then(loadActivity);
 </script></body></html>`;
 
 /** Starts the settings page and resolves with its address once it listens. */

@@ -154,6 +154,7 @@ test('ui: the language picked on the page is kept in the state folder, and only 
     assert.equal(readFileSync(join(dir, 'lang'), 'utf8'), 'ko\n');
     const page = await (await fetch(`http://${host}/`)).text();
     assert.match(page, /"pt-BR":\{/);
+    assert.ok(page.indexOf('const loadActivity') < page.indexOf('.then(loadActivity)'), 'used before it exists, the page script stops and shows no activity');
     assert.doesNotMatch(page, /\$\{/);
   } finally {
     ui.close();
