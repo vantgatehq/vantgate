@@ -1,6 +1,6 @@
 {
   "name": "vantgate",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Beta: security proxy for local (stdio) and remote (HTTP) MCP servers: tool allowlists, prompt injection filtering, taint tracking, credential masking, SSRF and path traversal blocking, MCP config audit and a tamper-evident audit log",
   "keywords": [
     "mcp",

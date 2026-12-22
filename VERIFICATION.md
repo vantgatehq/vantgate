@@ -384,7 +384,7 @@ the English documents, the command list) were tested on this computer, not in CI
 |---|---|
 | Windows 11, Node 24 | 211 tests passed, 0 failed; the 10 tests of the built package passed |
 | Linux (Debian 12 in a container, Node 24.24.0) | 208 passed, 0 failed, 4 skipped; the 10 tests of the built package passed |
-| macOS | not run locally; CI passed on macOS, Windows and Linux at commit 9da89b1 (Node 22 and 24). 0.1.10 itself was released before its last three commits had run on macOS, because GitHub had no free macOS runner; the same code passed there afterwards |
+| macOS | not run locally; CI passed on macOS, Windows and Linux at commit a10cf60 (Node 22 and 24). From 0.1.11 on the release workflow publishes only a commit whose CI run passed on all three |
 
 The 4 skipped on Linux: the system keyring (none in the container), the Linux sandbox (no `bwrap`
 in the container), and the two Windows sandbox tests. The keyring and the Linux sandbox were last

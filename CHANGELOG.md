@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.11 (beta, 2026-12-22)
+
 - A block notice now ends with where to look: `vantgate activity` shows what was stopped and what to do about it. The AI reads the notice and can pass that on.
 
 - Releases: the release workflow now refuses to publish a commit whose CI run did not pass on Windows, macOS and Linux. (0.1.10 was published before its macOS run; the same code passed there afterwards.)
