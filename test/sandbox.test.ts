@@ -193,7 +193,8 @@ test('sandbox (Windows): what a server in it can reach', { skip: process.platfor
         ok(JSON.parse(text).result);
         p.kill();
       });
-      setTimeout(() => (p.kill(), no(new Error(`no answer: ${err}`))), 60_000).unref();
+      // On GitHub's Windows machines one start takes about 20 s (here 2 s), and once it took more than 60.
+      setTimeout(() => (p.kill(), no(new Error(`no answer in 120 s: ${err}`))), 120_000).unref();
       p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
     });
   try {
