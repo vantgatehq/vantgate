@@ -2,6 +2,7 @@
 // name leads, as a company proxy does; each case runs in its own process, because the variables are read from there.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createTls } from 'node:https';
@@ -27,7 +28,7 @@ test('which addresses go through the proxy', () => {
 
 const dir = mkdtempSync(join(tmpdir(), 'vg-proxy-'));
 const cert = (name: string) => {
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=test', '-addext', `subjectAltName=DNS:${name}`, '-keyout', join(dir, `${name}.key`), '-out', join(dir, `${name}.crt`)], { stdio: 'ignore', env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', `/CN=${name}`, '-addext', `subjectAltName=DNS:${name}`, '-keyout', join(dir, `${name}.key`), '-out', join(dir, `${name}.crt`)], { stdio: 'ignore', env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
   return { key: readFileSync(join(dir, `${name}.key`)), cert: readFileSync(join(dir, `${name}.crt`)) };
 };
 let certs: { key: Buffer; cert: Buffer }[] | undefined;
@@ -45,6 +46,8 @@ const listen = async (s: Server) => {
 };
 
 test('through a real proxy', { skip: !certs && 'openssl is not there to make certificates' }, async (t) => {
+  // For a failure on one system only: what its openssl made.
+  for (const c of certs!) { const x = new X509Certificate(c.cert); t.diagnostic(`certificate ${x.subject}: ca ${x.ca}, serial ${x.serialNumber}, ${x.subjectAltName}`); }
   const got: Record<string, string[]> = { mcp: [], intranet: [], plain: [] };
   const site = (name: string) => (req: IncomingMessage, res: ServerResponse) => {
     got[name]!.push(`${req.method} ${req.url} ${req.headers['proxy-authorization'] ?? ''}`.trim());
