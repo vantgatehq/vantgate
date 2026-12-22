@@ -18,7 +18,7 @@ test('invented packages: the names a command would install', () => {
     assert.deepEqual(names({ command }), ['PyPI:zz'], command);
   assert.deepEqual(names({ command: 'npm', args: ['create', 'zz'] }), ['npm:create-zz']);
   // What stands next to a name is not a name: output, comments, values of options.
-  for (const command of ['pip install zz 2>&1 | tail -5', 'pip install zz > log.txt', 'pip install zz # needed for http', 'pip install --timeout 60 zz', 'uv add --group dev zz', 'pip install "zz>=2,<3" || true']) assert.deepEqual(names({ command }), ['PyPI:zz'], command);
+  for (const command of ['pip install zz 2>&1 | tail -5', 'pip install zz > log.txt', 'pip install -qr list.txt zz', 'pip install zz < answers.txt', 'pip install zz # needed for http', 'pip install --timeout 60 zz', 'uv add --group dev zz', 'pip install "zz>=2,<3" || true']) assert.deepEqual(names({ command }), ['PyPI:zz'], command);
   assert.deepEqual(names({ command: 'npm i -w web zz --omit dev 2>/dev/null' }), ['npm:zz']);
   // Not from the public registries by name.
   for (const command of ['npm install', 'npm install ./lib ../x', 'pip install -e .', 'npm i git+https://github.com/a/b.git', 'pip install https://x.example/p.whl', 'npm install --registry https://npm.acme.dev acme-auth', 'pip install -i https://pypi.acme.dev/simple acme-auth', 'echo "how to npm install things"', 'npm run install-deps', 'npm run add zz', 'npm uninstall zz', 'npm init -y', 'npm install ./a.tgz b-1.0.0.tgz', 'uv python install 3.12', 'git commit -m "npm install zz"', 'pip install -r zz.txt'])

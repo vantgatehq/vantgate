@@ -34,7 +34,7 @@ import { checkedStart, checkPackages } from './packages.ts';
 import { protectPaths } from './paths.ts';
 import { openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
-import { packageFacts } from './invented.ts';
+import { packageFacts } from './listed.ts';
 import { bugReport } from './report.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
 import { toOtlp } from './otlp.ts';
@@ -528,7 +528,8 @@ async function runProxy() {
   let recheck: (() => void) | undefined;
   let policy: ReturnType<typeof loadPolicy>;
   let secrets: Map<string, string>;
-  const packages = packageFacts();
+  // The files a remote or container server installs from are not on this computer.
+  const packages = packageFacts(setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : setup.penv.cwd);
   const masked: string[] = []; // grows when a login token is renewed; the gate reads it on every reply
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
@@ -722,7 +723,7 @@ async function runProxy() {
   const toGate = guarded('client', gate.fromClient);
   const fromClient = (line: string) => {
     queue = queue.then(async () => {
-      if (/install|\b(npx|uvx|bunx|dlx|add)\b/.test(line)) {
+      if (/install|\b(np[mx]|pnp[mx]|yarn|bunx?|dlx|pip|uvx?|poetry|pdm|deno)/.test(line)) {
         try {
           const m = JSON.parse(line);
           if (m?.method === 'tools/call') await packages.prepare(m.params?.arguments);

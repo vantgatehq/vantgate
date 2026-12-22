@@ -1,0 +1,96 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { bashHook } from '../src/hook.ts';
+import { allNames, packageFacts } from '../src/listed.ts';
+
+/** A project with these files, and the names `command` would install in it. */
+function project(files: Record<string, string | object>, run: (names: (command: string | object, env?: NodeJS.ProcessEnv) => string[], dir: string) => void | Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), 'vg-listed-'));
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    writeFileSync(join(dir, f), typeof text === 'string' ? text : JSON.stringify(text));
+  }
+  const names = (c: string | object, env: NodeJS.ProcessEnv = {}) => allNames(typeof c === 'string' ? { command: c } : c, dir, env).map((w) => `${w.ecosystem}:${w.name}`).sort();
+  return Promise.resolve(run(names, dir)).finally(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+test('listed packages: npm reads package.json', () =>
+  project(
+    {
+      'package.json': { dependencies: { zz: '^1.0.0', lib: 'file:../lib', git: 'github:a/b', other: 'npm:yy@2', '@acme/x': '*' }, devDependencies: { dd: 'latest' } },
+      'web/package.json': { dependencies: { ww: '1' } },
+    },
+    (names) => {
+      const all = ['npm:@acme/x', 'npm:dd', 'npm:yy', 'npm:zz'];
+      for (const c of ['npm install', 'npm i --silent 2>&1 | tail -3', 'yarn', 'yarn install', 'pnpm i', 'bun install', 'cd web && cd .. && npm install', 'npm update']) assert.deepEqual(names(c), all, c);
+      for (const c of ['cd web && npm install', 'npm --prefix web install', 'npm --prefix=web install', 'npm install --prefix ./web', 'yarn --cwd web', 'pnpm -C web install', 'bash -c "cd web; npm i"']) assert.deepEqual(names(c), ['npm:ww'], c);
+      assert.deepEqual(names({ command: 'npm', args: ['install'], cwd: 'web' }), ['npm:ww']);
+      assert.deepEqual(names('npm install new'), [...all.slice(0, 2), 'npm:new', ...all.slice(2)], 'the rest of the file is installed with it');
+      for (const c of ['npm test', 'npm run install', 'yarn --version', 'yarn build', 'npm ls', 'cd nowhere && npm install', 'echo npm install']) assert.deepEqual(names(c), [], c);
+    },
+  ));
+
+test('listed packages: Python requirements and pyproject.toml', () =>
+  project(
+    {
+      'requirements.txt': '# tools\nzz==1.0  # why\nyy[extra]>=2,<3 ; python_version > "3.8"\nurl @ https://x.example/a.whl\n-e ./local\n./here.whl\ngit+https://github.com/a/b\n-r requirements/dev.txt\n',
+      'requirements/dev.txt': 'dd\n-r ../requirements.txt\n',
+      'own-requirements.txt': '--index-url https://pypi.corp.example/simple\ninside\n',
+      'passwords.txt': 'hunter2\n',
+      'pyproject.toml': '[project]\nname = "app"\ndependencies = [\n  "aa>=1", # one\n  "bb[x]",\n  "app[all]",\n]\nclassifiers = ["Nope"]\n[project.optional-dependencies]\nt = ["cc", "sib"]\n[dependency-groups]\ndev = ["ee", { include-group = "docs" }]\n[tool.uv.sources]\nsib = { workspace = true }\n[tool.other]\ndependencies = ["no"]\n',
+      'poetry/pyproject.toml': '[tool.poetry.dependencies]\npython = "^3.12"\npp = "^1"\ngg = { git = "https://x.example/g" }\n[tool.poetry.group.dev.dependencies]\nqq = "*"\n',
+    },
+    (names) => {
+      for (const c of ['pip install -r requirements.txt', 'python3 -m pip install --requirement=requirements.txt', 'uv pip install -r ./requirements.txt', 'uv pip sync requirements.txt', 'pip install -rrequirements.txt', 'pip install -qr requirements.txt', 'pip install $(cat requirements.txt)', 'xargs -n1 pip install < requirements.txt', 'conda run -n x pip install -r requirements.txt']) assert.deepEqual(names(c), ['PyPI:dd', 'PyPI:yy', 'PyPI:zz'], c);
+      assert.deepEqual(names('uvx --with-requirements requirements.txt ruff'), ['PyPI:dd', 'PyPI:ruff', 'PyPI:yy', 'PyPI:zz']);
+      const own = ['PyPI:aa', 'PyPI:bb', 'PyPI:cc', 'PyPI:ee'];
+      for (const c of ['uv sync', 'uv run main.py', 'pip install -e .', 'pip install ".[t]"']) assert.deepEqual(names(c), own, c);
+      assert.deepEqual(names('cd poetry && poetry install'), ['PyPI:pp', 'PyPI:qq']);
+      // What is in a file goes to the registry, so only lists of packages are read; a company index is not the public one.
+      for (const c of ['pip install -r passwords.txt', 'pip install -r own-requirements.txt', 'pip install -r //host/share/requirements.txt', 'pip freeze > requirements.txt', 'pip uninstall -r requirements.txt']) assert.deepEqual(names(c), [], c);
+      assert.deepEqual(names('pip install -r requirements.txt', { PIP_INDEX_URL: 'https://pypi.corp.example' }), []);
+    },
+  ));
+
+test('listed packages: a file the same command writes', () =>
+  project({ 'package.json': { dependencies: { old: '1' } } }, (names) => {
+    assert.deepEqual(names("cat > requirements.txt <<'EOF'\nzz\nyy==2\nEOF\npip install -r requirements.txt"), ['PyPI:yy', 'PyPI:zz']);
+    assert.deepEqual(names('cat <<EOF > package.json\n{"dependencies":{"zz":"1"}}\nEOF\nnpm install'), ['npm:zz']);
+    assert.deepEqual(names('mkdir -p a && cd a && cat > package.json <<EOF\n{"dependencies":{"zz":"1"}}\nEOF\nnpm install'), ['npm:zz']);
+    assert.deepEqual(names('echo "zz==1" >> requirements.txt && printf "yy\\nxx\\n" >> requirements.txt && pip install -r requirements.txt'), ['PyPI:xx', 'PyPI:yy', 'PyPI:zz']);
+    assert.deepEqual(names('echo \'{"dependencies":{"zz":"1"}}\' > package.json && sudo -H npm install'), ['npm:zz']);
+    assert.deepEqual(names('npm pkg set dependencies.zz=1 && npm install'), ['npm:old', 'npm:zz']);
+    assert.deepEqual(names('docker compose exec web npm install zz'), ['npm:zz'], 'the files of a container are not here');
+    assert.deepEqual(names('cat > README.md <<EOF\nnpm install my-lib\nEOF'), [], 'a text about an install installs nothing');
+    assert.deepEqual(names('bash <<EOF\nnpm install zz\nEOF'), ['npm:old', 'npm:zz']);
+  }));
+
+test('listed packages: not asked about what a lock file, the workspace or a company registry answers for', async () => {
+  await project({ 'package.json': { dependencies: { inlock: '1', zz: '1' } }, 'package-lock.json': { packages: { 'node_modules/inlock': {} } } }, (names) => assert.deepEqual(names('npm install'), ['npm:zz']));
+  await project({ 'package.json': { dependencies: { inlock: '1', lock: '1' } }, 'pnpm-lock.yaml': 'packages:\n  inlock@1.0.0:\n' }, (names) => assert.deepEqual(names('pnpm install'), ['npm:lock'], 'part of a name is not the name'));
+  await project({ 'package.json': { workspaces: ['packages/*'] }, 'packages/a/package.json': { name: 'a', dependencies: { b: '*', zz: '1' } }, 'packages/b/package.json': { name: 'b' } }, (names) => {
+    assert.deepEqual(names('npm install'), ['npm:zz']);
+    assert.deepEqual(names('cd packages/a && npm install'), ['npm:zz']);
+  });
+  await project({ 'package.json': { dependencies: { inside: '1' } }, '.npmrc': 'registry=https://npm.corp.example/\n' }, (names) => assert.deepEqual(names('npm install zz'), []));
+  await project({ 'package.json': { dependencies: { zz: '1', '@acme/x': '1' } }, '.npmrc': '@acme:registry=https://npm.corp.example/\n' }, (names) => assert.deepEqual(names('npm install'), ['npm:zz']));
+  await project({ 'package.json': '{ not json', 'pyproject.toml': 'dependencies = [' }, (names) => assert.deepEqual([...names('npm install'), ...names('uv sync')], []));
+});
+
+test('listed packages: the hook refuses, the proxy hands them to the gate', () =>
+  project({ 'package.json': { dependencies: { zz: '1', ok: '1' } } }, async (_names, dir) => {
+    const registry = (async (url: string) => (url.endsWith('/zz') ? new Response('{}', { status: 404 }) : Response.json({ time: { created: '2015-01-01T00:00:00Z' } }))) as typeof fetch;
+    const run = (cwd: string) => bashHook({ tool_name: 'Bash', cwd, tool_input: { command: 'npm install' } }, registry);
+    assert.match(JSON.stringify(await run(dir)), /"deny".*zz \(npm\) does not exist/);
+    assert.equal(await run(join(dir, 'nowhere')), undefined);
+    const facts = packageFacts(dir, registry);
+    await facts.prepare({ command: 'npm install' });
+    assert.deepEqual(facts.listed({ command: 'npm install' }).map((w) => [w.name, facts.get(w)]), [['zz', 'missing'], ['ok', 'ok']]);
+    assert.deepEqual(facts.listed({ command: 'ls' }), []);
+    const remote = packageFacts(undefined, registry);
+    await remote.prepare({ command: 'npm install' });
+    assert.deepEqual(remote.listed({ command: 'npm install' }), []);
+  }));

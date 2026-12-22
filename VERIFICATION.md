@@ -318,8 +318,22 @@ is not). The 1,063 install commands in the documentation of 103 published packag
 looked up in the live registries: 8 of 96 names were reported as unknown before, 6 of them words that are not packages;
 now 2 of 88, both placeholders of a company scope (`@myorg/...`), which are asked about.
 
-Not seen: names an AI writes into `package.json` or `requirements.txt` before it runs a plain `npm install`, names put
-together from variables, and a made-up name that somebody registered more than 30 days ago.
+The 68 forms were known while the reader was written. On text it had not seen, 802 commands from the READMEs of 397
+other packages, 1 of 373 names was wrong (`uv add --script example.py`) and one command with an install was missed
+(`claude mcp add x -- npx -y y`); both are fixed.
+
+Names listed in files, against the live registries:
+
+| Set | Result |
+| --- | --- |
+| `package.json`, `pyproject.toml` and requirements files of published packages, about 1,000 files, 2,600 names | 1 ordinary name would be refused (a package used only inside its own repository, whose lock file is not in the download), 11 asked about |
+| 40 ways to install from a file, tried on the first version | 24 found; 36 after it was improved with them |
+| 32 more, written after that | 23 found; 28 after it was improved with them |
+| 26 more, written after that and not used to improve it | 23 found |
+
+23 of 26 is the honest measure. Not seen: a file changed by a program in the same command (`node -e`, `sed`, `jq`) before
+the install, installs started by `make` or a script, installs inside a container, names put together from variables, and
+a made-up name that somebody registered more than 30 days ago.
 
 ## Public benchmark: agent-egress-bench (2026-12-22)
 

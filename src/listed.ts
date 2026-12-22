@@ -1,0 +1,178 @@
+// The package names an install takes from a file: `npm install` reads package.json, `pip install -r` a requirements
+// file, `uv sync` pyproject.toml. An AI tool that made a name up often writes it there first. Names in a lock file are
+// left out: a registry has already answered for them.
+
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { installsIn, lookUp, type Fact, type Wanted } from './invented.ts';
+
+/** Names looked up for one call. shortcut: a longer list without a lock file is checked up to here. */
+export const MOST = 200;
+
+type Read = (path: string) => string;
+const LOCKS = { npm: ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock'], PyPI: ['uv.lock', 'poetry.lock', 'pdm.lock'] };
+/** Only files that are lists of packages by their name: what is in them is sent to the registry. */
+const REQUIREMENTS = /(^|[\\/])([\w.-]*(req|dep|constraint|package)[\w.-]*|[\w.-]*(req|dep)[\w.-]*[\\/][\w.-]+)\.(txt|in)$/i;
+
+/** The text of an ordinary file, or '' (no share on another computer: opening one sends Windows credentials there). */
+const fromDisk: Read = (path) => {
+  try {
+    return !/^[\\/]{2}/.test(path) && statSync(path).isFile() && statSync(path).size < 32e6 ? readFileSync(path, 'utf8').replace(/^\uFEFF/, '') : '';
+  } catch {
+    return '';
+  }
+};
+
+/** Does this project or user install from a registry of their own? What the public one says does not count then. */
+function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read, env: NodeJS.ProcessEnv): (name: string) => boolean {
+  const home = homedir();
+  if (ecosystem === 'PyPI') {
+    const files = [env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA ?? home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml'), ...dirs.map((d) => join(d, 'uv.toml'))];
+    const own = Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k]) || files.some((f) => f && /^\s*((extra-)?index-url\s*=|\[\[index\]\])/m.test(read(f)));
+    return () => own;
+  }
+  const rc = [...dirs, home].flatMap((d) => ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml'].map((f) => read(join(d, f)))).join('\n');
+  const own = [env.npm_config_registry, env.NPM_CONFIG_REGISTRY, ...[...rc.matchAll(/^\s*(?:registry|npmRegistryServer)\s*[=: ]\s*(.+)$/gm)].map((m) => m[1])].some((u) => u && !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u));
+  return (name) => own || (name.startsWith('@') && (rc.includes(`${name.split('/')[0]}:registry`) || /npmScopes:|\[install\.scopes\]/.test(rc)));
+}
+
+/** package.json: what comes from the registry by name, not from a folder, git or the workspace. */
+function fromPackageJson(text: string): { name?: string; workspaces: string[]; names: string[] } {
+  try {
+    const p = JSON.parse(text) as Record<string, unknown>;
+    const names = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].flatMap((k) => Object.entries((p[k] ?? {}) as Record<string, unknown>)).flatMap(([name, spec]) => {
+      const alias = /^npm:(.+?)(@[^@/]*)?$/.exec(String(spec));
+      return alias ? [alias[1]!] : /[:/]/.test(String(spec)) ? [] : [name];
+    });
+    const w = p.workspaces as { packages?: unknown } | undefined;
+    const workspaces = Array.isArray(w) ? w : Array.isArray(w?.packages) ? w.packages : [];
+    return { name: typeof p.name === 'string' ? p.name : undefined, workspaces: workspaces.map(String), names };
+  } catch {
+    return { workspaces: [], names: [] };
+  }
+}
+
+/** The name at the start of a Python requirement, unless it says where else to get it (name @ https://...). */
+const requirement = (line: string) => /^\s*([a-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*(?:$|[<>=!~;(])/i.exec(line)?.[1];
+
+function fromRequirements(path: string, read: Read, depth = 0): string[] | undefined {
+  if (depth > 4 || !REQUIREMENTS.test(path)) return [];
+  const names: string[] = [];
+  for (const line of read(path).replace(/\\\r?\n/g, ' ').split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, '').trim())) {
+    if (/^(-i|--(extra-)?index-url|--find-links|-f|--no-index)\b/.test(line)) return undefined;
+    const other = /^(?:-r|--requirement)[\s=]*(.+)$/.exec(line)?.[1];
+    if (other) {
+      const more = fromRequirements(resolve(dirname(path), other), read, depth + 1);
+      if (!more) return undefined;
+      names.push(...more);
+    } else names.push(...[requirement(line.replace(/\s--hash=.*$/, '')) ?? []].flat());
+  }
+  return names;
+}
+
+// shortcut: reads the usual layout of pyproject.toml, line by line, not all of TOML; a file written otherwise gives fewer names.
+function fromPyproject(text: string): string[] | undefined {
+  if (/^\s*\[\[tool\.(uv\.index|poetry\.source|pdm\.source)\]\]/m.test(text)) return undefined;
+  const names: string[] = [];
+  const elsewhere = new Set<string>();
+  let table = '';
+  let list = false;
+  for (const line of text.split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ''))) {
+    const head = /^\s*\[([^\[\]]+)\]\s*$/.exec(line);
+    if (head && !list) {
+      table = head[1]!.replace(/["\s]/g, '');
+      continue;
+    }
+    const key = /^\s*"?([\w.-]+)"?\s*=\s*(.*)$/.exec(line);
+    if (table === 'project' && key && !list && key[1] === 'name') elsewhere.add(/\w[\w.-]*/.exec(key[2]!)?.[0] ?? '');
+    if (table === 'tool.uv.sources' && key) elsewhere.add(key[1]!);
+    if (/^tool\.poetry\.(group\.[^.]+\.)?(dev-)?dependencies$/.test(table)) {
+      if (key && key[1] !== 'python' && !/\b(git|path|url|source)\s*=/.test(key[2]!)) names.push(key[1]!);
+      continue;
+    }
+    let items = line;
+    if (!list) {
+      if (!key || !key[2]!.startsWith('[') || !(table === 'project' ? key[1] === 'dependencies' : /^(project\.optional-dependencies|dependency-groups)$/.test(table))) continue;
+      items = key[2]!.slice(1);
+      list = true;
+    }
+    items = items.replace(/\{[^{}]*\}/g, ''); // { include-group = "docs" }: a group, not a package
+    for (const m of items.matchAll(/"([^"]*)"|'([^']*)'/g)) names.push(...[requirement(m[1] ?? m[2]!) ?? []].flat());
+    if (items.replace(/"[^"]*"|'[^']*'/g, '').includes(']')) list = false;
+  }
+  return names.filter((n) => !elsewhere.has(n));
+}
+
+/** This folder and the ones above it. */
+const upward = (dir: string): string[] => (dirname(dir) === dir ? [dir] : [dir, ...upward(dirname(dir))]);
+
+/** The project's package.json, or with workspaces those of all its parts, which are installed together. */
+function npmNames(dir: string, read: Read): string[] {
+  const members = (d: string) => [...fromPackageJson(read(join(d, 'package.json'))).workspaces, ...[...read(join(d, 'pnpm-workspace.yaml')).matchAll(/^\s*-\s*['"]?([^'"\s#]+)/gm)].map((m) => m[1]!)];
+  const root = upward(dir).find((d) => members(d).length) ?? dir;
+  const dirs = members(root).filter((w) => !w.startsWith('!') && !/^([\\/]|\.\.)/.test(w)).flatMap((w) => {
+    const at = join(root, w.replace(/\/?\*.*$/, ''));
+    if (!w.includes('*')) return [at];
+    try {
+      return readdirSync(at, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(at, e.name));
+    } catch {
+      return [];
+    }
+  });
+  const parts = [...new Set([root, dir, ...dirs])].map((d) => fromPackageJson(read(join(d, 'package.json'))));
+  const own = new Set(parts.map((p) => p.name));
+  return parts.flatMap((p) => p.names).filter((n) => !own.has(n));
+}
+
+/** Everything a call would install: names in the command itself, and names in the files it installs from. */
+export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.ProcessEnv = process.env): Wanted[] {
+  const { names, lists, written, dir: at } = installsIn(args);
+  // shortcut: without a folder (a remote or container server) the files are somewhere else and are not read.
+  if (cwd === undefined) return names;
+  const here = (...p: string[]) => resolve(cwd, ...[at, ...p].map((x) => x.replace(/^~(?=$|[\\/])/, () => homedir())));
+  // A file the same command writes first (cat > requirements.txt <<EOF) is not on the disk yet.
+  const texts = new Map<string, string>();
+  for (const w of written) {
+    const path = here(...w.dir, w.file);
+    texts.set(path, w.more ? (texts.get(path) ?? fromDisk(path)) + w.text : w.text);
+  }
+  const read: Read = (path) => texts.get(path) ?? fromDisk(path);
+  const out = new Map<string, Wanted>();
+  const add = (ecosystem: Wanted['ecosystem'], found: string[], dirs: string[]) => {
+    const own = ownRegistry(ecosystem, dirs, read, env);
+    for (const name of found) if (!own(name)) out.set(`${ecosystem}:${name.toLowerCase()}`, { ecosystem, name });
+  };
+  for (const ecosystem of ['npm', 'PyPI'] as const) add(ecosystem, names.filter((n) => n.ecosystem === ecosystem).map((n) => n.name), upward(here()));
+  for (const { ecosystem, dir, file } of lists) {
+    const path = here(...dir, file);
+    const dirs = upward(dirname(path));
+    const kind = basename(path);
+    const found = (kind === 'package.json' ? npmNames(dirname(path), read) : kind === 'pyproject.toml' ? fromPyproject(read(path)) : fromRequirements(path, read)) ?? [];
+    if (!found.length) continue;
+    const lock = kind === 'package.json' || kind === 'pyproject.toml' ? dirs.flatMap((d) => LOCKS[ecosystem].map((f) => join(d, f)).filter((f) => existsSync(f)).map(read)).join('\n') : '';
+    const locked = new Set((lock.match(/(?:@[\w.-]+\/)?[\w.-]+(?=["'@:\s])/g) ?? []).map((n) => n.toLowerCase()));
+    add(ecosystem, found.filter((n) => !locked.has(n.toLowerCase()) && !(ecosystem === 'PyPI' && locked.has(n.toLowerCase().replace(/[-_.]+/g, '-')))), dirs);
+  }
+  return [...out.values()];
+}
+
+/** The answers so far, for the gate; `prepare` looks up what a call would install before the gate sees it. */
+export function packageFacts(cwd?: string, doFetch: typeof fetch = fetch) {
+  const known = new Map<string, Fact>();
+  const listed = new Map<string, Wanted[]>();
+  const key = (w: Wanted) => `${w.ecosystem}:${w.name.toLowerCase()}`;
+  return {
+    get: (w: Wanted): Fact | undefined => known.get(key(w)),
+    /** What the call just prepared installs from files; the gate itself reads none. */
+    listed: (args: unknown): Wanted[] => listed.get(JSON.stringify(args)) ?? [],
+    async prepare(args: unknown): Promise<void> {
+      const all = allNames(args, cwd);
+      listed.clear();
+      if (all.length) listed.set(JSON.stringify(args), all);
+      const todo = all.filter((w) => !known.has(key(w)));
+      await Promise.all(todo.slice(0, MOST).map(async (w) => known.set(key(w), await lookUp(doFetch, w))));
+    },
+  };
+}
+export type PackageFacts = ReturnType<typeof packageFacts>;

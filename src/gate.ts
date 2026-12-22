@@ -8,7 +8,8 @@ import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
 import { headerParams } from './xheaders.ts';
-import { installNames, type PackageFacts } from './invented.ts';
+import { installNames } from './invented.ts';
+import type { PackageFacts } from './listed.ts';
 import { ruleFor } from './learn.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
 
@@ -37,7 +38,7 @@ export interface GateOptions {
   /** The decoy keys in the sandbox's home folder (see decoy.ts): a call that carries one is refused. */
   decoys?: KeyMemory;
   /** What the registries said of packages a call would install, looked up by the caller before the call comes here (see invented.ts). */
-  packages?: Pick<PackageFacts, 'get'>;
+  packages?: Pick<PackageFacts, 'get'> & Partial<Pick<PackageFacts, 'listed'>>;
   /** Values read from key files (see keymemory.ts), shared like privateMemory. */
   keyMemory?: KeyMemory;
   /** Tool names other servers in the same state folder already offer (tool shadowing check). */
@@ -348,7 +349,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       let young = false;
       if (!reason && packages) {
         // A scoped npm name may live on a company's own registry, so it is asked about, not refused.
-        const facts = installNames((params as Json).arguments).map((w) => (packages.get(w) === 'missing' && w.name.startsWith('@') ? 'new' : packages.get(w)));
+        const facts = [...installNames((params as Json).arguments), ...(packages.listed?.((params as Json).arguments) ?? [])].map((w) => (packages.get(w) === 'missing' && w.name.startsWith('@') ? 'new' : packages.get(w)));
         if (facts.includes('missing') && !rule?.risky) reason = INVENTED;
         else if (facts.includes('new') && !rule?.risky) {
           if (policy.onRiskyCall === 'block') reason = NEW_PACKAGE.refuse;

@@ -38,6 +38,7 @@ MCP client
 │ activity.ts summary of what was stopped (vantgate activity)    │
 │ evidence.ts report for audits (vantgate report)                │
 │ invented.ts package names an AI made up                        │
+│ listed.ts   the same names in package.json, requirements.txt   │
 │ hook.ts     Claude Code Bash hook (vantgate hook)              │
 │ bugs.ts     internal error records (bugs.sqlite)               │
 │ bugshare.ts bug sharing (only when turned on)                  │
