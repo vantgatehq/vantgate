@@ -50,6 +50,7 @@ const USAGE = `usage:
   vantgate bugs [--dir <state dir>]
   vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
   vantgate bugs send [--dir <state dir>]
+  vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown)
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
   vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
   vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
@@ -99,12 +100,21 @@ if (argv[0] === 'feedback') {
   }
   process.exit(0);
 }
-const sub = ['doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message);
+}
+if (sub === 'probe') {
+  // A remote server checked from outside; needs no policy or state folder.
+  const url = args.values.url ?? args.positionals[0];
+  if (!url) fail('usage: vantgate probe --url <https url of an MCP server>');
+  const { probe } = await import('./probe.ts');
+  const report = await probe(url);
+  process.stdout.write(report.markdown);
+  process.exit(report.failed ? 1 : 0);
 }
 const setup = resolveSetup(args.values, args.positionals);
 

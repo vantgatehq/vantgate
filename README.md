@@ -269,6 +269,14 @@ This is for one file, such as a project's; `vantgate setup` does your own client
 
 Files with comments (VS Code allows them) are refused, because a rewrite would lose the comments. A remote server that sends its own headers is left as it is: move its token to `secrets.env` and `server.bearer` first.
 
+### Checking a remote server before you add it
+
+```
+vantgate probe --url https://mcp.example.com/mcp > report.md
+```
+
+This checks a remote MCP server from outside, as a client would meet it, and prints a one-page report in Markdown: whether it needs a login, how its OAuth login is set up (PKCE, how clients register), its protocol version, and, when it answers without a login, which of its tools Vantgate would hold back and which say whether they only read. It calls no tool and saves nothing. It exits with 1 when it found a problem. It does not show what the tools do when called or anything behind the login.
+
 ### What was stopped, and why
 
 ```

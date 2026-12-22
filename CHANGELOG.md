@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vantgate probe --url <url>`: checks a remote MCP server from outside (login, OAuth setup, protocol version, tool definitions) and prints a one-page report in Markdown.
 - `vantgate audit --badge` and the Action's output `badge`: a shields.io endpoint badge with the result and the day of the check.
 - Tools the policy does not list and the server marks as destructive (`destructiveHint`) are asked about by default. `askFor: off` turns this off.
 - Decoy keys: a sandboxed server's home folder holds AWS, GitHub and npm keys that work nowhere. A call that carries one is refused and shown in `vantgate activity`.

@@ -30,6 +30,7 @@ MCP 클라이언트
 │ setup.ts  경로·비밀값·서버 환경 준비     │
 │ sandbox.ts 서버 격리 (bwrap, sandbox-exec, winbox.ts)│
 │ doctor.ts 설정 점검 (vantgate doctor)   │
+│ probe.ts  원격 서버 밖에서 검사 (vantgate probe)│
 │ audit.ts  해시 체인 감사 로그            │
 │ activity.ts 막은 일 요약 (vantgate activity)│
 │ bugs.ts   내부 오류 기록 (bugs.sqlite)   │

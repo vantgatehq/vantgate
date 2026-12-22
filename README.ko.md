@@ -125,6 +125,10 @@ vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-v
 
    고정 토큰을 쓰는 서버면 `secrets.env`에 두고 정책에 `server.secrets: [REMOTE_TOKEN]`, `server.bearer: REMOTE_TOKEN`으로 적으세요. `Authorization: Bearer` 헤더로만 보내고 주소에는 넣지 않습니다.
 
+## 원격 서버를 추가하기 전에 검사하기
+
+`vantgate probe --url https://mcp.example.com/mcp > report.md`는 원격 MCP 서버를 밖에서 클라이언트처럼 검사해 1쪽짜리 Markdown 보고서를 냅니다. 로그인이 필요한지, OAuth 로그인 설정(PKCE, 클라이언트 등록 방식), 프로토콜 버전, 그리고 로그인 없이 답하는 서버라면 Vantgate가 막을 도구와 읽기 전용 표시가 있는 도구를 보여 줍니다. 도구를 호출하지 않고 아무것도 저장하지 않습니다. 문제가 있으면 1로 끝납니다. 도구를 실제로 불렀을 때 하는 일과 로그인 뒤의 내용은 보지 못합니다.
+
 ## 무엇을 왜 막았는지 보기
 
 `vantgate activity`를 실행하면 최근 7일(`--days`로 바꿈) 동안 막거나 경고한 일을 보여 줍니다. 공격 징후가 먼저 나오고, 항목마다 관련 도구와 잘못 막았을 때 할 일이 적혀 있습니다. 같은 내용이 `vantgate ui` 화면 위쪽에도 나옵니다. 이 내용은 컴퓨터 밖으로 나가지 않습니다.
