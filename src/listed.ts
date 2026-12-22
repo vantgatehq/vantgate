@@ -11,7 +11,7 @@ import { installsIn, lookUp, type Fact, type Wanted } from './invented.ts';
 export const MOST = 200;
 
 type Read = (path: string) => string;
-const LOCKS = { npm: ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock'], PyPI: ['uv.lock', 'poetry.lock', 'pdm.lock'] };
+const LOCKS = { npm: ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock'], PyPI: ['uv.lock', 'poetry.lock', 'pdm.lock'], 'crates.io': ['Cargo.lock'] };
 /** Only files that are lists of packages by their name: what is in them is sent to the registry. */
 const REQUIREMENTS = /(^|[\\/])([\w.-]*(req|dep|constraint|package)[\w.-]*|[\w.-]*(req|dep)[\w.-]*[\\/][\w.-]+)\.(txt|in)$/i;
 
@@ -27,6 +27,11 @@ const fromDisk: Read = (path) => {
 /** Does this project or user install from a registry of their own? What the public one says does not count then. */
 function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read, env: NodeJS.ProcessEnv): (name: string) => boolean {
   const home = homedir();
+  if (ecosystem === 'crates.io') {
+    const files = [...dirs.map((d) => join(d, '.cargo')), env.CARGO_HOME ?? join(home, '.cargo')].flatMap((d) => [join(d, 'config.toml'), join(d, 'config')]);
+    const own = Boolean(env.CARGO_REGISTRY_DEFAULT) || files.some((f) => /^\s*(replace-with|default|registry\.default)\s*=/m.test(read(f).replace(/^\s*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')));
+    return () => own;
+  }
   if (ecosystem === 'PyPI') {
     const files = [env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA ?? home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml'), ...dirs.map((d) => join(d, 'uv.toml'))];
     const own = Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k]) || files.some((f) => f && /^\s*((extra-)?index-url\s*=|\[\[index\]\])/m.test(read(f)));
@@ -145,7 +150,7 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
     const own = ownRegistry(ecosystem, dirs, read, env);
     for (const name of found) if (!own(name)) out.set(`${ecosystem}:${name.toLowerCase()}`, { ecosystem, name });
   };
-  for (const ecosystem of ['npm', 'PyPI'] as const) add(ecosystem, names.filter((n) => n.ecosystem === ecosystem).map((n) => n.name), upward(here()));
+  for (const ecosystem of ['npm', 'PyPI', 'crates.io'] as const) add(ecosystem, names.filter((n) => n.ecosystem === ecosystem).map((n) => n.name), upward(here()));
   for (const { ecosystem, dir, file } of lists) {
     const path = here(...dir, file);
     const dirs = upward(dirname(path));

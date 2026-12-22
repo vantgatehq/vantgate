@@ -106,3 +106,12 @@ test('listed: a registry of your own named in the environment keeps the name her
   assert.equal(parsePolicy('default: deny').server.packageCheck, true);
   assert.equal(parsePolicy('server: { packageCheck: false }').server.packageCheck, false);
 });
+
+test('listed packages: a Rust project with a registry of its own', async () => {
+  await project({ '.cargo/config.toml': '[build]\njobs = 2\n' }, (names) => {
+    assert.deepEqual(names('cargo add zz', { CARGO_HOME: '/nowhere' }), ['crates.io:zz']);
+    assert.deepEqual(names('cargo add zz', { CARGO_HOME: '/nowhere', CARGO_REGISTRY_DEFAULT: 'corp' }), []);
+  });
+  await project({ '.cargo/config.toml': '[registry]\ndefault = "corp"\n' }, (names) => assert.deepEqual(names('cargo add zz', { CARGO_HOME: '/nowhere' }), []));
+  await project({ '.cargo/config.toml': '[source.crates-io]\nreplace-with = "corp"\n' }, (names) => assert.deepEqual(names('cargo add zz', { CARGO_HOME: '/nowhere' }), []));
+});

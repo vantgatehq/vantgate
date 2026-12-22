@@ -723,7 +723,8 @@ async function runProxy() {
   const toGate = guarded('client', gate.fromClient);
   const fromClient = (line: string) => {
     queue = queue.then(async () => {
-      if (/install|\b(np[mx]|pnp[mx]|yarn|bunx?|dlx|pip|uvx?|poetry|pdm|deno)/.test(line)) {
+      // Without \b: in JSON a line break before npm is the letters \nnpm.
+      if (/install|np[mx]|pn|yarn|bun|pip|uv|poetry|pdm|rye|cargo|deno/i.test(line)) {
         try {
           const m = JSON.parse(line);
           if (m?.method === 'tools/call' && policy.server.packageCheck) await packages.prepare(m.params?.arguments);

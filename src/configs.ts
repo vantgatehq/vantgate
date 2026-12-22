@@ -169,7 +169,7 @@ const DOCKER_VALUE = new Set(['-e', '--env', '--env-file', '-v', '--volume', '--
 
 const isDocker = (w: string) => /^(docker|podman|nerdctl)$/.test(w);
 // Options of the package runners that take the next word as their value, so it is not the package.
-const RUNNER_VALUE = /^(--registry|--prefix|--cache|--userconfig|--workspace|-w|--call|-c|--index|--default-index|--index-url|-i|--extra-index-url|--find-links|-f|--with-editable|--with-requirements|--cache-dir|--config-file|--directory|--project|--env-file|--python-preference|--resolution|--prerelease|--exclude-newer|--pip-args|--loglevel|--node-options|--index-strategy|--keyring-provider|--link-mode|--refresh-package|--reinstall-package|--upgrade-package|-P|--allow-insecure-host|--color|--build-constraints?|--constraints?|--overrides?)$/;
+const RUNNER_VALUE = /^(--registry|--prefix|--cache|--userconfig|--workspace|-w|--call|-c|--index|--default-index|--index-url|-i|--extra-index-url|--find-links|-f|--with-editable|--with-requirements|--cache-dir|--config-file|--directory|--project|--env-file|--python-preference|--resolution|--prerelease|--exclude-newer|--pip-args|--loglevel|--node-options|--index-strategy|--keyring-provider|--link-mode|--refresh-package|--reinstall-package|--upgrade-package|-P|--allow-insecure-host|--color|--build-constraints?|--group|--extra|--cwd|--package|--constraints?|--overrides?)$/;
 
 export interface RunnerPackage {
   ecosystem: 'npm' | 'PyPI' | 'image';
@@ -192,14 +192,14 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
   const flag = shell < 0 ? -1 : cmd.findIndex((w, i) => i > shell && /^(-[a-z]*c|\/[ck]|-command)$/i.test(w));
   const script = flag < 0 ? undefined : cmd[flag + 1];
   if (script && /\s/.test(script)) return script.replace(/\\\r?\n/g, ' ').split(/[;|&\n()`]+/).flatMap((part) => runnerPackages((part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^(["'])(.*)\1$/, '$2'))));
-  const words = cmd.map((w, i) => (i === 0 || /^(npx|uvx|bunx|pnpx|pnpm|yarn|npm|pipx|bun|uv|docker|podman|nerdctl)(\.(cmd|exe))?$/i.test(base(w)) ? base(w) : /[\\/]npx-cli\.js$/i.test(w) ? 'npx' : w));
+  const words = cmd.map((w, i) => (i === 0 || /^(npx|uvx|bunx|pnpx|pnpm|pnx?|yarn|yarnpkg|npm|pipx|bun|uv|docker|podman|nerdctl)(\.(cmd|exe))?$/i.test(base(w)) ? base(w).replace(/^pn(x?)$/, (_, x) => (x ? 'pnpx' : 'pnpm')).replace('yarnpkg', 'yarn') : /[\\/]npx-cli\.js$/i.test(w) ? 'npx' : w));
   // The runner's own command comes after its general options: pnpm --silent dlx, npm --prefix x exec.
   const next = (i: number) => {
     let k = i + 1;
     while (words[k]?.startsWith('-')) k += RUNNER_VALUE.test(words[k]!) ? 2 : 1;
     return k;
   };
-  const RUN: Record<string, RegExp> = { pnpm: /^(dlx|create)$/, yarn: /^(dlx|create)$/, npm: /^(exec|x|init|innit|create)$/, pipx: /^run$/, uv: /^run$/, bun: /^(x|create)$/, docker: /^run$/, podman: /^run$/, nerdctl: /^run$/ };
+  const RUN: Record<string, RegExp> = { pnpm: /^(dlx|create)$/, yarn: /^(dlx|create)$/, npm: /^(x|exec?|ini|init|inni?t?|cre?a?t?e?)$/, pipx: /^run$/, uv: /^run$/, bun: /^(x|c|create)$/, docker: /^run$/, podman: /^run$/, nerdctl: /^run$/ };
   let start = 0; // where the runner's arguments start
   let local = false; // uv run: runs a file or command of the project; only --with fetches
   const at = words.findIndex((w, i) => {
@@ -227,15 +227,15 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
   // The packages: --package/--from values and what uvx adds with --with, else the first word that is not an option.
   const python = /^(uvx|uv|pipx)$/.test(runner);
   // pnpm --package=name dlx bin: named before the command.
-  const main: string[] = python ? [] : cmd.slice(at, start).flatMap((w) => /^--package=(.+)$/.exec(w)?.[1] ?? []);
+  const main: string[] = python ? [] : cmd.slice(at, start).flatMap((w, i, all) => /^--package=(.+)$/.exec(w)?.[1] ?? (w === '--package' ? (all[i + 1] ?? []) : []));
   const added: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const w = rest[i]!;
-    const opt = (python ? /^(--from|--spec|--with|-p|--python)(?:=(.*))?$/ : /^(--package|-p)(?:=(.*))?$/).exec(w);
+    const opt = (python ? /^(--from|--spec|--with|-w|-p|--python)(?:=(.*))?$/ : /^(--package|-p)(?:=(.*))?$/).exec(w);
     if (opt) {
       const value = opt[2] ?? rest[++i];
       if (value && /^(-p|--python)$/.test(opt[1]!) && python) continue; // the Python version, not a package
-      if (value) (opt[1] === '--with' ? added : main).push(...(opt[1] === '--with' ? value.split(',') : [value]));
+      if (value) (/^(--with|-w)$/.test(opt[1]!) ? added : main).push(...(/^(--with|-w)$/.test(opt[1]!) ? value.split(',') : [value]));
     } else if (RUNNER_VALUE.test(w)) {
       i++;
     } else if (w === '--') {
@@ -247,10 +247,10 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
     }
   }
   // npm init foo runs the package create-foo, npm init @me/foo @me/create-foo, npm init @me @me/create.
-  const create = !python && /^(init|innit|create)$/.test(words[start - 1]!);
+  const create = !python && /^(in\w+|c\w*)$/.test(words[start - 1]!);
   const real = (spec: string) => (create ? spec.replace(/^(@[^/@]+)(?:\/([^@]+))?|^[^@]+/, (w, scope?: string, name?: string) => (scope ? `${scope}/create${name ? `-${name}` : ''}` : `create-${w}`)) : spec);
   return [...(local ? [] : main.map(real)), ...added].map((spec) => {
-    const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)\s*([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec.replace(/^.+@npm:/, '')) ?? [undefined, spec, undefined];
+    const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)\s*([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec.replace(/^.+@npm:/, '')) ?? [undefined, python ? spec.replace(/[[<>=~!; ].*$/, '') : spec, undefined];
     return { ecosystem: python ? 'PyPI' : 'npm', spec, name: name!, ...(version ? { version: version.trim() } : {}), exact: version !== undefined && (python ? /^\d[\w.!+-]*$/ : EXACT).test(version.trim()) };
   });
 }

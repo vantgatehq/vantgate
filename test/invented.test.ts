@@ -34,6 +34,7 @@ test('invented packages: what the registry says', async () => {
   assert.equal(await lookUp(fake(200, { time: { created: '2026-12-10T00:00:00Z' } }), npm, now), 'new');
   assert.equal(await lookUp(fake(200, { time: { created: '2019-01-01T00:00:00Z' } }), npm, now), 'ok');
   assert.equal(await lookUp(fake(200, { 'dist-tags': { latest: '0.0.1-security' }, time: { created: '2017-07-19T00:00:00Z' } }), npm, now), 'missing', 'an empty package npm keeps under a name it took down');
+  assert.equal(await lookUp(fake(200, { crate: { created_at: '2024-01-01T00:00:00Z' } }), { ecosystem: 'crates.io', name: 'zz' }, now), 'ok');
   assert.equal(await lookUp(fake(200, { releases: {} }), py, now), 'missing');
   assert.equal(await lookUp(fake(200, { releases: { '1.0': [{ upload_time_iso_8601: '2026-12-20T00:00:00Z' }] } }), py, now), 'new');
   assert.equal(await lookUp(fake(500), npm, now), 'unknown');
@@ -41,6 +42,22 @@ test('invented packages: what the registry says', async () => {
   let asked = '';
   await lookUp((async (u: string) => ((asked = u), new Response('{}', { status: 404 }))) as typeof fetch, { ecosystem: 'npm', name: '@acme/ui' }, now);
   assert.equal(asked, 'https://registry.npmjs.org/@acme%2Fui');
+});
+
+test('invented: other names of a tool or its command, and a command inside another', () => {
+  for (const c of ['npm in zz', 'npm isntall zz', 'npm it zz', 'npm exe zz', 'pn add zz', 'pnx zz', 'pnpm m add zz', 'pnpm add -w zz', 'pnpm --package zz dlx x', 'yarnpkg add zz', 'yarn workspaces foreach -A add zz', 'bun a zz', 'bunx --cwd web zz', 'npm add npm:zz'])
+    assert.deepEqual(names({ command: c }), ['npm:zz'], c);
+  for (const c of ['npm cr zz', 'npm inni zz', 'pn create zz', 'bun c zz']) assert.deepEqual(names({ command: c }), ['npm:create-zz'], c);
+  for (const c of ['python -mpip install zz', 'python3 -Im pip install zz', 'python -m uv add zz', 'python -m pipx run zz', 'pip download zz', 'uvx "zz>=1"', 'pipx inject app zz', 'pipx runpip app install zz', 'poetry self add zz', 'pipenv install zz', 'uv run python -m pip install zz', '!pip install zz'])
+    assert.deepEqual(names({ command: c }), ['PyPI:zz'], c);
+  assert.deepEqual(names({ command: 'uvx -w zz ruff' }), ['PyPI:ruff', 'PyPI:zz']);
+  for (const c of ['cargo add zz --features derive', 'cargo +nightly install --version 1.0 zz@1']) assert.deepEqual(names({ command: c }), ['crates.io:zz'], c);
+  for (const w of ['eval "%"', 'iex "%"', 'timeout -k 5 60s %', 'sudo -u bob %', 'env -i %', 'if %; then ls; fi', 'ssh host "%"', 'echo "%" | sh', 'bash <<< "%"', 'nix develop -c %', "trap '%' EXIT", 'claude mcp add x -- %', '\\%'])
+    assert.deepEqual(names({ command: w.replace('%', 'npm i zz') }), ['npm:zz'], w);
+  for (const c of ['alias n=npm; n i zz', "alias n='npm i'; n zz", 'P=zz; npm i $P', 'for p in zz; do npm i ${p}; done', 'echo zz | xargs npm i', 'npm${IFS}i${IFS}zz', '$(which npm) i zz', 'npm i zz>log']) assert.deepEqual(names({ command: c }), ['npm:zz'], c);
+  // Words about an install, commands that only look like one, and code from elsewhere.
+  for (const c of ['echo npm install zz', 'grep -r npm install .', 'git commit -m "npm install zz"', 'gh pr create --body "npm i zz"', 'man npm install', 'npm install-scripts approve zz', 'npm link zz', 'apt install npm', 'python setup.py install', 'cargo install --path .', 'cargo add zz --git https://x.example/zz', 'which pip', 'brew install pipx'])
+    assert.deepEqual(names({ command: c }), [], c);
 });
 
 test('invented: commands the way Windows writes them', () => {

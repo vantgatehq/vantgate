@@ -322,6 +322,12 @@ The 68 forms were known while the reader was written. On text it had not seen, 8
 other packages, 1 of 373 names was wrong (`uv add --script example.py`) and one command with an install was missed
 (`claude mcp add x -- npx -y y`); both are fixed.
 
+Other names and wrappings: every beginning and alias that npm's own command table accepts, the aliases of pnpm, yarn, bun,
+pip, uv, pipx, poetry, pdm and pipenv, and 86 ways to put a command inside another, 626 forms in all: 238 were
+missed before, 7 now. 50 further forms, written afterwards: 42 read at first (28 before), 44 now. On 42,688 lines and
+blocks of shell text from the documentation of 103 packages the change read 24 more names, all of them known to the
+registry, and lost none. `npm link` is left out on purpose: it is mostly used for a package that is only on this computer.
+
 Names listed in files, against the live registries:
 
 | Set | Result |
