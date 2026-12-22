@@ -4,7 +4,7 @@
 
 **Beta.** Vantgate is a security proxy for MCP servers, local ones that run over stdio and remote ones reached over HTTP. It sits between your agent (Claude Code, or any other MCP client) and the server, and checks every message that passes in either direction. You decide in a policy file which tools may be called and with what arguments. Vantgate filters hidden instructions out of tool descriptions and responses, keeps your secrets away from the model, and records every decision in a tamper-evident log. You don't change the server or the client.
 
-This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md) (Korean).
+This is a beta. Version 1.0.0 will be the first stable release. Detection is rule-based, so a determined attacker may get around it; the known limits are listed in section 6 of [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Vantgate speaks both protocol eras: servers that start with `initialize` (2025-11-25 and earlier) and servers that implement the 2026-07-28 specification (`server/discover`, per-request `_meta`, input requests inside results, `subscriptions/listen` and the tasks extension).
 
@@ -24,7 +24,7 @@ An MCP server runs with your user's permissions and its output goes straight int
 - A server you approved quietly changes its tools or its version after you approved it ("rug pull").
 - API keys from your shell environment leak to a server that has no business seeing them.
 
-Vantgate closes these holes at the protocol level, for any stdio server, without trusting the server to behave.
+Vantgate closes these holes at the protocol level, for local and remote servers alike, without trusting the server to behave.
 
 ## What it blocks
 
@@ -58,14 +58,14 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 | Risk | Covered | How, and what is left |
 | --- | --- | --- |
 | ASI01 Agent goal hijack | Partly | Hidden instructions in tool descriptions and results are looked for; after an untrusted read, `sink` tools are blocked. New wordings can pass. |
-| ASI02 Tool misuse | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
+| ASI02 Tool misuse and exploitation | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
 | ASI03 Identity and privilege abuse | Partly | Servers get only the secrets you name; keys are masked in results and asked about in arguments. Accounts and their rights are not managed. |
-| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know. A bad package nobody has reported yet can pass. |
+| ASI04 Agentic supply chain vulnerabilities | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know. A bad package nobody has reported yet can pass. |
 | ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS, Windows), asking before hidden commands. What an allowed command does is not analysed. |
-| ASI06 Memory and context poisoning | Partly | Only what comes in through MCP results. The client's own memory is not seen. |
-| ASI07 Insecure communication between agents | No | |
+| ASI06 Memory and context poisoning | Partly | What comes in through MCP results is checked, and `vantgate audit` looks for hidden instructions in rule files and skills. The memory a client keeps itself is not seen. |
+| ASI07 Insecure inter-agent communication | No | Vantgate sees MCP traffic only, not messages between agents. |
 | ASI08 Cascading failures | Partly | Call limits, shared taint between servers, `stop` for everything at once. |
-| ASI09 Human trust exploitation | Partly | Questions show the real tool and arguments. Whether you read them is up to you. |
+| ASI09 Human-agent trust exploitation | Partly | Questions show the real tool and arguments. Whether you read them is up to you. |
 | ASI10 Rogue agents | Partly | The policy holds whatever the model wants, and the log shows what was tried. Behaviour is not analysed. |
 
 ## Genuine releases
@@ -89,7 +89,7 @@ npm install
 npm run demo
 ```
 
-The demo runs a fake business server (`demo/server.ts`) and walks through ten attacks, showing how each one is stopped. Add `-- --step` to advance one scene at a time with Enter. The demo itself is in Korean; the scenes are described in [DEMO.md](DEMO.md).
+The demo runs a fake business server (`demo/server.ts`) and walks through ten attacks, showing how each one is stopped. Add `-- --step` to advance one scene at a time with Enter. What each scene shows is described in [DEMO.md](DEMO.md).
 
 ## Install
 
@@ -182,12 +182,12 @@ npm test           # unit, attack regression, fuzzing and end-to-end tests
 npm run test:dist  # end-to-end tests against the built dist/
 npm run typecheck
 ADMIN_TOKEN=<24+ characters> node server/main.ts --port 8787 --db collected.sqlite   # bug collector
-npm pack           # build the package (only dist/ and the example policy are included)
+npm pack           # build the package ("files" in package.json lists what goes in)
 ```
 
 ## License
 
-From the next release on, Vantgate is under the [Functional Source License 1.1, MIT Future License](LICENSE.md) (FSL-1.1-MIT):
+From version 0.1.7 on, Vantgate is under the [Functional Source License 1.1, MIT Future License](LICENSE.md) (FSL-1.1-MIT):
 
 - You may use, copy and change it for any purpose except offering it, or a product built from it, as a competing commercial product or service. Using it inside your company, for your own work, for research or for teaching is allowed.
 - Each version becomes MIT-licensed two years after its release.

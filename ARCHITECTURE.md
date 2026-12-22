@@ -108,6 +108,7 @@ Every message that is passed on is the checked object, serialized again. If the 
 
 `vantgate.example.yaml` has every setting with comments.
 
+- `version`: the format of the file, `1` today. A file without it still loads; a file from a newer format is refused with a message to update
 - `default`: whether a tool the policy does not name is `allow`ed or `deny`ed
 - `onInjection`: `block` or `warn` when instructions are suspected
 - `onToolChange`: `block` or `warn` when a tool definition, or the server's name or version, changes
@@ -124,7 +125,7 @@ Every message that is passed on is the checked object, serialized again. If the 
 - `tools.<name>.backup`: before the call, the files named in the arguments (top-level ones such as `path`, `source`, `destination`) are copied to `changes/<session>/` in the state folder. If the copy fails, the call is blocked
 - `server.allowPrivateNetwork`: whether a remote server address may resolve to a private network address (false by default). Metadata and link-local addresses are always refused; an address of this computer is allowed only when written directly as `localhost` or `127.x`
 - `limits.maxMessageBytes`, `limits.maxDepth`, `limits.callTimeoutSeconds`
-- `tools.<name>`: `action` (allow/deny), `args.<argument>.pattern` (a regular expression), `args.<argument>.under` (only absolute paths inside these folders, after `..` is resolved), `args.<argument>.hosts` (only http(s) URLs on these hosts; `*.domain` means subdomains), `source`, `sink`, `private`, `perMinute` (the most calls in 60 seconds), `confirm` (the user is asked on every call)
+- `tools.<name>`: `action` (allow/deny), `args.<argument>.pattern` (a regular expression), `args.<argument>.under` (only absolute paths inside these folders, after `..` is resolved), `args.<argument>.hosts` (only http(s) URLs on these hosts; `*.domain` means subdomains), `args.<argument>.options` (the value may start with `-`, which is otherwise blocked for path, ref and name arguments), `source`, `sink`, `private`, `perMinute` (the most calls in 60 seconds), `confirm` (the user is asked on every call)
 
 ## 6. Limits of this version
 
