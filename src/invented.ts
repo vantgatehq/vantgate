@@ -19,7 +19,7 @@ const PY_NAME = /^[a-z0-9]([\w.-]*[a-z0-9])?$/i;
 // that takes its command under another name.
 const COMMAND_KEY = /^(command|commands|cmd|script|shell|args|argv|run|input|code)$/i;
 // Words a shell or a user puts in front of a command.
-const BEFORE = /^(sudo|env|time|exec|command|nohup|corepack|then|do|else|!|[A-Za-z_]\w*=.*)$/;
+const BEFORE = /^(sudo|env|time|exec|command|nohup|corepack|then|do|else|!|cmd(\.exe)?|\/[ckCK]|[A-Za-z_]\w*=.*)$/;
 const NPM_ADD = /^(i|ins?|inst\w*|isnt\w*|add)$/;
 const ADDS: Record<string, RegExp> = { npm: NPM_ADD, pnpm: NPM_ADD, yarn: /^add$/, bun: /^(a|i|add|install)$/, pip: /^install$/, uv: /^(add|install)$/, pipx: /^install$/, poetry: /^add$/, pdm: /^add$/ };
 /** Words that may stand between the tool and what it does: yarn workspace web add, uv pip install. */
@@ -66,8 +66,8 @@ export function installNames(args: unknown): Wanted[] {
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;
       for (const w of namesIn(part.trim())) if ((w.ecosystem === 'npm' ? NPM_NAME : PY_NAME).test(w.name) && !/\.(tgz|tar\.gz|whl|zip)$/i.test(w.name)) out.set(`${w.ecosystem}:${w.name.toLowerCase()}`, w);
-      // bash -c "npm i x", docker exec app sh -c '...': a command inside quotes.
-      if (depth < 3) for (const q of part.matchAll(/\s-\w*c\s+(?:"([^"]*)"|'([^']*)')/g)) read(q[1] ?? q[2]!, depth + 1);
+      // bash -c "npm i x", docker exec app sh -c '...', cmd /c "...", powershell -Command "...": a command inside quotes.
+      if (depth < 3) for (const q of part.matchAll(/\s(?:-\w*c|(?<=\bcmd(?:\.exe)?\s+)\/[ck]|-command)\s+(?:"([^"]*)"|'([^']*)')/gi)) read(q[1] ?? q[2]!, depth + 1);
     }
   };
   const visit = (v: unknown, depth: number, live: boolean) => {

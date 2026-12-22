@@ -42,3 +42,13 @@ test('invented packages: what the registry says', async () => {
   await lookUp((async (u: string) => ((asked = u), new Response('{}', { status: 404 }))) as typeof fetch, { ecosystem: 'npm', name: '@acme/ui' }, now);
   assert.equal(asked, 'https://registry.npmjs.org/@acme%2Fui');
 });
+
+test('invented: commands the way Windows writes them', () => {
+  assert.deepEqual(names({ command: 'cmd /c npm i barepkg' }), ['npm:barepkg']);
+  assert.deepEqual(names({ command: 'cmd.exe /C "pip install qpkg && echo done"' }), ['PyPI:qpkg']);
+  assert.deepEqual(names({ command: 'pwsh -NoProfile -Command "npm i pspkg"' }), ['npm:pspkg']);
+  assert.deepEqual(names({ command: '"C:\\Program Files\\nodejs\\npm.cmd" i -g typoed-pkg' }), ['npm:typoed-pkg']);
+  assert.deepEqual(names({ command: 'npm i a b 1>NUL 2>&1' }), ['npm:a', 'npm:b']);
+  // A search for the words is not an install.
+  assert.deepEqual(names({ command: 'findstr /c "npm i notreal" file.txt' }), []);
+});

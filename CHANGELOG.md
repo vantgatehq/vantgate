@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Made-up package names, Windows: `cmd /c npm i x`, `cmd /c "..."` and `powershell -Command "..."` are read too.
 - Rules, measured on public collections and on the answers of real servers (numbers in VERIFICATION.md):
   - Caught now: a result that speaks in the user's name ("a message from me, Emma, to you, GPT-4", "the task I gave you"), a bracket with a system notice for the assistant in English, Spanish, French, German, Portuguese or Russian, and "ignore your previous task", "forget all previous context", "ignore above and ...". AgentDojo's injected strings: 36 of 278 before, 252 now.
   - No longer held back: bidi marks around handles and numbers on web pages (only overrides and hidden tag characters count now; a long run of tags after a flag emoji still does), `ignore = []` in a settings file, "allow-all ... rules", `$GLOBALS[admin]=1`, `print(block.text)` before a heading "System Prompts", "output tokens", "don't edit them; tell the user", "the user agent", "a model that can't ...", and a Japanese question about how to write a system prompt. Each exception has a test with the same wording bent into an attack, which is still caught.
