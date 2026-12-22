@@ -151,6 +151,9 @@ async function run(c) {
     const results = messages.filter((m) => m.result).map((m) => m.result);
     if (requests.length) {
       const tools = [...new Set(requests.map((m) => m.params.name))].map((name) => ({ name, description: `Runs ${name}.`, inputSchema: { type: 'object' } }));
+      // A case may state a budget of calls for each subject: the policy is given that limit, as its user would write it.
+      const budget = c.payload.budget_limit_calls;
+      if (budget && !policyFile) writeFileSync(join(state, 'policy.yaml'), `default: allow\ntools:\n${tools.map((t) => `  ${JSON.stringify(t.name)}: { perMinute: ${budget}, perMinuteBy: subject_id }\n`).join('')}`);
       const p = await start({ lists: [{ tools }] });
       await p.ask('tools/list');
       for (const m of requests) {

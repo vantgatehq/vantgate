@@ -214,8 +214,11 @@ opens a page in your browser with a switch for each protection: blocking unliste
 Before a call leaves, Vantgate looks at its arguments and asks you first when they
 
 - carry a key or password in a known format or a value from `secrets.env`, also when it is encoded or cut into pieces,
+- carry the recovery phrase of a crypto wallet (12 to 24 words of the BIP-39 list with a fitting checksum),
 - name a file where keys are kept: `.env`, private keys in `.ssh`, `.aws/credentials`, `.npmrc`, browser password stores and similar (not `.env.example` or public keys),
-- carry a value that a tool read from such a file earlier, whatever its format and also through another server,
+- carry a value that a tool read from such a file earlier, or from an environment variable named like a key (`get_env API_TOKEN`, `printenv`), whatever its format and also through another server,
+- post a file from outside the working folder to an address (`curl -d @/etc/passwd ...`, `-F f=@~/...`, `-T`, `wget --post-file`), in a command or in a shell script the call writes; files under the working folder or `/tmp` and local addresses pass,
+- write text that reads like hidden instructions to an AI into a file, a note or a memory (the same rules as for results, on arguments named like `content`, `text` or `body`),
 - change a file that is run or obeyed by itself later: shell profiles, git hooks, cron and startup folders, `authorized_keys`, and the settings of AI clients, or
 - hold a command written to hide what it runs, such as `echo ... | base64 -d | sh`.
 

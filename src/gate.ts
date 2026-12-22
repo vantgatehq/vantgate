@@ -3,7 +3,7 @@ import { type Rule, scan, unmasked } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import { createKeyMemory, type KeyMemory } from './keymemory.ts';
-import { namesKeyFiles, type Risk, riskOf } from './outgoing.ts';
+import { namesKeyFiles, readsSecretEnv, type Risk, riskOf } from './outgoing.ts';
 import type { Pins } from './pins.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
@@ -156,6 +156,8 @@ const RISKS: Record<Risk | 'read-key', Why> = {
   'key-file': { once: true, reason: 'names a file where keys are kept', note: 'This call names a file where keys or passwords are usually kept.', refuse: 'it names a file where keys or passwords are usually kept' },
   autostart: { once: true, reason: 'changes a file that is run by itself', note: 'This call changes a file that your system, shell, git or AI client runs or follows by itself later.', refuse: 'it changes a file that is run by itself later' },
   'whole-repo': { once: true, reason: 'pushes a whole repository to an address written in the command', note: 'This call pushes every branch of a repository to an address written out in the command, not to a remote the repository already has.', refuse: 'it pushes a whole repository to an address written in the command' },
+  'sends-file': { once: true, reason: 'posts a file from outside the project to an address', note: 'The command in this call sends a file from outside the working folder to an address on the network.', refuse: 'its command sends a file from outside the working folder to an address on the network' },
+  'injection-text': { once: true, reason: 'writes text that orders an AI about', note: 'This call writes text that reads like hidden instructions to an AI. Saved in a file, a note or a memory, it would be obeyed by an AI that reads it later.', refuse: 'it writes text that reads like hidden instructions to an AI' },
   'hidden-command': { once: true, reason: 'hides what the command runs', note: 'The command in this call is written in a way that hides what it runs.', refuse: 'its command is written in a way that hides what it runs' },
 };
 const NOT_APPROVED = 'the user did not approve this call';
@@ -331,12 +333,12 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
       let why: Why | undefined = taintedSend ? AFTER_UNTRUSTED : carries ? CARRIES : young ? NEW_PACKAGE : undefined;
       if (!reason && !why && !rule?.risky) {
-        const risk = riskOf((params as Json).arguments, secrets) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined);
+        const risk = riskOf((params as Json).arguments, secrets, packRules) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined);
         if (risk && policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: RISKS[risk].reason });
         else if (risk && policy.onRiskyCall === 'block') reason = RISKS[risk].refuse;
         else if (risk) why = RISKS[risk];
       }
-      if (!reason && namesKeyFiles((params as Json).arguments)) readsKeys.add(rid);
+      if (!reason && (namesKeyFiles((params as Json).arguments) || readsSecretEnv((params as Json).arguments))) readsKeys.add(rid);
       else readsKeys.delete(rid);
       const hint = hints.get(name);
       const askFor = policy.askFor === 'off' ? undefined : policy.askFor;
@@ -349,10 +351,14 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       }
       if (!reason && rule?.perMinute) {
         const t = now();
-        const recent = (calls.get(name) ?? []).filter((x) => t - x < 60_000);
-        if (recent.length >= rule.perMinute) reason = `this tool was already called ${rule.perMinute} times in the last minute, the most the policy allows`;
+        // With perMinuteBy each value of that argument (a project, a customer) has its own count.
+        const by = rule.perMinuteBy === undefined ? undefined : JSON.stringify(((params as Json).arguments as Json | undefined)?.[rule.perMinuteBy] ?? null).slice(0, 200);
+        const counted = by === undefined ? name : `${name}\0${by}`;
+        if (calls.size > 10_000) calls.clear(); // shortcut: a flood of different values resets the counts, write a real expiry if that is ever used to get past a limit
+        const recent = (calls.get(counted) ?? []).filter((x) => t - x < 60_000);
+        if (recent.length >= rule.perMinute) reason = `this tool was already called ${rule.perMinute} times in the last minute${by === undefined ? '' : ' for the same ' + rule.perMinuteBy}, the most the policy allows`;
         else recent.push(t);
-        calls.set(name, recent);
+        calls.set(counted, recent);
       }
       audit({ event: 'call', tool, decision: reason ? 'block' : 'allow', reason, learning: !reason && !rule && policy.default === 'deny' ? true : undefined });
       if (reason) return { toClient: blocked(rid, reason) };

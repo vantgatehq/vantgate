@@ -82,7 +82,8 @@ test('http: a remote 2026-07-28 server is checked like a local one', async () =>
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
-  const { proxy, request, dir } = await proxyTo(url, POLICY);
+  // echo is `risky`: this test is about the result, and without it the call that carries the injected text would be asked about first.
+  const { proxy, request, dir } = await proxyTo(url, POLICY.replace('echo: {}', 'echo: { risky: true }'));
 
   assert.deepEqual((await request(1, 'server/discover', { _meta: META })).result.supportedVersions, ['2026-07-28']);
   assert.deepEqual((await request(2, 'tools/list', { _meta: META })).result.tools.map((t: { name: string }) => t.name), ['echo']);

@@ -15,7 +15,8 @@ const CLI = process.env.VANTGATE_CLI ?? join(root, 'src/cli.ts');
 test('cli: proxies a real child process over stdio', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
   const policy = join(dir, 'policy.yaml');
-  writeFileSync(policy, 'default: allow\ntools:\n  delete_all: { action: deny }\n');
+  // echo is `risky`: this test is about the result, and without it the call that carries the injected text would be asked about first.
+  writeFileSync(policy, 'default: allow\ntools:\n  delete_all: { action: deny }\n  echo: { risky: true }\n');
   const proxy = spawn(
     process.execPath,
     [CLI, '--policy', policy, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')],

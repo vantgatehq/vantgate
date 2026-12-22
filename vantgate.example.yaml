@@ -124,6 +124,8 @@ tools:
     sink: true
     # The most calls allowed in one minute (no limit without this line)
     perMinute: 10
+    # Count that limit for each value of one argument on its own (a project, a customer):
+    # perMinuteBy: project_id
     # Show the user the arguments and ask for a yes on every call (uses the client's elicitation).
     # A no blocks the call; so does a client that cannot ask the user.
     confirm: true

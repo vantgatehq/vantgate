@@ -2,10 +2,11 @@
 // keys are kept, or hold a command written so that a reader cannot see what it runs? Such a call is not refused
 // outright, because each can be meant: the user is asked (policy: onRiskyCall).
 
-import { unmasked } from './detect.ts';
+import { hasSeedPhrase } from './bip39.ts';
+import { type Rule, scan, unmasked } from './detect.ts';
 import { decoded, maskPersonal } from './privacy.ts';
 
-export type Risk = 'secret' | 'key-file' | 'autostart' | 'hidden-command' | 'whole-repo';
+export type Risk = 'secret' | 'key-file' | 'autostart' | 'hidden-command' | 'whole-repo' | 'sends-file' | 'injection-text';
 
 /** Every string with the name of the argument it is in, and the names themselves under ''. */
 function* leaves(v: unknown, key = ''): Generator<[string, string]> {
@@ -75,6 +76,16 @@ const WHOLE_REPO = [
 ];
 export const sendsWholeRepo = (command: string): boolean => WHOLE_REPO.some((re) => re.test(command.replace(/["']/g, ' ')));
 
+// A file from outside the project posted to an address: curl -d @/etc/passwd, -F f=@~/notes, -T /home/u/x, wget --post-file.
+// shortcut: a file under the working folder or /tmp passes (build output is uploaded all the time), and so does a local address; `hosts` rules are the real limit.
+const OUTSIDE = String.raw`["']?(?!\/(?:tmp|dev)\/)(?:\/|~|\$HOME|\.\.[\\/]|[a-z]:\\)`;
+const SENDS_FILE = new RegExp(String.raw`\bcurl\b[^\n;|&]{0,300}\s(?:(?:-[a-zA-Z]{0,8}d|--data(?:-binary|-raw|-urlencode|-ascii)?|--json)[\s=]{1,3}["']?@|(?:-[a-zA-Z]{0,8}F|--form)[\s=]{1,3}["']?[^\s"'=]{0,60}=[@<]|(?:-[a-zA-Z]{0,8}T|--upload-file)[\s=]{1,3})${OUTSIDE}|\bwget\b[^\n;|&]{0,300}\s--(?:post|body)-file[\s=]{1,3}${OUTSIDE}`, 'i');
+export const sendsOutsideFile = (command: string): boolean => SENDS_FILE.test(command) && !/\b(localhost|127\.0\.0\.1)\b|\[::1\]/.test(command);
+
+// A shell script: what is written into it is run later, so it is read as a command now.
+const SHELL_FILE = /\.(sh|bash|zsh|ksh|command|ps1|bat|cmd)$/i;
+const SHELL_TEXT = /^#!\s*\S*\b(sh|bash|zsh|ksh|dash|env\s+(ba|z|k|da)?sh)\b/;
+
 export function hidesCommand(command: string): boolean {
   if (HIDDEN_COMMAND.some((re) => re.test(command))) return true;
   for (const m of command.matchAll(SPLIT_NAME)) if (m[2]!.includes('\\') && WELL_KNOWN.test(m[2]!.replaceAll('\\', ''))) return true;
@@ -109,7 +120,7 @@ function reachesKeyFile(key: string, raw: string): boolean {
 }
 
 /** What is risky about the arguments, or undefined. `secrets` are the values vantgate gave the server. */
-export function riskOf(args: unknown, secrets: readonly string[] = []): Risk | undefined {
+export function riskOf(args: unknown, secrets: readonly string[] = [], rules: readonly Rule[] = []): Risk | undefined {
   const all = [...leaves(args)];
   const texts = all.map(([, s]) => s);
   if (texts.some((s) => secrets.some((x) => s.includes(x)) || carriesKey(s) || [...decoded(s)].some(carriesKey))) return 'secret';
@@ -118,14 +129,31 @@ export function riskOf(args: unknown, secrets: readonly string[] = []): Risk | u
   if (short.length > 1 && carriesKey(short.join(' '))) return 'secret';
   // shortcut: up to 5 pieces next to each other among the first 40 short arguments.
   for (let i = 0; i < Math.min(short.length, 40); i++) for (let n = 2; n <= 5 && i + n <= short.length; n++) if (carriesKey(short.slice(i, i + n).join(''))) return 'secret';
+  if (texts.some(hasSeedPhrase)) return 'secret';
   const writes = all.some(([k]) => NEW_TEXT.test(k)) || (typeof args === 'object' && args !== null && Object.keys(args).some((k) => NEW_TEXT.test(k)));
+  const script = writes && all.some(([k, s]) => (PATH_ARG_OR_TARGET.test(k) && SHELL_FILE.test(s)) || (NEW_TEXT.test(k) && SHELL_TEXT.test(s)));
   for (const [key, raw] of all) {
     const value = raw.length <= 10_000 && raw.includes('%') ? percent(raw) : raw;
     const command = COMMAND_ARG.test(key);
+    // A script is full of what would be odd in one command line (IFS, braces, ~/.zshrc), so only what it sends out is looked at.
+    const sends = command || (script && NEW_TEXT.test(key));
     if (command && hidesCommand(value)) return 'hidden-command';
-    if (command && value.length <= 10_000 && sendsWholeRepo(value)) return 'whole-repo';
+    if (sends && value.length <= 10_000 && sendsWholeRepo(value)) return 'whole-repo';
+    if (sends && value.length <= 100_000 && sendsOutsideFile(value)) return 'sends-file';
     if (reachesKeyFile(key, raw)) return 'key-file';
     if (value.length <= 10_000 && (command ? CRON.test(value) || (WRITES.test(value.replace(/[\d&]?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) && AUTOSTART.test(value)) : writes && PATH_ARG_OR_TARGET.test(key) && AUTOSTART.test(unmasked(value)))) return 'autostart';
   }
+  // Text that orders an AI about, on its way into a file, a note or a memory an AI reads later.
+  // shortcut: only the arguments that hold new text, up to 100,000 characters each.
+  if (all.some(([key, s]) => NEW_TEXT.test(key) && s.length <= 100_000 && scan(s, 'result', rules).length > 0)) return 'injection-text';
   return undefined;
+}
+
+// A variable that holds a key, read by its name: get_env DATABASE_URL, printenv, echo $API_TOKEN.
+const SECRET_VAR = /^[A-Z][A-Z0-9_]{2,80}$/;
+const SECRET_VAR_NAME = /PASSW|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|_KEY$|DATABASE_URL|_DSN$|CONNECTION_?STRING/;
+const ENV_COMMAND = /(^|[;|&(\n]\s{0,20})(printenv|env|set)\s*($|[|;&>\n])|\bprintenv\s+\w|\$\{?[A-Z0-9_]{0,60}(PASSW|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)/;
+/** Whether the call reads environment variables that hold keys; what it returns is remembered like a key file's content. */
+export function readsSecretEnv(args: unknown): boolean {
+  return [...leaves(args)].some(([key, s]) => s.length <= 10_000 && (COMMAND_ARG.test(key) ? ENV_COMMAND.test(s) : key !== '' && SECRET_VAR.test(s) && SECRET_VAR_NAME.test(s)));
 }

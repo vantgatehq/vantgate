@@ -40,6 +40,8 @@ for (const yes of [true, false]) document.getElementById(yes ? 'yes' : 'no').onc
 
 /** Opens one of vantgate's own local addresses. Never pass a URL that came from a server: it reaches a command line. */
 export function openInBrowser(url: string, failed: () => void) {
+  // Under Node's test runner no window is opened on the developer's screen: the question counts as not asked, which is a no.
+  if (process.env.NODE_TEST_CONTEXT) return failed();
   const [cmd, a] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', `"${url}"`]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
   try {
     spawn(cmd, a as string[], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).on('error', failed).unref();

@@ -29,6 +29,8 @@ export interface ToolRule {
   private: boolean;
   /** At most this many calls in any 60 seconds; 0 means no limit. */
   perMinute: number;
+  /** Count `perMinute` separately for each value of this argument (a project, a customer). */
+  perMinuteBy?: string;
   /** Every call needs the user's yes, asked through the client (elicitation), bound to the exact arguments. */
   confirm: boolean;
   /** Files named in its arguments are copied before the call, so `vantgate rollback` can put them back. */
@@ -164,7 +166,7 @@ export function parsePolicy(text: string): Policy {
   }
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
-    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'confirm', 'backup', 'risky', 'onInjection']);
+    const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'perMinuteBy', 'confirm', 'backup', 'risky', 'onInjection']);
     const args = new Map<string, ArgRule>();
     for (const [arg, a] of Object.entries(rec(tool.args ?? {}, `tools.${name}.args`, Object.keys(tool.args ?? {})))) {
       const where = `tools.${name}.args.${arg}`;
@@ -199,6 +201,7 @@ export function parsePolicy(text: string): Policy {
       sink: bool(tool.sink, `tools.${name}.sink`),
       private: bool(tool.private, `tools.${name}.private`),
       perMinute: int(tool.perMinute, 0, 1, `tools.${name}.perMinute`),
+      ...(tool.perMinuteBy !== undefined && { perMinuteBy: String(tool.perMinuteBy) }),
       confirm: bool(tool.confirm, `tools.${name}.confirm`),
       backup: bool(tool.backup, `tools.${name}.backup`),
       risky: bool(tool.risky, `tools.${name}.risky`),

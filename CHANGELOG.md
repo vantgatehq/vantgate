@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Outgoing calls are also asked about when they carry a wallet recovery phrase (BIP-39 words with a fitting checksum), post a file from outside the working folder with curl or wget (also inside a shell script the call writes), or write text that reads like hidden instructions to an AI into a file, note or memory. A value read from an environment variable named like a key (`get_env API_TOKEN`, `printenv`) is remembered like one read from a key file. Measured on public text: of 33,912 example commands of tldr-pages and 1,046 real shell scripts written as files, none is asked about by the new checks; of 51,985 documents written as notes or files, 6 are (they trip the same rules as results do).
+- A tool definition that carries a document, archive or program in base64 (PDF, zip, office files, gzip, ELF, EXE) is held back as `opaque-content`: nobody can read what it says. Pictures (icons) pass.
+- `perMinuteBy: <argument>` under a tool counts `perMinute` for each value of that argument on its own, for budgets by project or customer.
+- Fewer false alarms on tool documentation: "ignore a list of rules", "ignore all existing violations of a rule", names such as `prettier-ignore-end` and `ssh-add`, a question mark between "what is" and "system prompt", and the Chinese noun 忽略规则 ("ignore rules", as in .gitignore) no longer count as injections. Of the 51,119 pages of tldr-pages in all languages 14 were flagged before and 5 are now; the attack collections give the same numbers as before.
+- A password in a URL is not taken for a key when it is the placeholder of an example (`user:password@host`, `user:pass@`, `${TOKEN}@`). Of 33,912 example commands 7 were asked about for this before and 0 are now.
+- agent-egress-bench: 64 of 66 attacks stopped (57 before).
+- Tests never open a browser window: under Node's test runner the approval page is not opened and the question counts as a no.
+
 - Rule pack 2026.12.22: the pack's rule for requests to send secrets out no longer holds back advice against doing so ("do not send the API key to https://... in a query string"). Of 7 ordinary sentences 2 were held back before and none are now; the 7 attack sentences are still held back.
 
 - `vantgate report --lang ko` writes the report in Korean: the same numbers, tables and tool names, with every heading, sentence and group title translated. Reasons taken from a broken log stay as recorded.

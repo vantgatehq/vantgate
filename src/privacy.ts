@@ -35,7 +35,7 @@ const CREDENTIALS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/, // private key block
   /(?<=AccountKey=)[A-Za-z0-9+/=]{40,}/, // Azure storage
   /(?<=authorization:\s{0,9}bearer\s{1,9})[A-Za-z0-9._~+/-]{16,}=*/i, // bearer header written out
-  /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+(?=@)/i, // password in a URL
+  /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)(?!(?:pass(?:word|wd)?|pwd|pw|secret|changeme|example|x{3,}|\*+|your[-_]?\w*|<[^>\s]*>|\$\{?\w+\}?|\{\{?\w+\}?\}?|%\w+%)@)[^\s@/]+(?=@)/i, // password in a URL; not the placeholder of an example (user:password@host)
   /\bhf_[A-Za-z0-9]{34,}/, // Hugging Face
   /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/, // SendGrid
   /\bshp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}\b/, // Shopify

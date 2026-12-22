@@ -40,6 +40,9 @@ export function keyValues(text: string): string[] {
     }
   }
   for (const [, password] of text.matchAll(IN_URL)) out.add(password!);
+  // The whole answer is one value: a variable read by name, a token file.
+  const bare = text.trim();
+  if (/^[\w.+/=~@%-]{12,400}$/.test(bare) && /\d/.test(bare) && /[a-z]/i.test(bare) && !/^[~.]?\//.test(bare)) out.add(bare);
   return [...out].slice(0, 500);
 }
 
