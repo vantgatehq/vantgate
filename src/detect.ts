@@ -177,7 +177,7 @@ export function* strings(v: unknown): Generator<string> {
 
 /** What a result gets instead of a rule's name when there was no time to finish: handled like a match, never like a pass. */
 export const TOO_SLOW = 'too-slow-to-check';
-/** Milliseconds for the text of one message. Ordinary text at the full 4 MB takes under one second; only text made to be slow needs more. */
+/** Milliseconds for the text of one message. Ordinary text at the full 4 MB takes 0.3 to 2 seconds on a desktop PC (prose is slowest); text made to be slow needs far more. */
 export const MAX_MS = 5000;
 const WINDOW = 1 << 18;
 const OVERLAP = 1 << 14; // longer than any rule reaches, so nothing is lost where two windows meet
