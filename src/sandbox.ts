@@ -4,11 +4,12 @@
 // folder, the user's home, or the sockets of Docker, SSH agents and the desktop.
 // Anything that keeps the sandbox from working stops the start: there is no quiet fallback.
 // shortcut: Unix sockets inside an allowed folder stay reachable on Linux.
-// shortcut: Windows has nothing comparable without an administrator's setup, so it is refused there; run the
-// server with docker instead. With `network: true` every host can be reached, the local network included.
+// On Windows it is an AppContainer, set up in winbox.ts.
+// shortcut: with `network: true` every host can be reached, the local network included.
 
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, dirname, join, sep } from 'node:path';
+import { planWindows, windowsLaunch } from './winbox.ts';
 
 export interface Sandbox {
   read: string[];
@@ -120,8 +121,13 @@ function seatbelt(box: Sandbox, launch: Launch, host: Host, programs: string[]):
 /** The command that starts the server inside the sandbox. Throws when that is not possible here. */
 export function sandboxed(box: Sandbox, launch: Launch, host: Host): Launch {
   const { platform } = host;
-  if (platform !== 'linux' && platform !== 'darwin') throw new Error('server.sandbox works on Linux and macOS only; on Windows run the server in a container (docker run ...) and remove server.sandbox from the policy');
+  if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') throw new Error('server.sandbox works on Linux, macOS and Windows only; run the server in a container (docker run ...) and remove server.sandbox from the policy');
   for (const p of [...box.read, ...box.write]) if (!existsSync(p)) throw new Error(`server.sandbox names ${p}, which does not exist`);
+  if (platform === 'win32') {
+    mkdirSync(host.privateHome, { recursive: true, mode: 0o700 });
+    const plan = planWindows({ ...box, command: launch.command, args: launch.args, env: launch.env, cwd: host.cwd, privateHome: host.privateHome, own: host.own, programs: [] });
+    return windowsLaunch(plan, launch.env);
+  }
   const tool = platform === 'linux' ? 'bwrap' : '/usr/bin/sandbox-exec';
   if (!which(tool, launch.env.PATH ?? '')) throw new Error(`server.sandbox needs ${platform === 'linux' ? 'bubblewrap (install the package "bubblewrap" with your package manager)' : tool}, which was not found`);
   mkdirSync(host.privateHome, { recursive: true, mode: 0o700 });

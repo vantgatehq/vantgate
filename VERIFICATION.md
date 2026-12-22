@@ -227,8 +227,23 @@ the port does. The same job starts a real server through npx inside the sandbox 
 
 What it does not do: hosts cannot be limited one by one, a Unix socket inside an allowed folder stays reachable on
 Linux, world-readable system files (/etc, /opt) can be read, and a hole in the kernel or in sandbox-exec, which Apple
-calls deprecated, is outside its reach. Whether the macOS keychain is out of reach has not been tested. Not available
-on Windows.
+calls deprecated, is outside its reach. Whether the macOS keychain is out of reach has not been tested.
+
+### Windows (2026-12-22)
+
+The same kind of server runs in CI on Windows with Node 22 and 24, and was run on a Windows 11 PC: reading the home
+folder (itself and through `cmd`), a folder outside, Vantgate's policy and secrets inside an allowed folder, writing
+outside the writable folder and into the Windows folder, connecting to a local port, a named pipe and the internet.
+Without network none works; with `network: true` only the internet does. It keeps its own home and temp folder, the
+server ends when Vantgate is ended from outside, and a folder removed from the policy can no longer be reached at the
+next start. The real filesystem server (`@modelcontextprotocol/server-filesystem`) started inside it with `node`,
+read a file in its allowed folder, and could not read a folder it had been told to serve but the policy hides.
+
+What it does not do: the user's registry can be read (also by every app from the Store), `npx` from a Node installed
+in `C:\Program Files` needs one change as administrator, a Node server that starts another program and reads its
+output hangs, and a folder that may only be read cannot lie in a writable one. Deny rules are not used: Windows does
+not apply them to a container, which we saw in a test, so Vantgate's own files in a granted folder are cut off from it
+instead.
 
 ## Dependencies of server packages (2026-12-21)
 

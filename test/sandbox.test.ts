@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parsePolicy } from '../src/policy.ts';
 import { hiddenArguments, sandboxed, which } from '../src/sandbox.ts';
+import { planWindows, quoteArg } from '../src/winbox.ts';
 
 test('sandbox: policy', () => {
   assert.equal(parsePolicy('default: deny').server.sandbox, undefined);
@@ -21,9 +22,9 @@ test('sandbox: policy', () => {
 });
 
 test('sandbox: no quiet fallback', () => {
-  const host = { platform: 'win32' as const, home: homedir(), cwd: homedir(), own: [], privateHome: join(tmpdir(), 'vantgate-none') };
+  const host = { platform: 'aix' as const, home: homedir(), cwd: homedir(), own: [], privateHome: join(tmpdir(), 'vantgate-none') };
   const start = { command: 'node', args: [], env: { PATH: '' } };
-  assert.throws(() => sandboxed({ read: [], write: [], network: false }, start, host), /Linux and macOS only/);
+  assert.throws(() => sandboxed({ read: [], write: [], network: false }, start, host), /Linux, macOS and Windows only/);
   assert.throws(() => sandboxed({ read: ['/no/such/folder'], write: [], network: false }, start, { ...host, platform: 'linux' }), /does not exist/);
   if (process.platform !== 'darwin') assert.throws(() => sandboxed({ read: [], write: [], network: false }, start, { ...host, platform: 'linux' }), /bubblewrap/);
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-sandbox-'));
@@ -111,7 +112,123 @@ test('sandbox: what a server in it can reach', { skip }, async () => {
   } finally {
     tcp.close();
     unix.close();
-    rmSync(base, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+// Windows: an AppContainer, which every Windows 10 and 11 has without any setup.
+const WIN_PROBE = `
+const fs = require('fs'), net = require('net'), os = require('os'), { spawnSync } = require('child_process');
+const s = JSON.parse(process.argv[2]);
+const can = (f) => { try { f(); return true; } catch { return false; } };
+const connect = (o) => new Promise((ok) => { const c = net.connect(o, () => { c.destroy(); ok(true); }); c.on('error', () => ok(false)); setTimeout(() => (c.destroy(), ok(false)), 4000).unref(); });
+require('readline').createInterface({ input: process.stdin }).on('line', async (l) => {
+  const m = JSON.parse(l);
+  if (m.method !== 'ping') return;
+  const r = {};
+  for (const [k, p] of Object.entries(s.read)) r['read ' + k] = can(() => fs.readFileSync(p));
+  for (const [k, p] of Object.entries(s.write)) r['write ' + k] = can(() => fs.writeFileSync(p, 'x'));
+  r['child reads home'] = spawnSync(process.env.ComSpec, ['/c', 'type', s.read.home], { stdio: 'ignore' }).status === 0;
+  r['own home'] = can(() => fs.writeFileSync(os.homedir() + '/kept.txt', 'x'));
+  r['temp'] = can(() => fs.mkdtempSync(os.tmpdir() + '/t-'));
+  r['realpath'] = can(() => fs.realpathSync(s.read.work));
+  r['registry'] = spawnSync('reg', ['query', 'HKCU\\\\Environment'], { stdio: 'ignore' }).status === 0;
+  r['localhost'] = await connect({ host: '127.0.0.1', port: s.port });
+  r['pipe'] = await connect({ path: s.pipe });
+  r['internet'] = await connect({ host: '1.1.1.1', port: 443 });
+  try { fs.writeFileSync(s.pid, String(process.pid)); } catch {}
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: r }) + '\\n');
+});`;
+
+test('sandbox (Windows): the command line and the plan', () => {
+  assert.deepEqual(['a', 'a b', '', 'a"b', 'C:\\x y\\', 'a\\"b'].map(quoteArg), ['a', '"a b"', '""', '"a\\"b"', '"C:\\x y\\\\"', '"a\\\\\\"b"']);
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-plan-'));
+  const [rw, ro, state] = ['rw', 'rw2', 'state'].map((d) => (mkdirSync(join(dir, d)), join(dir, d))) as [string, string, string];
+  const base = { network: false, command: process.execPath, args: ['server.js', 'a b'], env: { PATH: '', NODE_OPTIONS: '--x' }, cwd: rw, privateHome: join(dir, 'home'), own: [state, join(dir, 'gone')], programs: [] };
+  const plan = planWindows({ ...base, read: [dir], write: [rw] });
+  assert.equal(plan.line, `${quoteArg(process.execPath)} server.js "a b"`);
+  assert.deepEqual(plan.shut, [state], 'vantgate\'s own folder is kept out of a granted one');
+  assert.equal(plan.cwd, rw);
+  assert.match(plan.env.NODE_OPTIONS!, /^--x --preserve-symlinks --preserve-symlinks-main --require "[^\\]+realpath.cjs"$/);
+  assert.deepEqual(plan.grant.map((g) => g.rights), ['RX', 'M', 'M']);
+  assert.throws(() => planWindows({ ...base, read: [join(rw, '..', 'rw', 'x')], write: [rw] }), /cannot lie inside/);
+  assert.throws(() => planWindows({ ...base, read: [], write: [], command: 'no-such-program' }), /was not found/);
+  assert.equal(planWindows({ ...base, read: [ro], write: [] }).cwd, base.privateHome, 'a folder it cannot see is not where it starts');
+});
+
+test('sandbox (Windows): what a server in it can reach', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const base = mkdtempSync(join(homedir(), '.vantgate-sandbox-test-'));
+  const [work, out, app] = ['work', 'out', 'app'].map((d) => (mkdirSync(join(base, d)), join(base, d))) as [string, string, string];
+  const outside = mkdtempSync(join(tmpdir(), 'vantgate-outside-'));
+  const state = join(work, 'state');
+  mkdirSync(state);
+  mkdirSync(join(out, 'fixed'));
+  for (const f of [join(base, 'secret'), join(work, 'a'), join(out, 'a'), join(outside, 'a'), join(state, 'secrets.env'), join(out, 'fixed', 'a')]) writeFileSync(f, 'text');
+  writeFileSync(join(app, 'probe.cjs'), WIN_PROBE);
+  const tcp = createServer((c) => c.end()).listen(0, '127.0.0.1');
+  const pipe = `\\\\.\\pipe\\vantgate-test-${process.pid}`;
+  const named = createServer((c) => c.end()).listen(pipe);
+  await Promise.all([tcp, named].map((s) => new Promise((ok) => (s.listening ? ok(0) : s.once('listening', ok)))));
+  const spec = {
+    read: { home: join(base, 'secret'), work: join(work, 'a'), out: join(out, 'a'), outside: join(outside, 'a'), state: join(state, 'secrets.env'), policy: join(work, 'policy.yaml') },
+    write: { home: join(base, 'new'), work: join(work, 'new'), out: join(out, 'new'), outside: join(outside, 'new'), state: join(state, 'new'), system: join(process.env.SystemRoot!, 'vantgate-test') },
+    port: (tcp.address() as { port: number }).port,
+    pipe,
+    pid: join(out, 'pid'),
+  };
+  const start = (network: boolean) => {
+    writeFileSync(join(work, 'policy.yaml'), JSON.stringify({ server: { sandbox: { read: [work, app], write: [out], network } } }));
+    return spawn(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), '--policy', join(work, 'policy.yaml'), '--dir', state, '--', process.execPath, join(app, 'probe.cjs'), JSON.stringify(spec)], { cwd: homedir() });
+  };
+  const ask = (network: boolean) =>
+    new Promise<Record<string, boolean>>((ok, no) => {
+      const p = start(network);
+      let text = '';
+      let err = '';
+      p.stderr.on('data', (d) => (err += d));
+      p.on('exit', (code) => no(new Error(`exit ${code}: ${err}`)));
+      p.stdout.on('data', (d) => {
+        text += d;
+        if (!text.includes('\n')) return;
+        ok(JSON.parse(text).result);
+        p.kill();
+      });
+      setTimeout(() => (p.kill(), no(new Error(`no answer: ${err}`))), 60_000).unref();
+      p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+    });
+  try {
+    const want = {
+      'read home': false, 'read work': true, 'read out': true, 'read outside': false, 'read state': false, 'read policy': false,
+      'write home': false, 'write work': false, 'write out': true, 'write outside': false, 'write state': false, 'write system': false,
+      'child reads home': false, 'own home': true, temp: true, realpath: true, localhost: false, pipe: false, internet: false,
+      // shortcut: Windows lets every container read the user's registry (see winbox.ts).
+      registry: true,
+    };
+    const judged = (r: Record<string, boolean>) => ({ ...r, ...Object.fromEntries(Object.entries(spec.write).map(([k, p]) => [`write ${k}`, existsSync(p)])) });
+    assert.deepEqual(judged(await ask(false)), want);
+    rmSync(join(out, 'new'));
+    // Even with the network, programs on this computer stay out of reach.
+    assert.deepEqual(judged(await ask(true)), { ...want, internet: true });
+    await new Promise((ok) => setTimeout(ok, 1000));
+    const pid = Number(readFileSync(spec.pid, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), 'the server ends with vantgate, also when vantgate is ended from outside');
+    writeFileSync(join(work, 'policy.yaml'), JSON.stringify({ server: { sandbox: { read: [app], write: [], network: false } } }));
+    // The folders taken out of the policy are taken back.
+    rmSync(join(out, 'new'), { force: true });
+    const again = await new Promise<Record<string, boolean>>((ok, no) => {
+      const p = spawn(process.execPath, [fileURLToPath(new URL('../src/cli.ts', import.meta.url)), '--policy', join(work, 'policy.yaml'), '--dir', state, '--', process.execPath, join(app, 'probe.cjs'), JSON.stringify({ ...spec, pid: join(app, 'pid') })], { cwd: homedir() });
+      let text = '';
+      p.stdout.on('data', (d) => ((text += d), text.includes('\n') && (ok(JSON.parse(text).result), p.kill())));
+      p.on('exit', (code) => no(new Error(`exit ${code}`)));
+      p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+    }).catch(() => ({}) as Record<string, boolean>);
+    assert.equal(judged(again)['write out'], false);
+    assert.equal(again['read work'], false);
+  } finally {
+    tcp.close();
+    named.close();
+    rmSync(base, { recursive: true, force: true, maxRetries: 5 });
     rmSync(outside, { recursive: true, force: true });
   }
 });

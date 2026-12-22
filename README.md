@@ -216,7 +216,7 @@ Setup leaves some servers as they are and says why: remote servers that send the
 
    Before it starts such a package, Vantgate also asks the public malware list at osv.dev about it, and refuses to start a release reported as malicious. It warns about a release less than 72 hours old, because a hijacked one may not be reported yet. The packages it depends on are looked up as well: for npm the versions that were or would be installed (worked out without installing anything, which can add a few seconds to a first start), for PyPI the same with `uv` when it is installed, else the versions deps.dev lists, which is missing for many recent releases. `vantgate doctor` says how many were checked. Only names and versions of public packages are sent, to osv.dev, deps.dev and npm or PyPI. If the list cannot be reached, the server starts with a warning. Turn it off with `server.malwareCheck: false`.
 
-6. On Linux and macOS, run the server in a sandbox. Vantgate sees what a server says, not what its program does by itself; the sandbox limits that:
+6. Run the server in a sandbox. Vantgate sees what a server says, not what its program does by itself; the sandbox limits that:
 
    ```yaml
    server:
@@ -226,7 +226,9 @@ Setup leaves some servers as they are and says why: remote servers that send the
        network: false      # true for servers fetched by npx or uvx, or that use the internet
    ```
 
-   The server sees the system's programs, these folders and a home folder of its own, which starts empty. It cannot read the rest of your home folder, Vantgate's settings, or reach Docker and SSH agents. Linux needs the package `bubblewrap`; macOS needs nothing. If the sandbox cannot be set up, the server does not start. With `network: true` it can reach every host, your local network included. The policy applies to every server that uses it; give servers with different needs their own `--policy`. On Windows, run the server with `docker run` instead: Vantgate refuses to start it with `sandbox` set.
+   The server sees the system's programs, these folders and a home folder of its own, which starts empty. It cannot read the rest of your home folder, Vantgate's settings, or reach Docker and SSH agents. Linux needs the package `bubblewrap`; macOS and Windows need nothing. If the sandbox cannot be set up, the server does not start. With `network: true` it can reach every host, your local network included. The policy applies to every server that uses it; give servers with different needs their own `--policy`.
+
+   On Windows the server runs in an AppContainer, Windows' own sandbox for apps; write the folders as `C:\...` paths. Vantgate gives the container access to these folders by adding a rule for it to their access lists, and takes it back when a folder leaves the policy. A server in it never reaches programs on this computer (`localhost`), not even with `network: true`, and starts about two seconds later. A folder that may only be read cannot lie inside one that may be changed. Windows lets every container read most of your registry, so environment variables you saved with `setx` are not hidden; Vantgate warns when their names look like secrets. Programs installed under `C:\Program Files\nodejs` cannot be started from inside, so `npx` does not work there until you run once, as administrator: `icacls "C:\Program Files\nodejs" /grant "*S-1-15-2-1:(OI)(CI)RX"`. Starting a server with `node` directly works without that. Inside the container, Node cannot start another program and read its output (the call never returns).
 
 ### Checking the MCP configs on your machine
 
