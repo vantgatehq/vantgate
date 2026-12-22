@@ -18,6 +18,8 @@ export interface PackageVerdict {
   what: string;
   /** Ids of the malware reports. */
   malware: string[];
+  /** Ids of advisories rated high or critical for exactly this version of the server package itself (not what it depends on). */
+  vulnerable?: string[];
   /** Hours since the release was published, when it is younger than NEW_HOURS. */
   newHours?: number;
   /** The malware list could not be asked. */
@@ -188,7 +190,13 @@ export async function checkPackages(cmd: string[], { doFetch = fetch, timeoutMs 
         // An exact version is looked up at once; the registry is then only asked for its age.
         const ask = async (version: string, of = name, by = signal): Promise<string[]> => {
           const vulns = (await getJson(doFetch, 'https://api.osv.dev/v1/query', { package: { ecosystem: p.ecosystem, name: of }, version }, by)).vulns;
-          return (Array.isArray(vulns) ? vulns.map(obj) : []).filter((v) => !v.withdrawn).flatMap((v) => [v.id, ...(Array.isArray(v.aliases) ? v.aliases : [])].filter((id): id is string => typeof id === 'string' && /^MAL-[\d-]+$/.test(id)).slice(0, 1));
+          const live = (Array.isArray(vulns) ? vulns.map(obj) : []).filter((v) => !v.withdrawn);
+          // shortcut: only the server package itself, and only advisories its database rates high or critical; lower ones and dependencies would warn on most servers.
+          if (of === name) {
+            const serious = live.filter((v) => /^(HIGH|CRITICAL)$/.test(String(obj(v.database_specific).severity)) && typeof v.id === 'string' && /^[A-Za-z]+-[\w-]+$/.test(v.id) && !v.id.startsWith('MAL-')).map((v) => v.id as string);
+            if (serious.length) verdict.vulnerable = serious.slice(0, 5);
+          }
+          return live.flatMap((v) => [v.id, ...(Array.isArray(v.aliases) ? v.aliases : [])].filter((id): id is string => typeof id === 'string' && /^MAL-[\d-]+$/.test(id)).slice(0, 1));
         };
         const known = release(doFetch, p, signal).catch((): { version?: string; at?: number } => ({}));
         const version = p.exact ? p.version!.replace(/^v/, '') : (await known).version;

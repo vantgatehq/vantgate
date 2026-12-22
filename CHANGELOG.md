@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New: a server package whose exact version has a known security hole rated high or critical (old releases of the official MCP servers have several) is named at start and by `vantgate doctor`, with the advisory ids. It is a warning: the server still starts. The same lookup as the malware check is used, so nothing more leaves the computer, and `server.malwareCheck: false` turns it off too.
+
 - Documents: VERIFICATION.md has a table of what was checked with which real client and what was not; ARCHITECTURE.md says what to run after changing each part and how to go back a version. (Outside security review, items 10 and 11.)
 
 - Backups: the audit entry of a backup now counts only the files that were really copied and names how many paths have no copy (a folder, or a file over 20 MB), and the proxy says so on stderr. Before, those paths were counted as backed up. (Outside security review, item 08.)

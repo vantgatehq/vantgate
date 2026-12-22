@@ -584,6 +584,10 @@ async function runProxy() {
           throw new Error(`the server package ${p.what} is reported as malicious (${p.malware.join(', ')}; https://osv.dev/${p.malware[0]}), so it was not started. If it ran before, treat this computer's keys and passwords as stolen.`);
         }
         if (p.newHours !== undefined) console.error(`vantgate: the server package ${p.what} was published ${p.newHours} hours ago. Hijacked releases are usually found within days; consider an older version.`);
+        if (p.vulnerable) {
+          console.error(`vantgate: the server package ${p.what} has known security holes rated high or critical (${p.vulnerable.join(', ')}; https://osv.dev/${p.vulnerable[0]}). It is started anyway; update it to a fixed version.`);
+          audit({ event: 'server', decision: 'warn', reason: 'server package has known high or critical vulnerabilities', package: p.what, reports: p.vulnerable });
+        }
         if (p.unknown) console.error(`vantgate: could not ask the malware list about ${p.what}; starting it anyway.`);
         if (p.unknown || p.newHours !== undefined) audit({ event: 'server', decision: 'warn', reason: p.unknown ? 'malware list not reachable' : 'server package published less than 72 hours ago', package: p.what });
       }

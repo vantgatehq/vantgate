@@ -61,7 +61,8 @@ const world = (malicious: string[], published: string, asked: string[] = [], nee
     if (url.startsWith('https://api.osv.dev/')) {
       const q = JSON.parse(init!.body!);
       const bad = malicious.includes(`${q.package.name}@${q.version}`);
-      return Response.json({ vulns: [{ id: 'GHSA-aaaa-bbbb-cccc' }, { id: 'MAL-2025-1', withdrawn: '2025-01-01' }, ...(bad ? [{ id: 'MAL-2026-21771' }] : [])] });
+      const old = q.package.name === 'old-server' && q.version === '1.0.0' ? [{ id: 'GHSA-hc55-p739-j48w', database_specific: { severity: 'HIGH' } }, { id: 'GHSA-gone-gone-gone', database_specific: { severity: 'CRITICAL' }, withdrawn: '2026-01-01' }, { id: 'GHSA-mild-mild-mild', database_specific: { severity: 'MODERATE' } }] : [];
+      return Response.json({ vulns: [{ id: 'GHSA-aaaa-bbbb-cccc' }, { id: 'MAL-2025-1', withdrawn: '2025-01-01' }, ...old, ...(bad ? [{ id: 'MAL-2026-21771' }] : [])] });
     }
     if (url.startsWith('https://registry.npmjs.org/')) return Response.json({ 'dist-tags': { latest: '2.0.0', next: '3.0.0' }, time: { '1.0.0': '2020-01-01T00:00:00Z', '2.0.0': published, '3.0.0': published } });
     return Response.json({ info: { version: '2.0.0' }, urls: [{ upload_time_iso_8601: published }] });
@@ -110,6 +111,9 @@ test('packages: a release on the malware list is found, pinned or not; ordinary 
   }
   assert.deepEqual(await checkPackages(['npx', 'evil@1.0.0'], { doFetch, now, plan, cache }), [{ what: 'evil@1.0.0', malware: [] }]);
   assert.deepEqual(await checkPackages(['node', 'server.js'], { doFetch, now, plan, cache }), []);
+  // A version with a hole rated high is named, so the user can update; moderate, unrated and withdrawn ones are not, and the fixed version is clean.
+  assert.deepEqual(await checkPackages(['npx', 'old-server@1.0.0'], { doFetch, now, plan, cache }), [{ what: 'old-server@1.0.0', malware: [], vulnerable: ['GHSA-hc55-p739-j48w'] }]);
+  assert.deepEqual(await checkPackages(['npx', 'old-server@2.0.0'], { doFetch, now, plan, cache }), [{ what: 'old-server@2.0.0', malware: [] }]);
 });
 
 test('packages: the list uv prints', () => {
