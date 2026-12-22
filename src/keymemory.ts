@@ -2,7 +2,7 @@
 // about, whatever format the key has. Only keyed hashes are kept, shared with the other proxies of the state folder.
 // A value of 16 characters or more is also known by every 8 characters in a row of it, without case and punctuation, so that it is
 // found in a sentence, cut in two, with dashes in it, and in what base64, hex, base32, gzip or rot13 of it say.
-// shortcut: pieces shorter than 8 characters sent in separate calls, and an encrypted or retold value, are not recognized; `under` rules on key folders cover those.
+// shortcut: an encrypted or retold value is not recognized; `under` rules on key folders cover those.
 
 import { createHmac, hash, randomBytes } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
@@ -24,6 +24,19 @@ function* strings(v: unknown): Generator<string> {
     if (!Array.isArray(v)) yield k;
     yield* strings(x);
   }
+}
+
+/** What a run of hex or base64 pieces says, wherever the run was cut. */
+function* unpieced(run: string): Generator<string> {
+  if (run.length < 16) return;
+  if (/^[0-9a-f]+$/i.test(run)) for (const k of [0, 1]) yield Buffer.from(run.slice(k, k + ((run.length - k) & ~1)), 'hex').toString('latin1');
+  else for (const k of [0, 1, 2, 3]) yield Buffer.from(run.slice(k), 'base64').toString('latin1');
+}
+
+/** Every text in the arguments with where it stands. */
+function* places(v: unknown, at = ''): Generator<[string, string]> {
+  if (typeof v === 'string') yield [at, v];
+  else if (typeof v === 'object' && v !== null) for (const [k, x] of Object.entries(v)) yield* places(x, `${at}/${k}`);
 }
 
 // NAME=value, name: value, "name": "value", also behind the line numbers some tools print.
@@ -135,6 +148,7 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
   const known = new Set<number>();
   const trusted = new Set<number>();
   const seed = createHmac('sha256', key).update(`${kind} pieces`).digest().readInt32LE(0);
+  const runs = new Map<string, string>(); // the end of what came at each place so far
   const secret = key.toString('hex');
   const print = (s: string) => parseInt(hash('sha256', `${secret} ${kind} ${s}`).slice(0, 13), 16);
   return {
@@ -155,7 +169,28 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
       const all = [...strings(args)];
       for (const s of all) for (const t of held(s)) if (known.has(print(t)) && !trusted.has(print(t))) return true;
       // The pieces of a value split over several arguments are looked at together too.
-      return inPieces && [...all, all.join(' ')].some((s) => spellings(s).some((f) => pieces(f, seed, false, GRAM).some((p) => known.has(p))));
+      if (!inPieces) return false;
+      if ([...all, all.join(' ')].some((s) => spellings(s).some((f) => pieces(f, seed, false, GRAM).some((p) => known.has(p))))) return true;
+      // Pieces too short to tell, sent call after call: what stands at the same place of the arguments, for the same host, is read as one run.
+      // shortcut: pieces sent out of order or at changing places are not put together.
+      const host = /[\w-]+\.[\w-]+(?=[:/?#\s"']|$)/.exec(all.find((s) => /^\s*\w+:\/\//.test(s)) ?? '')?.[0] ?? '';
+      let found = false;
+      for (const [place, s] of places(args)) {
+        if (s.length > 2000) continue;
+        for (const [i, word] of s.split(/[^A-Za-z0-9+_]+/).filter(Boolean).slice(0, 40).entries()) {
+          if (word.length > 32) continue;
+          // Once per host and once whatever the host, for pieces sent to a new one each time.
+          for (const at of host ? [`${host} ${place} ${i}`, ` ${place} ${i}`] : [` ${place} ${i}`]) {
+            const before = runs.get(at) ?? '';
+            if (before.endsWith(word)) continue; // the same word again: a fixed part of the call
+            const run = before + word;
+            if (run.length >= GRAM && [run, ...unpieced(run)].some((r) => pieces(r, seed, false, GRAM).some((p) => known.has(p)))) found = true;
+            runs.set(at, run.slice(-32));
+          }
+        }
+      }
+      if (runs.size > 5000) runs.clear();
+      return found;
     },
     trust(value) {
       const fresh = [...strings(value)].flatMap(valuesOf).map(print).filter((p) => !trusted.has(p));
