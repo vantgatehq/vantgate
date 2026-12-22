@@ -17,7 +17,7 @@ const V = process.env.MCP_CONFORMANCE_PROTOCOL_VERSION ?? '2025-11-25';
 const ctx = JSON.parse(process.env.MCP_CONFORMANCE_CONTEXT ?? '{}');
 const CLI = join(process.env.VG, 'src', 'cli.ts');
 const dir = mkdtempSync(join(tmpdir(), 'conf-'));
-writeFileSync(join(dir, 'policy.yaml'), 'default: allow\naskFor: off\nserver:\n  allowPrivateNetwork: true\n');
+writeFileSync(join(dir, 'policy.yaml'), 'default: allow\naskFor: off\nserver:\n  allowPrivateNetwork: true\n  requests: [elicitation/create]\n');
 const env = { ...process.env, ...(ctx.client_secret ? { VANTGATE_CLIENT_SECRET: ctx.client_secret } : {}) };
 
 /** Runs a vantgate command that may show a login page, and follows that page the way a user's browser would. */
@@ -74,7 +74,14 @@ async function session() {
   console.error('LIST', JSON.stringify(replies[0]).slice(0, 300));
   for (const t of replies[0].result?.tools ?? []) {
     const args = Object.fromEntries(Object.entries(t.inputSchema?.properties ?? {}).map(([k, v]) => [k, v.type === 'number' || v.type === 'integer' ? 1 : 'x']));
-    replies.push(await ask('tools/call', { name: t.name, arguments: args }));
+    let reply = await ask('tools/call', { name: t.name, arguments: args });
+    // The server asks for input inside its result: answer every question and send the call again, with its state as given.
+    if (reply.result?.resultType === 'input_required') {
+      const inputResponses = Object.fromEntries(Object.keys(reply.result.inputRequests ?? {}).map((k) => [k, { action: 'accept', content: {} }]));
+      const state = reply.result.requestState === undefined ? {} : { requestState: reply.result.requestState };
+      reply = await ask('tools/call', { name: t.name, arguments: args, inputResponses, ...state });
+    }
+    replies.push(reply);
     console.error('CALL', JSON.stringify(replies.at(-1)).slice(0, 300));
   }
   p.stdin.end();
