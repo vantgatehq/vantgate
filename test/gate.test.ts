@@ -735,6 +735,17 @@ test('policy: the shipped example and demo policies parse', () => {
   }
 });
 
+test('policy: files written for older releases still load, and a file from a newer format is refused', () => {
+  const dir = join(import.meta.dirname, 'corpus', 'policies');
+  const files = readdirSync(dir);
+  assert.ok(files.length >= 4);
+  for (const file of files) assert.equal(parsePolicy(readFileSync(join(dir, file), 'utf8')).default, 'deny', file);
+  assert.equal(parsePolicy('version: 1\ndefault: allow').default, 'allow');
+  assert.throws(() => parsePolicy('version: 2\ndefault: allow'), /newer vantgate.*update vantgate/);
+  assert.throws(() => parsePolicy('version: "1"'), /version must be 1/);
+  assert.throws(() => parsePolicy('version: 0'), /version must be 1/);
+});
+
 test('bugs: internal errors are grouped by fingerprint and stored without user data', async () => {
   assert.equal(scrubMessage(`Unexpected token 'x', "{"token":"sk-live-abc"}" is not valid JSON`), 'Unexpected token "…", "…" is not valid JSON');
   assert.equal(scrubMessage('cannot open C:\\Users\\me\\secret\\file.txt now'), 'cannot open <path> now');

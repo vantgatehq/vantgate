@@ -13,6 +13,7 @@ import { locationProblems, type Setup } from './setup.ts';
 const NEW_POLICY = `# Created by "vantgate setup". Until learnUntil, tools that are not listed under "tools" are allowed and
 # logged; every other protection is on. Then "vantgate learn" suggests entries from the tools you used.
 # All settings: https://github.com/vantgatehq/vantgate/blob/main/vantgate.example.yaml
+version: 1
 default: deny
 tools: {}
 `;

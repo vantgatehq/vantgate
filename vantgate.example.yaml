@@ -3,6 +3,9 @@
 # The proxy does not start when the policy file is missing or has a mistake in it.
 # 한국어 설명: https://github.com/vantgatehq/vantgate/blob/main/vantgate.example.ko.yaml
 
+# The format of this file. Leave it as it is.
+version: 1
+
 # What to do with a tool that is not under "tools" below: allow or deny (default: deny)
 default: deny
 

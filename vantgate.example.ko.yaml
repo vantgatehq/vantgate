@@ -2,6 +2,9 @@
 # (Windows: %APPDATA%\vantgate\policy.yaml, Linux: ~/.local/state/vantgate/policy.yaml)
 # 정책 파일이 없거나 오타가 있으면 프록시는 시작하지 않습니다.
 
+# 이 파일의 형식 번호입니다. 그대로 두세요.
+version: 1
+
 # 아래 tools에 없는 도구를 어떻게 할지: allow 또는 deny (기본값 deny)
 default: deny
 

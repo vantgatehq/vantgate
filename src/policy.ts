@@ -145,8 +145,19 @@ function sandbox(v: unknown): Sandbox | undefined {
   return { read: folders(s.read, 'server.sandbox.read'), write: folders(s.write, 'server.sandbox.write'), network: bool(s.network, 'server.sandbox.network') };
 }
 
+/** The policy file format this program reads. It goes up only when an older program would read a file wrongly. */
+export const POLICY_VERSION = 1;
+
 export function parsePolicy(text: string): Policy {
-  const raw = rec(parse(text) ?? {}, 'top level', ['default', 'learnUntil', 'onInjection', 'onToolChange', 'onRiskyCall', 'askFor', 'redact', 'server', 'limits', 'classifier', 'tools']);
+  const raw = rec(parse(text) ?? {}, 'top level', ['version', 'default', 'learnUntil', 'onInjection', 'onToolChange', 'onRiskyCall', 'askFor', 'redact', 'server', 'limits', 'classifier', 'tools']);
+  // A file without the line is version 1. A newer file may hold settings this program would read wrongly, so it is refused.
+  if (raw.version !== undefined && raw.version !== POLICY_VERSION) {
+    throw new Error(
+      Number.isInteger(raw.version) && (raw.version as number) > POLICY_VERSION
+        ? `policy: this file is version ${raw.version}, written for a newer vantgate than this one (which reads version ${POLICY_VERSION}); update vantgate`
+        : `policy: version must be ${POLICY_VERSION}`,
+    );
+  }
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
     const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'confirm', 'backup', 'risky']);

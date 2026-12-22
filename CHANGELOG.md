@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The policy file has a `version` line (1). Files without it still load; a file from a newer format is refused with a message to update. A test loads the policy files of 0.1.5 and 0.1.8.
 - Learning mode says at start and in `vantgate doctor` when it ends within two days, and for a week after it has ended, with the command that keeps the tools you used.
 - The demo and the design document are in English; `DEMO.ko.md` and `ARCHITECTURE.ko.md` are kept.
 - A network proxy set on this computer but not passed to the server is named at start and by `vantgate doctor`, with the line to add to the policy. The proxy address itself is never printed.

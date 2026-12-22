@@ -1,0 +1,27 @@
+# 시연용 정책. demo/server.ts(가짜 업무 서버)에 맞춰 두었습니다.
+default: deny
+onInjection: block
+onToolChange: block
+
+server:
+  # 서버에 넘길 환경 변수. 그 밖의 환경 변수(클라우드 키, 토큰 등)는 서버에 가지 않습니다.
+  env: [DEMO_VERSION, DEMO_RUGPULL]
+  # secrets.env에서 읽어 서버에만 주고, 서버가 돌려주는 글에서는 가립니다.
+  secrets: [DEMO_API_TOKEN]
+
+limits:
+  callTimeoutSeconds: 30
+
+tools:
+  # 노트 이름은 영문 소문자, 숫자, 하이픈만. "../" 같은 경로는 막힙니다.
+  read_note:
+    args:
+      name: { pattern: "^[a-z0-9-]+$" }
+  # 웹 페이지는 믿을 수 없는 입력입니다. 한 번 읽으면 이 세션은 "오염" 상태가 됩니다.
+  fetch_page: { source: true }
+  # 밖으로 데이터를 보내는 도구. 오염된 세션에서는 막힙니다.
+  send_email: { sink: true }
+  whoami: {}
+  get_weather: {}
+  # 운영 DB 쿼리는 항상 막습니다.
+  run_query: { action: deny }
