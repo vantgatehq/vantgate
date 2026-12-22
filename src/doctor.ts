@@ -184,6 +184,12 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       if (!hello) return say('fail', gone ? `the server ${gone} before it answered; run its command by hand to see what it prints${RUNNER.test(s.command ?? '') || s.commandArgs.some((a) => RUNNER.test(a)) ? ' (a package runner such as npx downloads on the first start, and a download that was cut off leaves a broken cache)' : ''}` : 'the server answered neither server/discover nor initialize within 20 seconds');
       info = (hello.raw as { result?: { serverInfo?: Info } }).result?.serverInfo;
     }
+    const refused = (hello!.raw as { error?: { message?: unknown } }).error;
+    if (refused) {
+      // Only our own sentence is shown: a server's error text does not go to the terminal.
+      const ours = /^the server asks for a login; run: vantgate login --url \S+$/.exec(String(refused.message))?.[0];
+      return say('fail', ours ?? 'the server answered the first request with an error, so its tools could not be checked');
+    }
     say(
       hello!.passed?.includes('"error"') ? 'fail' : 'ok',
       `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${info && pins.checkServer({ name: info.name, version: info.version }) === 'changed' ? ' (CHANGED since it was pinned)' : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,

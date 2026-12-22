@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `vantgate doctor --url` says that the server asks for a login and how to log in. It used to say the server reports no name.
+
 - `vantgate doctor` no longer says that a tool outside the policy is "blocked and hidden" while learning mode lets it through.
 
 ## 0.1.10 (beta, 2026-12-22)

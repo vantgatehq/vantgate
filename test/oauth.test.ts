@@ -191,6 +191,19 @@ test('tokens: several proxies at once renew an expired token only once', async (
   s.close();
 });
 
+test('doctor: says that the server asks for a login, not that it is an old server without a name', async () => {
+  const s = await fake();
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-oauth-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: deny\n');
+  const p = spawn(process.execPath, [CLI, 'doctor', '--dir', dir, '--url', s.url], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = '';
+  p.stdout.on('data', (d) => (out += d));
+  await once(p, 'close');
+  assert.match(out, /\[FAIL\] the server asks for a login; run: vantgate login --url /);
+  assert.doesNotMatch(out, /serverInfo/);
+  s.close();
+});
+
 test('proxy: sends the login token, renews it on 401, and masks it in replies; without a login it says how to get one', async () => {
   const s = await fake();
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-oauth-'));
