@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { maskPersonal } from '../src/privacy.ts';
 import { scan } from '../src/detect.ts';
@@ -754,6 +754,25 @@ test('policy: files written for older releases still load, and a file from a new
   assert.throws(() => parsePolicy('version: 2\ndefault: allow'), /newer vantgate.*update vantgate/);
   assert.throws(() => parsePolicy('version: "1"'), /version must be 1/);
   assert.throws(() => parsePolicy('version: 0'), /version must be 1/);
+});
+
+test('state: pins and the audit log written by release 0.1.10 are still read, and state files keep their names', () => {
+  // The folder was written by the published 0.1.10 in front of test/fake-server.ts; server.json is what that server offered.
+  const from = join(import.meta.dirname, 'corpus', 'state-0.1.10');
+  const pinsFile = join(mkdtempSync(join(tmpdir(), 'vantgate-')), 'pins.json');
+  writeFileSync(pinsFile, readFileSync(join(from, 'pins.json')));
+  const { tools } = JSON.parse(readFileSync(join(from, 'server.json'), 'utf8'));
+  const { gate, log } = setup('default: allow', pinsFile);
+  assert.deepEqual(listTools(gate, 1, tools), ['echo', 'delete_all'], 'approved tools are not held back as changed');
+  assert.ok(!log.some((e) => e.reason === 'tool definition changed'));
+  const changed = tools.map((t: { name: string; description: string }) => (t.name === 'echo' ? { ...t, description: t.description + ' and more' } : t));
+  assert.deepEqual(listTools(gate, 2, changed), ['delete_all'], 'and a changed one still is');
+  const check = verifyAudit(join(from, 'audit.jsonl'));
+  assert.deepEqual([check.ok, check.lines], [true, 4]);
+  // A file under another name would be a server whose tools have to be approved again, or a lost login.
+  const local = resolveSetup({ dir: pinsFile }, ['node', 'server.js']);
+  const remote = resolveSetup({ dir: pinsFile, url: 'https://mcp.example.com/mcp' }, []);
+  assert.deepEqual([basename(local.pinsFile), basename(remote.loginFile), basename(local.auditFile)], ['pins-bc6e22596325.json', 'login-7a930d27a3f5.json', 'audit.jsonl']);
 });
 
 test('bugs: internal errors are grouped by fingerprint and stored without user data', async () => {

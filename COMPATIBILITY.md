@@ -8,7 +8,7 @@ These do not change in a way that breaks you without a new major version (2.0.0)
 
 - **The policy file.** A policy file that loads today loads in every later 1.x version and means the same. New settings may be added; they are off or keep today's behavior unless you write them. The `version` line goes up only when an older program would read a file wrongly, and that is a major version. A test loads the policy files of earlier releases on every run.
 - **The stable commands and their options**: the proxy itself (`vantgate -- <server command>` and `vantgate --url <url>`), `setup`, `doctor`, `learn`, `ui`, `activity`, `pins`, `audit`, `stop` and `resume`. `vantgate` with no known command prints the list, with the stable ones first.
-- **Files in the state folder.** A newer 1.x version reads the pins, logins and audit log an older 1.x version wrote. You do not have to approve your tools again after an update.
+- **Files in the state folder.** A newer 1.x version reads the pins, logins and audit log an older 1.x version wrote. You do not have to approve your tools again after an update. A test reads the pins and the audit log that release 0.1.10 wrote, on every run; stored logins are not covered by it, because they are encrypted for one computer.
 - **The audit log.** Fields are added, never removed or given a new meaning. `vantgate verify-log` checks logs written by any 1.x version.
 - **Exit codes of the stable commands**: 0 for success; 2 when the command line is wrong or the proxy cannot start (a policy that does not load, for one); 1 when `vantgate doctor` finds a failure.
 

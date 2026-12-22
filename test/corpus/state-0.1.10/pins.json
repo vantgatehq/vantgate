@@ -1,0 +1,35 @@
+{
+  "server": "C:\\Program Files\\nodejs\\node.exe C:/dev/mcpwarden/test/fake-server.ts",
+  "program": "C:\\Program Files\\nodejs\\node.exe C:/dev/mcpwarden/test/fake-server.ts",
+  "serverInfo": "9a1497e7e4cf19564e0888517830a26bcdf23c14794a46e2e739b9efd91b5c49",
+  "tools": [
+    [
+      "echo",
+      "aef25250b2a8fef560ced6306a95a397f6fff9af099e15970ce7ea1b9ea8eac4"
+    ],
+    [
+      "delete_all",
+      "fbed8ec89294bb5dd8e82ccd40c45e3251f3f2efc57c6b265e907fcff957ff07"
+    ]
+  ],
+  "pending": [],
+  "words": [
+    [
+      "echo",
+      [
+        "returns",
+        "the",
+        "given",
+        "text"
+      ]
+    ],
+    [
+      "delete_all",
+      [
+        "deletes",
+        "every",
+        "file"
+      ]
+    ]
+  ]
+}
