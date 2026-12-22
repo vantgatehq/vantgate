@@ -52,11 +52,14 @@ export interface OnboardResult {
 
 export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo: boolean; days: number }): OnboardResult {
   const { home, platform, env } = s.penv;
-  if (!undo && !onPath('vantgate', env, platform)) throw new Error('the command "vantgate" is not on your PATH, so clients could not start it; install it first: npm install -g vantgate');
+  // A look without --write works before installing (npx vantgate setup); writing needs the command clients will start.
+  const missing = !undo && !onPath('vantgate', env, platform);
+  if (missing && write) throw new Error('the command "vantgate" is not on your PATH, so clients could not start it; install it first: npm install -g vantgate');
   const lines: string[] = [];
   const envNames = new Set<string>();
   const logins: string[] = [];
   const jobs: { file: string; before: string; after: string }[] = [];
+  let servers = 0;
   for (const file of userFiles(home, platform, env)) {
     if (!existsSync(file)) continue;
     const before = readFileSync(file, 'utf8');
@@ -69,6 +72,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       for (const k of r.skipped) lines.push(`  ${k.name}: left as it is, ${k.reason}`);
       if (!r.wrapped.length && !r.skipped.length) lines.push(undo ? '  nothing behind vantgate' : '  nothing to do');
       if (r.wrapped.length) jobs.push({ file, before, after: r.text });
+      servers += serversIn(parseConfig(before).data).length;
       if (!undo)
         for (const { spec } of serversIn(parseConfig(r.text).data)) {
           const v = behindVantgate(spec);
@@ -95,7 +99,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
     if (!fresh && parsePolicy(now).learnUntil === undefined && parsePolicy(now).default === 'deny') lines.push('  it blocks tools it does not list; to learn them from use: vantgate learn --start');
   }
   if (!write) {
-    lines.push(jobs.length || policy !== undefined ? `Nothing was changed. Close your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : 'Nothing to change.');
+    lines.push(jobs.length || policy !== undefined ? `Nothing was changed. ${missing ? 'Install it first (npm install -g vantgate), close' : 'Close'} your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : servers || undo ? 'Nothing to change.' : 'These files have no MCP servers yet. Add one in your client (for Claude Code: claude mcp add <name> -- <server command>), then run vantgate setup again.');
     return { lines, changed: false };
   }
   mkdirSync(s.dir, { recursive: true, mode: 0o700 });

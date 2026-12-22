@@ -87,6 +87,12 @@ test('setup: refuses when clients could not start vantgate, and keeps an existin
   writeFileSync(a.claude, JSON.stringify({ mcpServers: { s: { command: 'node', args: ['s.js'], env: { NEW_KEY: 'x' } }, home: { command: 'node', args: ['fs.js', a.home] } } }));
   const saved = a.env[a.pathKey];
   a.env[a.pathKey] = join(a.home, 'nothing');
+  const empty = account();
+  writeFileSync(empty.claude, '{}');
+  assert.match(empty.run('setup').out, /have no MCP servers yet[^]*claude mcp add/);
+  const look = a.run('setup');
+  assert.equal(look.code, 0, look.out);
+  assert.match(look.out, /s: would be put behind vantgate[^]*Install it first \(npm install -g vantgate\), close your MCP clients/);
   const no = a.run('setup', '--write');
   assert.equal(no.code, 1);
   assert.match(no.out, /npm install -g vantgate/);
