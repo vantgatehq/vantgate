@@ -365,3 +365,63 @@ test('http: a 2025-11-25 server may close the stream of a call and hand the answ
   server.closeAllConnections();
   server.close();
 });
+
+test('a question asked at once in the first call is not lost: calls wait for the GET stream, everything waits for "initialized"', async (ctx) => {
+  for (const get of ['slow', 'none', 'silent'] as const) {
+    const order: string[] = [];
+    let news: import('node:http').ServerResponse | undefined;
+    const server = createServer(async (req, res) => {
+      const later = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+      const sse = () => (res.writeHead(200, { 'content-type': 'text/event-stream' }), res.flushHeaders());
+      if (req.method === 'GET') {
+        if (get === 'none') return res.writeHead(405).end();
+        if (get === 'silent') return; // never says whether there is a stream
+        await later(150);
+        order.push('stream');
+        sse();
+        return (news = res);
+      }
+      if (req.method !== 'POST') return res.end();
+      let body = '';
+      for await (const c of req) body += c;
+      const msg = JSON.parse(body);
+      if (msg.method === 'notifications/initialized') await later(100);
+      order.push(msg.method);
+      if (msg.id === undefined) return res.writeHead(202).end();
+      const result = msg.method === 'initialize' ? { protocolVersion: '2025-11-25', capabilities: {} } : {};
+      // As the official SDK does: without a GET stream the question is dropped and nobody is told.
+      if (msg.method === 'tools/call') news?.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'elicitation/create', params: {} })}\n\n`);
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    ctx.after(() => (server.closeAllConnections(), server.close()));
+    const got: any[] = [];
+    const until = async (match: (m: any) => boolean) => {
+      while (!got.some(match)) await new Promise((ok) => setTimeout(ok, 5));
+    };
+    const up = createHttpUpstream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, maxMessageBytes: 1e6, onMessage: (t) => got.push(JSON.parse(t)) });
+    const send = (m: object) => up.send(JSON.stringify({ jsonrpc: '2.0', ...m }));
+    send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } });
+    await until((m) => m.id === 1);
+    const began = Date.now();
+    send({ method: 'notifications/initialized' });
+    send({ id: 2, method: 'tools/list' });
+    send({ id: 3, method: 'tools/call', params: { name: 't', arguments: {} } });
+    await until((m) => m.id === 3);
+    const took = Date.now() - began;
+    assert.equal(order[1], 'notifications/initialized', get);
+    assert.deepEqual(order.filter((o) => o === 'stream' || o === 'tools/call'), get === 'slow' ? ['stream', 'tools/call'] : ['tools/call']);
+    if (get === 'slow') await until((m) => m.method === 'elicitation/create');
+    // A server without the stream costs nothing, one that leaves it open-ended costs two seconds, once.
+    if (get === 'none') assert.ok(took < 1500, `${took} ms`);
+    if (get === 'silent') {
+      assert.ok(took > 1500 && took < 5000, `${took} ms`);
+      const again = Date.now();
+      send({ id: 4, method: 'tools/call', params: { name: 't', arguments: {} } });
+      await until((m) => m.id === 4);
+      assert.ok(Date.now() - again < 1000);
+    }
+    await up.close();
+  }
+});

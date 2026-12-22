@@ -177,6 +177,8 @@ const RETRY_MS = 1000;
 const MAX_RETRY_MS = 60_000;
 /** How often one answer's stream is taken up again before the call counts as failed. */
 const MAX_RESUMES = 50;
+/** The longest a call waits for the session to start. shortcut: a server slower than this can still lose a question, raise it when one does. */
+const START_MS = 2000;
 
 /** Splits an SSE byte stream into the data of each event, and notes in `place` how to go on after a break. */
 async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?: Place): AsyncGenerator<string> {
@@ -261,15 +263,20 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
     return undefined;
   }
 
+  // The client's messages come in order over stdio, but every POST is on its own: after "initialized" they wait until the
+  // server has it, and calls also until the GET stream is open. A question the server asks before that has nowhere to go and is lost.
+  let started: Promise<unknown> | undefined;
+  let heard: Promise<unknown> | undefined;
+
   const listening = new AbortController();
   /** What the server sends on its own (a changed tool list, a question outside a call) comes on a GET stream, open for the whole session. */
-  async function listen(): Promise<void> {
+  async function listen(tried: () => void): Promise<void> {
     const place: Place = { waitMs: RETRY_MS };
     let wait = 0;
     while (!listening.signal.aborted) {
       const began = Date.now();
       try {
-        const body = await getStream(place, listening.signal);
+        const body = await getStream(place, listening.signal).finally(tried);
         if (!body) return; // most servers have none and answer 405
         for await (const event of sseEvents(body, maxMessageBytes, place)) onMessage(event);
       } catch {
@@ -312,7 +319,16 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
 
     const abort = new AbortController();
     if (id !== undefined) open.set(id, abort);
+    const wait = method && NAMED.has(method) ? heard : started;
+    let nowStarted = () => {};
+    let nowHeard = () => {};
+    if (method === 'notifications/initialized' && legacyVersion) {
+      const limit = sleep(START_MS, undefined, { ref: false });
+      started = Promise.race([limit, new Promise<void>((ok) => (nowStarted = ok))]);
+      heard = Promise.race([limit, new Promise<void>((ok) => (nowHeard = ok))]);
+    }
     try {
+      await wait;
       // Checked on every request for a clear message; pinnedFetch checks again the addresses it connects to.
       const bad = await addressProblem(url, allowPrivateNetwork, lookup);
       if (bad) return errorFor(id, `blocked: ${bad}`);
@@ -340,7 +356,11 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       const sid = res.headers.get('mcp-session-id');
       if (method === 'initialize' && sid) session = sid;
       const type = (res.headers.get('content-type') ?? '').toLowerCase();
-      if (method === 'notifications/initialized' && res.ok && legacyVersion) void listen();
+      nowStarted();
+      if (method === 'notifications/initialized' && res.ok && legacyVersion) {
+        void listen(nowHeard);
+        nowHeard = () => {}; // the stream says so itself, not the end of this request
+      }
       if (res.status === 202 || (res.ok && !res.body)) return;
       if (type.includes('text/event-stream') && res.body) {
         let answered = false;
@@ -406,6 +426,8 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       if (abort.signal.aborted) return;
       errorFor(id, (e as Error).name === 'ProxyProblem' ? (e as Error).message : `cannot reach the server (${(e as Error).name})`);
     } finally {
+      nowStarted();
+      nowHeard();
       if (id !== undefined) open.delete(id);
     }
   }
