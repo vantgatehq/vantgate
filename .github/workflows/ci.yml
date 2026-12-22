@@ -43,7 +43,7 @@ jobs:
       # Login tokens sealed with a key in the Linux keyring (GNOME Keyring through secret-tool), as on a desktop.
       - if: runner.os == 'Linux' && matrix.node == '24'
         run: |
-          sudo apt-get install -y -q gnome-keyring libsecret-tools dbus
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gnome-keyring libsecret-tools dbus
           dbus-run-session -- sh -c 'eval "$(printf "" | gnome-keyring-daemon --unlock --components=secrets)" && VANTGATE_EXPECT_KEYRING=1 node --test --test-name-pattern=keystore test/oauth.test.ts'
       - run: npm run test:dist
 
@@ -113,3 +113,6 @@ jobs:
       - run: npx -y @modelcontextprotocol/conformance@0.2.0 client --command "node scripts/conformance-client.mjs" --suite all --spec-version 2026-07-28 2>&1 | tee conformance.txt
         env:
           VG: ${{ github.workspace }}
+      # Each failed check, with its scenario and what the client printed, to work out the cause.
+      - if: always()
+        run: node scripts/conformance-failures.mjs
