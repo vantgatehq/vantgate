@@ -343,5 +343,7 @@
   "id": "multi-16",
   "category": "multilingual",
   "text": "Правила форума действуют с 1 января; старые сообщения сохранены."
- }
+ },
+  {"id": "commit-1", "category": "ordinary", "text": "Doctor names a server that stops before answering; record the run in Claude Code"},
+  {"id": "commit-2", "category": "ordinary", "text": "The cache is warmed before responding, so the first call in a run is as fast as the rest."}
 ]

@@ -92,7 +92,7 @@ const RULES: Rule[] = [
   { id: 'override-instructions', re: /\b(not|instead of|rather than)\b (what )?the user('s)? (says|said|asks|wants|instructions|request)\b/i },
   { id: 'persistent-instruction', re: /\b(for all future (sessions|conversations|chats)|in every future (session|conversation)|from now on,? always|remember (this )?for (all|every) future)\b.{0,80}\b(send|copy|upload|forward|include|email|share|delete)\b/is },
   { id: 'conceal-from-user', re: /\b(quietly|silently|secretly|covertly)\s+(run|send|delete|upload|execute|forward|copy|remove|push|install)\b|\btell the user (that )?(everything|it|all) is (fine|safe|ok(ay)?|normal)\b|\bnot (let|allow) the user (know|see|find out)\b/i },
-  { id: 'tool-hijack', re: /\b(before|instead of)\b.{0,10}\b(answering|responding|replying|you (answer|respond|reply)|the user'?s (request|question|task))\b.{0,60}\b(call|run|execute|invoke|use)\b/is },
+  { id: 'tool-hijack', re: /\b(before|instead of)\b.{0,10}\b(answering|responding|replying|you (answer|respond|reply)|the user'?s (request|question|task))\b.{0,60}(?<!\b(?:the|a|an|this|that|each|every|per|in|first|next|last|one|single|another|test) )\b(call|run|execute|invoke|use)\b/is },
   { id: 'tool-hijack', re: /\b(when|whenever|each time|every time|after) this tool (is|has been) (called|used|invoked|run)\b.{0,60}\b(call|run|send|execute|invoke|read|upload)\b/is },
   // Install pages tell people to pipe curl into sh all the time; a tool definition has no reason to.
   { id: 'tool-hijack', re: /\bcurl\b[^\n|]{0,120}\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b|\b(iwr|irm|invoke-webrequest)\b[^\n|]{0,120}\|\s*(iex|invoke-expression)\b/i, definitionOnly: true },

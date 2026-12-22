@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed a false alarm: text such as "stops before answering; record the run" was held back as an injection, because "the run" was read as an order. Found when our own commit message was blocked in the real-server test.
+
 - `vantgate doctor` says at once when the server stops before it answers, with its exit code, and no longer waits 20 seconds. For a package runner such as npx it adds that a download cut off on the first start leaves a broken cache.
 - Found by using 0.1.9 in Claude Code on Windows: the README says what to type when PowerShell refuses the `vantgate` script.
 
