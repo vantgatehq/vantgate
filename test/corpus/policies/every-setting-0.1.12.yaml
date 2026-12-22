@@ -1,0 +1,38 @@
+# Every setting release 0.1.12 knew, each away from its default.
+version: 1
+default: allow
+learnUntil: 2026-12-30T09:00:00Z
+onInjection: warn
+onToolChange: warn
+onRiskyCall: warn
+onTaintedSend: ask
+askFor: changes
+redact: [email, phone]
+server:
+  env: [HTTPS_PROXY]
+  secrets: [API_TOKEN]
+  requests: [sampling/createMessage]
+  bearer: API_TOKEN
+  allowPrivateNetwork: true
+  requirePinned: true
+  malwareCheck: false
+  sandbox: { read: [/srv/in], write: [/srv/out], network: true }
+limits: { maxMessageBytes: 2048, maxDepth: 8, callTimeoutSeconds: 5 }
+classifier: { command: [python, guard.py], timeoutSeconds: 3 }
+tools:
+  read_file:
+    args:
+      path: { pattern: "^/work/", under: [/work] }
+      revision: { options: true }
+    source: true
+    private: true
+    onInjection: block
+  post:
+    args:
+      url: { hosts: [api.example.com, "*.example.org"] }
+    sink: true
+    perMinute: 3
+    confirm: true
+    risky: true
+  write_file: { backup: true }
+  drop: { action: deny }

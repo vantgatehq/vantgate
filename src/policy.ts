@@ -97,7 +97,7 @@ const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !
 function rec(v: unknown, where: string, keys: string[]): Rec {
   if (!isRec(v)) throw new Error(`policy: ${where} must be a mapping`);
   for (const k of Object.keys(v)) {
-    if (!keys.includes(k)) throw new Error(`policy: unknown key "${k}" in ${where}`);
+    if (!keys.includes(k)) throw new Error(`policy: unknown key "${k}" in ${where} (a typo, or a setting of a newer vantgate)`);
   }
   return v;
 }

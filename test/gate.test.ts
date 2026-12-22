@@ -893,7 +893,7 @@ test('policy: files written for older releases still load, and a file from a new
   const dir = join(import.meta.dirname, 'corpus', 'policies');
   const files = readdirSync(dir);
   assert.ok(files.length >= 4);
-  for (const file of files) assert.equal(parsePolicy(readFileSync(join(dir, file), 'utf8')).default, 'deny', file);
+  for (const file of files) assert.doesNotThrow(() => parsePolicy(readFileSync(join(dir, file), 'utf8')), file); // what they mean: compat.test.ts
   assert.equal(parsePolicy('version: 1\ndefault: allow').default, 'allow');
   assert.throws(() => parsePolicy('version: 2\ndefault: allow'), /newer vantgate.*update vantgate/);
   assert.throws(() => parsePolicy('version: "1"'), /version must be 1/);

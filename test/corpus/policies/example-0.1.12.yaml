@@ -1,0 +1,136 @@
+# Example Vantgate policy. Copy it to policy.yaml in the state folder and change it.
+# (Windows: %APPDATA%\vantgate\policy.yaml, Linux: ~/.local/state/vantgate/policy.yaml)
+# The proxy does not start when the policy file is missing or has a mistake in it.
+# 한국어 설명: https://github.com/vantgatehq/vantgate/blob/main/vantgate.example.ko.yaml
+
+# The format of this file. Leave it as it is.
+version: 1
+
+# What to do with a tool that is not under "tools" below: allow or deny (default: deny)
+default: deny
+
+# When a tool description or a result looks like it holds hidden instructions: block or warn (default: block)
+# warn lets it through and only writes it to the audit log. Starting with warn to look for false alarms is fine.
+# When one tool's harmless results keep being held back, write onInjection: warn under that tool instead of here.
+onInjection: block
+
+# When a tool definition, or the server's name or version, changes after it was first approved: block or warn (default: block)
+# To accept the change, run: vantgate pins --accept <tool> -- <server command>
+# A tool that appears after the first approved list is held the same way. Naming it in this policy allows it.
+onToolChange: block
+
+# When the arguments of a call hold a key or password, point at a file where keys are kept (.env, .ssh, .aws and
+# the like), or run a command written to hide what it does: ask (ask first, the default), block, or warn (record only)
+# If you cannot be asked, the call is blocked. For a tool that is meant to do such things, write risky: true under tools.
+onRiskyCall: ask
+
+# A tool marked `sink`, called after the session read untrusted content: block (the default) refuses it
+# until the client restarts; ask puts each such call to you.
+# onTaintedSend: ask
+
+# Ask before a tool that is not under "tools" below runs. destructive: tools the server marks as destructive.
+# changes: every tool without a read-only mark. Without this line, only tools marked destructive are asked about. off turns it off.
+# askFor: changes
+
+# What to hide in text the server returns: credentials (API keys and tokens of known formats, private keys,
+# passwords in URLs), email, phone, card (card numbers that pass the Luhn check), kr-rrn (Korean resident registration numbers)
+# Without this line only [credentials] is on. [] hides nothing.
+redact: [credentials, email, phone, card, kr-rrn]
+
+server:
+  # Environment variables passed to the server as they are. Basic ones such as PATH are passed without being listed.
+  # Behind a company proxy, list HTTP_PROXY, HTTPS_PROXY and NO_PROXY here so the server can reach the network.
+  env: []
+  # Secrets read from secrets.env in the state folder and passed to the server only. They are hidden in what the server returns.
+  secrets: []
+  # Requests the server may send to the client. ping and roots/list are always allowed.
+  # sampling/createMessage (the server has the model write text) and elicitation/create (the server asks the user
+  # for input) are allowed only when listed here.
+  requests: []
+  # The token for a remote server (--url): one name from "secrets". Sent as the header Authorization: Bearer <value>.
+  # bearer: REMOTE_TOKEN
+  # Whether a remote server address may be on a private network (10.x, 192.168.x and the like). Default false.
+  # Cloud metadata addresses are always refused.
+  # allowPrivateNetwork: false
+  # Do not start a server whose command runs a package without one exact version (npx, uvx, docker run and the like).
+  # Default false: warn only. Pinned examples: name@1.2.3, name==1.2.3, image@sha256:...
+  # requirePinned: false
+  # Do not start a server package run with npx, uvx and the like when it is on the public malware list (osv.dev).
+  # Only package names and versions are sent. false turns it off.
+  # malwareCheck: true
+  # Run the server in the operating system's sandbox (Linux needs bubblewrap; macOS and Windows need nothing installed).
+  # The server sees only the folders listed here, system programs and a home folder of its own. Without
+  # network: true it cannot reach the internet or the local network.
+  # On Windows, a server started with npx also needs a one-time grant by an administrator (see the README).
+  # A server fetched by npx or uvx needs network: true. For different settings per server, use one policy file each (--policy).
+  # sandbox:
+  #   read: [/home/me/project]
+  #   write: [/home/me/project/out]
+  #   network: false
+
+limits:
+  maxMessageBytes: 4194304   # larger messages are dropped (default 4 MiB)
+  maxDepth: 64               # JSON nested deeper than this is dropped
+  callTimeoutSeconds: 120    # with no answer in this time, the client gets a timeout answer
+
+tools:
+  # Allowed without conditions
+  list_directory: {}
+
+  # Allowed with a condition on an argument. pattern is a regular expression; the call is blocked when the
+  # value does not match or is missing.
+  # Note: the text is checked as written, so write the pattern strictly enough to stop paths like "/work/../etc/passwd".
+  read_file:
+    args:
+      path: { pattern: "^/home/me/project/[^.][^/]*$" }
+
+  # A folder limit, not a pattern: only absolute paths inside these folders are allowed. ".." is resolved
+  # first; relative paths and device paths that start with \\?\ are blocked. Windows paths are compared without regard to
+  # case or slash direction.
+  # For a local server, symbolic links and junctions are followed too: a link inside the folder that points outside is blocked.
+  # For a remote server (--url) or a container (docker, podman) the paths are not on this computer, so only the text is checked.
+  # When the argument is a list of paths (paths of read_multiple_files), every item must pass.
+  edit_file:
+    args:
+      path: { under: [/home/me/project, "C:\\Users\\me\\project"] }
+
+  # Limit a URL to certain hosts: http(s) only, and URLs with a user name or password are blocked.
+  # "*.example.com" means subdomains only (list example.com itself separately).
+  http_get:
+    args:
+      url: { hosts: [api.github.com, "*.example.com"] }
+
+  # An argument for a path, branch, revision or name (path, target, branch_name, revision, repo, files and the like)
+  # that starts with "-" is blocked for every tool. Passed on to a command-line program such as git, it could be read
+  # as an option (--output=..., --upload-pack=...) and end in running a command.
+  # Write options: true only for an argument that may start with "-".
+  git_log:
+    args:
+      revision: { options: true }
+
+  # A tool that brings in text you cannot trust. Once it is called, this session counts as "tainted".
+  # (Answers to resources/read and prompts/get, and answers where instructions were detected, taint the session too.)
+  fetch:
+    source: true
+
+  # A tool that reads your own data. When a sink tool is about to send text read here (48 bytes or more) or a number
+  # of 9 digits or more, you are asked first. This also covers sink tools of other servers that share the state folder.
+  # If you cannot be asked, the call is blocked.
+  read_note:
+    private: true
+
+  # A tool that sends data out. Blocked in a tainted session.
+  send_email:
+    sink: true
+    # The most calls allowed in one minute (no limit without this line)
+    perMinute: 10
+    # Show the user the arguments and ask for a yes on every call (uses the client's elicitation).
+    # A no blocks the call; so does a client that cannot ask the user.
+    confirm: true
+
+  # Copy the files named in the arguments before the call. vantgate rollback brings them back.
+  write_file:
+    backup: true
+
+  # Always blocked. Also left out of the tool list, so the model does not see it.
+  delete_file: { action: deny }
