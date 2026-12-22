@@ -2,13 +2,13 @@
 // with a policy that starts in learning mode, so nothing the user relies on stops working on the first day.
 // `--undo` takes vantgate out again. Without --write it only says what it would do.
 
-import { copyFileSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, constants, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { isMap, parseDocument } from 'yaml';
 import { behindVantgate, parseConfig, serversIn, unwrapConfig, userFiles, wrapConfig } from './configs.ts';
 import { setLearning } from './learn.ts';
 import { parsePolicy } from './policy.ts';
-import { locationProblems, type Setup } from './setup.ts';
+import { locationProblems, makeStateDir, type Setup } from './setup.ts';
 
 const NEW_POLICY = `# Created by "vantgate setup". Until learnUntil, tools that are not listed under "tools" are allowed and
 # logged; every other protection is on. Then "vantgate learn" suggests entries from the tools you used.
@@ -119,7 +119,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
     lines.push(jobs.length || policy !== undefined ? `Nothing was changed. ${missing ? 'Install it first (npm install -g vantgate), close' : 'Close'} your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : servers || undo ? 'Nothing to change.' : 'These files have no MCP servers yet. Add one in your client (for Claude Code: claude mcp add <name> -- <server command>), then run vantgate setup again.');
     return { lines, changed: false };
   }
-  mkdirSync(s.dir, { recursive: true, mode: 0o700 });
+  makeStateDir(s.dir);
   if (policy !== undefined) replaceFile(s.policyFile, policy, 0o600);
   for (const { file, before, after } of jobs) {
     // Clients rewrite these files themselves (Claude Code does so all the time).

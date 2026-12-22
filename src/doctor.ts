@@ -10,6 +10,7 @@ import { loaderSigns, localCode } from './localcode.ts';
 import { checkPackages } from './packages.ts';
 import { LineReader } from './lines.ts';
 import { hiddenArguments } from './sandbox.ts';
+import { openFolder } from './winacl.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { loginIsEncrypted, openTokens } from './oauth.ts';
 import { learningNotice } from './learn.ts';
@@ -62,6 +63,8 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   if (!problems.length) say('ok', 'policy and state are outside the project and outside the folders given to the server');
   const foreign = foreignState(s.dir);
   if (foreign) say('fail', foreign);
+  const open = process.platform === 'win32' && existsSync(s.dir) ? openFolder(s.dir) : undefined;
+  if (open) say('warn', open);
   const mode = closedMode(s.dir);
   if (mode && mode.now & 0o022) say('warn', `other accounts of this computer can write in ${s.dir}, so they could change the policy; run chmod 700 on it`);
   else if (mode && mode.now & 0o044) say('warn', `other accounts of this computer can read ${s.dir} (policy, audit log, copies of changed files); run chmod 700 on it`);

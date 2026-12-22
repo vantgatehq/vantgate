@@ -9,6 +9,7 @@ import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
 import { hasCredential } from './privacy.ts';
 import { type Launch, sandboxed } from './sandbox.ts';
+import { closeNew, inProfile, openFolder, untouched } from './winacl.ts';
 
 /** Where everything lives for one proxied server. Shared by the proxy and `vantgate doctor`. */
 export interface Setup {
@@ -237,11 +238,25 @@ export function closedMode(dir: string, uid = process.getuid?.()): { now: number
   return { now, want: now & 0o1000 ? now : now & (shared ? ~0o022 : ~0o077) };
 }
 
+/** Makes the state folder if it is missing, closed to the other accounts of this computer. */
+export function makeStateDir(dir: string): void {
+  const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!made || process.platform !== 'win32') return;
+  // The first folder that was missing: whoever can rename that one can swap what is in it.
+  const problem = closeNew(made);
+  if (problem) console.error(`vantgate: ${problem}`);
+  if (!inProfile(dir) && !untouched(made)) throw new Error(`something was put into ${dir} while it was being made; look at it, delete it and start again`);
+}
+
 /** Closes an existing state folder to the other accounts, before anything in it is read. Throws when it is not the user's own. */
 export function closeStateDir(dir: string): void {
   const foreign = foreignState(dir);
   if (foreign) throw new Error(foreign);
   const m = closedMode(dir);
+  if (process.platform === 'win32' && existsSync(dir)) {
+    const open = openFolder(dir);
+    if (open) console.error(`vantgate: ${open}`);
+  }
   if (!m || m.now === m.want) return;
   try {
     chmodSync(dir, m.want);
@@ -253,7 +268,7 @@ export function closeStateDir(dir: string): void {
 /** `vantgate stop` and `vantgate resume`: every running proxy looks at this file before each message, so it works at once. */
 export function setStopped(s: Setup, on: boolean, via: string): void {
   if (existsSync(s.stopFile) === on) return;
-  mkdirSync(s.dir, { recursive: true, mode: 0o700 });
+  makeStateDir(s.dir);
   if (on) writeFileSync(s.stopFile, `${new Date().toISOString()}\n`, { mode: 0o600 });
   else rmSync(s.stopFile);
   openAudit(s.auditFile)({ event: on ? 'stop' : 'resume', via });

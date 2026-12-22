@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -41,7 +41,7 @@ import { openPins, otherServersTools, printable } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
-import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
+import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code and Cline configs behind vantgate; without --write it only shows what it would do)
@@ -153,7 +153,7 @@ if (sub !== 'doctor') {
 
 if (sub === 'init') {
   // A starting policy in the state folder; an existing one is never overwritten.
-  mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+  makeStateDir(setup.dir);
   if (existsSync(setup.policyFile)) {
     process.stdout.write(`${setup.policyFile} already exists; left as it is\n`);
   } else {
@@ -174,7 +174,7 @@ if (sub === 'init') {
 } else if (sub === 'bugs' && args.positionals[0] === 'share') {
   const on = args.positionals[1];
   if (on !== 'on' && on !== 'off') fail('bugs share takes "on" or "off"');
-  mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+  makeStateDir(setup.dir);
   try {
     const c = writeShareConfig(setup.dir, on === 'on', args.values.endpoint);
     process.stdout.write(
@@ -228,7 +228,7 @@ if (sub === 'init') {
     const allowPrivate = server?.allowPrivateNetwork ?? false;
     const bad = checkServerUrl(url) ?? (await addressProblem(url, allowPrivate));
     if (bad) throw new Error(`--url: ${bad}`);
-    mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+    makeStateDir(setup.dir);
     if (sub === 'logout') {
       const cancelled = await logout(setup.loginFile, url, pinnedFetch(allowPrivate));
       process.stdout.write(cancelled ? 'logged out here and at the login server\n' : 'logged out here; the login server did not confirm cancelling it, so also remove Vantgate in your account there\n');
@@ -403,7 +403,7 @@ if (sub === 'init') {
       const now = currentPack(pkgRoot, setup.dir);
       if (!isNewer(pack.version, now.version)) process.stdout.write(`pack ${pack.version} is not newer than the one in use (${now.version}); nothing changed\n`);
       else {
-        mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+        makeStateDir(setup.dir);
         writeFileSync(installedPackFile(setup.dir), text, { mode: 0o600 });
         openAudit(setup.auditFile)({ event: 'pack', version: pack.version, key: pack.key });
         process.stdout.write(`installed pack ${pack.version}: presets ${Object.keys(pack.presets).join(', ')}; ${pack.rules.length} extra detection rules. Restart your MCP client to use the new rules.\n`);
@@ -549,7 +549,7 @@ async function runProxy() {
     policy = loadPolicy(setup.policyFile);
     secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
     masked.push(...secrets.values());
-    mkdirSync(setup.dir, { recursive: true, mode: 0o700 });
+    makeStateDir(setup.dir);
     const log = openAudit(setup.auditFile);
     // Several servers share one log: every entry says which one it is about.
     audit = (entry) => log({ program: setup.program, ...entry });
