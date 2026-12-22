@@ -161,6 +161,17 @@ export function childEnv(policy: Policy, secrets: Map<string, string>, env: Node
   return out;
 }
 
+/**
+ * A sentence for the user when this computer reaches the network through a proxy the server is not told about.
+ * The variables are not passed on their own: a proxy address may carry a user name and password.
+ */
+export function proxyHint(policy: Policy, env: NodeJS.ProcessEnv): string | undefined {
+  const names = Object.keys(env).filter((n) => /^(https?|all)_proxy$/i.test(n) && env[n] && !policy.server.env.includes(n));
+  if (!names.length) return undefined;
+  const all = [...names, ...Object.keys(env).filter((n) => /^no_proxy$/i.test(n) && !policy.server.env.includes(n))].sort();
+  return `this computer reaches the network through a proxy (${names.sort().join(', ')}), and the server is not told about it; if the server has to download or reach something, add these names to server.env in the policy: ${all.join(', ')}`;
+}
+
 /** `vantgate stop` and `vantgate resume`: every running proxy looks at this file before each message, so it works at once. */
 export function setStopped(s: Setup, on: boolean, via: string): void {
   if (existsSync(s.stopFile) === on) return;

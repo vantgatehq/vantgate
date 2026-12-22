@@ -11,7 +11,7 @@ import { LineReader } from './lines.ts';
 import { hiddenArguments } from './sandbox.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { openTokens } from './oauth.ts';
-import { childEnv, launch, loadSecrets, locationProblems, type Setup } from './setup.ts';
+import { childEnv, launch, loadSecrets, locationProblems, proxyHint, type Setup } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
 const MARK: Record<Level, string> = { ok: '[ ok ]', warn: '[warn]', fail: '[FAIL]', info: '[info]' };
@@ -116,6 +116,8 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   } catch {
     return; // already reported above
   }
+  const proxy = s.command ? proxyHint(policy, process.env) : undefined;
+  if (proxy) say('warn', proxy);
   const pins = openPins(s.pinsFile, s.server, { readOnly: true, program: s.program });
   const otherTools = otherServersTools(s.dir, s.pinsFile);
   const gate = createGate({ policy, pins, audit: () => {}, otherTools, remote: Boolean(s.url) });

@@ -37,7 +37,7 @@ import { openPins, otherServersTools } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
-import { childEnv, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, realPath, resolveSetup, setStopped } from './setup.ts';
+import { childEnv, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped } from './setup.ts';
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini and Windsurf configs behind vantgate; without --write it only shows what it would do)
@@ -545,6 +545,8 @@ async function runProxy() {
     });
     const env = childEnv(policy, secrets, process.env, process.platform);
     if (command) start = launch(setup, policy, env);
+    const proxy = command ? proxyHint(policy, process.env) : undefined;
+    if (proxy) console.error(`vantgate: ${proxy}`);
     audit({ event: 'start', server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });
     if (policy.server.sandbox && command) for (const p of hiddenArguments(policy.server.sandbox, commandArgs, setup.penv.home)) console.error(`vantgate: the server is given ${p}, which the sandbox hides; add it to server.sandbox.read or write.`);
     // A package runner without one exact release fetches whatever is newest, a hijacked release included.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A network proxy set on this computer but not passed to the server is named at start and by `vantgate doctor`, with the line to add to the policy. The proxy address itself is never printed.
+- `vantgate init` writes an English policy file; the Korean one is `vantgate.example.ko.yaml`. The security note and the issue forms are in English, with `SECURITY.ko.md` kept.
 - Login: works with servers that ask for a login only when a tool is listed or called; a later "more permissions needed" answer is remembered, and the next `vantgate login` asks for the old and the new ones together; a hand-made client with a secret is supported (`VANTGATE_CLIENT_SECRET`).
 - The settings and approval pages fit a phone screen.
 - CI runs the official MCP conformance tests for clients through Vantgate, and the Linux keyring path with a real GNOME Keyring. Workflow actions are pinned to commits.

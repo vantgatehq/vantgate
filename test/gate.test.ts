@@ -19,7 +19,7 @@ import { riskOf } from '../src/outgoing.ts';
 import { openPins, otherServersTools } from '../src/pins.ts';
 import { toOtlp } from '../src/otlp.ts';
 import { decide, parsePolicy } from '../src/policy.ts';
-import { childEnv, followLinks, loadSecrets, resolveSetup } from '../src/setup.ts';
+import { childEnv, followLinks, loadSecrets, proxyHint, resolveSetup } from '../src/setup.ts';
 
 const POLICY = `
 default: deny
@@ -433,6 +433,12 @@ test('secrets: only the policy-listed environment reaches the server, and secret
   const policy = parsePolicy('server: { env: [FOO], secrets: [API_TOKEN] }');
   const env = childEnv(policy, new Map([['API_TOKEN', 'tok-12345678']]), { PATH: '/bin', FOO: '1', AWS_SECRET_ACCESS_KEY: 'x', HOME: '/h' }, 'linux');
   assert.deepEqual(env, { PATH: '/bin', HOME: '/h', FOO: '1', API_TOKEN: 'tok-12345678' });
+  // A proxy the server is not told about is named, never its address: that may carry a password.
+  const hint = proxyHint(policy, { HTTPS_PROXY: 'http://me:pw-123456@proxy:8080', no_proxy: 'localhost', FOO: '1' })!;
+  assert.match(hint, /server\.env in the policy: HTTPS_PROXY, no_proxy$/);
+  assert.doesNotMatch(hint, /pw-123456|proxy:8080/);
+  assert.equal(proxyHint(parsePolicy('server: { env: [HTTPS_PROXY] }'), { HTTPS_PROXY: 'http://proxy:8080' }), undefined);
+  assert.equal(proxyHint(policy, { PATH: '/bin' }), undefined);
 
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-'));
   const file = join(dir, 'secrets.env');
