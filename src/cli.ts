@@ -38,7 +38,7 @@ import { openPins, otherServersTools, printable } from './pins.ts';
 import { toOtlp } from './otlp.ts';
 import { loadPolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
-import { childEnv, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped } from './setup.ts';
+import { childEnv, followLinks, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code and Cline configs behind vantgate; without --write it only shows what it would do)
@@ -746,7 +746,7 @@ async function runProxy() {
     });
     toServer = client.into(child.stdin);
     stopServer = () => {
-      child.kill();
+      stopTree(child);
       classifier?.stop();
     };
     recheck?.();

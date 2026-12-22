@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { unwrapConfig, userFiles, wrapConfig } from '../src/configs.ts';
 import { passEnv } from '../src/onboard.ts';
 import { parsePolicy } from '../src/policy.ts';
-import { locationProblems, resolveSetup } from '../src/setup.ts';
+import { locationProblems, resolveSetup, stopTree } from '../src/setup.ts';
 
 const root = join(import.meta.dirname, '..');
 const CLI = process.env.VANTGATE_CLI ?? join(root, 'src/cli.ts');
@@ -204,4 +204,36 @@ test('setup: the user files of VS Code and Cline are found on each system, and t
   assert.deepEqual(JSON.parse(vscode.text), { servers: { fs: { type: 'stdio', command: 'vantgate', args: ['--', 'npx', '-y', 'pkg@1.0.0'] } }, inputs: [] });
   const cline = wrapConfig(JSON.stringify({ mcpServers: { fs: { command: 'npx', args: ['-y', 'pkg@1.0.0'], disabled: false, autoApprove: ['read'] } } }), 'linux');
   assert.deepEqual(JSON.parse(cline.text).mcpServers.fs, { command: 'vantgate', args: ['--', 'npx', '-y', 'pkg@1.0.0'], disabled: false, autoApprove: ['read'] });
+});
+
+test('stop: on Windows the program a launcher started is stopped too, not only the launcher', { skip: process.platform !== 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-stop-'));
+  const pidFile = join(dir, 'pid');
+  // The launcher starts the real server, which ignores its input and would run for a minute.
+  // cmd is the launcher, as in "cmd /c npx ...": stopping cmd alone leaves the program it started running.
+  const script = join(dir, 'server.cjs');
+  writeFileSync(script, "require('node:fs').writeFileSync(process.argv[2], String(process.pid)); setTimeout(() => {}, 60000);");
+  const child = spawn('cmd', ['/c', process.execPath, script, pidFile], { stdio: 'ignore' });
+  let pid = 0;
+  for (let i = 0; i < 100 && !pid; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    try {
+      pid = Number(readFileSync(pidFile, 'utf8'));
+    } catch {
+      // not started yet
+    }
+  }
+  assert.ok(pid > 0, 'the server started');
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.equal(alive(), true);
+  stopTree(child);
+  for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(alive(), false, 'the real server is gone');
 });

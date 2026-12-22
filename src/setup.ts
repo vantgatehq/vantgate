@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -199,4 +200,21 @@ export function setStopped(s: Setup, on: boolean, via: string): void {
   if (on) writeFileSync(s.stopFile, `${new Date().toISOString()}\n`, { mode: 0o600 });
   else rmSync(s.stopFile);
   openAudit(s.auditFile)({ event: on ? 'stop' : 'resume', via });
+}
+
+/**
+ * Stops a server and, on Windows, every program it started: npx and cmd are only launchers there, and ending
+ * the launcher leaves the real server running for as long as it likes.
+ * shortcut: elsewhere only the started program gets the signal; a launcher there passes it on or its child ends when its input closes. Use a process group if a server is found that does neither.
+ */
+export function stopTree(child: { pid?: number; kill: () => boolean }, platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'win32' && child.pid !== undefined) {
+    try {
+      // taskkill is part of Windows; its full path keeps a program of the same name on PATH out.
+      if (spawnSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).status === 0) return;
+    } catch {
+      // fall through to the plain stop
+    }
+  }
+  child.kill();
 }
