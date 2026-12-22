@@ -1,6 +1,6 @@
 {
   "name": "vantgate",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Stops Claude Code's Bash tool from installing npm or PyPI packages that do not exist (names an AI made up), and asks before very new ones",
   "author": { "name": "Vantgate" },
   "homepage": "https://github.com/vantgatehq/vantgate",

@@ -3,7 +3,7 @@
     "PreToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "npx -y vantgate@0.1.8 hook", "timeout": 60 }]
+        "hooks": [{ "type": "command", "command": "npx -y vantgate@0.1.9 hook", "timeout": 60 }]
       }
     ]
   }

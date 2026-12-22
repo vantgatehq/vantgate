@@ -2,7 +2,7 @@
 
 [English README](README.md)
 
-**0.1.8 새 기능:** 키를 내보내거나 비밀 파일을 열거나 명령을 숨긴 호출은 먼저 물어보기, 모든 도구를 한 번에 멈추기(`vantgate stop`), 막힐지 미리 보기(`vantgate explain`), 무엇을 왜 막았는지 보기(`vantgate activity`), 스킬·규칙 파일 점검(`vantgate audit`). 빈칸이 아주 긴 응답에서 멈추던 버그도 고쳤으니 업데이트하세요. 전체 내용은 [CHANGELOG.md](CHANGELOG.md).
+**0.1.9 새 기능:** AI가 지어낸 패키지 이름은 설치 전에 막습니다. `vantgate login`이 쓸 때만 로그인을 요구하는 서버, 클라이언트 비밀값이 필요한 서버, 나중에 권한을 더 요구하는 서버에서도 됩니다. 서버에 전달되지 않은 네트워크 프록시를 알려 주고 고치는 방법을 안내합니다. 학습 모드가 끝나기 전에 미리 알립니다. 설치 전에도 `npx vantgate setup`으로 미리 볼 수 있습니다. 전체 변경: [CHANGELOG.md](CHANGELOG.md).
 
 **베타(0.1.5)** MCP 서버 앞에 두는 보안 프록시입니다. stdio로 실행하는 로컬 서버와 HTTP로 접속하는 원격 서버 모두에 쓸 수 있습니다. 에이전트(Claude Code 등)와 MCP 서버 사이에 끼어서, 어떤 도구를 어떤 인자로 부를 수 있는지 정책으로 정하고, 도구 설명과 응답에 숨은 지시문을 걸러내고, 비밀값이 모델에게 새지 않게 하고, 모든 결정을 위조가 드러나는 로그로 남깁니다. 서버와 클라이언트 코드는 고치지 않습니다.
 
@@ -127,7 +127,7 @@ vantgate setup --write    # 실제로 적용. 원래 파일은 <파일>.before-v
 
 ## Claude Code의 Bash 도구
 
-Claude Code의 Bash 도구는 MCP를 거치지 않아 프록시가 보지 못합니다. Claude Code 플러그인을 설치하면 Bash 호출마다 같은 방식으로 설치 명령을 검사합니다(레지스트리에 없는 이름은 거부, 새 패키지나 scope 이름은 물어봄). 0.1.8 다음 버전부터 동작합니다: `/plugin install vantgate --marketplace vantgatehq/vantgate`
+Claude Code의 Bash 도구는 MCP를 거치지 않아 프록시가 보지 못합니다. Claude Code 플러그인을 설치하면 Bash 호출마다 같은 방식으로 설치 명령을 검사합니다(레지스트리에 없는 이름은 거부, 새 패키지나 scope 이름은 물어봄). 0.1.9부터 동작합니다: `/plugin install vantgate --marketplace vantgatehq/vantgate`
 
 ## 원격 서버를 추가하기 전에 검사하기
 

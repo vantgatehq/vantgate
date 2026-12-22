@@ -147,7 +147,7 @@ permissions:
   security-events: write
 steps:
   - uses: actions/checkout@v4
-  - uses: vantgatehq/vantgate@v0.1.8
+  - uses: vantgatehq/vantgate@v0.1.9
 ```
 
 To show the result in your README, use the status badge of that workflow (`https://github.com/<owner>/<repo>/actions/workflows/<file>.yml/badge.svg`). For a badge that also says what was found and when, the Action's output `badge` is a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file (`vantgate audit --badge` prints the same); publish it somewhere public, such as GitHub Pages, and point shields.io at it.
@@ -165,7 +165,7 @@ Files with comments (VS Code allows them) are refused, because a rewrite would l
 
 ## Claude Code's own Bash tool
 
-Claude Code's Bash tool does not go through an MCP server, so the proxy never sees it. The Claude Code plugin adds a hook that checks its install commands the same way: a package name the registry does not know is refused, a very new or scoped one is asked about. It runs `npx -y vantgate@<version> hook` before each Bash call that the AI makes (from the release after 0.1.8):
+Claude Code's Bash tool does not go through an MCP server, so the proxy never sees it. The Claude Code plugin adds a hook that checks its install commands the same way: a package name the registry does not know is refused, a very new or scoped one is asked about. It runs `npx -y vantgate@<version> hook` before each Bash call that the AI makes (from 0.1.9):
 
 ```
 /plugin install vantgate --marketplace vantgatehq/vantgate

@@ -10,7 +10,7 @@ Vantgate speaks both protocol eras: servers that start with `initialize` (2025-1
 
 [한국어 README](README.ko.md)
 
-**New in 0.1.8:** you are asked before a call that carries a key, opens a file where keys are kept or hides what it runs; `vantgate stop` halts every tool at once; `vantgate explain` says whether a call would be blocked; `vantgate activity` shows what was stopped and why; `vantgate audit` also checks skills and rule files. It also fixes a hang on results with very long runs of blanks, so please update. All changes: [CHANGELOG.md](CHANGELOG.md).
+**New in 0.1.9:** package names an AI made up are refused before they install; `vantgate login` works with servers that ask for a login only on use, that need a client secret, or that later want more permissions; a network proxy the server is not told about is named with the fix; learning mode says when it is about to end; `npx vantgate setup` previews before you install. The policy file, the demo and the design document are now in English. All changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Why you might want it
 
