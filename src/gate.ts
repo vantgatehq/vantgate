@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { type Rule, scan, unmasked } from './detect.ts';
+import { type Rule, scan, unmasked, visible } from './detect.ts';
 import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import { createKeyMemory, type KeyMemory } from './keymemory.ts';
@@ -171,6 +171,32 @@ const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
  * Every forwarded line is re-serialized from the object that was checked, so the other side
  * reads exactly what the gate read, whatever quirks its own JSON parser has.
  */
+/**
+ * The question for a call that needs a yes. A client may show only its first lines and cut long ones, so the tool
+ * name comes first and the arguments shortest first: an address or a path is not pushed out of sight by a long text.
+ * A long value keeps its start and its end, with the number of characters left out; characters that do not show are
+ * written out. `note` is vantgate's own sentence.
+ * shortcut: the middle of a long value is not shown, use the approval page (`ask: browser`) to read every character
+ */
+export function askText(name: string, args: unknown, note?: string): string {
+  const rows = Object.entries(typeof args === 'object' && args !== null && !Array.isArray(args) ? args : { arguments: args })
+    .map(([k, v]) => ({ k: visible(k).slice(0, 60), s: visible(JSON.stringify(v) ?? 'null') }))
+    .sort((a, b) => a.s.length - b.s.length);
+  const lines: string[] = [];
+  let used = 0;
+  let cut = false;
+  while (rows.length && used < 900) {
+    const { k, s } = rows.shift()!;
+    const line = `${k}: ${s.length <= 220 ? s : `${s.slice(0, 120)} [... ${s.length - 180} characters not shown ...] ${s.slice(-60)}`}`;
+    cut ||= s.length > 220;
+    lines.push(line);
+    used += line.length;
+  }
+  if (rows.length) lines.push(`[${rows.length} more ${rows.length === 1 ? 'argument' : 'arguments'} not shown: ${rows.slice(0, 8).map((r) => r.k).join(', ')}${rows.length > 8 ? ', ...' : ''}]`);
+  const unsure = cut || rows.length ? '\nPart of the arguments is not shown here. Say no if you cannot tell what this call does.' : '';
+  return `vantgate: allow the tool "${visible(name).slice(0, 80)}" to run?${note ? ` ${note}` : ''}\n${lines.join('\n') || '(no arguments)'}${unsure}`;
+}
+
 export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
@@ -403,7 +429,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     const note = why?.note;
     const question = {
       mode: 'form',
-      message: `${note ? `${note}\n` : ''}vantgate: allow the tool "${name}" to run with these arguments?\n${JSON.stringify(params.arguments ?? {}, null, 2).slice(0, 800)}`,
+      message: askText(name, params.arguments, note),
       requestedSchema: { type: 'object', properties: { approve: { type: 'boolean', title: 'Allow this call' } }, required: ['approve'] },
     };
     if (modern && isObj(caps.elicitation)) {

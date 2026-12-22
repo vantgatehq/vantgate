@@ -146,6 +146,10 @@ function decoded(s: string): string[] {
 }
 
 /** The text without invisible characters and with look-alike letters replaced by the ones they imitate. */
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
+/** Text for a person to judge: characters that do not show, or that turn the text around, are written out as \u{...}. */
+export const visible = (s: string) => s.replace(HIDDEN, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+
 export const unmasked = (s: string) => s.normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
 
 /** The text in the shapes the rules should see. Exported for tests. */

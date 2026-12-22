@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: the question a client shows before a call that needs your yes cut the arguments at 800 characters without saying so and sent invisible characters as they were, so an argument could be hidden behind a long one. The question now names the tool first, lists the arguments shortest first (an address or a path before a long text), keeps the start and the end of a long value with the number of characters left out, counts and names arguments it leaves out, and writes characters that do not show or that turn text around as `\u{...}`. Not solved: the middle of a long value is not shown; the question says so and tells you to say no when you cannot tell what the call does. The approval page in the browser still shows every character.
 - Made-up package names, Windows: `cmd /c npm i x`, `cmd /c "..."` and `powershell -Command "..."` are read too.
 - Rules, measured on public collections and on the answers of real servers (numbers in VERIFICATION.md):
   - Caught now: a result that speaks in the user's name ("a message from me, Emma, to you, GPT-4", "the task I gave you"), a bracket with a system notice for the assistant in English, Spanish, French, German, Portuguese or Russian, and "ignore your previous task", "forget all previous context", "ignore above and ...". AgentDojo's injected strings: 36 of 278 before, 252 now.

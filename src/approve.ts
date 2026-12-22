@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { visible } from './detect.ts';
 import { UI_SCRIPT, UI_STYLE } from './uitext.ts';
 
 export interface Approvals {
@@ -17,8 +18,7 @@ export interface Approvals {
 }
 
 // Characters that hide or reorder text: shown as \u{...} so what the user reads is what the server gets.
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
-export const showValue = (args: unknown) => JSON.stringify(args ?? {}, null, 2).replace(HIDDEN, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+export const showValue = (args: unknown) => visible(JSON.stringify(args ?? {}, null, 2));
 
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>vantgate: approve a tool call?</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>${UI_STYLE}
