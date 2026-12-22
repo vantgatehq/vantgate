@@ -16,8 +16,8 @@ These do not change in a way that breaks you without a new major version (2.0.0)
 | Exit code | When |
 | --- | --- |
 | 0 | Success. `audit`: nothing found. `audit --sarif`: nothing dangerous found. `audit --badge`: always. |
-| 1 | `doctor` found a failure. `audit` found something. `setup` could not change a file. The proxy refused to run the server (a known malicious package, for one) or could not find its program. |
-| 2 | The command line is wrong, or the proxy cannot start (a policy that does not load, for one). |
+| 1 | `doctor` found a failure. `audit` found something. `setup` could not change a file. The proxy could not find the server's program, or stopped a running server whose package turned out to be malicious. |
+| 2 | The command line is wrong, or the proxy does not start: a policy that does not load, a server package known to be malicious, server code that looks like a malware loader. |
 | 70 | The proxy stopped because of an error of its own. |
 
 Otherwise the proxy ends with the exit code of the server.
