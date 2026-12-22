@@ -33,6 +33,7 @@ MCP 클라이언트
 │ probe.ts  원격 서버 밖에서 검사 (vantgate probe)│
 │ audit.ts  해시 체인 감사 로그            │
 │ activity.ts 막은 일 요약 (vantgate activity)│
+│ evidence.ts 감사용 보고서 (vantgate report)│
 │ bugs.ts   내부 오류 기록 (bugs.sqlite)   │
 │ bugshare.ts 버그 공유 (켰을 때만)        │
 │   │                                      │

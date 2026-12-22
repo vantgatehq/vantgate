@@ -59,7 +59,7 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 | ASI02 Tool misuse | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
 | ASI03 Identity and privilege abuse | Partly | Servers get only the secrets you name; keys are masked in results and asked about in arguments. Accounts and their rights are not managed. |
 | ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs. A bad package nobody has reported yet can pass. |
-| ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS), asking before hidden commands. What an allowed command does is not analysed. |
+| ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS, Windows), asking before hidden commands. What an allowed command does is not analysed. |
 | ASI06 Memory and context poisoning | Partly | Only what comes in through MCP results. The client's own memory is not seen. |
 | ASI07 Insecure communication between agents | No | |
 | ASI08 Cascading failures | Partly | Call limits, shared taint between servers, `stop` for everything at once. |
@@ -284,6 +284,10 @@ vantgate activity              # the last 7 days (--days <n>)
 ```
 
 lists what Vantgate stopped or warned about, from the audit log: signs of an attack first, then calls your policy did not allow, each with the tools it was about and what to do if it was wrong. `vantgate ui` shows the same at the top of its page. Nothing leaves your computer.
+
+### A report for audits
+
+`vantgate report` turns the audit log into a Markdown report for a period (`--days`, 30 unless given): whether the log is whole (its hash chain), how far back it goes, how many calls, questions and masked secrets there were, and what was stopped, sorted by the OWASP Agentic Top 10 risks above. It is meant as evidence that the agent's tool use was recorded and checked, for example for the EU AI Act's record-keeping; it is not legal advice, and the mapping is our own reading.
 
 ### Stopping everything
 

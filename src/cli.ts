@@ -52,6 +52,7 @@ const USAGE = `usage:
   vantgate bugs send [--dir <state dir>]
   vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown)
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]
+  vantgate report [--days <n>] [--dir <state dir>]   (the audit log as evidence in Markdown, by OWASP Agentic Top 10 risk; 30 days unless given)
   vantgate activity [--days <n>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong)
   vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
@@ -100,7 +101,7 @@ if (argv[0] === 'feedback') {
   }
   process.exit(0);
 }
-const sub = ['probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'report', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
@@ -408,6 +409,11 @@ if (sub === 'init') {
   process.stdout.write(activityText(summarize(log, since), days));
   const check = verifyAudit(setup.auditFile);
   if (!check.ok) process.stdout.write(`\nThe audit log was changed by something else (${check.reason}), so this may not be complete. See: vantgate verify-log\n`);
+} else if (sub === 'report') {
+  const days = args.values.days === undefined ? 30 : Number(args.values.days);
+  if (!Number.isInteger(days) || days < 1 || days > 3650) fail('--days must be a whole number from 1 to 3650');
+  const { complianceReport } = await import('./evidence.ts');
+  process.stdout.write(complianceReport(readAudit(setup.auditFile), verifyAudit(setup.auditFile), days));
 } else if (sub === 'learn') {
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');

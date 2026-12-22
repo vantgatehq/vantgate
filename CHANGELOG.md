@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `vantgate report`: the audit log as a Markdown report for audits, with the integrity of the log and what was stopped by OWASP Agentic Top 10 risk.
 - `vantgate probe --url <url>`: checks a remote MCP server from outside (login, OAuth setup, protocol version, tool definitions) and prints a one-page report in Markdown.
 - `vantgate audit --badge` and the Action's output `badge`: a shields.io endpoint badge with the result and the day of the check.
 - Tools the policy does not list and the server marks as destructive (`destructiveHint`) are asked about by default. `askFor: off` turns this off.
