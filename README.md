@@ -112,7 +112,7 @@ Setup leaves some servers as they are and says why: remote servers that send the
 
 `vantgate setup --write` puts the servers of your clients behind Vantgate and starts learning mode. After a few days of normal use, `vantgate learn --write` turns what you used into a policy. `vantgate doctor` checks the setup, `vantgate activity` shows what was stopped and why, and `vantgate ui` opens a local page to switch protections on and off.
 
-Everything else is in [USAGE.md](USAGE.md):
+What stays the same between versions is in [COMPATIBILITY.md](COMPATIBILITY.md). Everything else is in [USAGE.md](USAGE.md):
 
 - [Setting it up by hand](USAGE.md#setting-it-up-by-hand)
 - [Checking the MCP configs on your machine](USAGE.md#checking-the-mcp-configs-on-your-machine)

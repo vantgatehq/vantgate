@@ -38,6 +38,7 @@
     "CHANGELOG.md",
     "VERIFICATION.md",
     "USAGE.md",
+    "COMPATIBILITY.md",
     "SECURITY.md"
   ],
   "engines": {

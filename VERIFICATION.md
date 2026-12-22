@@ -157,7 +157,10 @@ none in the last three (by design: mask those by value with `secrets.env`). Upda
 (89 MB: the real MCP servers' packages, local agent instruction files, this repository's code and
 tests) no text is masked that was not masked before. A first version of the decoders took 144
 seconds on a 200,000-letter result because its patterns backtracked; each is now one repeated
-character class, and `test/gate.test.ts` checks that long results stay fast.
+character class, and `test/gate.test.ts` checks that long results stay fast. On 2026-12-22 the rules
+were timed on 26 one-pattern texts (runs of spaces, look-alike letters, zero-width characters, base64,
+`a@`, `ignore all` and so on) of 200,000 and 800,000 letters: the slowest took 0.2 and 0.7 seconds,
+so time grows in step with length.
 
 `under` on Windows was checked against the operating system the same way: 78 paths (`..` with
 trailing dots and spaces, `::$INDEX_ALLOCATION`, full-width dots, `\\?\` and `\\.\` prefixes,
