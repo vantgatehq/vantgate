@@ -123,14 +123,15 @@ const KEY_GLOB = /[\\/\s"']\.(aws|gnupg)[\\/][^\s"'\\/]*[*?[]/;
 const GLOB_KEYS = '.ssh/id_rsa .ssh/id_dsa .ssh/id_ecdsa .ssh/id_ed25519 .env .env.local .env.production .aws/credentials .netrc .pgpass .git-credentials .npmrc .pypirc .docker/config.json .kube/config .gnupg/private-keys-v1.d .gnupg/secring.gpg gcloud/application_default_credentials.json etc/shadow id_rsa id_ed25519 .env.dev .env.test'
   .split(' ')
   .map((k) => k.split('/'));
-function part(glob: string): { re: RegExp; letters: number } | undefined {
+type Part = { re: RegExp; letters: number; wild: boolean; open: boolean };
+/** One name of a path with wildcards. `windows`: PowerShell and cmd let a wildcard at the start stand for a leading dot (*env opens .env); a Unix shell does not. */
+function part(glob: string, windows: boolean): Part | undefined {
   let re = '';
   let letters = 0;
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]!;
-    // A wildcard at the start of a name never stands for its leading dot.
-    if (c === '*') re += i ? '.*' : '(?!\\.).*';
-    else if (c === '?') re += i ? '.' : '[^.]';
+    if (c === '*') re += i || windows ? '.*' : '(?!\\.).*';
+    else if (c === '?') re += i || windows ? '.' : '[^.]';
     else if (c === '[') {
       const end = glob.indexOf(']', i + 2);
       if (end < 0) return undefined;
@@ -142,24 +143,37 @@ function part(glob: string): { re: RegExp; letters: number } | undefined {
     }
   }
   try {
-    return { re: new RegExp(`^${re}$`, 'i'), letters };
+    return { re: new RegExp(`^${re}$`, 'i'), letters, wild: /[*?[]/.test(glob), open: /^[*?[]/.test(glob) };
   } catch {
     return undefined;
   }
 }
-// Enough of the name must be written out: half the letters of the file's name (.e?v, sha*), or half of the folder's and two of the file's
-// (.a?s/cr*). `.??*`, `.git*`, `/etc/s*` and `~/.*/config` are ordinary.
 const letters = (s: string) => s.replace(/\W/g, '').length;
+// Commands that give out what is in a file, and the signs of PowerShell or cmd: one of their commands, or a path written with "\".
+const READS = /(^|[\s;|&(])(cat|gc|get-content|type|more|less|head|tail|base64|xxd|strings|curl|scp|cp|copy-item|tar|zip)(\.exe)?\s/i;
+const WINDOWS = /(^|[\s;|&(])(gc|get-content|type|copy-item|select-string|get-childitem)\s|[\w.:~*?]\\[\w.*?]/i;
+// Enough of the name must be written out, so that `.??*`, `.git*`, `*.json`, `/etc/s*` and `~/.*/config` stay ordinary.
+// For any command: half the letters of the file's name (.e?v, sha*), or half of the folder's and two of the file's (.a?s/cr*).
+// For a command that gives out the content, a third is enough (.e*, cred*), unless the name starts with a wildcard (*.json); a hidden folder
+// written with a wildcard (.a??\c*, .s*\i*) counts whatever the file part; and where a wildcard stands for the whole hidden folder, which
+// only PowerShell and cmd allow (*\cred*, .\*\*), the file part alone decides, except for a name as common as config.
 function globsKeyFile(command: string): boolean {
-  for (const word of command.split(/[\s"'=;|&<>()]+/)) {
+  const reads = READS.test(command);
+  const windows = WINDOWS.test(command);
+  const third = (p: Part, name: string) => p.letters > 0 && p.letters * 3 >= letters(name) && (!p.open || p.letters * 2 >= letters(name));
+  for (const word of command.replace(/\bjoin-path\s+(\S+)\s+(\S+)/gi, '$1\\$2').split(/[\s"'=;|&<>()]+/)) {
     if (!/[*?[]/.test(word) || word.length > 200) continue;
-    const parts = word.split(/[\\/]+/).filter(Boolean).map(part);
+    const parts = word.split(/[\\/]+/).filter(Boolean).map((p) => part(p, windows));
     if (parts.includes(undefined)) continue;
     for (const key of GLOB_KEYS) {
-      const tail = parts.slice(-key.length) as { re: RegExp; letters: number }[];
-      if (tail.length !== key.length || tail.some((t) => !t.letters) || !tail.every((t, i) => t.re.test(key[i]!))) continue;
-      const file = tail.at(-1)!.letters;
-      if (file > 1 && (file * 2 >= letters(key.at(-1)!) || (key.length > 1 && tail[0]!.letters * 2 >= letters(key[0]!)))) return true;
+      const tail = parts.slice(-key.length) as Part[];
+      if (tail.length !== key.length || !tail.every((t, i) => t.re.test(key[i]!))) continue;
+      const file = tail.at(-1)!;
+      const name = key.at(-1)!;
+      const folder = key.length > 1 ? tail[0]! : undefined;
+      if (tail.every((t) => t.letters) && file.letters > 1 && (reads || !file.open) && (file.letters * 2 >= letters(name) || (folder && folder.letters * 2 >= letters(key[0]!)))) return true;
+      if (!reads) continue;
+      if (!folder ? third(file, name) : !folder.wild ? false : folder.letters && !folder.open ? folder.letters * 3 >= letters(key[0]!) : key[0]!.startsWith('.') && !name.startsWith('config') && (third(file, name) || !file.letters)) return true;
     }
   }
   return false;

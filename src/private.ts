@@ -36,26 +36,26 @@ function* leaves(v: unknown, key = '-'): Generator<[string, string | number]> {
     }
 }
 
-/** Every 32-byte piece's hash, or with `winnow` only the smallest of each 17 in a row. */
-export function pieces(text: string, seed: number, winnow: boolean): number[] {
+/** Every 32-byte piece's hash, or with `winnow` only the smallest of each 17 in a row. `size` is for shorter pieces. */
+export function pieces(text: string, seed: number, winnow: boolean, size = PIECE): number[] {
   const b = Buffer.from(text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), 'utf8');
   const out: number[] = [];
   let h1 = 0;
   let h2 = 0;
   let p1 = 1;
   let p2 = 1;
-  for (let i = 0; i < PIECE; i++) (p1 = Math.imul(p1, 0x01000193)), (p2 = Math.imul(p2, 0x5bd1e995));
+  for (let i = 0; i < size; i++) (p1 = Math.imul(p1, 0x01000193)), (p2 = Math.imul(p2, 0x5bd1e995));
   const recent = new Float64Array(WINDOW);
   let min = -1; // index of the smallest hash in the window
   let last = -1; // the one kept last
   for (let i = 0; i < b.length; i++) {
     h1 = (Math.imul(h1, 0x01000193) + b[i]! + 1) | 0;
     h2 = (Math.imul(h2, 0x5bd1e995) + b[i]! + 1) | 0;
-    if (i >= PIECE) {
-      h1 = (h1 - Math.imul(p1, b[i - PIECE]! + 1)) | 0;
-      h2 = (h2 - Math.imul(p2, b[i - PIECE]! + 1)) | 0;
+    if (i >= size) {
+      h1 = (h1 - Math.imul(p1, b[i - size]! + 1)) | 0;
+      h2 = (h2 - Math.imul(p2, b[i - size]! + 1)) | 0;
     }
-    if (i < PIECE - 1) continue;
+    if (i < size - 1) continue;
     let x = Math.imul(h1 ^ (h1 >>> 15) ^ seed, 0x2c1b3c6d);
     x = Math.imul(x ^ (x >>> 12), 0x297a2d39);
     const print = ((x ^ (x >>> 15)) >>> 0) * 0x200000 + ((h2 ^ (h2 >>> 13)) >>> 11);
@@ -63,7 +63,7 @@ export function pieces(text: string, seed: number, winnow: boolean): number[] {
       out.push(print);
       continue;
     }
-    const n = i - PIECE + 1;
+    const n = i - size + 1;
     recent[n % WINDOW] = print;
     if (min >= 0 && min > n - WINDOW) {
       if (print <= recent[min % WINDOW]!) min = n;
