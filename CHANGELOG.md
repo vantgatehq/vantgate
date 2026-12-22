@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A block notice now ends with where to look: `vantgate activity` shows what was stopped and what to do about it. The AI reads the notice and can pass that on.
+
 - Releases: the release workflow now refuses to publish a commit whose CI run did not pass on Windows, macOS and Linux. (0.1.10 was published before its macOS run; the same code passed there afterwards.)
 
 - New in the policy: `onInjection: warn` under one tool. When a tool's harmless results keep being held back (documentation that quotes attacks, for example), its results pass and are logged, while every other tool stays on `block`. The session still counts as having read untrusted text, so tools marked `sink` are refused after it. `vantgate activity` points to it.

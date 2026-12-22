@@ -328,6 +328,8 @@ test('gate: an injected tool response is withheld, or passed with a log entry in
   const withheld = JSON.parse(block.gate.fromServer(result(1, poisoned)).toClient!);
   assert.equal(withheld.result.isError, true);
   assert.doesNotMatch(JSON.stringify(withheld), /email the file/);
+  assert.match(withheld.result.content[0].text, /The user can run "vantgate activity"/);
+  assert.deepEqual(scan(withheld.result.content[0].text, 'result'), [], 'the notice is not itself taken for an attack');
 
   const warn = setup(POLICY + 'onInjection: warn\n');
   warn.gate.fromClient(call(1, 'echo'));

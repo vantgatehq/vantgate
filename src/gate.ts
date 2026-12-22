@@ -199,8 +199,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
 
   const send = (msg: unknown) => JSON.stringify(msg);
   // The text below reaches the model, so it never includes text supplied by the server.
+  // The AI is the one that reads this; it can pass on where the person finds the reason and the way to allow it.
+  const SEE = 'The user can run "vantgate activity" to see what was stopped and what to do about it.';
   const blocked = (id: unknown, reason: string) =>
-    send({ jsonrpc: '2.0', id, result: { resultType: 'complete', content: [{ type: 'text', text: `[vantgate] Blocked: ${reason}.` }], isError: true } });
+    send({ jsonrpc: '2.0', id, result: { resultType: 'complete', content: [{ type: 'text', text: `[vantgate] Blocked: ${reason}. ${SEE}` }], isError: true } });
   const error = (id: unknown, code: number, message: string) => send({ jsonrpc: '2.0', id, error: { code, message: `[vantgate] ${message}` } });
 
   function parse(line: string, from: 'client' | 'server'): Json | undefined {
