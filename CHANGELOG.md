@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `vantgate doctor` ends with what it covers: which servers in your client configs are not behind Vantgate, how many were started and checked, and what it did not look at (project config files, and what a client does without MCP). (Outside security review, item 02.)
+
+- Learning mode: a tool the policy does not list yet, whose name says it sends data out (`send_email`, `post_message`, ...), is now refused after the session read hidden instructions, as a listed `sink` tool is. Before, such a tool had no rule while learning, so that one protection was off for it. (Outside security review, item 03.)
+
 - Changed, safer default: on a system without a working keystore `vantgate login` no longer stores the login as a plain file by itself. It stops before the browser opens and says so; `--plain-file` stores it unencrypted (readable by your user only) when you choose that. A plain login file written by an earlier version keeps working. `vantgate doctor --url` says whether the stored login is encrypted. (From an outside security review, item 01.)
 
 ## 0.1.11 (beta, 2026-12-22)

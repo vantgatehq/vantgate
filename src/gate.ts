@@ -9,6 +9,7 @@ import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
 import { headerParams } from './xheaders.ts';
 import { installNames, type PackageFacts } from './invented.ts';
+import { ruleFor } from './learn.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
 
 type Json = Record<string, unknown>;
@@ -300,7 +301,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
       tool = name;
       const rule = policy.tools.get(name);
-      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (rule?.sink && isTainted() ? TAINTED : undefined);
+      // A tool that learning mode lets through has no rule yet: its name decides whether it sends data out,
+      // the same guess `vantgate learn` writes into the policy, so the taint rule is not off while learning.
+      const sink = rule ? rule.sink : learning() && ruleFor(name, false).rule.sink === true;
+      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (sink && isTainted() ? TAINTED : undefined);
       if (!reason && decoys?.carried((params as Json).arguments)) {
         reason = DECOY;
         audit({ event: 'decoy', tool });

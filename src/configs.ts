@@ -120,9 +120,13 @@ export function behindVantgate(spec: Json): { inner: string[]; url?: string } | 
   return { inner: dash >= 0 ? rest.slice(dash + 1) : [] };
 }
 
-/** The servers in the user's own client configs that are behind vantgate, each one once. shortcut: a --policy or --dir written in the config is not carried over, doctor checks them with its own. */
-export function wrappedServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { name: string; file: string; inner: string[]; url?: string }[] {
+/**
+ * The servers in the user's own client configs: those behind vantgate, each command once, and the names of those that are not.
+ * shortcut: a --policy or --dir written in the config is not carried over, doctor checks them with its own.
+ */
+export function clientServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { behind: { name: string; file: string; inner: string[]; url?: string }[]; outside: { name: string; file: string }[] } {
   const found = new Map<string, { name: string; file: string; inner: string[]; url?: string }>();
+  const outside: { name: string; file: string }[] = [];
   for (const file of userFiles(home, platform, env)) {
     let data: unknown;
     try {
@@ -132,10 +136,12 @@ export function wrappedServers(home: string, platform: NodeJS.Platform, env: Nod
     }
     for (const { name, spec } of serversIn(data)) {
       const w = behindVantgate(spec);
-      if (w && (w.url || w.inner.length)) found.set(w.url ?? JSON.stringify(w.inner), found.get(w.url ?? JSON.stringify(w.inner)) ?? { name, file, ...w });
+      const key = w && (w.url ?? JSON.stringify(w.inner));
+      if (w && (w.url || w.inner.length)) found.set(key!, found.get(key!) ?? { name, file, ...w });
+      else if (!w) outside.push({ name, file });
     }
   }
-  return [...found.values()];
+  return { behind: [...found.values()], outside };
 }
 
 // npm installs these on Windows as .cmd files, which only start through a shell.

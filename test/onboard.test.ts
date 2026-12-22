@@ -95,6 +95,14 @@ test('doctor: without a server it checks every server that setup put behind vant
   assert.equal(check.out.match(/policy loads without errors/g)!.length, 1, 'the general checks are printed once');
   assert.doesNotMatch(check.out, /\nagain \(/, 'the same command is checked once');
   assert.equal(check.code, 1, 'one server does not start');
+  // A server that is not behind vantgate is named as such, and what was not looked at is said.
+  const spec = JSON.parse(readFileSync(a.claude, 'utf8'));
+  spec.mcpServers.bare = { command: process.execPath, args: [fake, 'x'] };
+  writeFileSync(a.claude, JSON.stringify(spec));
+  const cover = a.run('doctor').out;
+  assert.match(cover, /\[warn\] bare \(.*\) is not behind vantgate: its calls are not checked or logged/);
+  assert.match(cover, /2 servers are behind vantgate and were each started once above; 1 is not/);
+  assert.match(cover, /not looked at: project config files/);
 });
 
 test('setup: refuses when clients could not start vantgate, and keeps an existing policy with its comments', () => {

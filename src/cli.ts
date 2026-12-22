@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
-import { audit, unpinnedPackage, wrapConfig, wrappedServers } from './configs.ts';
+import { audit, clientServers, unpinnedPackage, wrapConfig } from './configs.ts';
 import { explain } from './explain.ts';
 import { doctor } from './doctor.ts';
 import { feedbackUrl } from './feedback.ts';
@@ -240,12 +240,17 @@ if (sub === 'init') {
   let code = await doctor(setup);
   if (!setup.command && !setup.url) {
     // Without a server it goes on to every server that setup put behind vantgate.
-    const servers = wrappedServers(homedir(), process.platform, process.env);
-    if (!servers.length) process.stdout.write('[info] no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to check one server\n');
-    for (const w of servers) {
+    const { behind, outside } = clientServers(homedir(), process.platform, process.env);
+    if (!behind.length) process.stdout.write('[info] no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to check one server\n');
+    for (const w of behind) {
       process.stdout.write(`\n${w.name} (${w.file})\n`);
       code = Math.max(code, await doctor(resolveSetup({ policy: args.values.policy, dir: args.values.dir, url: w.url }, w.inner), undefined, true));
     }
+    // What was not looked at is said, not passed over as fine.
+    process.stdout.write('\nWhat this covers\n');
+    for (const o of outside) process.stdout.write(`[warn] ${o.name} (${o.file}) is not behind vantgate: its calls are not checked or logged; "vantgate setup" shows why\n`);
+    process.stdout.write(`[info] ${behind.length} ${behind.length === 1 ? 'server is' : 'servers are'} behind vantgate and ${behind.length === 1 ? 'was' : 'were each'} started once above; ${outside.length} ${outside.length === 1 ? 'is' : 'are'} not\n`);
+    process.stdout.write("[info] not looked at: project config files (run \"vantgate audit\" in the project), servers added to a client after this check, and what a client does without MCP, such as its own shell, file and web tools\n");
   }
   process.exitCode = code;
 } else if (sub === 'export-log') {
