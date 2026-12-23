@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.14 (beta, 2026-12-23)
 
 **What you may notice after the update.** Your policy, approved tools, logins and audit log keep working as they are. Three kinds of install are asked about once for each project, where 0.1.13 let them run. In `claude -p`, where nobody can be asked, they are refused.
 
@@ -32,6 +32,7 @@
 ### Smaller
 
 - `USAGE.md` and `README.ko.md` are no longer in the npm package: 74 KB less. The README in the package links to them on GitHub at the tag of its own version, and so do the messages of the program.
+- No new dependency. The package still grows, from 772 KB to 809 KB unpacked (258 KB to 289 KB to download): the checks of installs and of skills, and the list of known packages.
 
 ### Faster
 
