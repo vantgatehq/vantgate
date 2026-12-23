@@ -183,6 +183,7 @@ function leftOut(name: string, args: Word[]): Word[] {
 }
 
 const OPENS = /^-(exec|execdir|ok|okdir|delete|fprint\w*|fls|files0-from)$/;
+const FIND_VALUE = /^-(i?(name|path|wholename|regex|lname)|regextype|(max|min)depth|x?type|newer\w*|size|[acm](min|time)|user|group|perm|fstype|printf|[ug]id|samefile|links|inum|used)$/;
 const TAKES_FURTHER = /^(.*\/)?(xargs|parallel|while|until|for|select|(ba|z|k|da|fi|c|tc)?sh|eval|source|\.|read|mapfile|readarray|coproc|trap|alias|function|busybox|entr)$/;
 /** Whether a command that reads a list of names only shows some of it: it does not open them, nor write them to a file. */
 function onlyShows(c: Command): boolean {
@@ -237,9 +238,11 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
         if (cwd) for (const f of g.files) inFolder.add(`${cwd.name}/${f.text.replace(/^\.\//, '')}`);
       } else if (args.some((w) => FOLDER.test(w.text)) && args.some((w) => /^-(-\w*rec|\w*[rR])/.test(w.text))) folder = true;
     } else if (name === 'find') {
-      const opens = args.some((a) => OPENS.test(a.text)) || goesOn;
       const start = args.findIndex((a) => !/^-([HLP]+|O\d)$/.test(a.text));
       const from = args.findIndex((a, i) => i >= start && /^[-(!]/.test(a.text));
+      // An option that comes out of a variable may be -exec.
+      const unknown = from >= 0 && args.some((a, i) => i > from && /^["']?[$`]/.test(s.slice(a.start, a.end)) && !FIND_VALUE.test(args[i - 1]!.text));
+      const opens = args.some((a) => OPENS.test(a.text)) || goesOn || unknown;
       const roots = args.slice(Math.max(0, start), from < 0 ? args.length : from);
       if (opens && (roots.some((r) => FOLDER.test(r.text)) || (cwd && roots.every((r) => !/^[\\/~$]/.test(r.text))))) folder = true;
       for (let i = 0; i + 1 < args.length; i++) {

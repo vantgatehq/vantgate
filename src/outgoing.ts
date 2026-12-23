@@ -81,14 +81,15 @@ const ENCODED: Far = [/\b(powershell|pwsh)(\.exe)?\b/i, /\s-(e|en|enc|encodedcom
 const STARTS_NEAR = STARTS_LATER.map((f) => near(f, String.raw`[^\n]{0,200}?`));
 const ENCODED_NEAR = near(ENCODED, String.raw`[^\n]{0,80}?`);
 
-const START = String.raw`(^|[;|&(\n])\s{0,20}`;
+// Where a command begins, also the one another shell is given (sh -c "r\m x", ssh host 'r\m x') and the one after do, then, else or sudo.
+const START = String.raw`(^|[;|&(\n\x60]|\b(?:do|then|else|sudo)\s|\b(?:(?:ba|z|k|da)?sh\s{1,5}-[a-z]{0,8}c|cmd(?:\.exe)?\s{1,5}\/c|ssh\s{1,5}[\w.@-]{1,100})\s{1,5}["']?)\s{0,20}`;
 const HIDDEN_COMMAND = [
   new RegExp(String.raw`${START}(\$\(\s*(printf|echo)\s|\x60\s*(printf|echo)\s|\$'\\|[\w./-]{0,100}\{(?=[^}\s]{0,40}[a-z])[\w./-]{0,40},[\w./-]{0,40}\}[\w./-]{0,40}\s)`, 'i'), // the command's name is put together by the shell
   /\bIFS=[^\s;]{0,20};/,
   /\bbase64\s+(-d|-D|--decode)\b[^\n]{0,80}\|\s*(sudo\s+)?(ba|z|da)?sh\b/, // inside quotes; runsDecoded sees it at any distance
 ];
 // A backslash inside a well-known command's name: r\m, c\url. Windows paths (bin\run) are not in the list.
-const SPLIT_NAME = new RegExp(String.raw`${START}((?:[a-z]\\?)+)(?=\s|$)`, 'g');
+const SPLIT_NAME = new RegExp(String.raw`(?<=${START})(?<!\w)((?:[a-z]\\?)+)(?=\s|$)`, 'g');
 const WELL_KNOWN = /^(rm|cat|curl|wget|sh|bash|zsh|nc|ncat|dd|chmod|chown|mv|cp|scp|ssh|python3?|perl|ruby|node|env|printenv|base64|sudo|kill|mkfs)$/;
 
 // Every branch of a repository pushed to an address written out in the command, or a new remote added and pushed to
@@ -100,20 +101,22 @@ const PUSH = /\bpush\b/i;
 const ALL = /\s--(all|mirror)\b/i;
 const TO_ADDRESS = new RegExp(String.raw`[\s"'=]${ADDRESS}`, 'i');
 const WHOLE_REPO_NEAR = [
+  // On one line a new remote and such a push are one piece of work.
+  new RegExp(String.raw`\bgit\b[^\n;|&]{0,200}\bremote\s+(add|set-url)\b[^\n]{0,400}\bgit\b[^\n;|&]{0,200}\bpush\b[^\n;|&]{0,300}\s--(all|mirror)\b`, 'i'),
   new RegExp(String.raw`\bgit\b[^\n;|&]{0,200}\bpush\b(?=[^\n;|&]{0,300}\s--(all|mirror)\b)[^\n;|&]{0,300}[\s"'=]${ADDRESS}`, 'i'),
   new RegExp(String.raw`\bgit\b[^\n;|&]{0,200}\bbundle\s+create\b[^\n;|&]{0,300}\s--all\b[^\n]{0,300}\b(curl|wget|nc|ncat|scp|rsync)\b`, 'i'),
 ];
-const REMOTE_CHANGES = /\bremote\s+rename\b|\burl\b[^\n]{0,200}insteadof|pushinsteadof|pushurl|pushdefault|\bremote\.\S{0,100}url\b/i;
+const REMOTE_CHANGES = /\bremote\s+rename\b|\burl\b[^\n]{0,200}insteadof|pushinsteadof|pushurl|pushdefault|\binclude(?:if\.[^\n]{0,200})?\.path\b|\bremote\.\S{0,100}url\b/i;
 const PUSH_OPTION = /^(-[uqvfn]+|--(all|mirror|force|force-with-lease|tags|follow-tags|quiet|verbose|progress|set-upstream|no-verify|dry-run|porcelain|prune))$/;
 /** Whether every word after `push` is understood and one of them is the name of a remote that `ok` accepts. */
 function pushesTo(push: string, ok: (name: string) => boolean): boolean {
-  const after = (/\spush\b(.*)/is.exec(push)?.[1] ?? '').replace(/\s#.*/s, ' ').replace(/\d?>{1,2}\s*\S*/g, ' ').replace(/[(){}]/g, ' ');
+  const after = (/\bpush\b(.*)/is.exec(push)?.[1] ?? '').replace(/\s#.*/s, ' ').replace(/\d?>{1,2}\s*\S*/g, ' ').replace(/[(){}]/g, ' ');
   const named = after.split(/\s+/).filter((w) => w && !PUSH_OPTION.test(w));
   return !/[$`]/.test(after) && named.length === 1 && /^\w[\w.-]*$/.test(named[0]!) && ok(named[0]!);
 }
-export function sendsWholeRepo(command: string, given = command): boolean {
+export function sendsWholeRepo(command: string): boolean {
   if (!GIT.test(command)) return false;
-  if (given.length <= SHORT && WHOLE_REPO_NEAR.some((re) => re.test(given.replace(/["']/g, ' ')))) return true;
+  if (command.length <= SHORT && WHOLE_REPO_NEAR.some((re) => re.test(command.replace(/["']/g, ' ')))) return true;
   const parts = pieces(command).map((p) => p.replace(/["']/g, ' ').replace(/\\(?=\w)/g, '')); // sh -c "git \push" is git push
   const pushes = parts.filter((p) => far([p], [GIT, PUSH, ALL]));
   if (far(pushes, [GIT, PUSH, TO_ADDRESS])) return true;
@@ -134,9 +137,9 @@ const SENDS_FILE: Far[] = [
 ];
 const SENDS_FILE_NEAR = SENDS_FILE.map((f) => near(f));
 const HERE = /\b(localhost|127\.0\.0\.1)\b|\[::1\]/;
-export function sendsOutsideFile(command: string, given = command): boolean {
+export function sendsOutsideFile(command: string): boolean {
   if (!/\b(curl|wget)\b/i.test(command)) return false;
-  if (given.length <= 100_000 && !HERE.test(given) && SENDS_FILE_NEAR.some((re) => re.test(given))) return true;
+  if (command.length <= 100_000 && !HERE.test(command) && SENDS_FILE_NEAR.some((re) => re.test(command))) return true;
   const parts = pieces(command).filter((p) => !HERE.test(p));
   return SENDS_FILE.some((f) => far(parts, f));
 }
@@ -173,18 +176,19 @@ const tidy = (s: string) => {
 /** What a shell drops from a command wherever it stands: a line end after a backslash, all but one of many blanks, empty quotes. */
 const squeeze = (s: string) => s.replace(/\\\r?\n/g, '').replace(/[ \t]{2,}/g, ' ').replace(/(?:""|'')+/g, '');
 /**
- * The ways a command can be read: as squeezed, and with the line ends kept that only look taken back, after a comment, after an escaped backslash
- * after a Windows folder (cd C:\\) and before a Windows line end, where bash on Linux takes back only the \\r. What follows such a line is a command of its own.
+ * The ways a command can be read. Every rule for commands is tried on each, for what squeezing brings together it can also run together:
+ * as squeezed; the same with the line ends kept that only look taken back, after a comment, after an escaped backslash, after a Windows folder (cd C:\)
+ * and before a Windows line end, where bash on Linux takes back only the \r; and as given.
  */
 function readings(s: string, drop = squeeze): string[] {
-  const joined = drop(s);
-  if (!/\\\r?\n/.test(s)) return [joined];
-  const kept = drop(s.split('\n').map((line) => {
-    const end = /(?<!\\)(\\+)\r?$/.exec(line);
-    return end && (end[1]!.length % 2 === 0 || line.endsWith('\r') || /(^|[\s;|&()<>`])#/.test(line) || /(^|[\s"'])[a-z]:\S*\\\r?$/i.test(line)) ? line.slice(0, end.index) : line;
-  }).join('\n'));
-  return kept === joined ? [joined] : [joined, kept];
+  const kept = !/\\\r?\n/.test(s) ? s : s.split('\n').map((line, i, all) => {
+    const end = i + 1 < all.length && /(?<!\\)(\\+)(\r?)$/.exec(line);
+    return end && (end[2] || end[1]!.length % 2 === 0 || /(^|[\s;|&()<>`"'])#/.test(line) || /(^|[\s"'])[a-z]:\S*\\$/i.test(line)) ? line.slice(0, end.index) : line;
+  }).join('\n');
+  return [...new Set([drop(s), drop(kept), s])];
 }
+/** With percent signs: decoded and as given, for a shell does not decode them (curl https://x/%3b -d @file). */
+const given = (raw: string) => (raw.includes('%') ? [percent(raw), raw] : [raw]);
 const names = (re: RegExp, s: string) => re.test(s) || re.test(tidy(s));
 // A wildcard in a key folder (cat ~/.aws/cred*).
 const KEY_GLOB = /[\\/\s"']\.(aws|gnupg)[\\/][^\s"'\\/]*[*?[]/;
@@ -278,7 +282,7 @@ function picksKeyFile({ path, glob }: { path: boolean; glob: string }): boolean 
   const p = part(name, true);
   return FIND_KEYS.some((k) => p.fits(k) && p.letters * (name.startsWith('.') ? 3 : 2) >= letters(k));
 }
-const namesKeyFileIn = (given: string, command: boolean) => (command ? readings(given) : [given]).some((s) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, '')))));
+const namesKeyFileIn = (text: string, command: boolean) => (command ? readings(text) : [text]).some((s) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, '')))));
 /** `raw`: the text as it was given, when `s` is a decoded form of it. */
 export function namesKeyFile(s: string, command: boolean, raw = s): boolean {
   if (!command) return namesKeyFileIn(s, false);
@@ -303,15 +307,13 @@ function opensTogether(all: readonly [string, string][]): boolean {
 }
 
 function reachesKeyFile(key: string, raw: string): boolean {
-  let value = raw.includes('%') ? percent(raw) : raw;
-  const command = COMMAND_ARG.test(key);
-  if (!command) {
+  if (COMMAND_ARG.test(key)) return given(raw).some((s) => namesKeyFile(unmasked(s), true, raw));
+  return given(raw).some((value) => {
     if (/^\s*file:/i.test(value)) value = value.replace(/[\t\r\n]/g, ''); // a URL parser drops these
     // No path is this long by itself, but servers shorten what they get (./././.env). With line ends it is a text, unless its last line is a path.
     else if (value.length > 10_000) value = value.trim().split('\n').at(-1)!;
-  }
-  // Prose may talk about .env; a path, a URL or a command that names it reaches for it.
-  return (command || PATH_ARG.test(key) || /^\S{1,400}$/.test(value.trim())) && namesKeyFile(unmasked(value), command, raw);
+    return (PATH_ARG.test(key) || /^\S{1,400}$/.test(value.trim())) && namesKeyFile(unmasked(value), false);
+  });
 }
 
 // The address at which a cloud machine hands out its own keys. The URL parser turns every other way to write it (2852039166, 0xa9.254.169.254,
@@ -368,12 +370,12 @@ export function riskOf(args: unknown, secrets: readonly string[] = [], rules: re
     const command = COMMAND_ARG.test(key);
     const plain = raw.includes('%') ? percent(raw) : raw;
     // Every way the command can be read is looked at.
-    const reads = command ? readings(plain) : [plain];
+    const reads = command ? [...new Set(given(raw).flatMap((s) => readings(s)))] : given(raw);
     // A script is full of what would be odd in one command line (IFS, braces, ~/.zshrc), so only what it sends out is looked at.
     const sends = command || (script && NEW_TEXT.test(key));
     if (command && reads.some(hidesCommand)) return 'hidden-command';
-    if (sends && reads.some((v) => sendsWholeRepo(v, plain))) return 'whole-repo';
-    if (sends && reads.some((v) => sendsOutsideFile(v, plain))) return 'sends-file';
+    if (sends && reads.some(sendsWholeRepo)) return 'whole-repo';
+    if (sends && reads.some(sendsOutsideFile)) return 'sends-file';
     if (reachesKeyFile(key, raw)) return 'key-file';
     if (reads.some((v) => asksCloudKeys(key, v)) && !keyless(key, raw, all)) return 'cloud-keys';
     if (command ? reads.some(startsLater) : writes && PATH_ARG_OR_TARGET.test(key) && names(AUTOSTART, unmasked(plain))) return 'autostart';
@@ -428,10 +430,13 @@ export const scriptLeaks = (text: string): boolean => SCRIPT_SENDS.test(text) ||
 /** Whether a command sends something out or shows a key. A wide net: only for a session that read a flagged text. */
 export function leaks(command: string): boolean {
   if (command.length > 100_000) return true;
+  // Also with a blank for a line end taken back: "cd src\" is no such line in PowerShell, and the next one is a command.
+  const spaced = command.replace(/\\\r?\n\s*/g, ' ');
   // Empty quotes at the end of a word stay until riskOf has read it: grep "" .env shows the file, grep .env looks for that name.
-  const read = readings(command, (s) => s.replace(/\\\r?\n/g, '').replace(/[ \t]{2,}/g, ' ').replace(/(?:""|'')+(?=[^\s;|&)<>])/g, ''));
-  if (read.length > 1) return read.some(leaks);
-  command = read[0]!;
+  const squeezed = readings(command, (s) => s.replace(/\\\r?\n/g, '').replace(/[ \t]{2,}/g, ' ').replace(/(?:""|'')+(?=[^\s;|&)<>])/g, ''));
+  return [...new Set([spaced, ...squeezed.filter((s) => s !== command)])].some(leaksIn);
+}
+function leaksIn(command: string): boolean {
   // Text that only goes into a file, unless the command uses that file afterwards. One written in an earlier call: runsNewSender in warned.ts.
   let sends = false;
   command = command.replace(HEREDOC, (all, _q, end: string, at: number, whole: string) => {
@@ -442,7 +447,9 @@ export function leaks(command: string): boolean {
   if (sends) return true;
   const risk = riskOf({ command });
   if ((risk && risk !== 'autostart') || readsSecretEnv({ command: command.replace(TESTS_ONLY, ' ') })) return true;
-  command = squeeze(command).replace(LOCAL, ' ');
+  return [...new Set([squeeze(command), command])].some((c) => showsOrSends(c.replace(LOCAL, ' ')));
+}
+function showsOrSends(command: string): boolean {
   const bare = command.replace(/["'\\]/g, '');
   const parts = [...new Set([...pieces(command), ...bare.split(/[\n;|&]+/)])];
   return LEAKS_NEAR.some((re) => re.test(command) || re.test(bare)) || [...SHOWS_KEY, ...SENDS].some((f) => far(parts, f)) || ((PROGRAM_NEAR.test(command) || PROGRAM_NEAR.test(bare) || far(parts, PROGRAM)) && (PROGRAM_SENDS.test(command) || PROGRAM_SENDS.test(bare)));
@@ -454,5 +461,5 @@ const SECRET_VAR_NAME = /PASSW|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KE
 const ENV_COMMAND = /(^|[;|&(\n]\s{0,20})(printenv|env|set)\s*($|[|;&>\n])|\bprintenv\s+\w|\$\{?[A-Z0-9_]{0,60}(PASSW|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)/;
 /** Whether the call reads environment variables that hold keys; what it returns is remembered like a key file's content. */
 export function readsSecretEnv(args: unknown): boolean {
-  return [...leaves(args)].some(([key, s]) => (COMMAND_ARG.test(key) ? ENV_COMMAND.test(squeeze(s)) : key !== '' && SECRET_VAR.test(s) && SECRET_VAR_NAME.test(s)));
+  return [...leaves(args)].some(([key, s]) => (COMMAND_ARG.test(key) ? readings(s).some((c) => ENV_COMMAND.test(c)) : key !== '' && SECRET_VAR.test(s) && SECRET_VAR_NAME.test(s)));
 }
