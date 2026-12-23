@@ -10,6 +10,7 @@
 - A skill's text is held back only for a strong sign of hidden instructions; a weak sign is let through with a warning in the log.
 - After a text with signs of hidden instructions was let through, the Claude Code hook also asks about shell commands that send something out or show a key (`curl` with data, `git push`, `cat .env`), until the client is restarted. See [USAGE.md](USAGE.md#claude-codes-own-bash-tool).
 - An `npm`, `pnpm`, `yarn` or `bun` install in a project that runs code of its own is asked about once for each project, with what would run, and again when that changes. Before, `npm install` in a folder just cloned ran its `postinstall` script with all your rights: SSH keys, logins, shell profile and Vantgate's own settings were in reach. Not asked with `server.sandbox`. Of 62 public projects, 24 are asked about.
+- When Vantgate stops or drops a message because of an error of its own, it shows a link to the GitHub bug form with the error filled in, and `vantgate bugs` shows it for the latest recorded error. Nothing is sent until you submit the form. Keys, paths, host names and your user name are left out: of the 312 written keys in the test set none can be read in the link. A command that fails this way no longer says so as if you had made a mistake.
 
 ### Fixed
 

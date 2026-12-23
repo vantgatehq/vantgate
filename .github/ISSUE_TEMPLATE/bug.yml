@@ -5,7 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        First run the command below and paste all of its output under "Diagnostic report". It leaves out policy patterns, secrets, tool arguments and your home folder path.
+        If a link from Vantgate filled in "Diagnostic report" for you, read it and go on to "What happened?".
+
+        Otherwise, first run the command below and paste all of its output under "Diagnostic report". It leaves out policy patterns, secrets, tool arguments and your home folder path.
         ```
         vantgate bug-report -- <the server command you normally use>
         ```

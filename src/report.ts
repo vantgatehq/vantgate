@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { readAudit } from './audit.ts';
-import { openBugStore } from './bugs.ts';
-import { arch, release, userInfo } from 'node:os';
+import { anonymize, openBugStore } from './bugs.ts';
+import { arch, release } from 'node:os';
 import { doctor } from './doctor.ts';
 import { loadPolicy } from './policy.ts';
 import type { Setup } from './setup.ts';
@@ -76,18 +76,4 @@ export async function bugReport(s: Setup, version: string, lastEntries = 30): Pr
   add('```');
 
   return anonymize(lines.join('\n') + '\n', s.penv.home);
-}
-
-/** Replaces the home folder and the user name, which appear in every path. */
-export function anonymize(text: string, home: string): string {
-  let out = text;
-  for (const h of new Set([home, home.replace(/\\/g, '/'), home.replace(/\\/g, '\\\\')])) if (h) out = out.split(h).join('~');
-  let name = '';
-  try {
-    name = userInfo().username;
-  } catch {
-    // no user name available
-  }
-  if (name.length >= 3) out = out.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '<user>');
-  return out;
 }

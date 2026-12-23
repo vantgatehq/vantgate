@@ -75,7 +75,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['timeout', /.?/, 'Calls the server did not answer in time', 'Raise limits.callTimeoutSeconds for slow tools.'],
   ['backup', /.?/, 'Calls stopped because the backup failed', 'Check that the files can be read and that the disk has room.'],
   ['drop', /too|larger/, 'Messages over the size limit', 'Raise limits.maxMessageBytes if the server really sends that much.'],
-  ['drop', /internal error/, 'Errors inside Vantgate', 'Please report it with: vantgate feedback --bug'],
+  ['drop', /internal error/, 'Errors inside Vantgate', 'Please report it with: vantgate bugs'],
 ];
 
 /** Every group title, for the translations of the report. */

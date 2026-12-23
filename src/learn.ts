@@ -42,7 +42,7 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
     if (!line) continue;
     let e: Record<string, unknown>;
     try {
-      e = JSON.parse(line);
+      e = Object(JSON.parse(line));
     } catch {
       continue;
     }

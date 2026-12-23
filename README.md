@@ -192,9 +192,11 @@ the forms directly: https://github.com/vantgatehq/vantgate/issues/new/choose
 When Vantgate itself hits an internal error, the error is recorded in a local bug database (`bugs.sqlite`) in the state folder. Repeats of the same bug are counted on one row. Only the error type, a scrubbed message (quoted text, paths and long tokens removed), and function names with line numbers inside Vantgate's own code are stored. Message contents, tool arguments, the policy, environment variables and secrets are never stored, and nothing is sent anywhere unless you turn sharing on.
 
 ```
-vantgate bugs                          # list recorded internal errors
+vantgate bugs                          # list recorded internal errors, with a link to report the latest
 vantgate bug-report -- <server command>   # diagnostic report to paste into an issue (home folder and user name masked)
 ```
+
+When Vantgate stops or drops a message because of an error of its own, it also prints a link to a GitHub form with the error filled in, and the same lines next to it so you can read them first. Nothing is sent until you submit the form. The page is public, so the link says less than the local record: the error type, the plain English words of the message, function names and line numbers in Vantgate's code, and the versions. Your MCP client keeps what a server prints in its log, so if a server disappeared, run `vantgate bugs` to get the link.
 
 ### Optional bug sharing (off by default)
 

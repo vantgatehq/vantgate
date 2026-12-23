@@ -30,7 +30,7 @@ export function verifyPack(text: string, keys: readonly string[] = KEYS): Pack {
   if (text.length > MAX_PACK_BYTES) throw new Error('pack is larger than 1 MB');
   let outer: { payload?: unknown; signature?: unknown };
   try {
-    outer = JSON.parse(text);
+    outer = Object(JSON.parse(text));
   } catch {
     throw new Error('pack is not JSON');
   }

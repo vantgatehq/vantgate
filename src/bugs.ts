@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { arch, platform, release } from 'node:os';
+import { arch, platform, release, userInfo } from 'node:os';
 import { join } from 'node:path';
 
 /**
@@ -69,6 +69,20 @@ export function scrubMessage(message: string): string {
     .slice(0, 300);
 }
 
+/** Replaces the home folder and the user name, which appear in every path. */
+export function anonymize(text: string, home: string): string {
+  let out = text;
+  for (const h of new Set([home, home.replace(/\\/g, '/'), home.replace(/\\/g, '\\\\')])) if (h) out = out.split(h).join('~');
+  let name = '';
+  try {
+    name = userInfo().username;
+  } catch {
+    // no user name available
+  }
+  if (name.length >= 3) out = out.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '<user>');
+  return out;
+}
+
 /** Keeps only vantgate's own frames, as "function file.ts:line". */
 export function scrubStack(stack: string | undefined): string {
   if (!stack) return '';
@@ -79,6 +93,9 @@ export function scrubStack(stack: string | undefined): string {
   }
   return frames.slice(0, 12).join('\n');
 }
+
+export const osName = () => `${platform()} ${release()} ${arch()}`;
+export const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
 
 export function fingerprint(kind: string, where: string, stack: string, message: string): string {
   // Line numbers move between versions, so the fingerprint uses function and file only; the
@@ -114,10 +131,10 @@ export function openBugStore(stateDir: string, version: string): BugStore {
     INSERT INTO bugs (fingerprint, version, kind, where_, method, message, stack, node, os, first_seen, last_seen)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (fingerprint, version) DO UPDATE SET count = count + 1, last_seen = excluded.last_seen`);
-  const os = `${platform()} ${release()} ${arch()}`;
+  const os = osName();
   return {
     record(error, ctx) {
-      const e = error instanceof Error ? error : new Error(String(error));
+      const e = asError(error);
       const kind = e.name || 'Error';
       const message = scrubMessage(e.message);
       const stack = scrubStack(e.stack);

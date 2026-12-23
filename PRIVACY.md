@@ -36,7 +36,7 @@ The state folder is created for your user only (mode `0700`; on Windows it is un
 | A `classifier.command` you set | The program you named, on your computer | The text of tool results | Remove `classifier` from the policy. If that program calls an outside service, the text goes there: that is the program's doing, so check it |
 | `vantgate probe --url ...` | The address you give | Ordinary MCP requests, to check that server from outside | Do not run it |
 | `vantgate hook` (a Claude Code hook you install yourself) | `registry.npmjs.org`, `pypi.org`, `crates.io` | The package names in an install command | Do not install the hook |
-| `vantgate report`, `vantgate export-log`, `vantgate bug-report`, `vantgate feedback` | Nowhere | They print text or a link. You decide what to paste or send | |
+| `vantgate report`, `vantgate export-log`, `vantgate bug-report`, `vantgate bugs`, `vantgate feedback`, and the link shown after an internal error | Nowhere | They print text or a link. You decide what to paste or send | |
 
 Nothing else is sent. There is no update check and no usage count. The number of installs we know is the public download count of the npm registry. Behind a company proxy (`HTTPS_PROXY`) these connections go through it; it sees the host names, not the content.
 

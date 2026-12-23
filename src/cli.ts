@@ -21,6 +21,7 @@ import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
 import type { Approvals } from './approve.ts';
 import { warmUp } from './detect.ts';
+import { crashReport, feedbackUrl, isMistake, linkNote, openCrashNotes } from './feedback.ts';
 import { createGate, NoRecordError, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { netFetch } from './netproxy.ts';
@@ -68,7 +69,9 @@ experimental (these may change before 1.0):
   vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
   vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)`;
 
-function fail(message: string, wrongArguments = false): never {
+function fail(error: unknown, wrongArguments = false): never {
+  if (isMistake(error)) crashed(error, 'caught');
+  const message = error instanceof Error ? error.message : error;
   // stdout carries protocol messages only; everything for humans goes to stderr.
   // Only the reason: the list of commands after it would hide it in a client's log.
   console.error(`vantgate: ${message}${wrongArguments ? '\nRun "vantgate --help" for the commands.' : ''}`);
@@ -90,7 +93,6 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
 if (argv[0] === 'feedback') {
   const kind = (['bug', 'false-positive', 'feature'] as const).find((k) => argv.includes(`--${k}`)) ?? 'feedback';
-  const { feedbackUrl } = await import('./feedback.ts');
   const url = feedbackUrl(version, kind);
   process.stdout.write(`Tell us what works, what does not and what is missing (a GitHub account is needed; nothing is sent until you submit the form):\n${url}\n`);
   if (!argv.includes('--no-open')) {
@@ -104,6 +106,18 @@ if (argv[0] === 'feedback') {
   process.exit(0);
 }
 const sub = ['hook', 'probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'report', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
+/** Values that must never be in a note; the proxy adds the user's secrets. */
+const masked: string[] = [];
+const crashNote = openCrashNotes(version, masked);
+// What no code expected, in any command. The proxy puts its own in place once it runs.
+let crashed = (error: unknown, where: string): void => {
+  console.error(error); // as Node prints it; this terminal is the user's own
+  const note = crashNote(error, `${sub ?? 'start'}.${where}`);
+  if (note) console.error(`\nvantgate: this is an error in vantgate itself. ${note}`);
+  process.exit(1);
+};
+process.on('uncaughtException', (e) => crashed(e, 'uncaughtException'));
+process.on('unhandledRejection', (e) => crashed(e, 'unhandledRejection'));
 let args;
 try {
   args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
@@ -153,7 +167,7 @@ if (sub !== 'doctor') {
   try {
     closeStateDir(setup.dir);
   } catch (e) {
-    fail((e as Error).message);
+    fail(e);
   }
 }
 
@@ -170,7 +184,7 @@ if (sub === 'init') {
       try {
         pack = currentPack(pkgRoot, setup.dir);
       } catch (e) {
-        fail((e as Error).message);
+        fail(e);
       }
       if (!Object.hasOwn(pack.presets, preset)) fail(`unknown preset "${preset}"; available: ${Object.keys(pack.presets).join(', ')}`);
       writeFileSync(setup.policyFile, pack.presets[preset]!, { mode: 0o600 });
@@ -189,7 +203,7 @@ if (sub === 'init') {
         : 'bug sharing is off\n',
     );
   } catch (e) {
-    fail((e as Error).message);
+    fail(e);
   }
 } else if (sub === 'bugs' && args.positionals[0] === 'send') {
   const config = readShareConfig(setup.dir);
@@ -211,6 +225,7 @@ if (sub === 'init') {
     if (!rows.length) process.stdout.write('no bugs recorded\n');
     for (const b of rows)
       process.stdout.write(`${b.fingerprint}  x${b.count}  v${b.version}  ${b.last_seen}  ${b.where_}  ${b.kind}: ${b.message}\n`);
+    if (rows[0]) process.stdout.write(`\nThe first line is the latest. ${linkNote(crashReport(rows[0]))}\n`);
   }
 } else if (sub === 'bug-report') {
   const { bugReport } = await import('./report.ts');
@@ -226,6 +241,7 @@ if (sub === 'init') {
     process.stdout.write(r.lines.join('\n') + '\n');
     if (r.failed) process.exitCode = 1;
   } catch (e) {
+    if (isMistake(e)) crashed(e, 'caught');
     console.error(`vantgate: ${(e as Error).message}`);
     process.exitCode = 1;
   }
@@ -257,6 +273,7 @@ if (sub === 'init') {
       process.stdout.write(`logged in to ${new URL(url).host} through ${done.issuer}\nstart it with: vantgate --url ${url}\n`);
     }
   } catch (e) {
+    if (isMistake(e)) crashed(e, 'caught');
     console.error(`vantgate: ${(e as Error).message}`);
     process.exitCode = 1;
   }
@@ -431,7 +448,7 @@ if (sub === 'init') {
       }
     } else fail(`unknown pack command "${action}"`);
   } catch (e) {
-    fail((e as Error).message);
+    fail(e);
   }
 } else if (sub === 'changes' || sub === 'rollback') {
   const sessions = listSessions(setup.dir);
@@ -477,7 +494,7 @@ if (sub === 'init') {
     else process.stdout.write(`${r.verdict}: ${r.why}\n(policy: ${setup.policyFile}. Not covered: tools held back because they changed, and what happened earlier in a session.)\n`);
     process.exitCode = r.verdict === 'BLOCKED' ? 1 : 0;
   } catch (e) {
-    fail((e as Error).message);
+    fail(e);
   }
 } else if (sub === 'activity') {
   const { activityText, summarize } = await import('./activity.ts');
@@ -538,7 +555,7 @@ if (sub === 'init') {
       }
     }
   } catch (e) {
-    fail((e as Error).message);
+    fail(e);
   }
 } else if (sub === 'ui') {
   const port = args.values.port === undefined ? 0 : Number(args.values.port);
@@ -584,7 +601,6 @@ async function runProxy() {
       asked.ran();
     },
   });
-  const masked: string[] = []; // grows when a login token is renewed; the gate reads it on every reply
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
     const policyText = readFileSync(setup.policyFile, 'utf8');
@@ -750,7 +766,7 @@ async function runProxy() {
           });
     }
   } catch (e) {
-    fail((e as Error).message);
+    fail(e);
   }
 
   // vantgate's own failures go to the local bug database. Recording must never become a
@@ -765,19 +781,18 @@ async function runProxy() {
     }
   };
   // Fail closed on anything unexpected: record it, stop the server, and exit.
-  const crash = (where: string) => (e: unknown) => {
+  crashed = (e, where) => {
     recordBug(e, where);
     try {
       audit({ event: 'crash', where, reason: scrubMessage(String((e as Error)?.message ?? e)) });
     } catch {
       // nothing more to do
     }
-    console.error(`vantgate: internal error (${where}); recorded in ${setup.dir}. Run "vantgate bug-report" to report it.`);
+    const note = crashNote(e, where);
+    console.error(`vantgate: internal error (${where}); recorded in ${setup.dir}. ${note ?? 'Run "vantgate bug-report" to report it.'}`);
     stopServer();
     process.exit(70);
   };
-  process.on('uncaughtException', crash('uncaughtException'));
-  process.on('unhandledRejection', crash('unhandledRejection'));
 
   let toServer: (line: string) => void = () => {};
   let toClient = (line: string): void => void process.stdout.write(line + '\n');
@@ -833,7 +848,11 @@ async function runProxy() {
       write(out);
     } catch (e) {
       audit({ event: 'drop', from, reason: `internal error: ${scrubMessage((e as Error).message)}` });
-      if (!(e instanceof NoRecordError)) recordBug(e, `gate.from${from === 'client' ? 'Client' : 'Server'}`);
+      if (e instanceof NoRecordError) return;
+      const where = `gate.from${from === 'client' ? 'Client' : 'Server'}`;
+      recordBug(e, where);
+      const note = crashNote(e, where);
+      if (note) console.error(`vantgate: a message from the ${from} was dropped because of an error in vantgate itself. ${note}`);
     }
   };
 

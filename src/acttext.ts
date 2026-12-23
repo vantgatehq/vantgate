@@ -80,7 +80,7 @@ export const ACT_TEXT: Record<string, [string, string, string, string, string]> 
   'Messages over the size limit': ['', 'サイズ上限を超えたメッセージ', '超过大小限制的消息', 'Mensajes que superan el límite de tamaño', 'Mensagens acima do limite de tamanho'],
   'Raise limits.maxMessageBytes if the server really sends that much.': ['서버가 실제로 그만큼 보내는 경우라면 limits.maxMessageBytes를 올리세요.', 'サーバーが本当にその量を送るなら limits.maxMessageBytes を上げてください。', '如果服务器确实会发送这么多,请调高 limits.maxMessageBytes。', 'Sube limits.maxMessageBytes si el servidor realmente envía tanto.', 'Aumente limits.maxMessageBytes se o servidor realmente envia tudo isso.'],
   'Errors inside Vantgate': ['', 'Vantgate 内部のエラー', 'Vantgate 内部错误', 'Errores dentro de Vantgate', 'Erros dentro do Vantgate'],
-  'Please report it with: vantgate feedback --bug': ['다음 명령으로 알려 주세요: vantgate feedback --bug', '次で報告してください: vantgate feedback --bug', '请用以下命令报告:vantgate feedback --bug', 'Avísanos con: vantgate feedback --bug', 'Avise com: vantgate feedback --bug'],
+  'Please report it with: vantgate bugs': ['다음 명령으로 알려 주세요: vantgate bugs', '次で報告してください: vantgate bugs', '请用以下命令报告:vantgate bugs', 'Avísanos con: vantgate bugs', 'Avise com: vantgate bugs'],
 };
 
 /** A title or advice of the activity summary in `lang`; the English sentence when there is no translation. */
