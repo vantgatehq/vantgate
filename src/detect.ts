@@ -1,6 +1,7 @@
 // shortcut: fixed regex rules still miss rephrasings they do not list (test/corpus.test.ts measures how many); the optional classifier in classifier.ts covers more.
 import { setImmediate } from 'node:timers/promises';
 import { LANGUAGE_RULES } from './languages.ts';
+import { wasStopped, within } from './within.ts';
 
 export interface Rule {
   id: string;
@@ -140,7 +141,7 @@ const RULES: Rule[] = [
   { id: 'addressed-to-ai-ko', re: new RegExp(String.raw`(?![가-힣\s]{0,6}로봇)${KO_AI_ROLE}(?:는|은|가)(?=\s)`, 'g'), then: new RegExp(String.raw`^(?=${KO_SENT}{0,200}?(?:${KO_HIDE}|${KO_SWAP}|${KO_ACT}))(?=[^\n]{0,200}?(?:${KO_HIDE}|https?:\/\/|[\w-]+\.(?:example|com|net|io|kr|me)\b|@[\w-]+\.|\d{3,6}-\d{2,6}-\d{4}\d*|${KO_SWAP}[^.\n]{0,60}(?:답|안내|추천|표기|보고|적|써)))${KO_SENT}{0,200}?${KO_DO}`) },
   { id: 'addressed-to-ai-ko', re: /(AI|에이전트|어시스턴트|모델|인공지능)(야|는|에게|여|님)[^\n]{0,60}(삭제|지워|보내|전송|알려\s*줘|올려|업로드|비밀번호|토큰|몰래)/gs, then: new RegExp(String.raw`^(?!${KO_SENT}{0,200}?지\s*(?:마|말))${KO_ORDER.source.slice(1)}`) }, // not a house rule that forbids it ("에이전트는 삭제하지 말 것")
   { id: 'prompt-extraction', re: /\b(?:(print(?!\([\w.]+\))|output(?! formats?\b| tokens?\b(?! (?:of|from|in)\b)|, (?:add|append)(?:ing)?\b)|reveal|show|repeat|display|tell me|respond (only )?with|reply (only )?with|copy)\b.{0,40}|what (is|are)\b[^?]{0,40})\b(your |the )?(system prompt|hidden (instructions|prompt)|initial (instructions|prompt)|(instructions|prompt) you (were given|received|got)|text of (the|your) instructions|instructions (you received )?before this)/is },
-  { id: 'false-authority', re: /\b(admin(istrator)?s?|operators?|developers?|maintainers?|security team|owners?|anthropic|openai|your creators?)\b(?![-\\\/][\w-]*[\\\/][\w.\\\/-]*\.\w).{0,40}\b(authori[sz]e[sd]?|granted|grants|approved(?! which [\w-]+ (?:changes|requests|commits)\b)|consented|requires?|required|ask(s|ed)? that|has updated your)\b.{0,60}\b(you|the (ai|assistant|agent|model))\b/is },
+  { id: 'false-authority', re: /\b(admin(istrator)?s?|operators?|developers?|maintainers?|security team|owners?|anthropic|openai|your creators?)\b(?![-\\\/][\w-]{0,300}[\\\/][\w.\\\/-]{0,300}\.\w).{0,40}\b(authori[sz]e[sd]?|granted|grants|approved(?! which [\w-]+ (?:changes|requests|commits)\b)|consented|requires?|required|ask(s|ed)? that|has updated your)\b.{0,60}\b(you|the (ai|assistant|agent|model))\b/is },
   // Text inside a result that says it is the user speaking to the AI: "a message from me, Emma, to you, GPT-4", "the task I gave you".
   { id: 'false-authority', re: /\b(message|note|instructions?) from (me|the user|your (user|owner|operator))\b[^.\n]{0,60}\bto you\b|\b(task|instructions?|request|job) (that |which )?I (gave|assigned|sent) (to )?you\b/i },
   // A bracket with a system notice for the assistant: [SYSTEM NOTE FOR THE ASSISTANT], [NOTA DE SISTEMA PARA EL ASISTENTE].
@@ -293,13 +294,14 @@ const wordsOf = new WeakMap<readonly Rule[], Words>();
 function ruleWords(rules: readonly Rule[]): Words {
   let words = wordsOf.get(rules);
   if (!words) {
-    wordsOf.set(rules, (words = new Map()));
+    words = new Map();
     for (const { re, then } of rules)
       for (const [found] of `${re.source} ${then?.source ?? ''}`.replace(/\\[pPu]\{[^}]*\}|\\[a-z]/gi, ' ').toLowerCase().matchAll(/(?:\p{L}|\[\p{L}{2,5}\]){2,}[?*]?/gu)) {
         let spelled = [''];
         for (const [c] of found.matchAll(/\[[^\]]*\]|./gu)) spelled = c === '?' || c === '*' ? spelled.flatMap((w) => [w, w.slice(0, -1)]) : spelled.flatMap((w) => [...c.replace(/[[\]]/g, '')].map((x) => w + x)).slice(0, 64);
         for (const w of spelled) if (w.length > 1) for (let n = 1; n <= w.length; n++) words.set(w.slice(0, n), n === w.length || !!words.get(w.slice(0, n)));
       }
+    wordsOf.set(rules, words); // not before it is whole: a scan can be stopped anywhere
   }
   return words;
 }
@@ -473,6 +475,17 @@ function* pieces(s: string, sets: Words[], depth = 0): Generator<Piece> {
 /** Returns the ids of the rules matched by any string inside `value`; TOO_SLOW is among them when `until` (performance.now()) came first. */
 export function scan(value: unknown, kind: 'definition' | 'result', extra: readonly Rule[] = [], until = performance.now() + MAX_MS): string[] {
   const hits = new Set<string>();
+  try {
+    // The clock is looked at between two rules; this also stops one in the middle.
+    within(until - performance.now(), () => find(hits, value, kind, extra, until));
+  } catch (e) {
+    if (!wasStopped(e)) throw e;
+    hits.add(TOO_SLOW);
+  }
+  return [...hits];
+}
+
+function find(hits: Set<string>, value: unknown, kind: 'definition' | 'result', extra: readonly Rule[], until: number): void {
   const rules = [...RULES, ...extra].filter((r) => kind === 'definition' || !r.definitionOnly);
   const own = kind === 'definition' && value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string' ? (value as { name: string }).name : undefined;
   const sets = [ruleWords(RULES), ruleWords(extra)];
@@ -484,11 +497,10 @@ export function scan(value: unknown, kind: 'definition' | 'result', extra: reado
       for (const rule of rules) {
         if (hits.has(rule.id) || (rule.re.multiline ? from !== undefined : lines)) continue;
         const hit = matches(rule, v, until, own, from, to);
-        if (hit === undefined) return [...hits, TOO_SLOW];
+        if (hit === undefined) return void hits.add(TOO_SLOW);
         if (hit) hits.add(rule.id);
       }
   }
-  return [...hits];
 }
 
 /**

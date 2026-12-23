@@ -235,7 +235,7 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
   const create = !python && /^(in\w+|c\w*)$/.test(words[start - 1]!);
   const real = (spec: string) => (create ? spec.replace(/^(@[^/@]+)(?:\/([^@]+))?|^[^@]+/, (w, scope?: string, name?: string) => (scope ? `${scope}/create${name ? `-${name}` : ''}` : `create-${w}`)) : spec);
   return [...(local ? [] : main.map(real)), ...added].map((spec) => {
-    const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)\s*([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec.replace(/^.+@npm:/, '')) ?? [undefined, python ? spec.replace(/[[<>=~!; ].*$/, '') : spec, undefined];
+    const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec.replace(/^.+@npm:/, '')) ?? [undefined, python ? spec.replace(/[[<>=~!; ][^]*$/, '') : spec, undefined];
     return { ecosystem: python ? 'PyPI' : 'npm', spec, name: name!, ...(version ? { version: version.trim() } : {}), exact: version !== undefined && (python ? /^\d[\w.!+-]*$/ : EXACT).test(version.trim()) };
   });
 }

@@ -88,7 +88,7 @@ export function scrubStack(stack: string | undefined): string {
   if (!stack) return '';
   const frames: string[] = [];
   for (const line of stack.split('\n').slice(1)) {
-    const m = /at (?:(.+?) \()?.*?[\\/](src|dist)[\\/]([\w.-]+\.(?:ts|js)):(\d+)/.exec(line);
+    const m = /at (?:(.+?) \()?.*?[\\/](src|dist)[\\/]([\w.-]+\.(?:ts|js)):(\d+)/.exec(line.slice(0, 1000)); // a line of the message may be of any length
     if (m) frames.push(`${m[1] ?? '<anonymous>'} ${m[3]}:${m[4]}`);
   }
   return frames.slice(0, 12).join('\n');

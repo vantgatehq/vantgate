@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
 import { installsIn, lookUp, type Fact, type InstallCode, type Wanted } from './invented.ts';
 import { netFetch } from './netproxy.ts';
+import { LIMIT_MS, within } from './within.ts';
 
 /** Names looked up for one call. shortcut: a longer list without a lock file is checked up to here. */
 export const MOST = 200;
@@ -23,7 +24,7 @@ const isRequirements = (path: string) => {
 /** The text of an ordinary file, or '' (no share on another computer: opening one sends Windows credentials there). */
 export const fromDisk: Read = (path) => {
   try {
-    return !/^[\\/]{2}/.test(path) && statSync(path).isFile() && statSync(path).size < 32e6 ? readFileSync(path, 'utf8').replace(/^\uFEFF/, '') : '';
+    return !/^[\\/]{2}/.test(path) && statSync(path).isFile() && statSync(path).size < 32e6 ? readFileSync(path, 'utf8').replace(/^\uFEFF/, '').replace(/\r(?!\n)/g, '\n') : '';
   } catch {
     return '';
   }
@@ -59,19 +60,20 @@ function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read,
   });
   if (ecosystem === 'crates.io') {
     const files = [...of([join('.cargo', 'config.toml'), join('.cargo', 'config')]), ...users(['config.toml', 'config'].map((f) => join(env.CARGO_HOME ?? join(home, '.cargo'), f)))];
-    const all = own(files, (t) => (/^[^\S\n]*(replace-with|default|registry\.default)\s*=/m.test(t.replace(/^[^\S\n]*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')) ? (elsewhereIn(t, /^$/) ?? '') : undefined));
+    const all = own(files, (t) => (/(?<![^\n])[^\S\n]*(replace-with|default|registry\.default)\s*=/m.test(t.replace(/(?<![^\n])[^\S\n]*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')) ? (elsewhereIn(t, /^$/) ?? '') : undefined));
     return () => (env.CARGO_REGISTRY_DEFAULT ? [...all, { url: '' }] : all);
   }
   if (ecosystem === 'PyPI') {
     const files = [...users([env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA ?? home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml')]), ...of(['uv.toml'])];
-    const all = own(files, (t) => (/^[^\S\n]*((extra-)?index-url\s*=|\[\[index\]\])/m.test(t) ? elsewhereIn(t, PUBLIC_PYTHON) : undefined));
-    return () => (Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k]) ? [...all, { url: '' }] : all);
+    const all = own(files, (t) => (/(?<![^\n])[^\S\n]*((extra-)?index-url\s*=|\[\[index\]\])/m.test(t) ? elsewhereIn(t, PUBLIC_PYTHON) : undefined));
+    if (Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k])) all.push({ url: '' });
+    return () => all;
   }
   // npm also takes its settings from the environment (npm_config_@scope:registry) and from a file named there.
   const fromEnv = Object.keys(env).flatMap((k) => (/^npm_config_(@[^:]+:)?registry$/i.test(k) && env[k] ? [`${k.slice(11)}=${env[k]}`] : []));
   const names = ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml'];
   const files = [...of(names), ...users([...names.map((f) => join(home, f)), env.npm_config_userconfig, env.NPM_CONFIG_USERCONFIG, env.npm_config_globalconfig]), { path: undefined, text: fromEnv.join('\n') }];
-  const all = own(files, (t) => [...t.matchAll(/^[^\S\n]*(?:registry|npmRegistryServer)(?:\s*[=:]| )\s*(.+)$/gm)].map((m) => m[1]!).find((u) => !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u)));
+  const all = own(files, (t) => [...t.matchAll(/(?<![^\n])[^\S\n]*(?:registry|npmRegistryServer)(?:\s*[=:]| )\s*(.+)$/gm)].map((m) => m[1]!).find((u) => !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u)));
   return (name) => [...all, ...(name.startsWith('@') ? own(files, (t) => (t.includes(`${name.split('/')[0]}:registry`) || /npmScopes:|\[install\.scopes\]/.test(t) ? '' : undefined)) : [])];
 }
 
@@ -94,10 +96,29 @@ function fromPackageJson(text: string): { name?: string; workspaces: string[]; n
 /** The name at the start of a Python requirement, unless it says where else to get it (name @ https://...). */
 const requirement = (line: string) => /^\s*([a-z0-9][\w.-]*)\s*(?:\[[^\]]*\]\s*)?(?:$|[<>=!~;(])/i.exec(line)?.[1];
 
+/**
+ * The lines of a requirements file, without comments, as pip reads them: more characters than \n end a line, one that ends with a backslash
+ * goes on in the next, but a line that is only a comment does not.
+ */
+export function pipLines(text: string): string[] {
+  const out: string[] = [];
+  let begun = '';
+  for (const line of text.split(/\r\n|[\n\v\f\r\x1c-\x1e\x85\u2028\u2029]/)) {
+    const comment = /^\s*#/.test(line);
+    if (line.endsWith('\\') && !comment) {
+      begun += line.replace(/^\\+|(?<!\\)\\+$/g, ''); // at both ends, as pip does
+      continue;
+    }
+    out.push(begun + (comment ? '' : line));
+    begun = '';
+  }
+  return [...out, begun].map((l) => l.replace(/(^|\s)#.*$/, '').trim()).filter(Boolean);
+}
+
 function fromRequirements(path: string, read: Read, depth = 0): string[] | undefined {
   if (depth > 4 || !isRequirements(path)) return [];
   const names: string[] = [];
-  for (const line of read(path).replace(/\\\r?\n/g, ' ').split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, '').trim())) {
+  for (const line of pipLines(read(path))) {
     if (/^(-i|--(ext|ind)[\w-]*|--pypi-url|--fi[\w-]*|-f|--no-i[\w-]*)/.test(line) && elsewhereIn(line, PUBLIC_PYTHON) !== undefined) return undefined;
     const other = /^(?:-r|--requirement)[\s=]*(.+)$/.exec(line)?.[1];
     if (other) {
@@ -111,7 +132,7 @@ function fromRequirements(path: string, read: Read, depth = 0): string[] | undef
 
 // shortcut: reads the usual layout of pyproject.toml, line by line, not all of TOML; a file written otherwise gives fewer names.
 function fromPyproject(text: string): string[] | undefined {
-  for (const m of text.matchAll(/^[^\S\n]*\[\[tool\.(?:uv\.index|poetry\.source|pdm\.source)\]\][^[]*/gm)) if (elsewhereIn(m[0], PUBLIC_PYTHON) !== undefined) return undefined;
+  for (const m of text.matchAll(/(?<![^\n])[^\S\n]*\[\[tool\.(?:uv\.index|poetry\.source|pdm\.source)\]\][^[]*/gm)) if (elsewhereIn(m[0], PUBLIC_PYTHON) !== undefined) return undefined;
   const names: string[] = [];
   const elsewhere = new Set<string>();
   let table = '';
@@ -183,7 +204,7 @@ export function partsOf(root: string, patterns: string[], manifests: string[]): 
   };
   for (const w of patterns) {
     if (w.startsWith('!')) continue;
-    const plain = w.replace(/^(\.\/)+|\/+$/g, '');
+    const plain = w.replace(/^(\.\/)+|(?<!\/)\/+$/g, '');
     if (/^([\\/~]|[a-z]:)|(^|[\\/])\.\.([\\/]|$)|\\/i.test(plain)) odd.push(w);
     else if (!/[*?[{(+@!]/.test(plain.replace(/(^|\/)@/g, ''))) folders.add(join(root, plain));
     else {
@@ -245,7 +266,9 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
   for (const n of names) {
     const where = here(...(n.dir ?? []));
     if (n.local && upward(where).some((d) => fileAt(join(d, 'node_modules', '.bin', n.name)))) continue;
-    folders.set(where, [...(folders.get(where) ?? []), n]);
+    const group = folders.get(where);
+    if (group) group.push(n);
+    else folders.set(where, [n]);
   }
   for (const [where, group] of folders) for (const ecosystem of ['npm', 'PyPI', 'crates.io'] as const) add(ecosystem, group.filter((n) => n.ecosystem === ecosystem).map((n) => n.name), upward(where));
   for (const { ecosystem, dir, file } of lists) {
@@ -402,7 +425,7 @@ export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, ans
     code: (args: unknown): InstallCode | undefined => (code?.args === JSON.stringify(args) ? code.code : undefined),
     async prepare(args: unknown): Promise<void> {
       code = project && { args: JSON.stringify(args), code: project.code(args) };
-      const all = allNames(args, cwd);
+      const all = within(LIMIT_MS, () => allNames(args, cwd));
       listed.clear();
       if (all.length) listed.set(JSON.stringify(args), all);
       const todo = all.filter((w) => (known.get(keyOf(w)) ?? 'unknown') === 'unknown').slice(0, MOST);

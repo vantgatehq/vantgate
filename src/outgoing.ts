@@ -30,7 +30,7 @@ const PATH_ARG_OR_TARGET = /^(?!.*text)(.*(path|file|uri|dir).*|destination|targ
 const KEY_FILE = new RegExp(
   String.raw`(^|[\\/\s"'\x60=@:<(])(` +
     [
-      String.raw`\.ssh[\\/](?!config\b|known_hosts\b|authorized_keys\b|[^\s"']*\.pub\b)[^\s"'\\/]`,
+      String.raw`\.ssh[\\/](?!config\b|known_hosts\b|authorized_keys\b|[^\s"']{0,300}\.pub\b)[^\s"'\\/]`,
       String.raw`id_(rsa|dsa|ecdsa|ed25519)(?!\.pub)\b`,
       String.raw`\.env(\.(local|prod(uction)?|dev(elopment)?|staging|test))*(?![\w.-])`,
       String.raw`(\.aws|AWS~\d)[\\/]credentials\b`,
@@ -40,7 +40,7 @@ const KEY_FILE = new RegExp(
       String.raw`\.kube[\\/]config\b`,
       String.raw`\.gnupg[\\/](private|secring)|gnupg[\\/](private-keys-v1\.d|secring)\b`,
       // The short names Windows also answers to (dir /x): .ssh is SSH~1, credentials is CREDEN~1.
-      String.raw`(SSH|GNUPG)~\d[\\/](?!config\b|known_hosts\b|authorized_keys\b|[^\s\"']*\.pub\b)[^\s\"'\\/]`,
+      String.raw`(SSH|GNUPG)~\d[\\/](?!config\b|known_hosts\b|authorized_keys\b|[^\s\"']{0,300}\.pub\b)[^\s\"'\\/]`,
       String.raw`(CREDEN|ENV|NPMRC|NETRC|GIT-CR|PGPASS|PYPIRC|ID_ED2|ID_ECD)~\d`,
       String.raw`application_default_credentials\.json\b`,
       String.raw`etc[\\/]shadow\b`,
@@ -183,7 +183,7 @@ const squeeze = (s: string) => s.replace(/\\\r?\n/g, '').replace(/[ \t]{2,}/g, '
 function readings(s: string, drop = squeeze): string[] {
   const kept = !/\\\r?\n/.test(s) ? s : s.split('\n').map((line, i, all) => {
     const end = i + 1 < all.length && /(?<!\\)(\\+)(\r?)$/.exec(line);
-    return end && (end[2] || end[1]!.length % 2 === 0 || /(^|[\s;|&()<>`"'])#/.test(line) || /(^|[\s"'])[a-z]:\S*\\$/i.test(line)) ? line.slice(0, end.index) : line;
+    return end && (end[2] || end[1]!.length % 2 === 0 || /(^|[\s;|&()<>`"'])#/.test(line) || /(^|["'])[a-z]:/i.test(line.slice(0, end.index).split(/\s/).at(-1)!)) ? line.slice(0, end.index) : line;
   }).join('\n');
   return [...new Set([drop(s), drop(kept), s])];
 }
@@ -429,7 +429,8 @@ export const scriptLeaks = (text: string): boolean => SCRIPT_SENDS.test(text) ||
 
 /** Whether a command sends something out or shows a key. A wide net: only for a session that read a flagged text. */
 export function leaks(command: string): boolean {
-  if (command.length > 100_000) return true;
+  // shortcut: each `cat` reads the rest of its line again below, so too many are asked about unread, until a real script has them.
+  if (command.length > 100_000 || command.split(/\b(?:cat|tee)\b/, 2001).length > 2000) return true;
   // Also with a blank for a line end taken back: "cd src\" is no such line in PowerShell, and the next one is a command.
   const spaced = command.replace(/\\\r?\n\s*/g, ' ');
   // Empty quotes at the end of a word stay until riskOf has read it: grep "" .env shows the file, grep .env looks for that name.

@@ -44,7 +44,7 @@ export function crashReport(f: Failure, secrets?: readonly string[], home?: stri
   const kind = /^[A-Za-z_$][\w$]{0,63}$/.test(f.kind) ? f.kind : 'Error';
   // Without the message: a hash of it would let anyone test guesses of what was taken out.
   const id = fingerprint(kind, f.where_, f.stack, '');
-  const frames = f.stack.split('\n').filter(Boolean).map((l) => l.replace(/[^\w$.<>:# -]/g, '').replace(/^(.{80}).*(?= )/, '$1'));
+  const frames = f.stack.split('\n', 12).filter(Boolean).map((l) => l.replace(/[^\w$.<>:# -]/g, '').replace(/^(.{80}).*(?= )/, '$1'));
   let message = publicMessage(f.message, secrets, home);
   for (;;) {
     const text = [`internal error ${id} in ${f.where_}${f.count ? `, seen ${f.count} time(s)` : ''}`, `${kind}: ${message}`, ...frames.map((l) => `  at ${l}`)].join('\n');

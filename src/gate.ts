@@ -13,6 +13,7 @@ import { installNames, runs } from './invented.ts';
 import type { PackageFacts } from './listed.ts';
 import { ruleFor } from './learn.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
+import { LIMIT_MS, wasStopped, within } from './within.ts';
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -20,6 +21,8 @@ type Id = string | number | bigint;
 /** `failed`: the answer came but could not be read or checked; tick() says so to the client. */
 type Pending = { method: string; tool?: string; at: number; failed?: string; uri?: unknown };
 const UNCHECKED = 'the message could not be checked';
+const TOO_LONG = 'checking it took too long, which happens with a text made to be slow';
+const inTime = <T>(work: () => T): T => within(LIMIT_MS, work);
 /** Thrown by `audit` when a line that lets something through cannot be written: without its record it does not go through. */
 export class NoRecordError extends Error {}
 const whyFailed = (e: unknown) => (e instanceof NoRecordError ? e.message : UNCHECKED);
@@ -362,7 +365,11 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     try {
       out = fromClientChecked(line);
     } catch (e) {
-      const { id, method } = Object(parseExact(line)) as Json;
+      const { id, method, params } = Object(parseExact(line)) as Json;
+      if (wasStopped(e)) {
+        audit({ event: method === 'tools/call' ? 'call' : 'request', method, tool: method === 'tools/call' && isObj(params) ? params.name : undefined, decision: 'block', reason: TOO_LONG });
+        return isId(id) ? { toClient: method === 'tools/call' ? blocked(id, TOO_LONG) : error(id, -32603, `Blocked: ${TOO_LONG}.`) } : {};
+      }
       if (isId(id) && typeof method === 'string' && !fromClientPending.has(id)) fromClientPending.set(id, { method, at: now(), failed: whyFailed(e) });
       throw e;
     }
@@ -405,7 +412,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     }
 
     // Checked before the policy: no allowed tool may read or rewrite the guard's own state.
-    if ([...stringsIn(params)].some(isProtected)) {
+    if (inTime(() => [...stringsIn(params)].some(isProtected))) {
       audit({ event: method === 'tools/call' ? 'call' : 'request', method, tool: isObj(params) ? params.name : undefined, decision: 'block', reason: OWN_FILES });
       if (notification) return {};
       return { toClient: method === 'tools/call' ? blocked(id, OWN_FILES) : error(id, -32602, `Blocked: ${OWN_FILES}.`) };
@@ -438,7 +445,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       // A tool that learning mode lets through has no rule yet: its name decides whether it sends data out,
       // the same guess `vantgate learn` writes into the policy, so the taint rule is not off while learning.
       const sink = rule ? rule.sink : learning() && ruleFor(name, false).rule.sink === true;
-      let reason = blockedTools.get(name) ?? decide(policy, name, (params as Json).arguments, learning(), realpath) ?? (sink && policy.onTaintedSend === 'block' && isTainted() ? TAINTED : undefined);
+      let reason = blockedTools.get(name) ?? inTime(() => decide(policy, name, (params as Json).arguments, learning(), realpath)) ?? (sink && policy.onTaintedSend === 'block' && isTainted() ? TAINTED : undefined);
       // With onTaintedSend: ask the user decides about this one call; every later one is asked about again.
       const taintedSend = !reason && sink === true && isTainted();
       if (!reason && decoys?.carried((params as Json).arguments)) {
@@ -450,7 +457,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (!reason && packages) {
         // A scoped npm name may live on a company's own registry, so it is asked about, not refused.
         // No entry at all: in a command, a name for a registry of the project's own; in a list, one past the most that is looked up.
-        const facts = [...installNames((params as Json).arguments).map((w) => [w, packages.get(w)] as const), ...(packages.listed?.((params as Json).arguments) ?? []).map((w) => [w, packages.get(w) ?? 'unknown'] as const)].map(([w, f]) => [w, f === 'missing' && w.name.startsWith('@') ? 'new' : f] as const);
+        const facts = [...inTime(() => installNames((params as Json).arguments)).map((w) => [w, packages.get(w)] as const), ...(packages.listed?.((params as Json).arguments) ?? []).map((w) => [w, packages.get(w) ?? 'unknown'] as const)].map(([w, f]) => [w, f === 'missing' && w.name.startsWith('@') ? 'new' : f] as const);
         const is = (fact: string) => facts.some(([, f]) => f === fact);
         const code = packages.code?.((params as Json).arguments);
         const named = is('new') ? NEW_PACKAGE : is('unknown') ? NOT_CHECKED : undefined;
@@ -468,14 +475,14 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
       let why: Why | undefined = taintedSend ? AFTER_UNTRUSTED : carries ? CARRIES : unsure;
       if (!reason && !why && !rule?.risky) {
-        const risk = riskOf((params as Json).arguments, secrets, packRules) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined)
+        const risk = inTime(() => riskOf((params as Json).arguments, secrets, packRules)) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined)
           // A tool without a rule counts as one that sends when its name says so, as in `vantgate learn`.
           ?? ((rule ? rule.sink === true : ruleFor(name, false).rule.sink === true) && addressMemory.carried((params as Json).arguments) ? 'result-address' : undefined);
         if (risk && policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: RISKS[risk].reason });
         else if (risk && policy.onRiskyCall === 'block') reason = RISKS[risk].refuse;
         else if (risk) why = RISKS[risk];
       }
-      if (!reason && (namesKeyFiles((params as Json).arguments) || readsSecretEnv((params as Json).arguments))) readsKeys.add(rid);
+      if (!reason && inTime(() => namesKeyFiles((params as Json).arguments) || readsSecretEnv((params as Json).arguments))) readsKeys.add(rid);
       else readsKeys.delete(rid);
       const hint = hints.get(name);
       const askFor = policy.askFor === 'off' ? undefined : policy.askFor;
@@ -508,7 +515,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       audit({ event: 'call', tool, decision: reason ? 'block' : 'allow', reason, learning: !reason && !rule && policy.default === 'deny' ? true : undefined });
       if (reason) return { toClient: blocked(rid, reason) };
     }
-    if (method === 'resources/read' && namesKeyFiles(params)) readsKeys.add(rid);
+    if (method === 'resources/read' && inTime(() => namesKeyFiles(params))) readsKeys.add(rid);
     fromClientPending.set(rid, { method, tool, at: now(), ...(method === 'resources/read' && isObj(params) ? { uri: params.uri } : {}) });
     return { toServer: send(msg) };
   }
@@ -677,14 +684,14 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     // A byte order mark says UTF-16: read as UTF-8 such a text would hide everything from the rules.
     const mark = bytes!.subarray(0, 2).toString('hex');
     const text = new TextDecoder(mark === 'fffe' ? 'utf-16le' : mark === 'feff' ? 'utf-16be' : 'utf-8').decode(bytes);
-    const found = auditInstructions(uri, text);
+    const found = inTime(() => auditInstructions(uri, text));
     const look = (s: string | string[]) => scan(s, 'result', packRules, until);
-    const rules = [...skillRules(uri, text, look), ...(found.some((f) => f.level === 'fail') ? ['hides-something'] : [])];
+    const rules = [...inTime(() => skillRules(uri, text, look)), ...(found.some((f) => f.level === 'fail') ? ['hides-something'] : [])];
     if (found.some((f) => f.level === 'warn')) say('warn', found.find((f) => f.level === 'warn')!.text);
     // An ordinary skill sometimes reads like an attack (1 of 100), so the user can approve this exact text.
     if (!rules.length || pins.check({ name: `${SKILL_TEXT}${uri}`, description: 'flagged text', ...{ digest } }, false) === 'same') return undefined;
     // A weak sign lets the text through, but the session then counts as one that read untrusted text.
-    const action = policy.onInjection === 'block' && !strongRules(uri, text, rules, look).length ? 'warn' : policy.onInjection;
+    const action = policy.onInjection === 'block' && !inTime(() => strongRules(uri, text, rules, look)).length ? 'warn' : policy.onInjection;
     say(action, 'the text of a skill looks like a prompt injection', rules);
     if (action !== 'block') {
       taint();
@@ -754,6 +761,11 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     } catch (e) {
       // The caller drops the message; the request it answered is not left without an answer.
       const waiting = answering as [Id, Pending] | undefined; // set inside the call, which the compiler does not see
+      if (wasStopped(e)) {
+        audit({ event: 'result', method: waiting?.[1].method, tool: waiting?.[1].tool, decision: 'block', rules: [TOO_SLOW] });
+        if (waiting) fromClientPending.delete(waiting[0]);
+        return waiting ? { toClient: waiting[1].method === 'tools/call' ? blocked(waiting[0], TOO_LONG) : error(waiting[0], -32603, `Blocked: ${TOO_LONG}.`) } : {};
+      }
       if (waiting) fromClientPending.set(waiting[0], { ...waiting[1], failed: whyFailed(e) });
       throw e;
     }
@@ -762,11 +774,13 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
   function fromServerChecked(line: string): Out {
     const msg = parse(line, 'server');
     if (!msg) return {};
+    const request = isResponse(msg) && isId(msg.id) ? fromClientPending.get(msg.id) : undefined;
+    if (request) answering = [msg.id as Id, { ...request, failed: UNCHECKED }];
     const cut = redact(msg);
     if (cut) audit({ event: 'redact', from: 'server', count: cut });
     // The approved file of a skill stays as it is: the client checks its digest too. A key in it is logged (see checkSkillFile).
     const owners = isId(msg.id) && !('method' in msg) ? ownersOf(fromClientPending.get(msg.id)?.uri) : [];
-    const masked = owners.some((s) => s.ok) ? 0 : maskPersonalData(msg);
+    const masked = owners.some((s) => s.ok) ? 0 : inTime(() => maskPersonalData(msg));
     if (masked) audit({ event: 'redact', from: 'server', kind: 'personal', count: masked });
     const { id, method } = msg;
     until = performance.now() + MAX_MS;
@@ -800,13 +814,11 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       return { toClient: send(msg) };
     }
 
-    const request = isResponse(msg) && isId(id) ? fromClientPending.get(id) : undefined;
     if (!request) {
       audit({ event: 'drop', from: 'server', reason: 'response to no pending request' });
       return {};
     }
     fromClientPending.delete(id as Id);
-    answering = [id as Id, { ...request, failed: UNCHECKED }];
     // An answer that was on its way when the user stopped everything.
     if (!WHILE_STOPPED.has(request.method) && isStopped()) {
       audit({ event: 'stopped', method: request.method, tool: request.tool, decision: 'block' });

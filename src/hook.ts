@@ -5,30 +5,32 @@
 // takes too long, so whatever goes wrong here is answered with a question to the user.
 
 import { join } from 'node:path';
-import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { installCode } from './installcode.ts';
 import { runs, type Fact, type Wanted } from './invented.ts';
 import { allNames, askRegistries, fileAt, fromDisk, keyOf, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
 import { netFetch } from './netproxy.ts';
 import { leaks } from './outgoing.ts';
 import { runsNewSender, warnedSince } from './warned.ts';
+import { wasStopped, within } from './within.ts';
 
 const answer = (permissionDecision: 'deny' | 'ask', permissionDecisionReason: string) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
 const uncheckedText = (why: string) => `Vantgate could not check this command (${why}). Allow it only if you know what it installs or sends.`;
 const unchecked = (why: string) => answer('ask', uncheckedText(why));
 
-export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked, warned = 0): Promise<object | undefined> {
+export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked, warned = 0, ms = 30_000): Promise<object | undefined> {
+  const until = performance.now() + ms;
+  const inTime = <T>(work: () => T) => within(until - performance.now(), work);
   const i = input as { cwd?: unknown; turn_id?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } } | null;
   if ((i?.tool_name !== 'Bash' && i?.tool_name !== 'PowerShell') || typeof i.tool_input?.command !== 'string') return undefined;
   // Not vantgate itself: this hook is that package already running, and its own skills (/vantgate:setup) would be asked about for its first 30 days.
   const args = { command: i.tool_input.command };
   const cwd = typeof i.cwd === 'string' ? i.cwd : process.cwd();
-  const all = allNames(args, cwd).filter((w) => !(w.ecosystem === 'npm' && w.name === 'vantgate'));
+  const all = inTime(() => allNames(args, cwd)).filter((w) => !(w.ecosystem === 'npm' && w.name === 'vantgate'));
   const wanted = all.slice(0, MOST);
   // A scoped npm name may live on a company's own registry.
   const facts: Fact[] = (await askRegistries(wanted, { answers, doFetch })).map((f, k) => (f === 'missing' && wanted[k]!.name.startsWith('@') ? 'new' : f));
   // The user's yes counts for what was asked: a name allowed while no registry answered is still refused when one says it does not exist.
-  const code = installCode(args, cwd);
+  const code = inTime(() => installCode(args, cwd));
   const allowed = code || facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
   facts.forEach((f, k) => allowed?.has(`${f} ${keyOf(wanted[k]!)}`) && (facts[k] = 'ok'));
   const list = (ws: Wanted[]) => ws.slice(0, 20).map((w) => `${w.name} (${w.ecosystem})`).join(', ') + (ws.length > 20 ? ` and ${ws.length - 20} more` : '');
@@ -40,7 +42,7 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   if (all.length > MOST) why.push(uncheckedText(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`));
   const newCode = code && !allowed?.has(`code ${code.key}`) ? code : undefined;
   if (newCode) why.push(`Vantgate: ${runs(newCode)}`);
-  if (warned && (leaks(args.command) || runsNewSender(args.command, cwd, warned))) why.push('Vantgate: an MCP server gave the AI a text with signs of hidden instructions, and this command, or a script it runs that was written since, sends something out or shows a key. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the client.');
+  if (warned && inTime(() => leaks(args.command) || runsNewSender(args.command, cwd, warned))) why.push('Vantgate: an MCP server gave the AI a text with signs of hidden instructions, and this command, or a script it runs that was written since, sends something out or shows a key. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the client.');
   if (!why.length) return undefined;
   // One question about everything, so the user's yes counts for all of it.
   asked?.asked([...wanted.flatMap((w, k) => (facts[k] === 'ok' ? [] : [`${facts[k]} ${keyOf(w)}`])), ...(newCode ? [`code ${newCode.key}`] : [])]);
@@ -79,9 +81,7 @@ export function logged(out: object) {
   return decision === 'ask' ? { event: 'confirm', decision, reason } : { event: 'call', decision: 'block', reason };
 }
 
-const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir === undefined ? 0 : warnedSince(dir));
-
-/** The answer to one call as Claude Code sends it, within `ms`. A long one is checked in a thread, which can be stopped in the middle of a search. */
+/** The answer to one call as Claude Code sends it, within `ms`: also when a command, or a file of the project it installs from, is made to be slow. */
 export function hookAnswer(text: string, ms = 30_000, dir?: string): Promise<object | undefined> {
   let input: { tool_name?: unknown; turn_id?: unknown } | null;
   try {
@@ -91,21 +91,14 @@ export function hookAnswer(text: string, ms = 30_000, dir?: string): Promise<obj
   }
   if (input?.tool_name !== 'Bash' && input?.tool_name !== 'PowerShell') return Promise.resolve(undefined);
   return new Promise((done) => {
-    let worker: Worker | undefined;
-    const timer = setTimeout(() => end(unchecked(`no result within ${ms / 1000} seconds`)), ms);
+    const late = () => end(unchecked(`no result within ${ms / 1000} seconds`));
+    const timer = setTimeout(late, ms);
     const end = (out: object | undefined) => {
       clearTimeout(timer);
       // Codex runs the command when a hook answers "ask" (see bashHook), so what could not be checked is refused there.
       const o = out as ReturnType<typeof answer> | undefined;
       done(input?.turn_id !== undefined && o?.hookSpecificOutput.permissionDecision === 'ask' ? answer('deny', `${o.hookSpecificOutput.permissionDecisionReason} The user can run the command in their own terminal.`) : out);
-      void worker?.terminate();
     };
-    if (text.length < 20_000) return void withMemory(input, dir).then(end, () => end(unchecked('an error in Vantgate')));
-    worker = new Worker(new URL(import.meta.url), { workerData: { vantgateHook: input, dir } });
-    worker.on('message', end);
-    worker.on('error', () => end(unchecked('an error in Vantgate')));
-    worker.on('exit', () => end(unchecked('an error in Vantgate'))); // counts only when nothing came before it
+    bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir === undefined ? 0 : warnedSince(dir), ms).then(end, (e) => (wasStopped(e) ? late() : end(unchecked('an error in Vantgate'))));
   });
 }
-
-if (!isMainThread && workerData?.vantgateHook) parentPort!.postMessage(await withMemory(workerData.vantgateHook, workerData.dir));

@@ -24,13 +24,18 @@ export function wrap(text: string, width: number): string[] {
   const parts = text.match(/ +|[\u3041-\u9fff\uff00-\uff60\u3000-\u303f][\u3001\u3002\u300d\u300f\uff01\uff09\uff0c\uff1a\uff1b\uff1f\u30fc]*|[^ \u3000-\u9fff\uff00-\uff60]+/g) ?? [];
   const lines: string[] = [];
   let line = '';
+  let begun = false; // something but blanks in it
   for (const p of parts) {
-    if (line.trim() && columns(line + p.trimEnd()) > width) {
+    if (begun && columns(line + p.trimEnd()) > width) {
       lines.push(line.trimEnd());
       line = p.trimStart();
-    } else line += p;
+      begun = line !== '';
+    } else {
+      line += p;
+      begun ||= p.trim() !== '';
+    }
   }
-  if (line.trim() || !lines.length) lines.push(line.trimEnd());
+  if (begun || !lines.length) lines.push(line.trimEnd());
   return lines;
 }
 

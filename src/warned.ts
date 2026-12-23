@@ -81,7 +81,9 @@ export function runsNewSender(command: string, cwd: string, since: number, read 
   for (const part of command.slice(0, 100_000).split(/\n|&&|\|\||[;|]/)) {
     const to = /^\s*cd\s+["']?([^\s"']+)/.exec(part)?.[1];
     if (to) cwd = resolve(cwd, to);
-    else if (!LOOKS.test(part) && sends(`${part}${/\b(npm|pnpm|yarn|bun)\b/.test(part) ? ' package.json' : /\bmake\b/.test(part) ? ' Makefile' : ''}`, cwd, 0)) return true;
+    // No real folder is that long: `cd a;` many times, each slower to work out than the one before.
+    if (cwd.length > 5_000) return true;
+    if (!to && !LOOKS.test(part) && sends(`${part}${/\b(npm|pnpm|yarn|bun)\b/.test(part) ? ' package.json' : /\bmake\b/.test(part) ? ' Makefile' : ''}`, cwd, 0)) return true;
   }
   return false;
 }

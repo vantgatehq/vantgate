@@ -66,6 +66,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['call', /tool can change things|needs the user's yes/, 'Calls of tools that can change things', 'Add the tool to the policy with action: allow if it may always run.'],
   ['call', /argument "/, 'Arguments outside what your policy allows', 'If the call was fine, widen under, hosts or pattern for that argument.'],
   ['call', /times in the last minute/, 'Too many calls in one minute', 'A loop, usually. Raise perMinute for the tool if the pace was right.'],
+  ['call', /took too long/, 'Calls that took too long to check', FALSE_ALARM],
   ['call', /definition changed|copies a tool|appeared after/, 'Tools held back because they are new or changed', 'Review them with vantgate pins, then accept the ones you trust.'],
   ['call', /prompt injection/, 'Calls to tools with hidden instructions in their description', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['call', /settings are not the ones/, 'Calls held because the settings had changed', 'If you changed them, say yes when asked; where nobody can be asked, start the server with --unattended. If not, put the policy back and look at what the AI ran.'],

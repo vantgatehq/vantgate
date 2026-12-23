@@ -85,11 +85,13 @@ function installIn(command: string, dir: string[], words: string[]): Install[] {
   const { to, plain } = into(words);
   // yarn workspace web add x
   if (plain.length ? !plain.slice(0, 3).some((w, i) => INSTALLS[tool]!.test(w) && plain.slice(0, i).every((b, j) => BETWEEN.test(b) || plain[j - 1] === 'workspace')) : tool !== 'yarn') return [];
-  if (PYTHON.test(tool)) return [{ tool, dir: to ? [...dir, to] : dir, quiet: false, names: [], args: words.slice(1), asModule: /\bpython[\w.]*(\.exe)?["']?\s(?:.*\s)?-[a-zA-Z]*m\s*["']?pip\b/i.test(command) && !/\s-[a-zA-Z]*[IP]/.test(command.split(/-[a-zA-Z]*m\s*["']?pip\b/)[0]!) }];
+  const afterPython = /\bpython[\w.]{0,40}["']?\s([^]*)/i.exec(command)?.[1];
+  if (PYTHON.test(tool)) return [{ tool, dir: to ? [...dir, to] : dir, quiet: false, names: [], args: words.slice(1), asModule: afterPython !== undefined && /(?:^|\s)-[a-zA-Z]*m\s*["']?pip\b/i.test(afterPython) && !/\s-[a-zA-Z]*[IP]/.test(command.split(/-[a-zA-Z]*m\s*["']?pip\b/)[0]!) }];
   const quiet = /\s--ignore-scripts(?!=false)(?=[\s=]|$)|\bnpm_config_ignore_scripts=["']?(true|1)|\s--mode[= ]skip-build\b/i.test(command) && !/--no-ignore-scripts/.test(command);
   // Anything the shell still has to fill in may turn out empty, and the word after an option may belong to it: neither counts as a package.
   const at = words.indexOf(plain[0] ?? '');
-  const names = tool === 'npm' && NPM_ALONE.test(plain[0] ?? '') ? words.slice(at + 1).filter((w, i) => /^[@\w.~/][\w@.~^/:+-]*$/.test(w) && (!words[at + i]!.startsWith('-') || NO_VALUE.test(words[at + i]!)) && !/[<>#]/.test(words.slice(0, at + i + 1).join(''))) : [];
+  const stop = words.findIndex((w) => /[<>#]/.test(w));
+  const names = tool === 'npm' && NPM_ALONE.test(plain[0] ?? '') ? words.slice(at + 1).filter((w, i) => /^[@\w.~/][\w@.~^/:+-]*$/.test(w) && (!words[at + i]!.startsWith('-') || NO_VALUE.test(words[at + i]!)) && (stop < 0 || stop > at + i)) : [];
   return [{ tool, dir: to ? [...dir, to] : dir, quiet, names, asModule: false }];
 }
 
@@ -149,7 +151,7 @@ const toolOf = (word = '') => {
 };
 
 /** cat > file <<EOF, its lines, EOF. */
-const HEREDOC = /^([^\n]*?)<<-?\s*(['"]?)([A-Za-z_]\w*)\b\2([^\n]*)\n([\s\S]*?)\n[^\S\n]*\3(?=\s|$)/gm;
+const HEREDOC = /(?<![^\n])([^\n]*?)<<-?\s*(['"]?)([A-Za-z_]\w*)\b\2([^\n]*)\n([\s\S]*?)\n[^\S\n]*\3(?=\s|$)/gm;
 
 /** What one simple command (no pipes, no ;) installs or runs from a registry. */
 function namesIn(command: string): Wanted[] {
@@ -219,7 +221,7 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
     // Continued lines are one; where output goes and what a comment says is not a package.
     const plain = shell.replace(/[\\`]\r?\n/g, ' ').replace(/(^|\s)#[^\n]*/g, '$1').replace(/(^|\s)(?:\d?>&\d|&?\d?>>?\s*[^\s;|&]+|<\s*[^\s;|&<>()]+)/g, '$1 ');
     for (const part of plain.match(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g) ?? []) {
-      const to = /^(?:cd|pushd)\s+["']?([^"']+)["']?$/.exec(part.trim())?.[1];
+      const to = /^(?:cd|pushd)\s+(?!\s)["']?([^"']+)["']?$/.exec(part.trim())?.[1];
       if (to && dir.length < 20) dir = [...dir, to];
       installs.push(...installsOf(part, dir));
       // Another registry: what the public one says of these names does not count.

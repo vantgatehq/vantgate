@@ -34,6 +34,7 @@ export const TITLES_KO: Record<string, string> = {
   'Calls of tools that can change things': '무언가를 바꿀 수 있는 도구 호출',
   'Arguments outside what your policy allows': '정책이 허용한 범위를 벗어난 인수',
   'Too many calls in one minute': '1분 안에 너무 많은 호출',
+  'Calls that took too long to check': '확인하는 데 너무 오래 걸린 호출',
   'Tools held back because they are new or changed': '새로 생겼거나 바뀌어서 보류된 도구',
   'Calls to tools with hidden instructions in their description': '설명에 숨은 지시가 있는 도구에 대한 호출',
   'Calls to tools that were held back': '보류된 도구에 대한 호출',

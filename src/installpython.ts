@@ -7,7 +7,7 @@
 import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { fileAt, partsOf, PUBLIC_PYTHON as PUBLIC, upward } from './listed.ts';
+import { fileAt, partsOf, pipLines, PUBLIC_PYTHON as PUBLIC, upward } from './listed.ts';
 import { plainSetup, plainText } from './pysource.ts';
 import { parseToml } from './toml.ts';
 
@@ -98,18 +98,18 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
       for (const key of ['cmdclass', 'ext-modules']) if (at(st, key)) say(file, `setuptools ${key} runs a program`);
       if (at(p, 'tool', 'setuptools-rust')) say(file, 'setuptools-rust runs a program');
       // Where the packages are, as pyproject.toml and setup.cfg say it.
-      const dirs = ['src', '.', ...texts(at(st, 'packages', 'find', 'where')), ...[...cfg.matchAll(/^where\s*[=:]\s*(\S*)\s*$/gim)].map((m) => m[1]!)];
+      const dirs = ['src', '.', ...texts(at(st, 'packages', 'find', 'where')), ...[...cfg.matchAll(/^where\s*[=:]\s*(?!\s)(\S*)\s*$/gim)].map((m) => m[1]!)];
       const own = (/^package[-_]dir[^\S\n]*[=:](.*\n?(?:[^\S\n]+.*\n?)*)/im.exec(cfg)?.[1] ?? '').split(/[\n,]/).filter((l) => l.trim());
       const named = [...Object.entries((at(st, 'package-dir') as Table | undefined) ?? {}), ...own.map((l) => l.split('=').map((x) => x.trim()))].map(([k, v]) => [String(k).replaceAll('.', '/'), String(v)] as [string, string]);
       const isPlain = (attr: string) => {
         const [name, module] = [attr.split('.').at(-1)!, attr.split('.').slice(0, -1).join('/')];
         return /^[\w.]+$/.test(attr) && Boolean(name && module) && !plain?.folders && modules(d, module, dirs, (s) => plainText(s, name), named);
       };
-      for (const m of cfg.matchAll(/^[^\S\r\n]*(?![#;])(cmdclass|command[-_]packages|setup[-_]hooks|.*\battr:).*$/gim)) {
+      for (const m of cfg.matchAll(/^[^\S\r\n\u2028\u2029]*(?![#;\s])(cmdclass|command[-_]packages|setup[-_]hooks|.*\battr:).*$/gim)) {
         const attr = /^\s*(?:version\s*[=:]\s*)?attr:\s*([\w.]+)\s*$/i.exec(m[0])?.[1];
         if (!attr || !isPlain(attr)) say(join(d, 'setup.cfg'), m[0]);
       }
-      for (const m of cfg.matchAll(/[\w.-]+[^\S\n]*(?:\[[^\]\n]*\])?[^\S\n]*@[^\S\n]*[\w+]+:[^\s;]+/g)) requirement(join(d, 'setup.cfg'), m[0]);
+      for (const m of cfg.matchAll(/(?<![\w.-])[\w.-]+[^\S\n]*(?:\[[^\][\n]*\][^\S\n]*)?@[^\S\n]*[\w+]+:[^\s;]+/g)) requirement(join(d, 'setup.cfg'), m[0]);
       for (const m of cfg.matchAll(/^.*\bfile:(.*)$/gim)) m[1]!.split(',').filter((f) => /req|dep/i.test(m[0]) && f.trim()).forEach((f) => requirements(resolve(d, f.trim())));
       for (const [key, v] of Object.entries((at(st, 'dynamic') as Table | undefined) ?? {})) {
         if (/dependencies/.test(key)) texts(at(v, 'file') ?? Object.values(isObj(v) ? v : {}).map((x) => at(x, 'file'))).forEach((f) => requirements(resolve(d, f)));
@@ -140,7 +140,7 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
   const place = (path: string, from: string) => (path.startsWith('file:') ? resolve(dirname(from), decodeURIComponent(path.replace(/^file:(\/\/(localhost)?(?=\/))?/, '').replace(/^\/(?=[A-Za-z]:)/, ''))) : resolve(dirname(from), path.replace(/^~(?=$|\/)/, () => homedir())));
   /** A package that is not named by its name alone: a folder or file of the project, or an address. */
   const source = (from: string, text: string, name = '') => {
-    const spec = text.replace(/\$\{PROJECT_ROOT\}|\{root(:uri)?\}/g, dirname(from)).replace(/(?<!:)#.*$/, '').replace(/\[[^\]]*\]$/, '').trim();
+    const spec = text.replace(/\$\{PROJECT_ROOT\}|\{root(:uri)?\}/g, dirname(from)).replace(/(?<!:)#[^]*$/, '').replace(/\[[^\][]*\]$/, '').trim();
     if (/[${]/.test(spec)) return say(from, `takes ${name || 'a package'} from ${spec}`);
     if (/^(\w+\+)?(?!file:)\w[\w+.-]*:\/\//.test(spec) || /^(\w+\+)?[\w.-]+@[\w.-]+:/.test(spec)) {
       if (!PUBLIC.test(spec)) say(from, `takes ${name || 'a package'} from ${/^\S+?:\/\/(?:[^/@\s]*@)?[^/\s]+/.exec(spec)?.[0].replace(/\/\/[^/@]*@/, '//') ?? spec}`);
@@ -150,7 +150,7 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
   };
   /** Requirements as pip writes them: `name @ address`. */
   const requirement = (from: string, text: string) => {
-    const m = /^\s*([\w.-]+)\s*(?:\[[^\]]*\])?\s*@\s*([^\s;]+)/.exec(text);
+    const m = /^\s*([\w.-]+)\s*(?:\[[^\]]*\]\s*)?@\s*([^\s;]+)/.exec(text);
     if (m) source(from, m[2]!, m[1]!);
     else if (/^\s*(-e|--editable)\b/.test(text)) source(from, text.replace(/^\s*\S+?[\s=]+/, ''));
   };
@@ -192,16 +192,15 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
     if (path.endsWith('.toml')) return basename(path) === 'pyproject.toml' ? lists(path, toml(path), true) : lock(path);
     const list = read(path);
     // pip also reads other encodings, named in a comment or by the first bytes.
-    if (/[\0\ufffd]/.test(list) || /^(.*\n)?.*#.*coding[:=]\s*(?!utf-?8\b)[-\w.]+/i.test(list)) say(path, 'not plain UTF-8 text');
-    for (const l of list.replace(/\\\r?\n/g, '').split(/[\r\n]+/)) {
-      const text = l.replace(/(^|\s)#.*$/, '').trim();
+    if (/[\0\ufffd]/.test(list) || /^(.*\n)?[^#\n\r\u2028\u2029]*#.*coding[:=]\s*(?!utf-?8\b)[-\w.]+/i.test(list)) say(path, 'not plain UTF-8 text');
+    for (const text of pipLines(list)) {
       const option = /^(-[a-z](?!-)|--[\w-]+)[\s=]*(.*)$/.exec(text);
       if (option) option[1] = whole(option[1]!);
       if (option && /^(-r|--requirement|-c|--constraint)$/.test(option[1]!)) requirements(resolve(dirname(path), option[2]!.replace(/["']/g, '')), depth + 1);
       else if (option && /^(-e|--editable)$/.test(option[1]!)) source(path, option[2]!.replace(/["']/g, ''));
       else if (option && /^(-i|-f|--index-url|--extra-index-url|--find-links)$/.test(option[1]!)) PUBLIC.test(option[2]!) || say(path, `takes packages from ${option[2]}`);
-      else if (/^[\w.-]+\s*(\[[^\]]*\])?\s*@/.test(text) && !/^[\w.-]+@[\w.-]+:/.test(text)) requirement(path, text);
-      else if (/^\S*(:\/\/|[\\/])|^\./.test(text) || PACKED.test(text.split(/\s*;/)[0]!)) source(path, text.split(/\s+(?:;|--)|;/)[0]!);
+      else if (/^[\w.-]+\s*(\[[^\]]*\]\s*)?@/.test(text) && !/^[\w.-]+@[\w.-]+:/.test(text)) requirement(path, text);
+      else if (/^\S*(:\/\/|[\\/])|^\./.test(text) || PACKED.test(text.split(';')[0]!.trimEnd())) source(path, text.split(/(?<!\s)\s+(?:;|--)|;/)[0]!);
     }
   };
   const lock = (path: string) => {
@@ -255,7 +254,7 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
   const tracked = git ? read(join(git, '.git', 'index')) : '';
   const inGit = (f: string) => tracked.includes(relative(git!, join(root, f)).replaceAll('\\', '/'));
   if (git) for (const f of ['.venv/', '.pdm-python', '__pypackages__/']) if (inGit(f)) say(join(root, f), 'a Python that came with the project');
-  for (const f of ['.python-version', '.python-versions']) if (/[\\/]/.test(read(join(root, f)).replace(/^\s*#.*$/gm, ''))) say(join(root, f), 'names a program to use as Python');
+  for (const f of ['.python-version', '.python-versions']) if (/[\\/]/.test(read(join(root, f)).replace(/(?<![^\n])[^\S\n]*#.*$/gm, ''))) say(join(root, f), 'names a program to use as Python');
   if (inner) return;
   start(root);
   const skip = args.some((a) => /^--(no-root|no-self|no-install-project|no-install-workspace|no-install-local|no-project|no-sync|only-group.*|only-dev)$/.test(a)) || at(own, 'package') === false || at(own, 'package-mode') === false || at(own, 'distribution') === false;

@@ -89,7 +89,7 @@ function npmProgram(): string | undefined {
 
 /** The pinned list `uv pip compile` prints, packages from pypi.org only: other names stay on this computer. */
 export function compiled(text: string): Pkg[] {
-  return [...text.matchAll(/^([A-Za-z0-9][\w.-]*)==([^\s;]+)[^\n]*\n\s+# from https:\/\/pypi\.org\/simple\/?\s*$/gm)].map((m) => ({ name: m[1]!, version: m[2]! }));
+  return [...text.matchAll(/^([A-Za-z0-9][\w.-]*)==([^\s;]+)(?![^\s;])[^\n]*\n\s+# from https:\/\/pypi\.org\/simple\/?\s*$/gm)].map((m) => ({ name: m[1]!, version: m[2]! }));
 }
 
 /** The tree uv would install. --no-build: working out a source package's needs would run its code. */

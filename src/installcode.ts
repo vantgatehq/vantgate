@@ -10,6 +10,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { installsIn, type Install, type InstallCode } from './invented.ts';
 import { pythonCode } from './installpython.ts';
 import { allNames, fileAt, fromDisk, MANIFESTS, npmParts, upward, yamlTop } from './listed.ts';
+import { LIMIT_MS, within } from './within.ts';
 
 const SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare', 'dependencies', 'pnpm:devPreinstall'];
 // Of a part of a workspace only these run, and yarn leaves out the last three.
@@ -33,9 +34,11 @@ const line = (s: string) => s.replace(/[\p{C}\s]+/gu, ' ').replace(/\/\/[^/@\s]*
 /** The settings of a .npmrc, as npm reads them: a key may stand in quotes, and a line may end with a return only. */
 function settings(text: string): [string, string][] {
   return text.split(/[\r\n]+/).flatMap((l): [string, string][] => {
-    const m = /^\s*("[^"]*"|'[^']*'|[^=;#\s][^=]*?)\s*(?:\[\]\s*)?=\s*(.*)$/.exec(l);
+    const m = l.includes('=') ? /^\s*("[^"]*"|'[^']*'|[^=;#\s][^=]*)\s*(?:\[\]\s*)?=\s*([^]*)$/.exec(l) : null;
     if (!m) return [];
-    let key = m[1]!.replace(/^'|'$/g, '');
+    let key = m[1]!.trimEnd();
+    if (/.\[\]$/.test(key)) key = key.slice(0, -2).trimEnd();
+    key = key.replace(/^'|'$/g, '');
     try {
       if (key.startsWith('"')) key = String(JSON.parse(key));
     } catch {
@@ -89,12 +92,12 @@ function found({ tool, quiet, names, args, asModule }: Install, base: string): I
   if (tool === 'pnpm' || tool === 'bun') yaml(join(root, 'pnpm-workspace.yaml'), /^(script-?shell|(global-?)?pnpmfile|config-?dependencies|registr(y|ies))$/i);
   if (tool === 'pnpm') {
     for (const d of new Set([root, ...above])) for (const f of ['.pnpmfile.cjs', '.pnpmfile.mjs']) if (fileAt(join(d, f))) say(join(d, f), 'a program that pnpm runs');
-    for (const m of read(join(root, 'pnpm-workspace.yaml')).matchAll(/^\s+\S.*:\s+["']?((?:file|link|portal|git|https?|github)\b[+\w]*:.*)$/gm)) say(join(root, 'pnpm-workspace.yaml'), m[0]);
+    for (const m of read(join(root, 'pnpm-workspace.yaml')).matchAll(/(?=\S)(?<=^[^\S\n]+|^[^\S\n]*\n)\S.*:\s+["']?((?:file|link|portal|git|https?|github)\b[+\w]*:.*)$/gm)) say(join(root, 'pnpm-workspace.yaml'), m[0]);
   }
   if (tool === 'yarn') {
     for (const d of above) {
       yaml(join(d, '.yarnrc.yml'), /^(yarnPath|plugins|npmRegistryServer)$/);
-      for (const m of read(join(d, '.yarnrc')).matchAll(/^(?!\s*#).*(?:\\|yarn-path|registry).*$/gm)) if (!/^\s*"?registry"?:?\s+"?https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\/?"?\s*$/.test(m[0])) say(join(d, '.yarnrc'), m[0]);
+      for (const m of read(join(d, '.yarnrc')).matchAll(/(?<![^\n])(?![^\S\n]*#).*(?:\\|yarn-path|registry).*$/gm)) if (!/^\s*"?registry"?:?\s+"?https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\/?"?\s*$/.test(m[0])) say(join(d, '.yarnrc'), m[0]);
     }
   }
   const off = quiet || (tool !== 'yarn' && [...rc, ...settings(fromDisk(join(home, '.npmrc'))).map(([key, v]) => ({ key, v }))].find((s) => s.key === 'ignore-scripts')?.v === 'true');
@@ -118,7 +121,7 @@ function found({ tool, quiet, names, args, asModule }: Install, base: string): I
     const top = d === root ? yamlTop(read(join(d, 'pnpm-workspace.yaml'))) : undefined;
     const allowed = JSON.stringify([p.allowScripts, p.trustedDependencies, pnpm.onlyBuiltDependencies, pnpm.allowBuilds, top?.get('onlyBuiltDependencies'), top?.get('allowBuilds')]);
     const all = pnpm.dangerouslyAllowAllBuilds || top?.has('dangerouslyAllowAllBuilds');
-    const patched = [p.patchedDependencies, pnpm.patchedDependencies].flatMap((x) => (isObj(x) ? Object.keys(x) : [])).concat([...(top?.get('patchedDependencies') ?? '').matchAll(/^\s+["']?([^"':\s]+)/gm)].map((m) => m[1]!));
+    const patched = [p.patchedDependencies, pnpm.patchedDependencies].flatMap((x) => (isObj(x) ? Object.keys(x) : [])).concat([...(top?.get('patchedDependencies') ?? '').matchAll(/(?=\S)(?<=^[^\S\n]+|^[^\S\n]*\n)["']?([^"':\s]+)/gm)].map((m) => m[1]!));
     if (!off) for (const x of patched) if (all || allowed.includes(x.replace(/(?<=.)@.*$/, ''))) say(file, `${x} is changed by a patch and may run scripts`);
     for (const list of [p.dependencies, p.devDependencies, p.optionalDependencies, p.peerDependencies, p.overrides, p.resolutions, pnpm.overrides, p.catalog, p.catalogs, isObj(p.workspaces) ? [p.workspaces.catalog, p.workspaces.catalogs] : {}]) {
       for (const [name, spec] of leaves(list)) {
@@ -134,15 +137,15 @@ function found({ tool, quiet, names, args, asModule }: Install, base: string): I
   for (const f of ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock']) {
     const text = read(join(root, f)).replaceAll('\\/', '/');
     if (/\\[ux]/.test(text)) say(join(root, f), 'holds hidden letters');
-    for (const m of text.matchAll(/(?:\bresolved["']?\s*:?\s*["']?|\btarball["']?\s*:\s*["']?|(?:\[|resolution["']?:)\s*"[^"]{1,200}?@)((?:git|https?|file|ssh)\b[^"'\s,}]*)/g)) if (!PUBLIC.test(m[1]!)) say(join(root, f), `takes a package from ${/^\S+?:\/\/[^/]+/.exec(m[1]!)?.[0] ?? m[1]}`);
+    for (const m of text.matchAll(/(?:\bresolved["']?\s*(?::\s*)?["']?|\btarball["']?\s*:\s*["']?|(?:\[|resolution["']?:)\s*"[^"]{1,200}?@)((?:git|https?|file|ssh)\b[^"'\s,}]*)/g)) if (!PUBLIC.test(m[1]!)) say(join(root, f), `takes a package from ${/^\S+?:\/\/[^/]+/.exec(m[1]!)?.[0] ?? m[1]}`);
   }
   return end();
 }
 
-/** Files made to break the reading must not stop the question: then it is asked every time. */
+/** Files made to break the reading, or to make it slow, must not stop the question: then it is asked every time. */
 export function installCode(args: unknown, cwd: string | undefined): InstallCode | undefined {
   try {
-    return codeOf(args, cwd);
+    return within(LIMIT_MS, () => codeOf(args, cwd));
   } catch {
     return { key: randomUUID(), what: ['files that Vantgate could not read'] };
   }

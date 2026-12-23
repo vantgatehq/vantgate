@@ -8,14 +8,11 @@ const WORDS = new Map(
     .map((w, i) => [w, i] as const),
 );
 
-/** Whether `words` (12, 15, 18, 21 or 24 of them) are a valid phrase: the last bits are a checksum of the rest. */
-function valid(words: readonly string[]): boolean {
-  let bits = '';
-  for (const w of words) bits += WORDS.get(w)!.toString(2).padStart(11, '0');
+/** Whether the bits of 12, 15, 18, 21 or 24 words are a valid phrase: the last ones are a checksum of the rest. */
+function valid(bits: string): boolean {
   const entropy = (bits.length * 32) / 33;
-  const bytes = Buffer.from(bits.slice(0, entropy).match(/.{8}/g)!.map((b) => parseInt(b, 2)));
-  const sum = [...hash('sha256', bytes, 'buffer')].map((b) => b.toString(2).padStart(8, '0')).join('');
-  return bits.slice(entropy) === sum.slice(0, bits.length - entropy);
+  const bytes = Buffer.from(BigInt(`0b${bits.slice(0, entropy)}`).toString(16).padStart(entropy / 4, '0'), 'hex');
+  return hash('sha256', bytes, 'buffer')[0]!.toString(2).padStart(8, '0').startsWith(bits.slice(entropy));
 }
 
 const RUN = /(?:[a-z]{3,8}[\s,]{1,4}){11}(?:[a-z]{3,8}[\s,]{1,4})*[a-z]{3,8}/g;
@@ -23,13 +20,15 @@ const RUN = /(?:[a-z]{3,8}[\s,]{1,4}){11}(?:[a-z]{3,8}[\s,]{1,4})*[a-z]{3,8}/g;
 /** Whether the text holds a wallet recovery phrase. Ordinary prose fails: all its words must be on the list and the checksum must fit. */
 export function hasSeedPhrase(text: string): boolean {
   if (text.length > 100_000) return false;
+  let tried = 0;
   for (const [run] of text.toLowerCase().matchAll(RUN)) {
-    const w = run.split(/[\s,]+/);
+    const w = run.split(/[\s,]+/).map((x) => WORDS.get(x)?.toString(2).padStart(11, '0'));
     for (let i = 0; i + 12 <= w.length; i++) {
-      if (!WORDS.has(w[i]!)) continue;
-      let n = 1;
-      while (n < 24 && i + n < w.length && WORDS.has(w[i + n]!)) n++;
-      for (const len of [24, 21, 18, 15, 12]) if (len <= n && valid(w.slice(i, i + len))) return true;
+      let n = 0;
+      while (n < 24 && w[i + n] !== undefined) n++;
+      // One in 16 of the runs of 12 words fits by chance, so a text with this many that do not was made to keep this busy.
+      if (n >= 12 && ++tried > 1000) return true;
+      for (const len of [24, 21, 18, 15, 12]) if (len <= n && valid(w.slice(i, i + len).join(''))) return true;
     }
   }
   return false;
