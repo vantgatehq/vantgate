@@ -132,21 +132,22 @@ if (sub === 'hook') {
   for await (const c of process.stdin) if ((size += c.length) <= 32e6) parts.push(c);
   const text = Buffer.concat(parts).toString();
   const dir = defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env });
-  let prompt: unknown;
+  const { hookAnswer, typed } = await import('./hook.ts');
+  let prompt = false;
   let ran = false;
   try {
     const input = JSON.parse(text);
-    if (input?.hook_event_name === 'UserPromptSubmit') prompt = input.prompt ?? '';
+    if (input?.hook_event_name === 'UserPromptSubmit') prompt = true;
     ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
     // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
     if (ran && input.is_interrupt !== true) openAsked(dir, input)?.ran();
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
-    if (typeof prompt === 'string') openAddressMemory(dir, 0).trust?.(prompt);
+    const own = prompt ? typed(input) : undefined;
+    if (own) openAddressMemory(dir, 0).trust?.(own);
   } catch {
     // an address not remembered is asked about; a call that cannot be read is answered below
   }
-  const { hookAnswer } = await import('./hook.ts');
-  const out = prompt === undefined && !ran ? await hookAnswer(text, undefined, dir) : undefined;
+  const out = !prompt && !ran ? await hookAnswer(text, undefined, dir) : undefined;
   // Half an answer would let the call go on, so exit only when all of it is written.
   await new Promise<void>((done) => process.stdout.write(out ? JSON.stringify(out) + '\n' : '', () => done()));
   process.exit(0);

@@ -4,10 +4,11 @@
 // Prints the hook's JSON answer, or nothing to let the call go on. Claude Code lets a call go on when a hook fails or
 // takes too long, so whatever goes wrong here is answered with a question to the user.
 
+import { join } from 'node:path';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { installCode } from './installcode.ts';
 import { runs, type Fact, type Wanted } from './invented.ts';
-import { allNames, askRegistries, keyOf, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
+import { allNames, askRegistries, fileAt, fromDisk, keyOf, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
 import { netFetch } from './netproxy.ts';
 import { leaks } from './outgoing.ts';
 import { runsNewSender, warnedSince } from './warned.ts';
@@ -46,6 +47,24 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   if (i.turn_id === undefined) return answer('ask', why.join(' '));
   // Codex, whose hook input has a turn_id, runs the command when a hook answers "ask" (seen in 0.179.0), so there it is refused.
   return answer('deny', `${why.join(' ')} The user can run the command in their own terminal.${newCode?.what.some((w) => /package\.json: \S+ runs /.test(w)) ? ' With --ignore-scripts no script runs.' : ''}`);
+}
+
+/**
+ * The text of a UserPromptSubmit when the user typed it. Claude Code (seen in 2.1.357) sends that event for texts of the AI too, with nothing in it that
+ * says so: a finished background task, whose name the AI wrote, comes in tags; a prompt the AI scheduled looks just like a typed one,
+ * but the call that scheduled it is in the transcript, or in the project's scheduled_tasks.json. In doubt it is not the user's.
+ */
+export function typed(input: { prompt?: unknown; transcript_path?: unknown; cwd?: unknown }): string | undefined {
+  const { prompt, transcript_path: path, cwd } = input;
+  if (typeof prompt !== 'string' || /<\/?[a-z][\w-]*[\s>]/i.test(prompt)) return undefined;
+  const transcript = typeof path === 'string' ? fromDisk(path) : '';
+  if (typeof path === 'string' && !transcript && fileAt(path)) return undefined; // too large, or not readable
+  for (const text of [transcript, typeof cwd === 'string' ? fromDisk(join(cwd, '.claude/scheduled_tasks.json')) : ''])
+    for (const [, written] of text.matchAll(/"prompt"\s*:\s*("(?:[^"\\]|\\.)*")/g)) {
+      const own = (JSON.parse(written!) as string).trim();
+      if (own && prompt.includes(own)) return undefined;
+    }
+  return prompt;
 }
 
 const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir === undefined ? 0 : warnedSince(dir));
