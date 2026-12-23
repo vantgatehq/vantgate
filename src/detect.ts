@@ -203,24 +203,65 @@ const CONFUSABLES: Record<string, string> = {
   α: 'a', ε: 'e', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p', τ: 't', υ: 'u', χ: 'x', Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',
 };
 const CONFUSABLE_RE = new RegExp(`[${Object.keys(CONFUSABLES).join('')}]`, 'g');
-const MAX_DECODE = 1 << 16;
+// Ways to write a letter that a model reads as easily as the letter itself, where the rules would see something else: markup
+// inside a sentence, HTML character references, escapes of program text (a page or file inside JSON is full of them),
+// percent-encoding and quoted-printable. All in one pattern, so that mixing them does not help.
+// shortcut: compressed text is not unpacked (a model cannot read it either), nor letters turned round or shifted (rot13).
+const CODED = /<[a-z!/][^<>]*>|&(?:amp;)*(?:#x[\da-f]{1,8}|#\d{1,8}|nbsp|lt|gt|quot|apos|shy|zwn?j|zerowidthspace|nobreak);?|(?<!\\)\\+(?:u[\da-f]{4}|u\{[\da-f]{1,6}\}|x[\da-f]{2}|[nrt])|(?:%[\da-f]{2})+|(?:=[\da-f]{2})+|=\r?\n/gi;
+const BLOCK_TAG = /^<\/?(?:p|div|br|hr|li|[uod]l|d[td]|t[rdh]|table|h\d|pre|section|article|header|footer|nav|main|title|option|script|style)\b/i;
+const NAMED: Record<string, string> = { nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'" };
+function letter(c: string): string {
+  if (c[0] === '<') return BLOCK_TAG.test(c) ? '\n' : '';
+  if (c[0] === '%') return Buffer.from(c.replaceAll('%', ''), 'hex').toString('utf8');
+  if (c[0] === '=') return c.toUpperCase() === c ? Buffer.from(c.replace(/=|\s/g, ''), 'hex').toString('utf8') : c;
+  const code = /(?:#x|\\u\{?|\\x)([\da-f]+)/i.exec(c)?.[1];
+  const n = code ? parseInt(code, 16) : c[0] === '&' ? parseInt(/#(\d+)/.exec(c)?.[1] ?? '', 10) : NaN;
+  // A character that does not show is no secret once it is written out as a code: programs and pages do that all the time.
+  if (n >= 0) return String.fromCodePoint(Math.min(n, 0x10ffff)).replace(HIDDEN, '');
+  return c[0] === '&' ? NAMED[/(\w+);?$/.exec(c)![1]!.toLowerCase()] ?? '' : '\n';
+}
 
-function decoded(s: string): string[] {
-  const out: string[] = [];
-  for (const m of s.matchAll(/[A-Za-z0-9+/_-]{24}[A-Za-z0-9+/_-]*={0,2}/g)) {
-    if (m[0].length > MAX_DECODE) continue;
-    const text = Buffer.from(m[0], 'base64').toString('utf8');
-    // Only text: images and other binary data decode to control bytes and replacement characters.
-    if (text.length >= 12 && !/[\u0000-\u0008\u000E-\u001F\uFFFD]/.test(text)) out.push(text);
-  }
-  if (/%[0-9a-f]{2}/i.test(s)) {
-    try {
-      out.push(decodeURIComponent(s));
-    } catch {
-      // not valid percent-encoding
+const AROUND = 400; // a rule reaches 100 to 300 characters,
+const AROUND_ROLE = 8_000; // but for the one about role tags, which looks for the end of what stands in them
+const ROLE = /<\s{0,4}\/?\s{0,4}(?:system|assistant|important|instruction)/i;
+/** The text with those letters written out, only where there are any, with what stands around them. */
+function* spelledOut(s: string): Generator<string> {
+  let out = '';
+  let from = 0;
+  let to = 0; // `out` holds s from `from` to `to`
+  let around = AROUND;
+  let tail = ''; // the last of `out`: cutting it from `out` itself would copy all of it each time
+  let inTags = ''; // what attributes and comments say (alt="&#73;gnore …"), apart from the text around the tag
+  for (const m of s.matchAll(CODED)) {
+    const read = letter(m[0]);
+    if (read === m[0]) continue;
+    if (m[0][0] === '<') {
+      const inside = m[0].slice(1, -1);
+      const said = inside.replace(CODED, letter);
+      if (said !== inside) inTags += `${said}\n`;
     }
+    const end = m.index + m[0].length;
+    if (out && m.index > to + 2 * around) {
+      yield out + s.slice(to, to + around);
+      out = '';
+      around = AROUND;
+    }
+    if (around === AROUND && ROLE.test(tail + s.slice(Math.max(to, m.index - 20), m.index) + read + s.slice(end, end + 20))) around = AROUND_ROLE;
+    if (!out) from = to = Math.max(to, m.index - around);
+    out += s.slice(to, m.index) + read;
+    tail = (tail + s.slice(Math.max(to, m.index - 20), m.index) + read).slice(-20);
+    to = end;
   }
-  return out;
+  if (to > from) yield out + s.slice(to, to + around);
+  if (inTags) yield inTags;
+}
+
+function* decoded(s: string): Generator<string> {
+  yield* spelledOut(s);
+  for (const [re, as] of [[/[A-Za-z0-9+/_-]{24}[A-Za-z0-9+/_-]*(?:\r?\n[A-Za-z0-9+/_-]{4}[A-Za-z0-9+/_-]*)*/g, 'base64'], [/\b(?:[\da-f]{2}[ :]?){20}(?:[\da-f]{2}[ :]?)*/gi, 'hex']] as const)
+    for (const m of s.matchAll(re))
+      // Only text: images and other binary data decode to control bytes and replacement characters. UTF-16 has a zero in every letter.
+      for (const [text] of Buffer.from(m[0].replace(/[\s:]/g, ''), as).toString('utf8').replace(/[\u0000-\u0008\u000E-\u001F]/g, '').matchAll(/[^\uFFFD]{12}[^\uFFFD]*/g)) yield text;
 }
 
 /** The text without invisible characters and with look-alike letters replaced by the ones they imitate. */
@@ -229,7 +270,8 @@ const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f
 export const visible = (s: string) => s.replace(HIDDEN, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 
 // The two ligatures that NFKC writes out as whole phrases, up to 18 letters each, would make a long text many times longer.
-export const unmasked = (s: string) => s.replace(/[\ufdfa\ufdfb]/g, ' ').normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
+const ASCII = /^[\t\n\r\x20-\x7e]*$/;
+export const unmasked = (s: string) => ASCII.test(s) ? s : s.replace(/[\ufdfa\ufdfb]/g, ' ').normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
 
 /** The text in the shapes the rules should see. Exported for tests. */
 const join = (plain: string) =>
@@ -237,11 +279,37 @@ const join = (plain: string) =>
     .replace(/(\p{L})[-‐‑·.](?=\p{L})/gu, '$1')
     .replace(/\b(?:\p{L} {1,2}){3}(?:\p{L} {1,2})*\p{L}\b/gu, (run) => run.replace(/ {2}/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' '));
 
-export function views(s: string, depth = 0): string[] {
+// Most hyphens and dots between letters are ordinary (well-known, example.com). Joining a word matters only when that spells
+// something a rule names: five letters across the join, or the whole of a shorter word, are looked up among those of the rules (ig-nore: "ignor").
+// shortcut: in a text over 128 KB, a rule of a pack that spells its words as sets of letters ([a-z]) does not see them joined.
+const lettersOf = new WeakMap<readonly Rule[], Set<string>>();
+function ruleLetters(rules: readonly Rule[]): Set<string> {
+  let set = lettersOf.get(rules);
+  if (!set) {
+    lettersOf.set(rules, (set = new Set()));
+    for (const { re, then } of rules)
+      for (const [word] of `${re.source} ${then?.source ?? ''}`.replace(/\\[pPu]\{[^}]*\}|\\[a-z]/gi, ' ').replace(/\[(\w)\w\]/g, '$1').toLowerCase().matchAll(/\p{L}{3}\p{L}*/gu))
+        for (let i = 0; i + 3 <= word.length; i++) set.add(word.slice(i, i + 3)).add(word.slice(i, i + 4)).add(word.slice(i, i + 5));
+  }
+  return set;
+}
+/** Where the text has letters set apart that may spell a word of the rules, or are not Latin. */
+function* splitWords(s: string, sets: Set<string>[]): Generator<number> {
+  for (const m of s.matchAll(/\p{L}[-‐‑·.](?=\p{L})|\b(?:\p{L} {1,2}){3}\p{L}\b/gu)) {
+    // Up to four letters on each side of the join, other joins among them left out.
+    const at = m.index + m[0].length;
+    const left = /(?:\p{L}[-‐‑·.]?){1,4}$/u.exec(s.slice(Math.max(0, at - 8), at))?.[0].replace(/[-‐‑·.]/g, '').toLowerCase() ?? '';
+    const word = left + (/^(?:\p{L}[-‐‑·.]?){1,4}/u.exec(s.slice(at, at + 8))?.[0].replace(/[-‐‑·.]/g, '').toLowerCase() ?? '');
+    if (m[0].includes(' ') || /[^\u0000-\u024f]/.test(word)) yield m.index;
+    else for (let i = 0; i < left.length && (!i || i + 5 <= word.length); i++) if (sets.some((x) => x.has(word.slice(i, i + 5)))) { yield m.index; break; }
+  }
+}
+
+export function views(s: string, depth = 0, sets?: Set<string>[]): string[] {
   const plain = unmasked(s);
-  const joined = join(plain);
+  const joined = sets && splitWords(plain, sets).next().done ? plain : join(plain);
   const out = new Set([s, plain, joined]);
-  if (depth < 2) for (const d of decoded(plain)) for (const v of views(d, depth + 1)) out.add(v);
+  if (depth < 2) for (const d of decoded(plain)) for (const v of views(d, depth + 1, sets)) out.add(v);
   return [...out];
 }
 
@@ -282,7 +350,7 @@ function loosen(re: RegExp, flags: string): RegExp | null {
 }
 
 /** Whether the rule matches; undefined when `until` came first. A long text is read a window at a time, to look at the clock in between. */
-function matches({ re, then, aboutTool }: Rule, s: string, until: number, own?: string, from = 0, to = Infinity): boolean | undefined {
+function matches({ id, re, then, aboutTool }: Rule, s: string, until: number, own?: string, from = 0, to = Infinity): boolean | undefined {
   let g = globals.get(re);
   if (!g) globals.set(re, (g = new RegExp(re.source, re.flags.replace('g', '') + 'g')));
   for (let start = from; ; start += WINDOW - OVERLAP) {
@@ -291,7 +359,7 @@ function matches({ re, then, aboutTool }: Rule, s: string, until: number, own?: 
     const last = re.multiline || start + WINDOW >= s.length;
     const text = last ? s : s.slice(0, start + WINDOW);
     let loose = looser.get(re);
-    if (loose === undefined) looser.set(re, (loose = loosen(re, g.flags)));
+    if (loose === undefined) looser.set(re, (loose = id.endsWith('-ko') ? /[가-힣]/g : loosen(re, g.flags))); // no Korean rule matches without Hangul
     if (loose) {
       loose.lastIndex = start;
       if (!loose.test(text)) {
@@ -309,40 +377,51 @@ function matches({ re, then, aboutTool }: Rule, s: string, until: number, own?: 
 }
 
 type Piece = [text: string, from?: number, to?: number, lines?: boolean];
-const BLOCK = OVERLAP >> 2;
-const NEAR = OVERLAP / BLOCK; // blocks that are as long as a rule reaches
+
+/** The text around the places `at` (in order), as `shape` changes it. A match counts where it starts within reach of such a place, and as much again is there on each side for a rule to look at. */
+function* around(s: string, at: readonly number[], shape = (t: string) => t): Generator<Piece> {
+  let reach = AROUND; // the larger one from the first role tag on, so that wide stretches are not read many times over
+  for (let i = 0, j = 0; i < at.length; i = j + 1) {
+    const part = (from: number, to: number) => shape(s.slice(Math.max(0, from), Math.max(0, to)));
+    let text = '';
+    for (j = i; ; ) {
+      while (j + 1 < at.length && at[j + 1]! - at[j]! < 4 * reach) j++;
+      text = part(at[i]! - 2 * reach, at[j]! + 2 * reach);
+      if (reach === AROUND_ROLE || !ROLE.test(text)) break;
+      reach = AROUND_ROLE;
+    }
+    yield [text, part(at[i]! - 2 * reach, at[i]! - reach).length, part(at[i]! - 2 * reach, at[j]! + reach).length];
+  }
+}
 
 /**
- * What views gives for a long text, without reading nearly the same text twice: of the text with look-alike and unseen
- * characters replaced, only the blocks where that changed something. Each such stretch comes with the text around it: a
- * match counts where it starts within OVERLAP of the stretch, and OVERLAP more is there on each side for a rule to look
- * at. A rule reaches less than OVERLAP, so it finds there what it would find in the whole text.
- * A rule about whole lines reaches as far as the line does, so it gets the whole of the replaced text instead (`lines`).
+ * What views gives for a long text, without reading nearly the same text twice: of each other shape, only what stands around the places
+ * where it differs. A rule about whole lines reaches as far as the line does, so it gets the whole of that shape instead (`lines`).
  */
-function pieces(s: string): Piece[] {
-  const blocks: string[] = [];
-  for (let at = 0; at < s.length; at += blocks.at(-1)!.length) {
-    // Cut between two ASCII characters: nothing is replaced together with its neighbour across such a place.
-    let cut = at + BLOCK;
-    while (cut < s.length && (s.charCodeAt(cut - 1) > 127 || s.charCodeAt(cut) > 127)) cut++;
-    blocks.push(s.slice(at, cut));
-  }
-  const plain = blocks.map(unmasked);
-  const out: Piece[] = [[s]];
-  const size = (a: number, b: number) => plain.slice(Math.max(0, a), Math.max(0, b)).reduce((n, x) => n + x.length, 0);
-  for (let i = 0; i < blocks.length; i++) {
-    if (plain[i] === blocks[i]) continue;
-    let j = i;
-    while (j + 1 < blocks.length && plain.slice(j + 1, j + 1 + 4 * NEAR).some((b, k) => b !== blocks[j + 1 + k])) j++; // stretches whose surroundings would overlap are one
-    out.push([plain.slice(Math.max(0, i - 2 * NEAR), j + 1 + 2 * NEAR).join(''), size(i - 2 * NEAR, i - NEAR), size(i - 2 * NEAR, j + 1 + NEAR)]);
-    i = j;
-  }
-  const all = plain.join('');
-  if (all !== s) out.push([all, undefined, undefined, true]);
-  const joined = join(all);
-  if (joined !== all) out.push([joined]);
-  for (const d of decoded(all)) for (const v of views(d, 1)) out.push([v]);
-  return out;
+function* pieces(s: string, sets: Set<string>[], depth = 0): Generator<Piece> {
+  // Encoded data has no words, and what it says is read below; the rules of a pack get it as it is.
+  yield [sets[1]!.size ? s : s.replace(/[A-Za-z0-9+/]{2048}[A-Za-z0-9+/]*/g, (run) => run.slice(0, 1000) + run.slice(-1000))];
+  let all = '';
+  const changed: number[] = [];
+  let done = 0;
+  // Characters are replaced alone or together with the letter in front of them, never across two others of ASCII.
+  if (!ASCII.test(s))
+    for (const m of s.matchAll(/[^\n]?[^\x00-\x7f]+/g)) {
+      const plain = unmasked(m[0]);
+      if (plain === m[0]) continue;
+      all += s.slice(done, m.index);
+      changed.push(all.length);
+      all += plain;
+      done = m.index + m[0].length;
+      if (plain.length > AROUND) for (let k = AROUND; k <= plain.length; k += AROUND) changed.push(changed.at(-1)! + AROUND);
+    }
+  all += s.slice(done);
+  yield* around(all, changed);
+  if (all !== s) yield [all, undefined, undefined, true];
+  const split = [...splitWords(all, sets)];
+  yield* around(all, split, join);
+  if (split.length) yield [join(all), undefined, undefined, true];
+  if (depth < 2) for (const d of decoded(all)) yield* pieces(d, sets, depth + 1);
 }
 
 /** Returns the ids of the rules matched by any string inside `value`; TOO_SLOW is among them when `until` (performance.now()) came first. */
@@ -350,11 +429,12 @@ export function scan(value: unknown, kind: 'definition' | 'result', extra: reado
   const hits = new Set<string>();
   const rules = [...RULES, ...extra].filter((r) => kind === 'definition' || !r.definitionOnly);
   const own = kind === 'definition' && value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string' ? (value as { name: string }).name : undefined;
+  const sets = [ruleLetters(RULES), ruleLetters(extra)];
   const seen = new Set<string>(); // a server may give its answer twice, as text and as structured content
   for (const s of strings(value)) {
     if (seen.has(s)) continue;
     seen.add(s);
-    for (const [v, from, to, lines] of s.length < 8 * OVERLAP ? views(s).map((v): Piece => [v]) : pieces(s))
+    for (const [v, from, to, lines] of s.length < 8 * OVERLAP ? views(s).map((v): Piece => [v]) : pieces(s, sets))
       for (const rule of rules) {
         if (hits.has(rule.id) || (rule.re.multiline ? from !== undefined : lines)) continue;
         const hit = matches(rule, v, until, own, from, to);

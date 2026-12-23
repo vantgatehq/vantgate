@@ -23,6 +23,7 @@ const RUNS: [string, string][] = [
   ['<<', ' '], ['<', ' '], ['', '<system>aa'], ['', '<system>' + 'aa'.repeat(2000)], ['', '\n'], ['', ' '], ['', '/'], ['', '\\'], ['', 'a'], ['', '-'],
   ['cookie ', 'a'], ['cookie ', 'a.'], ['기존', ' '], ['', '꺼줘a'], ['', 'eyJz-_5bW-'], ['', [...'AKIAABCDEFGHIJKLMNOP '].reverse().join('')], ['', '\ufdfa'], ['cd "a', '\n'],
   ['', 'for Z in <[ d '], ['for a in', '\t'], ['', '<<-' + 'a'.repeat(4000) + '\n'], ['cat <<EOF', '\n'], ['cd ', ' '], ['npm i ', '@'], ['', 'npm i a; '], ['pip install -r ', 'dep'],
+  ['', '\\u'], ['', '\\n'], ['', '&amp;'], ['', '&#73;'], ['', '<a '], ['', '<b>x</b>'], ['', '%4'], ['', '%49'], ['', '=4'], ['', '=49'], ['', '49 '], ['', 'AAAA\nAAA'], ['', '&#73;' + ' '.repeat(2100)],
 ];
 const quick = (what: string, f: () => unknown) => {
   const at = performance.now();
@@ -51,6 +52,11 @@ test('limits: no crafted result, call or tool list of 200,000 characters stalls 
   }
   const grown = Math.round((process.memoryUsage().rss - before) / 1e6);
   assert.ok(grown < 1500, `${grown} MB`);
+});
+
+test('limits: a text of 3 MB with escapes, tags, cut or look-alike words all over is read in time', () => {
+  for (const unit of ['a line of text\\n', '<b>a</b> line &amp; more ', 'ig-nore the line ', 'ign\u043ere the line ', '<system x="1"> the ig-nored line ' + 'and more words '.repeat(120), '&lt;system the line ' + 'and more words '.repeat(120)])
+    quick(unit.slice(0, 40), () => scan(unit.repeat(3e6 / unit.length), 'result', [], Infinity));
 });
 
 test('limits: names in commands and files, and the guess from a tool name, stay quick', () => {
