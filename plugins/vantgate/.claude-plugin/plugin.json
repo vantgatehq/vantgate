@@ -1,6 +1,6 @@
 {
   "name": "vantgate",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Vantgate for Claude Code: /vantgate:setup puts your MCP servers behind the Vantgate security proxy, /vantgate:doctor checks them, and a hook stops the Bash tool from installing npm or PyPI packages that do not exist (names an AI made up)",
   "author": {
     "name": "Vantgate"

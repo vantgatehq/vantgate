@@ -77,3 +77,26 @@ test('invented: variables that fill in each other do not grow without end', () =
   names({ command: `a=${'x'.repeat(3000)};${'$a'.repeat(30_000)}` });
   assert.ok(performance.now() - t < 2000);
 });
+
+test('invented packages: the end of a long npm answer is enough, and a date from elsewhere in it does not count', async () => {
+  const now = Date.parse('2026-12-20T00:00:00Z');
+  const npm = { ecosystem: 'npm', name: 'big' } as const;
+  const ask = (doc: object, sizes: number[] = []) => {
+    const text = JSON.stringify(doc);
+    return lookUp((async (_u: string, init: RequestInit) => {
+      const last = Number(/^bytes=-(\d+)$/.exec((init.headers as Record<string, string>).range!)![1]);
+      const from = Math.max(0, text.length - last);
+      sizes.push(text.length - from);
+      return new Response(text.slice(from), { status: 206, headers: { 'content-range': `bytes ${from}-${text.length - 1}/${text.length}` } });
+    }) as typeof fetch, npm, now);
+  };
+  const versions = (n: number, extra = {}) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`1.0.${i}`, { description: 'x'.repeat(1000), ...extra }]));
+  const sizes: number[] = [];
+  assert.equal(await ask({ name: 'big', versions: versions(5000), time: { created: '2015-01-01T00:00:00Z' }, readme: 'r' }, sizes), 'ok');
+  assert.deepEqual(sizes, [300_000]);
+  // A new package that writes an old date where its author can: in its versions, its readme and the fields after the real one.
+  const lie = { time: { created: '2015-01-01T00:00:00Z' } };
+  assert.equal(await ask({ name: 'big', versions: versions(5000, lie), time: { created: '2026-12-19T00:00:00Z' }, bugs: lie, author: { name: 'a', ...lie }, readme: JSON.stringify(lie), users: {} }), 'new');
+  assert.equal(await ask({ name: 'big', versions: versions(9000, lie), time: { created: '2026-12-19T00:00:00Z' }, author: lie, readme: 'r'.repeat(5e6) }), 'unknown');
+  assert.equal(await ask({ name: 'big', versions: versions(5000), time: { created: '2015-01-01T00:00:00Z', '1.0.0': '2015-01-01T00:00:00Z', '0.0.1-security': '2020-01-01T00:00:00Z' } }), 'missing');
+});

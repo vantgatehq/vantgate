@@ -224,7 +224,7 @@ test('decoy keys: a call that carries one is refused, whatever onRiskyCall says'
 });
 
 test('invented packages: a name the registry does not know is refused, a new one is asked about', () => {
-  const facts: Record<string, string> = { 'npm:express-jwt-auth': 'missing', 'npm:@acme/ui': 'missing', 'PyPI:flask-gpt': 'new', 'npm:lodash': 'ok' };
+  const facts: Record<string, string> = { 'npm:express-jwt-auth': 'missing', 'npm:@acme/ui': 'missing', 'PyPI:flask-gpt': 'new', 'npm:lodash': 'ok', 'npm:nobody-knows': 'unknown' };
   const packages = { get: (w: { ecosystem: string; name: string }) => facts[`${w.ecosystem}:${w.name}`] as never };
   const run = (policy: string, command: string) => {
     const { gate, log } = setup(`default: allow\n${policy}`, undefined, { packages, localAsk: true });
@@ -235,7 +235,11 @@ test('invented packages: a name the registry does not know is refused, a new one
   assert.equal(run('', 'npm install @acme/ui').out, 'ask', 'a scoped name may be on a private registry');
   assert.equal(run('', 'pip install flask-gpt').out, 'ask');
   assert.equal(run('', 'npm install lodash').out, 'pass');
-  assert.equal(run('', 'npm install not-looked-up').out, 'pass', 'no answer from the registry is not a refusal');
+  assert.equal(run('', 'npm install not-looked-up').out, 'pass', 'a name for a registry of the project itself has no entry');
+  assert.equal(run('', 'npm install nobody-knows').out, 'ask', 'no answer from the registry');
+  assert.match(run('onRiskyCall: block\n', 'npm install nobody-knows').out, /could not be looked up/);
+  assert.equal(run('onRiskyCall: warn\n', 'npm install nobody-knows').out, 'pass');
+  assert.match(run('', 'npm install nobody-knows express-jwt-auth').out, /registry does not know/);
   assert.match(run('onRiskyCall: block\n', 'pip install flask-gpt').out, /less than 30 days/);
   const warned = run('onRiskyCall: warn\n', 'pip install flask-gpt');
   assert.equal(warned.out, 'pass');

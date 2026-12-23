@@ -54,10 +54,14 @@ export const request = async (url: URL, init?: RequestInit, lookup?: unknown): P
 export const netFetch = (async (input: string | URL, init: RequestInit = {}) => {
   let url = new URL(input);
   if (!proxyFor(url)) return fetch(url, init);
+  // As the built-in one does: some answers of the registries are ten times smaller this way. A part of a document cannot be unpacked by itself.
+  const h = new Headers(init.headers);
+  if (!h.has('range')) h.set('accept-encoding', 'gzip');
+  init = { ...init, headers: Object.fromEntries(h) };
   for (let hops = 0; hops < 6; hops++) {
     const res = await request(url, init);
     const to = res.status >= 300 && res.status < 400 && res.headers.get('location');
-    if (!to) return res;
+    if (!to) return res.body && res.headers.get('content-encoding') === 'gzip' ? new Response(res.body.pipeThrough(new DecompressionStream('gzip')), { status: res.status }) : res;
     void res.body?.cancel().catch(() => {});
     url = new URL(to, url);
     if (init.redirect === 'error' || url.protocol !== 'https:') break;

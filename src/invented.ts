@@ -9,6 +9,8 @@ export type Fact = 'missing' | 'new' | 'ok' | 'unknown';
 export interface Wanted {
   ecosystem: Ecosystem;
   name: string;
+  /** The folders the command went into first (cd x && npm i y). */
+  dir?: string[];
 }
 
 const NPM_NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
@@ -166,7 +168,7 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; wri
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;
       lists.push(...listsIn(part, dir));
-      for (const w of namesIn(part.trim())) if ((w.ecosystem === 'npm' ? NPM_NAME : PY_NAME).test(w.name) && !/\.(tgz|tar\.gz|whl|zip)$/i.test(w.name)) out.set(`${w.ecosystem}:${w.name.toLowerCase()}`, w);
+      for (const w of namesIn(part.trim())) if ((w.ecosystem === 'npm' ? NPM_NAME : PY_NAME).test(w.name) && !/\.(tgz|tar\.gz|whl|zip)$/i.test(w.name)) out.set(`${w.ecosystem}:${w.name.toLowerCase()}:${dir.join('/')}`, dir.length ? { ...w, dir } : w);
       // bash -c "npm i x", cmd /c "...", eval "...", ssh host "...": a command inside quotes.
       if (depth < 3 && !/^\s*findstr\b/i.test(part)) for (const q of part.matchAll(/(?:\s-\w*c|\s\/[ck]|\s-command|\s--run|<<<|\b(?:eval|iex|invoke-expression)|\btrap|\bconcurrently|\bssh\s[^"']{0,200}?)\s+(?:"([^"]*)"|'([^']*)')/gi)) read(q[1] ?? q[2]!, depth + 1);
     }
@@ -192,16 +194,40 @@ const asLine = (words: string[]) => words.map((w) => (!/[\s;&|<>()]/.test(w) ? w
 
 const DAYS_30 = 30 * 864e5;
 
+/**
+ * The end of npm's document about a package, as the document: `time` and what comes after it. The whole one is 31 MB for `next`, which many
+ * connections do not carry in time. Only a `time` of the document itself can be read this way: one inside a version or an author has more
+ * closing brackets after it than JSON allows here.
+ */
+export function npmTail(text: string): Record<string, unknown> | undefined {
+  for (let i = text.lastIndexOf('"time":{'), n = 0; i >= 0 && n < 20; i = i ? text.lastIndexOf('"time":{', i - 1) : -1, n++) {
+    try {
+      return JSON.parse(`{${text.slice(i)}`);
+    } catch {
+      // not the document's own
+    }
+  }
+  return undefined;
+}
+
 /** What the registry says of one name. */
 export async function lookUp(doFetch: typeof fetch, { ecosystem, name }: Wanted, now = Date.now(), timeoutMs = 5000): Promise<Fact> {
-  const url = ecosystem === 'npm' ? `https://registry.npmjs.org/${name.replace('/', '%2F')}` : ecosystem === 'crates.io' ? `https://crates.io/api/v1/crates/${encodeURIComponent(name)}` : `https://pypi.org/pypi/${encodeURIComponent(name)}/json`;
+  const url = ecosystem === 'npm' ? `https://registry.npmjs.org/${name.replace('/', '%2F')}` : ecosystem === 'crates.io' ? `https://crates.io/api/v1/crates/${encodeURIComponent(name)}?include=` : `https://pypi.org/pypi/${encodeURIComponent(name)}/json`;
   try {
-    const r = await doFetch(url, { headers: { accept: 'application/json', 'user-agent': 'vantgate' }, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
-    if (r.status === 404) return 'missing';
-    if (!r.ok) return 'unknown';
-    const body = (await r.json()) as Record<string, unknown>;
+    const signal = AbortSignal.timeout(timeoutMs);
+    let body: Record<string, unknown> | undefined;
+    // A package with thousands of versions has its dates further from the end.
+    for (const last of ecosystem === 'npm' ? [300_000, 3_000_000] : [0]) {
+      const r = await doFetch(url, { headers: { accept: 'application/json', 'user-agent': 'vantgate', ...(last && { range: `bytes=-${last}` }) }, redirect: 'follow', signal });
+      if (r.status === 404) return 'missing';
+      if (!r.ok) return 'unknown';
+      body = r.status === 206 && !/^bytes 0-/.test(r.headers.get('content-range') ?? '') ? npmTail(await r.text()) : ((await r.json()) as Record<string, unknown>);
+      if (body) break;
+    }
+    if (!body) return 'unknown';
     // npm keeps an empty package under names it took down or that are often made up ("security holding package").
-    if (ecosystem === 'npm' && /-security(\.\d+)?$/.test(String((body['dist-tags'] as Record<string, unknown> | undefined)?.latest ?? ''))) return 'missing';
+    // The end of a long document has no dist-tags; there the newest release is the last date.
+    if (ecosystem === 'npm' && /-security(\.\d+)?$/.test(String((body['dist-tags'] as Record<string, unknown> | undefined)?.latest ?? Object.keys(body.time ?? {}).at(-1) ?? ''))) return 'missing';
     let first: number;
     if (ecosystem === 'npm') {
       const time = body.time as Record<string, string> | undefined;

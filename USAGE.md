@@ -150,7 +150,7 @@ permissions:
   security-events: write
 steps:
   - uses: actions/checkout@v4
-  - uses: vantgatehq/vantgate@v0.1.12
+  - uses: vantgatehq/vantgate@v0.1.13
 ```
 
 To show the result in your README, use the status badge of that workflow (`https://github.com/<owner>/<repo>/actions/workflows/<file>.yml/badge.svg`). For a badge that also says what was found and when, the Action's output `badge` is a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file (`vantgate audit --badge` prints the same); publish it somewhere public, such as GitHub Pages, and point shields.io at it.
@@ -186,14 +186,14 @@ Claude Code's Bash tool (PowerShell on Windows) does not go through an MCP serve
 /plugin install vantgate --marketplace vantgatehq/vantgate
 ```
 
-After the next release the same plugin also sets Vantgate up from inside Claude Code:
+From 0.1.13 the same plugin also sets Vantgate up from inside Claude Code:
 
 - `/vantgate:setup` shows which servers `vantgate setup` would put behind Vantgate, asks you, then installs the command and writes. `/vantgate:setup undo` takes it out again. Only you can start it; Claude cannot run it on its own.
 - `/vantgate:doctor` runs `vantgate doctor` and `vantgate activity` and sums them up.
 
 Restart Claude Code after setup. MCP servers that come with another plugin are not in your config files, so setup does not reach them. The hook does not ask about `vantgate` itself.
 
-After the next release a check that fails no longer lets the command run. When the registry or npm cannot be reached, the check takes longer than 45 seconds, or its input or answer cannot be read, Claude Code asks you and says why; in `claude -p`, where nobody can be asked, the command is stopped. Without a network that means a question for every command that installs something; other commands never need Vantgate. From Claude Code 2.1.295 a hook that cannot start at all (no `node`) stops every shell command: install Node or turn the plugin off. An older Claude Code lets the command run then.
+From 0.1.13 a check that fails no longer lets the command run. When the registry or npm cannot be reached, the check takes longer than 45 seconds, or its input or answer cannot be read, Claude Code asks you and says why; in `claude -p`, where nobody can be asked, the command is stopped. Without a network that means a question for every command that installs something; other commands never need Vantgate. From Claude Code 2.1.295 a hook that cannot start at all (no `node`) stops every shell command: install Node or turn the plugin off. An older Claude Code lets the command run then.
 
 Codex runs the same hook. It cannot ask there, so it refuses what it would ask about. Add this to `~/.codex/config.toml`, then trust it when Codex asks:
 
@@ -236,7 +236,7 @@ lists what Vantgate stopped or warned about, from the audit log: signs of an att
 
 ## A report for audits
 
-`vantgate report` turns the audit log into a Markdown report for a period (`--days`, 30 unless given; `--lang ko` writes it in Korean, after the next release): whether the log is whole (its hash chain), how far back it goes, how many calls, questions and masked secrets there were, and what was stopped, sorted by the OWASP Agentic Top 10 risks above. It is meant as evidence that the agent's tool use was recorded and checked, for example for the EU AI Act's record-keeping; it is not legal advice, and the mapping is our own reading.
+`vantgate report` turns the audit log into a Markdown report for a period (`--days`, 30 unless given; `--lang ko` writes it in Korean, from 0.1.13): whether the log is whole (its hash chain), how far back it goes, how many calls, questions and masked secrets there were, and what was stopped, sorted by the OWASP Agentic Top 10 risks above. It is meant as evidence that the agent's tool use was recorded and checked, for example for the EU AI Act's record-keeping; it is not legal advice, and the mapping is our own reading.
 
 ## Stopping everything
 
@@ -268,7 +268,7 @@ Before a call leaves, Vantgate looks at its arguments and asks you first when th
 - change a file that is run or obeyed by itself later: shell profiles, git hooks, cron and startup folders, `authorized_keys`, and the settings of AI clients, or
 - hold a command written to hide what it runs, such as `echo ... | base64 -d | sh`.
 
-A call whose command installs an npm, PyPI or crates.io package by name (`npm install`, `yarn add`, `npx`, `pip install`, `poetry add`, `uvx`, `cargo add` and similar, under any of their short names, in an argument named like a command) waits until the registry has answered. A name the registry does not know, or that npm took down, is refused: AI tools make up package names, and attackers register such names to be installed ("slopsquatting"). A scoped npm name, which may live on a company registry, and a package first published less than 30 days ago are asked about. The names in `package.json`, a requirements file or `pyproject.toml` are looked up the same way when a command installs from it, except those a lock file already has; for a remote or container server those files are not read. A project with a registry of its own (`.npmrc`, `pip.conf`, `PIP_INDEX_URL`) is not checked. A command with its own `--registry` or `--index-url` is not checked, and no answer from the registry lets the call go on. `server.packageCheck: false` in the policy turns these lookups off, so no package name is sent to a registry; [PRIVACY.md](PRIVACY.md) lists what is sent.
+A call whose command installs an npm, PyPI or crates.io package by name (`npm install`, `yarn add`, `npx`, `pip install`, `poetry add`, `uvx`, `cargo add` and similar, under any of their short names, in an argument named like a command) waits until the registry has answered. A name the registry does not know, or that npm took down, is refused: AI tools make up package names, and attackers register such names to be installed ("slopsquatting"). A scoped npm name, which may live on a company registry, and a package first published less than 30 days ago are asked about. The names in `package.json`, a requirements file or `pyproject.toml` are looked up the same way when a command installs from it, except those a lock file already has; for a remote or container server those files are not read. A project with a registry of its own (`.npmrc`, `pip.conf`, `PIP_INDEX_URL`) is not checked. A command with its own `--registry` or `--index-url` is not checked either. When the registry does not answer, a package goes on that it knew in an earlier session (`known-packages.txt` in the state folder), that a lock file of the project names or that is installed there; for others you are asked. `server.packageCheck: false` in the policy turns these lookups off, so no package name is sent to a registry; [PRIVACY.md](PRIVACY.md) lists what is sent.
 
 You are asked about the same call once per session. Without a way to ask, the call is blocked. In the policy, `onRiskyCall: block` refuses such calls, `warn` only records them, and `risky: true` under a tool lifts the check for a tool that is meant to do this. It does not work out wildcards or names a shell puts together from variables. A key in an unknown format is noticed only when a tool read it from a key file through Vantgate, and not when it is sent in pieces: folder rules (`under`) and the sandbox are the firm limits.
 
@@ -392,6 +392,7 @@ MCP servers and hooks, and so Vantgate itself, run outside that sandbox and keep
 
 - `audit.jsonl`: the decision log. One line per decision with the tool name, allow or block, and the reason. Argument values are never logged. Each line contains the hash of the line before it. Every 20 MB it goes on in a new file (`audit.1.jsonl` is the oldest); nothing is deleted.
 - `private-prints.txt` and `private-key.json`, only with a tool marked `private`: keyed fingerprints of what those tools returned, not the text, so another server's sending tool can recognize it. The key is encrypted by the system where it can be. Fingerprints older than the session are ignored, and an old file is deleted at the next start.
+- `known-packages.txt`: names of public packages a registry has said are there and older than 30 days, used only when it does not answer
 - `address-prints.txt`: keyed hashes of the e-mail addresses, links and bank accounts that stood in tool results, made with the same `private-key.json`, so a sending tool that sends to one is asked about. The addresses themselves are not kept. `address-trusted.txt` holds the same kind of hashes for addresses you allowed or, with the Claude Code plugin, typed in a request.
 - `key-prints.txt`, only after a tool read a file where keys are kept: keyed hashes of its secret values, made with the same `private-key.json`, so a later call that carries one is recognized.
 - `used-*.yaml`: a copy of the policy last used, to show what changed in it.

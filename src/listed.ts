@@ -2,7 +2,7 @@
 // file, `uv sync` pyproject.toml. An AI tool that made a name up often writes it there first. Names in a lock file are
 // left out: a registry has already answered for them.
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { installsIn, lookUp, type Fact, type Wanted } from './invented.ts';
@@ -136,6 +136,9 @@ function npmNames(dir: string, read: Read): string[] {
   return parts.flatMap((p) => p.names).filter((n) => !own.has(n));
 }
 
+/** The names in a lock file. */
+const lockedIn = (lock: string) => new Set((lock.match(/(?:@[\w.-]+\/|(?<![\w.-]))[\w.-]+(?=["'@:\s])/g) ?? []).map((n) => n.toLowerCase()));
+
 /** Everything a call would install: names in the command itself, and names in the files it installs from. */
 export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.ProcessEnv = process.env): Wanted[] {
   const { names, lists, written, dir: at } = installsIn(args);
@@ -154,7 +157,13 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
     const own = ownRegistry(ecosystem, dirs, read, env);
     for (const name of found) if (!own(name)) out.set(`${ecosystem}:${name.toLowerCase()}`, { ecosystem, name });
   };
-  for (const ecosystem of ['npm', 'PyPI', 'crates.io'] as const) add(ecosystem, names.filter((n) => n.ecosystem === ecosystem).map((n) => n.name), upward(here()));
+  // Those the command names are read against the settings of the folder it is in by then.
+  const folders = new Map<string, Wanted[]>();
+  for (const n of names) {
+    const where = here(...(n.dir ?? []));
+    folders.set(where, [...(folders.get(where) ?? []), n]);
+  }
+  for (const [where, group] of folders) for (const ecosystem of ['npm', 'PyPI', 'crates.io'] as const) add(ecosystem, group.filter((n) => n.ecosystem === ecosystem).map((n) => n.name), upward(where));
   for (const { ecosystem, dir, file } of lists) {
     const path = here(...dir, file);
     const dirs = upward(dirname(path));
@@ -162,27 +171,87 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
     const found = (kind === 'package.json' ? npmNames(dirname(path), read) : kind === 'pyproject.toml' ? fromPyproject(read(path)) : fromRequirements(path, read)) ?? [];
     if (!found.length) continue;
     const lock = kind === 'package.json' || kind === 'pyproject.toml' ? dirs.flatMap((d) => LOCKS[ecosystem].map((f) => join(d, f)).filter((f) => existsSync(f)).map(read)).join('\n') : '';
-    const locked = new Set((lock.match(/(?:@[\w.-]+\/|(?<![\w.-]))[\w.-]+(?=["'@:\s])/g) ?? []).map((n) => n.toLowerCase()));
+    const locked = lockedIn(lock);
     add(ecosystem, found.filter((n) => !locked.has(n.toLowerCase()) && !(ecosystem === 'PyPI' && locked.has(n.toLowerCase().replace(/[-_.]+/g, '-')))), dirs);
   }
   return [...out.values()];
 }
 
+/** The packages a registry has once said are there and older than 30 days: what counts when it cannot be asked. */
+export interface Answers {
+  has(key: string): boolean;
+  add(keys: string[]): void;
+}
+
+export function openAnswers(dir: string): Answers {
+  const file = join(dir, 'known-packages.txt');
+  let known: Set<string> | undefined;
+  const read = () => (known ??= new Set(fromDisk(file).split('\n')));
+  return {
+    has: (key) => read().has(key),
+    add(keys) {
+      const fresh = keys.filter((k) => !read().has(k));
+      for (const k of fresh) known!.add(k);
+      // shortcut: a full file (some 50,000 names) takes no more, so later ones are asked about when the registry is away.
+      if (!fresh.length || known!.size > 50_000) return;
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        appendFileSync(file, `${fresh.join('\n')}\n`, { mode: 0o600 });
+      } catch {
+        // kept in memory only
+      }
+    },
+  };
+}
+
+const keyOf = (w: Wanted) => `${w.ecosystem}:${w.name.toLowerCase()}`;
+
+/** Is the package named in a lock file of this project, or installed in it? Then a registry has answered for it before. */
+function atHand(w: Wanted, dir: string): boolean {
+  const name = w.name.toLowerCase();
+  return upward(dir).some((d) => (w.ecosystem === 'npm' && [w.name, join('.bin', w.name)].some((p) => existsSync(join(d, 'node_modules', p))))
+    || LOCKS[w.ecosystem].some((f) => lockedIn(fromDisk(join(d, f))).has(w.ecosystem === 'PyPI' ? name.replace(/[-_.]+/g, '-') : name)));
+}
+
+/** What the registries say of these packages. When one does not answer, what is known from before counts. */
+export async function askRegistries(wanted: Wanted[], { args, cwd, answers, doFetch = netFetch }: { args?: unknown; cwd?: string; answers?: Answers; doFetch?: typeof fetch }): Promise<Fact[]> {
+  const facts: Fact[] = wanted.map(() => 'unknown');
+  let answered = false;
+  // A few at a time, so that the long answers of a long list do not make each other late. Where nothing answers, the rest are not tried;
+  // where something does, those without an answer are asked about once more.
+  for (let round = 0; round < 2 && (round === 0 || answered); round++) {
+    const todo = facts.flatMap((f, i) => (f === 'unknown' ? [i] : []));
+    let failed = false;
+    await Promise.all(Array.from({ length: 10 }, async () => {
+      while (todo.length && (answered || !failed)) {
+        const i = todo.shift()!;
+        facts[i] = await lookUp(doFetch, wanted[i]!);
+        if (facts[i] === 'unknown') failed = true;
+        else answered = true;
+      }
+    }));
+  }
+  answers?.add(wanted.filter((_, i) => facts[i] === 'ok').map(keyOf));
+  if (!facts.includes('unknown')) return facts;
+  const dir = cwd === undefined ? undefined : resolve(cwd, installsIn(args).dir.replace(/^~(?=$|[\\/])/, () => homedir()));
+  return facts.map((f, i) => (f === 'unknown' && (answers?.has(keyOf(wanted[i]!)) || (dir !== undefined && atHand(wanted[i]!, dir))) ? 'ok' : f));
+}
+
 /** The answers so far, for the gate; `prepare` looks up what a call would install before the gate sees it. */
-export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch) {
+export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, answers?: Answers) {
   const known = new Map<string, Fact>();
   const listed = new Map<string, Wanted[]>();
-  const key = (w: Wanted) => `${w.ecosystem}:${w.name.toLowerCase()}`;
   return {
-    get: (w: Wanted): Fact | undefined => known.get(key(w)),
+    get: (w: Wanted): Fact | undefined => known.get(keyOf(w)),
     /** What the call just prepared installs from files; the gate itself reads none. */
     listed: (args: unknown): Wanted[] => listed.get(JSON.stringify(args)) ?? [],
     async prepare(args: unknown): Promise<void> {
       const all = allNames(args, cwd);
       listed.clear();
       if (all.length) listed.set(JSON.stringify(args), all);
-      const todo = all.filter((w) => (known.get(key(w)) ?? 'unknown') === 'unknown');
-      await Promise.all(todo.slice(0, MOST).map(async (w) => known.set(key(w), await lookUp(doFetch, w))));
+      const todo = all.filter((w) => (known.get(keyOf(w)) ?? 'unknown') === 'unknown').slice(0, MOST);
+      const facts = await askRegistries(todo, { args, cwd, answers, doFetch });
+      todo.forEach((w, i) => known.set(keyOf(w), facts[i]!));
     },
   };
 }

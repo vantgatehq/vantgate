@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { proxyFor } from '../src/netproxy.ts';
 
 test('which addresses go through the proxy', () => {
@@ -52,6 +53,7 @@ test('through a real proxy', { skip: !certs && 'openssl is not there to make cer
   const site = (name: string) => (req: IncomingMessage, res: ServerResponse) => {
     got[name]!.push(`${req.method} ${req.url} ${req.headers['proxy-authorization'] ?? ''}`.trim());
     if (req.url === '/moved') return void res.writeHead(302, { location: '/end' }).end();
+    if (req.url === '/packed') return void (req.headers['accept-encoding'] === 'gzip' ? res.setHeader('content-encoding', 'gzip').end(gzipSync('unpacked')) : res.end('plain'));
     if (req.url === '/down') return void res.writeHead(302, { location: 'http://mcp.test/end' }).end();
     res.end(name);
   };
@@ -155,6 +157,8 @@ test('through a real proxy', { skip: !certs && 'openssl is not there to make cer
   await t.test('redirects: refused for a server, followed over https for a registry', async () => {
     assert.match(await run(pinned('https://mcp.test/moved'), { at: PUBLIC }), /redirect refused/);
     assert.equal(await run(`return get(netFetch, 'https://mcp.test/moved')`), '200 mcp');
+    assert.equal(await run(`return get(netFetch, 'https://mcp.test/packed')`), '200 unpacked');
+    assert.equal(await run(`return get(netFetch, 'https://mcp.test/packed', { headers: { range: 'bytes=-5' } })`), '200 plain');
     assert.match(await run(`return get(netFetch, 'https://mcp.test/moved', { redirect: 'error' })`), /redirect refused/);
     assert.match(await run(`return get(netFetch, 'https://mcp.test/down')`), /redirect refused/);
   });

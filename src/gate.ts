@@ -159,6 +159,12 @@ const NEW_PACKAGE: Why = {
   note: 'This call installs a package that is less than 30 days old. AI tools make up package names, and attackers publish packages under such names.',
   refuse: 'it installs a package first published less than 30 days ago',
 };
+const NOT_CHECKED: Why = {
+  once: true,
+  reason: 'installs a package that could not be looked up',
+  note: 'The package registry did not answer, so Vantgate cannot say whether this package exists or is new. AI tools make up package names. Allow it only if you know the package.',
+  refuse: 'it installs a package that could not be looked up, because the package registry did not answer',
+};
 const INVENTED = 'it installs a package that its registry does not know: AI tools make up package names, and attackers register them';
 const CHANGES: Why = {
   once: true,
@@ -424,19 +430,21 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         reason = DECOY;
         audit({ event: 'decoy', tool });
       }
-      let young = false;
+      let unsure: Why | undefined;
       if (!reason && packages) {
         // A scoped npm name may live on a company's own registry, so it is asked about, not refused.
-        const facts = [...installNames((params as Json).arguments), ...(packages.listed?.((params as Json).arguments) ?? [])].map((w) => (packages.get(w) === 'missing' && w.name.startsWith('@') ? 'new' : packages.get(w)));
+        // No entry at all: in a command, a name for a registry of the project's own; in a list, one past the most that is looked up.
+        const facts = [...installNames((params as Json).arguments).map((w) => [w, packages.get(w)] as const), ...(packages.listed?.((params as Json).arguments) ?? []).map((w) => [w, packages.get(w) ?? 'unknown'] as const)].map(([w, f]) => (f === 'missing' && w.name.startsWith('@') ? 'new' : f));
+        const doubt = facts.includes('new') ? NEW_PACKAGE : facts.includes('unknown') ? NOT_CHECKED : undefined;
         if (facts.includes('missing') && !rule?.risky) reason = INVENTED;
-        else if (facts.includes('new') && !rule?.risky) {
-          if (policy.onRiskyCall === 'block') reason = NEW_PACKAGE.refuse;
-          else if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: NEW_PACKAGE.reason });
-          else young = true;
+        else if (doubt && !rule?.risky) {
+          if (policy.onRiskyCall === 'block') reason = doubt.refuse;
+          else if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: doubt.reason });
+          else unsure = doubt;
         }
       }
       const carries = !reason && rule?.sink === true && privateMemory.carried((params as Json).arguments);
-      let why: Why | undefined = taintedSend ? AFTER_UNTRUSTED : carries ? CARRIES : young ? NEW_PACKAGE : undefined;
+      let why: Why | undefined = taintedSend ? AFTER_UNTRUSTED : carries ? CARRIES : unsure;
       if (!reason && !why && !rule?.risky) {
         const risk = riskOf((params as Json).arguments, secrets, packRules) ?? (keyMemory.carried((params as Json).arguments) ? 'read-key' : undefined)
           // A tool without a rule counts as one that sends when its name says so, as in `vantgate learn`.

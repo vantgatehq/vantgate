@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { bashHook } from '../src/hook.ts';
-import { allNames, packageFacts } from '../src/listed.ts';
+import { allNames, askRegistries, openAnswers, packageFacts } from '../src/listed.ts';
 
 /** A project with these files, and the names `command` would install in it. */
 function project(files: Record<string, string | object>, run: (names: (command: string | object, env?: NodeJS.ProcessEnv) => string[], dir: string) => void | Promise<void>) {
@@ -123,4 +123,36 @@ test('listed packages: a registry that did not answer is asked again', async () 
   up = true;
   await facts.prepare({ command: 'npm i zz' });
   assert.equal(facts.get({ ecosystem: 'npm', name: 'zz' }), 'missing');
+});
+
+test('listed packages: without the registry, what is known from before goes on', () =>
+  project({ 'package-lock.json': '{"packages":{"node_modules/in-lock":{}}}', 'node_modules/here/package.json': '{}', 'node_modules/.bin/tool': '', 'poetry.lock': 'name = "my-lib"\n', 'corp/.npmrc': 'registry=https://npm.corp.example/\n' }, async (names, dir) => {
+    const old = (async () => Response.json({ time: { created: '2015-01-01T00:00:00Z' } })) as typeof fetch;
+    let asked = 0;
+    const down = (async () => { asked++; throw new Error('down'); }) as typeof fetch;
+    const state = join(dir, 'state');
+    const seen = packageFacts(dir, old, openAnswers(state));
+    await seen.prepare({ command: 'npm i seen' });
+    const facts = packageFacts(dir, down, openAnswers(state)); // the next session
+    const fact = async (command: string) => {
+      await facts.prepare({ command });
+      return facts.listed({ command }).map((w) => facts.get(w)).join();
+    };
+    for (const c of ['npm i seen', 'npm i Seen', 'npm i in-lock', 'npm i here', 'npx tool', 'pip install My_Lib']) assert.equal(await fact(c), 'ok', c);
+    for (const c of ['npm i never', 'pip install seen', 'cargo add here', 'npm i in-loc']) assert.equal(await fact(c), 'unknown', c);
+    asked = 0;
+    await facts.prepare({ command: `npm i ${Array.from({ length: 150 }, (_, i) => `p${i}`).join(' ')}` });
+    assert.ok(asked <= 10, 'a registry that is away is not asked 150 times');
+    // The settings of the folder the command goes into, not of the one it starts in.
+    assert.deepEqual(names('cd corp && npm i corp-lib'), []);
+    assert.deepEqual(names('cd corp && npm i a; cd .. && npm i a'), ['npm:a']);
+  }));
+
+test('listed packages: one name without an answer among others is asked about again', async () => {
+  let first = true;
+  const flaky = (async (u: string) => {
+    if (u.endsWith('/b') && first) { first = false; throw new Error('reset'); }
+    return Response.json({ time: { created: '2015-01-01T00:00:00Z' } });
+  }) as typeof fetch;
+  assert.deepEqual(await askRegistries(['a', 'b', 'c'].map((name) => ({ ecosystem: 'npm', name })), { doFetch: flaky }), ['ok', 'ok', 'ok']);
 });

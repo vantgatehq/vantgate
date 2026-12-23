@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.13 (beta, 2026-12-23)
+
+**Update the Claude Code plugin too.** With the plugin of 0.1.12 a project you opened could switch the install check off, or run its own code in its place, with a `node_modules/vantgate` folder or an `.npmrc` of its own.
+
+Not checked before this release: a login stored by 0.1.12 on a real account (Notion), the question window inside Claude Code, a server started with `cmd /c npx` on Windows, and the plugin inside Claude Code on Windows and macOS. The automated tests ran on Windows, Linux and macOS.
 
 **What you may notice after the update.** Your policy, approved tools, logins and audit log keep working as they are. More calls are asked about, though. Where the client cannot ask you, a page opens in your browser, and no answer counts as no.
 
@@ -10,6 +14,7 @@
 | Also asked about: a wallet recovery phrase in a call, a file from outside the working folder posted with curl or wget, text written to a file, note or memory that reads like hidden instructions to an AI, and a key encoded twice or written as `\u0067...`. | `risky: true` under that tool, or `onRiskyCall: warn` for all |
 | A server that runs from a folder on this computer is not started when its code does what malware loaders do. | `server.sandbox` to run it shut in, or `server.malwareCheck: false` |
 | `npm install`, `pip install -r ...`, `uv sync` and `poetry install` are refused when a file they install from names a package the registry does not know, and so is `npm i <name>` with such a name. A project that uses a company registry (`.npmrc`, `pip.conf`) is not looked up. | `server.packageCheck: false` turns off all lookups of package names |
+| An install of a package that was never looked up is asked about when the registry does not answer within 5 seconds (no network, a blocked registry); refused where nobody can be asked. The Claude Code hook asks the same way when it fails. | `server.packageCheck: false`, or name your own registry in `.npmrc` or `pip.conf` |
 | A tool whose definition carries a document, archive or program in base64 is left out of the tool list. | only `onInjection: warn`, which loosens every injection check |
 | More wording counts as an injection (see Rules). | `onInjection: warn` under the tool |
 | Vantgate's own connections use `HTTPS_PROXY` or `ALL_PROXY` when set. A SOCKS address there stops remote servers with an error. | `NO_PROXY` for the server's host |
@@ -104,6 +109,9 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 - The Claude Code hook no longer lets an install go on unchecked when it fails: no network, a registry that does not answer, an error, input it cannot read, more than 200 packages, or a command written to keep it busy until the time runs out. Claude Code then asks, and says why. Codex refuses instead, because it runs what a hook asks about.
 - A project you open can no longer switch the hook off or run its own code in it, with its own copy of `vantgate` in `node_modules` or an `.npmrc`. The plugin's skills start Vantgate the same way.
 - The hook also looks at Claude Code's PowerShell tool, and commands that install nothing no longer wait for `npx`.
+- An install is asked about when the package registry does not answer; it went on unchecked. Packages looked up before, named in a lock file or installed already go on, so working offline brings no new questions for them. With `onRiskyCall: block`, or a client that cannot ask, others are refused.
+- Large packages no longer count as "no answer" on slow connections: of npm's answer about a package (31 MB for `next`) only the end is fetched, and behind a network proxy answers come compressed.
+- `cd folder && npm i name` goes by the registry settings of that folder. A package from a company registry was refused as unknown.
 - A clock that is set back while a write waits for another proxy no longer holds up every call, and `verify-log` says when the clock went back.
 - The approval page can no longer be shown inside another site's page. The settings and login pages already refused that; the approval page did not. A site would have needed the page's secret address to use it, and no way to get that is known.
 - What a server asks the model or the user (`server.requests`) goes through the injection check, and members of a message that the checks do not read are not passed on.
@@ -115,7 +123,7 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 - Looking for keys and card numbers in results and calls takes less than half the time (8,793 files: 14.7 s before, 6.0 s now): text without any part of a key format is no longer searched for all of them.
 - A server pinned to exact releases that got a clean answer from the malware list within the last day starts at once; the lookup runs while the server is running, and a bad answer stops it. Windows, `npx @modelcontextprotocol/server-filesystem@2.5.0`: 2.36 s before, 1.54 s now, 1.34 s without Vantgate (median of 7).
 - Checking a 100 KB answer: 209 ms before, 121 ms now (median).
-- No new dependency. The package grows from 642 KB to about 740 KB unpacked, about half of the growth for the five languages. `CHANGELOG.md` and `VERIFICATION.md` are no longer in the package (110 KB); the README links to them on GitHub.
+- No new dependency. The package grows from 642 KB to 772 KB unpacked (220 KB to 258 KB to download). `CHANGELOG.md` and `VERIFICATION.md` are no longer in the package (110 KB); the README links to them on GitHub.
 
 ## 0.1.12 (beta, 2026-12-22)
 

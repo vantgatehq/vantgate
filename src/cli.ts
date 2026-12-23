@@ -27,7 +27,7 @@ import { checkedStart, checkPackages } from './packages.ts';
 import { defaultStateDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
-import { packageFacts } from './listed.ts';
+import { openAnswers, packageFacts } from './listed.ts';
 import { changedSettings, keepUsed, short } from './used.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
 import { loadPolicy, parsePolicy } from './policy.ts';
@@ -115,17 +115,18 @@ if (sub === 'hook') {
   // What is longer than any command is cut off, so it cannot be read and the user is asked.
   for await (const c of process.stdin) if ((size += c.length) <= 32e6) parts.push(c);
   const text = Buffer.concat(parts).toString();
+  const dir = defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env });
   let prompt: unknown;
   try {
     const input = JSON.parse(text);
     if (input?.hook_event_name === 'UserPromptSubmit') prompt = input.prompt ?? '';
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
-    if (typeof prompt === 'string') openAddressMemory(defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env }), 0).trust?.(prompt);
+    if (typeof prompt === 'string') openAddressMemory(dir, 0).trust?.(prompt);
   } catch {
     // an address not remembered is asked about; a call that cannot be read is answered below
   }
   const { hookAnswer } = await import('./hook.ts');
-  const out = prompt === undefined ? await hookAnswer(text) : undefined;
+  const out = prompt === undefined ? await hookAnswer(text, undefined, dir) : undefined;
   // Half an answer would let the call go on, so exit only when all of it is written.
   await new Promise<void>((done) => process.stdout.write(out ? JSON.stringify(out) + '\n' : '', () => done()));
   process.exit(0);
@@ -563,7 +564,7 @@ async function runProxy() {
   let notePins = () => {}; // logs the approved tools when they changed
   let lookAround = () => {}; // reads the marks other programs can delete
   // The files a remote or container server installs from are not on this computer.
-  const packages = packageFacts(setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : setup.penv.cwd);
+  const packages = packageFacts(setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : setup.penv.cwd, undefined, openAnswers(setup.dir));
   const masked: string[] = []; // grows when a login token is renewed; the gate reads it on every reply
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
