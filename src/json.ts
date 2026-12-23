@@ -3,14 +3,35 @@
  * {"method":"ping","method":"tools/call"} could then look harmless here and be a tool call to the
  * server. So a line with a duplicate key in any object is rejected, never guessed at.
  */
-export class DuplicateKeyError extends Error {}
+class Refused extends Error {
+  /** The message as JSON.parse reads it: only good for telling its sender. */
+  value: unknown;
+}
+export class DuplicateKeyError extends Refused {}
 /** Objects and arrays nested deeper than the limit: a cheap way to exhaust a parser or a scanner. */
-export class TooDeepError extends Error {}
+export class TooDeepError extends Refused {}
+
+// A whole number past 2^53 is kept as a bigint, and written as the same digits: other programs have such ids (Discord, X),
+// and a rounded one names something else.
+(BigInt.prototype as unknown as { toJSON: () => unknown }).toJSON = function (this: bigint) {
+  return (JSON as unknown as { rawJSON(s: string): unknown }).rawJSON(this.toString());
+};
+
+/** JSON.parse that does not round whole numbers. */
+export function parseExact(text: string): unknown {
+  if (!/\d{16}/.test(text)) return JSON.parse(text);
+  return JSON.parse(text, ((_key: string, v: unknown, at?: { source?: string }) => (typeof v === 'number' && !Number.isSafeInteger(v) && at?.source && /^-?\d+$/.test(at.source) ? BigInt(at.source) : v)) as (key: string, v: unknown) => unknown);
+}
 
 /** Parses one JSON text and throws on a syntax error, a duplicate object key, or too much nesting. */
 export function parseStrict(text: string, maxDepth = Infinity): unknown {
-  const value = JSON.parse(text); // syntax first, so the scan below only ever sees valid JSON
-  checkStructure(text, maxDepth);
+  const value = parseExact(text); // syntax first, so the scan below only ever sees valid JSON
+  try {
+    checkStructure(text, maxDepth);
+  } catch (e) {
+    if (e instanceof Refused) e.value = value;
+    throw e;
+  }
   return value;
 }
 

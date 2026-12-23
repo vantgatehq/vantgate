@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { type Rule, MAX_MS, scan, TOO_SLOW, unmasked, visible } from './detect.ts';
-import { DuplicateKeyError, parseStrict, TooDeepError } from './json.ts';
+import { DuplicateKeyError, parseExact, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { namesKeyFiles, readsSecretEnv, type Risk, riskOf } from './outgoing.ts';
@@ -15,8 +15,11 @@ import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpat
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
-type Id = string | number;
-const isId = (v: unknown): v is Id => typeof v === 'string' || (typeof v === 'number' && Number.isInteger(v));
+type Id = string | number | bigint;
+/** `failed`: the answer came but could not be read or checked; tick() says so to the client. */
+type Pending = { method: string; tool?: string; at: number; failed?: true };
+/** No real id is long, and the server's are kept until they are answered. */
+const isId = (v: unknown): v is Id => (typeof v === 'string' && v.length <= 1024) || (typeof v === 'number' && Number.isInteger(v)) || typeof v === 'bigint';
 
 export interface GateOptions {
   policy: Policy;
@@ -216,9 +219,30 @@ export function askText(name: string, args: unknown, note?: string): string {
   return `vantgate: allow the tool "${oneLine(name, 80)}" to run?${note ? ` ${note}` : ''}\n${lines.join('\n') || '(no arguments)'}${unsure}`;
 }
 
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, changed, unattended = false, remote = false }: GateOptions) {
+/** Log lines a minute that one kind of message from the other side can cause; the rest is counted (`repeated`). */
+const LOGGED_A_MINUTE = 100;
+const FLOODS = new Set(['drop', 'server-request', 'notification', 'redact', 'list', 'server']);
+const MAX_SERVER_REQUESTS = 10_000;
+
+export function createGate({ policy, pins, audit: log, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, changed, unattended = false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
-  const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
+  const fromClientPending = new Map<Id, Pending>();
+  // Each log line is written to disk at once, so a flood of two-byte lines would hold everything up and fill the disk.
+  const logged = new Map<string, { entry: Record<string, unknown>; since: number; n: number }>();
+  const audit = (entry: Record<string, unknown>) => {
+    if (!FLOODS.has(entry.event as string)) return log(entry);
+    const { event, from, reason, decision } = entry;
+    const key = JSON.stringify([event, from, reason, decision]);
+    let seen = logged.get(key);
+    if (!seen || now() - seen.since >= 60_000) {
+      if (seen) logRepeated(seen);
+      logged.set(key, (seen = { entry: { event, from, reason, decision }, since: now(), n: 0 }));
+    }
+    if (++seen.n <= LOGGED_A_MINUTE) log(entry);
+  };
+  const logRepeated = ({ entry, n }: { entry: Record<string, unknown>; n: number }) => {
+    if (n > LOGGED_A_MINUTE) log({ ...entry, repeated: n - LOGGED_A_MINUTE });
+  };
   const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
   const fromServerPending = new Set<Id>();
   const blockedTools = new Map<string, string>();
@@ -267,7 +291,10 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     send({ jsonrpc: '2.0', id, result: { resultType: 'complete', content: [{ type: 'text', text: `[vantgate] Blocked: ${reason}. ${SEE}` }], isError: true } });
   const error = (id: unknown, code: number, message: string) => send({ jsonrpc: '2.0', id, error: { code, message: `[vantgate] ${message}` } });
 
+  let unread: Out = {}; // what the client gets for a message that parse() refused
+
   function parse(line: string, from: 'client' | 'server'): Json | undefined {
+    unread = {};
     if (!line.trim()) return undefined;
     const drop = (reason: string) => {
       // The offending text itself is never logged: it is chosen by the other side.
@@ -280,11 +307,25 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     try {
       msg = parseStrict(line, policy.limits.maxDepth);
     } catch (e) {
-      if (e instanceof DuplicateKeyError) return drop('duplicate key in a JSON object');
-      if (e instanceof TooDeepError) return drop('nested deeper than limits.maxDepth');
+      if (e instanceof DuplicateKeyError || e instanceof TooDeepError) {
+        const reason = e instanceof TooDeepError ? 'nested deeper than limits.maxDepth' : 'duplicate key in a JSON object';
+        const { id, method } = Object(e.value) as Json;
+        if (!isId(id)) return drop(reason);
+        if (from === 'client' && method !== undefined) unread = { toClient: error(id, -32600, `Invalid request: ${reason}`) };
+        const asked = from === 'server' && method === undefined && fromClientPending.get(id);
+        if (asked) asked.failed = true;
+        return drop(reason);
+      }
+    }
+    // A batch is refused as a whole, and each request in it is told.
+    if (Array.isArray(msg) && from === 'client') {
+      const ids = msg.flatMap((m) => (isObj(m) && 'method' in m && isId(m.id) ? [m.id] : []));
+      if (ids.length) unread = { toClient: `[${ids.map((id) => error(id, -32600, 'Invalid request: batches are not supported')).join()}]` };
     }
     // shortcut: JSON-RPC batches (arrays) are dropped; MCP removed them in 2025-06-18, add only if a 2025-03-26 client needs them.
     if (!isObj(msg) || msg.jsonrpc !== '2.0') return drop('not a single JSON-RPC 2.0 object');
+    // Only what the checks below look at goes on.
+    for (const k of Object.keys(msg)) if (!['jsonrpc', 'id', ...('method' in msg ? ['method', 'params'] : ['result', 'error'])].includes(k)) delete msg[k];
     return msg;
   }
 
@@ -292,9 +333,16 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
 
   // Any call that reaches the server, however it got approved, is checked here for `backup`.
   function fromClient(line: string): Out {
-    const out = fromClientChecked(line);
+    let out: Out;
+    try {
+      out = fromClientChecked(line);
+    } catch (e) {
+      const { id, method } = Object(parseExact(line)) as Json;
+      if (isId(id) && typeof method === 'string' && !fromClientPending.has(id)) fromClientPending.set(id, { method, at: now(), failed: true });
+      throw e;
+    }
     if (out.toServer === undefined) return out;
-    const m = JSON.parse(out.toServer) as Json;
+    const m = parseExact(out.toServer) as Json;
     const name = m.method === 'tools/call' && isObj(m.params) ? m.params.name : undefined;
     if (typeof name === 'string' && policy.tools.get(name)?.backup) out.backup = { id: m.id, tool: name, args: (m.params as Json).arguments };
     return out;
@@ -302,7 +350,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
 
   function fromClientChecked(line: string): Out {
     const msg = parse(line, 'client');
-    if (!msg) return {};
+    if (!msg) return unread;
     const { id, method, params } = msg;
 
     if (isResponse(msg)) {
@@ -325,7 +373,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       return {};
     }
     const notification = !('id' in msg);
-    if (!notification && !isId(id)) return { toClient: error(null, -32600, 'Invalid request: id must be a string or an integer') };
+    if (!notification && !isId(id)) return { toClient: error(null, -32600, 'Invalid request: id must be a string (of at most 1024 characters) or an integer') };
     if (notification ? !isNotification(method) : !CLIENT_REQUESTS.has(method)) {
       audit({ event: 'request', method: notification ? undefined : method, decision: 'block', reason: 'method not allowed' });
       return notification ? {} : { toClient: error(id, -32601, 'Method not allowed by vantgate') };
@@ -428,7 +476,6 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     }
     if (method === 'resources/read' && namesKeyFiles(params)) readsKeys.add(rid);
     fromClientPending.set(rid, { method, tool, at: now() });
-    // shortcut: integers above 2^53 lose precision when re-serialized; parse with a big-number reviver if a real server needs them.
     return { toServer: send(msg) };
   }
 
@@ -572,7 +619,21 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
     return count;
   }
 
+  let answering: [Id, Pending] | undefined; // the request whose answer is being checked
+
   function fromServer(line: string): Out {
+    answering = undefined;
+    try {
+      return fromServerChecked(line);
+    } catch (e) {
+      // The caller drops the message; the request it answered is not left without an answer.
+      const waiting = answering as [Id, Pending] | undefined; // set inside the call, which the compiler does not see
+      if (waiting) fromClientPending.set(...waiting);
+      throw e;
+    }
+  }
+
+  function fromServerChecked(line: string): Out {
     const msg = parse(line, 'server');
     if (!msg) return {};
     const cut = redact(msg);
@@ -598,6 +659,15 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
         audit({ event: 'server-request', method, decision: 'block', reason: 'method not allowed' });
         return { toServer: error(id, -32601, 'Method not allowed by vantgate') };
       }
+      // What a server asks the model (sampling) or the user (elicitation) is text from outside like any result.
+      const rules = scan(msg.params, 'result', packRules, until);
+      if (rules.length) {
+        audit({ event: 'server-request', method, decision: policy.onInjection, reason: 'looks like a prompt injection', rules });
+        taint();
+        if (policy.onInjection === 'block') return { toServer: error(id, -32603, 'Blocked: the request looks like a prompt injection.') };
+      }
+      // A server that asks without end and is not answered: the oldest question is forgotten.
+      if (fromServerPending.size >= MAX_SERVER_REQUESTS) for (const oldest of fromServerPending) if (fromServerPending.delete(oldest)) break;
       fromServerPending.add(id);
       return { toClient: send(msg) };
     }
@@ -608,6 +678,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       return {};
     }
     fromClientPending.delete(id as Id);
+    answering = [id as Id, { ...request, failed: true }];
     // An answer that was on its way when the user stopped everything.
     if (!WHILE_STOPPED.has(request.method) && isStopped()) {
       audit({ event: 'stopped', method: request.method, tool: request.tool, decision: 'block' });
@@ -652,7 +723,8 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       const names = result.tools.flatMap((t: unknown) => (isObj(t) && typeof t.name === 'string' ? [t.name] : [])).sort();
       if (JSON.stringify(names) !== toolsLogged) audit({ event: 'tools', names });
       toolsLogged = JSON.stringify(names);
-      result.tools = result.tools.filter((tool: unknown) => {
+      const offered = result.tools;
+      result.tools = pins.batch(() => offered.filter((tool: unknown) => {
         if (!isObj(tool) || typeof tool.name !== 'string') {
           audit({ event: 'list', decision: 'block', reason: 'tool without a name' });
           return false;
@@ -669,7 +741,7 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
         if (reason) blockedTools.set(tool.name, `this tool is unavailable because ${reason}`);
         else blockedTools.delete(tool.name);
         return !reason;
-      });
+      }));
       // A paged list is approved as a whole: only its last page closes it.
       if (result.nextCursor === undefined) listSeen = true;
       // Text beside the tools that a client may show the model.
@@ -756,13 +828,18 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
   function tick(): Out[] {
     const out: Out[] = [];
     const limit = policy.limits.callTimeoutSeconds * 1000;
+    for (const [key, seen] of logged)
+      if (now() - seen.since >= 60_000) {
+        logRepeated(seen);
+        logged.delete(key);
+      }
     for (const [id, request] of fromClientPending) {
-      if (LONG_LIVED.has(request.method) || now() - request.at < limit) continue;
+      if (!request.failed && (LONG_LIVED.has(request.method) || now() - request.at < limit)) continue;
       fromClientPending.delete(id);
-      audit({ event: 'timeout', method: request.method, tool: request.tool });
-      const reason = `no answer within ${policy.limits.callTimeoutSeconds} seconds`;
+      if (!request.failed) audit({ event: 'timeout', method: request.method, tool: request.tool });
+      const reason = request.failed ? 'the message could not be checked' : `no answer within ${policy.limits.callTimeoutSeconds} seconds`;
       out.push({
-        toClient: request.method === 'tools/call' ? blocked(id, reason) : error(id, -32001, `Request timed out: ${reason}`),
+        toClient: request.method === 'tools/call' ? blocked(id, reason) : error(id, -32001, `${request.failed ? 'Blocked' : 'Request timed out'}: ${reason}`),
         toServer: send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'timeout' } }),
       });
     }

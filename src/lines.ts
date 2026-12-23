@@ -4,9 +4,34 @@
 
 import { EventEmitter } from 'node:events';
 
+/** Bytes of one message that arrive in pieces, in one buffer: kept as a list, a message sent byte by byte took 140 times its size. */
+export class Bytes {
+  size = 0;
+  #buf = Buffer.alloc(0);
+
+  add(piece: Uint8Array) {
+    if (this.size + piece.length > this.#buf.length) {
+      const next = Buffer.allocUnsafe(Math.max(256, (this.size + piece.length) * 2));
+      this.#buf.copy(next, 0, 0, this.size);
+      this.#buf = next;
+    }
+    this.#buf.set(piece, this.size);
+    this.size += piece.length;
+  }
+  /** The text so far; empty again afterwards. */
+  take(): string {
+    const text = this.#buf.toString('utf8', 0, this.size);
+    this.clear();
+    return text;
+  }
+  clear() {
+    this.size = 0;
+    this.#buf = Buffer.alloc(0);
+  }
+}
+
 export class LineReader extends EventEmitter<{ line: [string]; close: [] }> {
-  #parts: Buffer[] = [];
-  #size = 0;
+  #line = new Bytes();
   #skipping = false;
   #closed = false;
   #input: NodeJS.ReadableStream;
@@ -16,18 +41,15 @@ export class LineReader extends EventEmitter<{ line: [string]; close: [] }> {
     this.#input = input;
     const take = (piece: Buffer) => {
       if (this.#skipping || !piece.length) return;
-      this.#size += piece.length;
-      if (this.#size > max) {
-        this.#parts = [];
-        this.#size = 0;
+      if (this.#line.size + piece.length > max) {
+        this.#line.clear();
         this.#skipping = true;
         onTooLong();
-      } else this.#parts.push(piece);
+      } else this.#line.add(piece);
     };
     const flush = () => {
-      if (!this.#skipping && this.#size) this.emit('line', Buffer.concat(this.#parts).toString('utf8').replace(/\r$/, ''));
-      this.#parts = [];
-      this.#size = 0;
+      if (!this.#skipping && this.#line.size) this.emit('line', this.#line.take().replace(/\r$/, ''));
+      this.#line.clear();
       this.#skipping = false;
     };
     input.on('data', (chunk: Buffer | string) => {

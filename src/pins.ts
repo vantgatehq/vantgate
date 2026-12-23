@@ -13,6 +13,8 @@ export interface Pins {
    * tool whose definition repeats one that another program in the state folder already offers.
    */
   check(tool: { name: string; description?: unknown; inputSchema?: unknown }, acceptNew?: boolean): PinState;
+  /** Runs `fn` and writes the file once at its end instead of once per tool: a list of thousands of tools took seconds. */
+  batch<T>(fn: () => T): T;
   /** How many tools were pinned when the pins file was opened. */
   readonly startSize: number;
   /** A digest of what is approved: the tools and the server's name and version. */
@@ -28,11 +30,11 @@ export interface Pins {
 }
 
 const canonical = (v: unknown): string =>
-  JSON.stringify(v, (_key, x) =>
-    typeof x === 'object' && x !== null && !Array.isArray(x)
-      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
-      : x,
-  );
+  JSON.stringify(v, function (this: Record<string, unknown>, key, x) {
+    // Rounded, as in the pins of earlier versions: a schema with a 64-bit maximum must not look changed.
+    if (typeof this[key] === 'bigint') return Number(this[key]);
+    return typeof x === 'object' && x !== null && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x;
+  });
 const hash = (v: unknown) => createHash('sha256').update(canonical(v)).digest('hex');
 
 /** What a person compares: the description and the names of the parameters. Kept so a change can be shown, not only detected. */
@@ -46,7 +48,7 @@ export const printable = (s: string) => s.replace(/[\u0000-\u0009\u000b-\u001f\u
 const shown = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
 const shapeOf = (tool: { description?: unknown; inputSchema?: unknown }): Shape => {
   const props = typeof tool.inputSchema === 'object' && tool.inputSchema !== null ? (tool.inputSchema as { properties?: unknown }).properties : undefined;
-  return { text: String(tool.description ?? '').slice(0, 600), params: typeof props === 'object' && props !== null ? Object.keys(props).sort().slice(0, 100) : [] };
+  return { text: textOf(tool.description).slice(0, 600), params: typeof props === 'object' && props !== null ? Object.keys(props).sort().slice(0, 100) : [] };
 };
 
 /** The difference between two shapes in plain lines. `before` is missing for pins made before shapes were kept. */
@@ -63,7 +65,9 @@ export function describeChange(before: Shape | undefined, now: Shape | undefined
 }
 
 /** The distinct words of a tool's description, to recognize a copy of it. */
-const wordsOf = (tool: { name: string; description?: unknown }) => [...new Set(String(tool.description ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].slice(0, 200);
+// A description that is not text (an object with its own toString makes String() throw) is read as JSON.
+const textOf = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : JSON.stringify(v));
+const wordsOf = (tool: { name: string; description?: unknown }) => [...new Set(textOf(tool.description).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].slice(0, 200);
 
 /**
  * Whether `words` repeats the description `original`. Extra words do not hide a copy: a hostile server adds some
@@ -113,8 +117,11 @@ export function openPins(file: string, server: string, { readOnly = false, progr
   // The last definition seen for a held-back tool, so `vantgate pins --accept` can approve exactly that one.
   const pending = new Map<string, { hash: string; kind: HeldKind; words?: string[]; shape?: Shape }>(saved.pending ?? []);
   const shapes = new Map<string, Shape>(saved.shapes ?? []);
+  let batching = false;
+  let unsaved = false;
   const save = () => {
-    if (!readOnly) writeFileSync(file, JSON.stringify({ server, program, serverInfo, tools: [...pinned], pending: [...pending], words: [...words], shapes: [...shapes] }, null, 2));
+    unsaved = batching;
+    if (!readOnly && !batching) writeFileSync(file, JSON.stringify({ server, program, serverInfo, tools: [...pinned], pending: [...pending], words: [...words], shapes: [...shapes] }, null, 2));
   };
   const hold = (name: string, h: string, kind: HeldKind, w: string[], shape: Shape) => {
     const p = pending.get(name);
@@ -125,6 +132,15 @@ export function openPins(file: string, server: string, { readOnly = false, progr
   return {
     startSize: pinned.size,
     digest: () => hash([[...pinned].sort(), serverInfo ?? null]).slice(0, 12),
+    batch(fn) {
+      batching = true;
+      try {
+        return fn();
+      } finally {
+        batching = false;
+        if (unsaved) save();
+      }
+    },
     check(tool, acceptNew = true) {
       const h = hash(tool);
       const known = pinned.get(tool.name);

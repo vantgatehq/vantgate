@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { constants, copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
@@ -828,7 +829,7 @@ async function runProxy() {
     const headers: Record<string, string> = {};
     if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
     const tokens = policy.server.bearer ? undefined : oauth!.openTokens(setup.loginFile, url, pinnedFetch(policy.server.allowPrivateNetwork), (t) => void (masked.includes(t) || masked.push(t)));
-    const upstream = createHttpUpstream({ url, headers, tokens, onMessage: guarded('server', gate.fromServer), maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
+    const upstream = createHttpUpstream({ url, headers, tokens, onMessage: guarded('server', gate.fromServer), ready: () => (process.stdout.writableNeedDrain ? once(process.stdout, 'drain') : undefined), maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
     toServer = upstream.send;
     stopServer = () => void upstream.close();
     client.on('line', fromClient);

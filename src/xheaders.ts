@@ -39,5 +39,5 @@ export function argumentText(args: unknown, path: string[]): string | undefined 
     if (!isObj(v) || !Object.hasOwn(v, p)) return undefined;
     v = v[p];
   }
-  return ['string', 'number', 'boolean'].includes(typeof v) ? String(v) : undefined;
+  return ['string', 'number', 'bigint', 'boolean'].includes(typeof v) ? String(v) : undefined;
 }

@@ -7,6 +7,8 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { parseExact } from './json.ts';
+import { Bytes } from './lines.ts';
 import { proxyFor, request } from './netproxy.ts';
 import type { Tokens } from './oauth.ts';
 import { argumentText, headerParams } from './xheaders.ts';
@@ -24,6 +26,8 @@ export interface HttpOptions {
   headers?: Record<string, string>;
   /** Each server message, as raw JSON text, in arrival order per request. */
   onMessage: (text: string) => void;
+  /** Waited for after each event of a stream, so a client that reads slowly slows the server down instead of filling memory. */
+  ready?: () => Promise<unknown> | undefined;
   /** Largest single message or SSE event accepted, in bytes. */
   maxMessageBytes: number;
   /** A stored login: its token is sent as the bearer token, and renewed once when the server refuses it. */
@@ -126,7 +130,7 @@ const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && 
 
 const tryJson = (text: string): unknown => {
   try {
-    return JSON.parse(text);
+    return parseExact(text);
   } catch {
     return undefined;
   }
@@ -153,17 +157,15 @@ export function checkServerUrl(url: string): string | undefined {
 
 /** The body as text, or undefined once it passes `max` bytes (the rest is never read). */
 export async function readLimited(body: ReadableStream<Uint8Array>, max: number): Promise<string | undefined> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
+  const bytes = new Bytes();
   for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
-    size += chunk.length;
-    if (size > max) {
+    if (bytes.size + chunk.length > max) {
       await body.cancel().catch(() => {});
       return undefined;
     }
-    chunks.push(chunk);
+    bytes.add(chunk);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return bytes.take();
 }
 
 class TooLarge extends Error {}
@@ -183,17 +185,23 @@ const START_MS = 2000;
 /** Splits an SSE byte stream into the data of each event, and notes in `place` how to go on after a break. */
 async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?: Place): AsyncGenerator<string> {
   const decoder = new TextDecoder();
-  let buf = '';
+  let rest: string[] = []; // the pieces of a line whose end has not come; only a new piece is searched for one
+  let restSize = 0;
+  let cr = false; // the last piece ended in \r: a \n right after it belongs to the same line end
   let data: string[] = [];
   let size = 0; // of `data`, a line that is empty too: an event of those only would never reach the limit
   for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
     const end = /\r\n|\r|\n/g;
-    end.lastIndex = buf.length; // what is left from the last chunk has no line end in it
-    buf += decoder.decode(chunk, { stream: true });
-    if (buf.length + size > max) throw new TooLarge('an SSE event is larger than the message limit');
+    let buf = decoder.decode(chunk, { stream: true });
+    if (!buf) continue;
+    if (cr && buf[0] === '\n') buf = buf.slice(1);
+    cr = buf.endsWith('\r');
+    if (restSize + buf.length + size > max) throw new TooLarge('an SSE event is larger than the message limit');
     let start = 0;
     for (let m = end.exec(buf); m; m = end.exec(buf)) {
-      const line = buf.slice(start, m.index);
+      const line = rest.join('') + buf.slice(start, m.index);
+      rest = [];
+      restSize = 0;
       start = end.lastIndex;
       if (line === '') {
         // An event without data only carries an id to go on from.
@@ -210,12 +218,13 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?:
       }
       // event: and comments are ignored.
     }
-    buf = buf.slice(start);
+    if (start < buf.length) rest.push(buf.slice(start));
+    restSize += buf.length - start;
   }
   if (data.some(Boolean)) yield data.join('\n');
 }
 
-export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageBytes, fetch: givenFetch, allowPrivateNetwork = false, lookup = systemLookup, tokens }: HttpOptions): HttpUpstream {
+export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMessageBytes, fetch: givenFetch, allowPrivateNetwork = false, lookup = systemLookup, tokens }: HttpOptions): HttpUpstream {
   const doFetch = givenFetch ?? pinnedFetch(allowPrivateNetwork, lookup);
   let session: string | undefined; // 2025-11-25 only
   let legacyVersion: string | undefined; // protocol version agreed by initialize
@@ -278,7 +287,10 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
       try {
         const body = await getStream(place, listening.signal).finally(tried);
         if (!body) return; // most servers have none and answer 405
-        for await (const event of sseEvents(body, maxMessageBytes, place)) onMessage(event);
+        for await (const event of sseEvents(body, maxMessageBytes, place)) {
+          onMessage(event);
+          await ready?.();
+        }
       } catch {
         // broken off: taken up again below
       }
@@ -289,7 +301,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
   }
 
   async function post(line: string, again = false): Promise<void> {
-    const msg = JSON.parse(line) as Json;
+    const msg = parseExact(line) as Json;
     const id = 'method' in msg && 'id' in msg ? msg.id : undefined;
     const method = typeof msg.method === 'string' ? msg.method : undefined;
     const params = isObj(msg.params) ? msg.params : {};
@@ -374,6 +386,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, maxMessageByt
               if (method === 'initialize') agree(m);
               answered ||= isObj(m) && !('method' in m) && m.id === id;
               onMessage(event);
+              await ready?.();
               // A stream taken up again may stay open after the answer.
               if (answered && resumed) break;
             }

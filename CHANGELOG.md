@@ -79,6 +79,13 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 - Attacks stopped: agent-egress-bench 64 of 66 (57 before); AgentDojo's injected strings 252 of 278 (36 before; these rules were written with that set in view).
 - Fewer false alarms: of 5,202 ordinary answers of 10 real servers 125 were held back before and 78 are now; about 17 of those are false alarms, the rest mostly quote real attacks. Digits in hashes, versions and URLs are not masked as phone or card numbers, and placeholders such as `user:password@host` are not taken for keys.
 
+### Broken and hostile input
+
+- Whole numbers past 2^53 (ids of Discord or X, 64-bit database keys) reach the server and the AI with all their digits. They were rounded, so a tool could act on another item.
+- A remote server that sends an answer in tiny pieces, a stdio server that prints broken lines, a list of thousands of tools, and a client that reads slowly no longer hold Vantgate up or fill memory and disk. Of more than 100 log lines a minute of one kind the rest is counted (`repeated`).
+- A batch, a message with a duplicate key or too deep nesting, and an answer that cannot be checked get an error at once instead of none.
+- What a server asks the model or the user (`server.requests`) goes through the injection check, and members of a message that the checks do not read are not passed on.
+
 ### Faster
 
 - The injection patterns are made ready while the server starts instead of on its first answer, and code that only one command needs is loaded by that command. For a server that takes 0.28 s to start, Vantgate adds 0.12 s instead of 0.26 s until the tool list is there (Linux, median).

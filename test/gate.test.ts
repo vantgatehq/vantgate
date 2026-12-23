@@ -542,8 +542,8 @@ test('json: duplicate keys are rejected at any depth, escaped or not', () => {
 test('gate: a message with a duplicate key is dropped in both directions', () => {
   const { gate, log } = setup();
   // Would read as "ping" here but as a call to a denied tool by a first-key-wins server.
-  assert.deepEqual(gate.fromClient('{"jsonrpc":"2.0","id":1,"method":"tools/call","method":"ping","params":{"name":"delete_all"}}'), {});
-  assert.deepEqual(gate.fromClient('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_all","name":"echo"}}'), {});
+  assert.equal(gate.fromClient('{"jsonrpc":"2.0","id":1,"method":"tools/call","method":"ping","params":{"name":"delete_all"}}').toServer, undefined);
+  assert.deepEqual(gate.fromClient('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete_all","name":"echo"}}'), { toClient: '{"jsonrpc":"2.0","id":2,"error":{"code":-32600,"message":"[vantgate] Invalid request: duplicate key in a JSON object"}}' });
   gate.fromClient(call(3, 'echo'));
   assert.equal(gate.fromServer('{"jsonrpc":"2.0","id":3,"result":{"content":[]},"result":{"content":[]}}').toClient, undefined);
   assert.deepEqual(log.filter((e) => e.event === 'drop').map((e) => e.reason), Array(3).fill('duplicate key in a JSON object'));
@@ -710,7 +710,7 @@ test('limits: oversized and deeply nested messages are dropped; slow calls time 
   const { gate, log } = setup(POLICY + 'limits: { maxMessageBytes: 2048, maxDepth: 8, callTimeoutSeconds: 5 }\n', undefined, { now: () => clock });
   assert.deepEqual(gate.fromClient(call(1, 'echo', { text: 'x'.repeat(3000) })), {});
   assert.equal(log.at(-1)!.reason, 'message larger than limits.maxMessageBytes');
-  assert.deepEqual(gate.fromClient(call(2, 'echo', { a: [[[[[[[[1]]]]]]]] })), {});
+  assert.equal(gate.fromClient(call(2, 'echo', { a: [[[[[[[[1]]]]]]]] })).toServer, undefined);
   assert.equal(log.at(-1)!.reason, 'nested deeper than limits.maxDepth');
 
   gate.fromClient(call(3, 'echo'));

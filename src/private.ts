@@ -28,6 +28,7 @@ export interface PrivateMemory {
 /** Every string and number with the name it is under; the names themselves come with '' as theirs. */
 function* leaves(v: unknown, key = '-'): Generator<[string, string | number]> {
   if (typeof v === 'string' || typeof v === 'number') yield [key, v];
+  else if (typeof v === 'bigint') yield [key, String(v)];
   else if (Array.isArray(v)) for (const x of v) yield* leaves(x, key);
   else if (typeof v === 'object' && v !== null)
     for (const [k, x] of Object.entries(v)) {
