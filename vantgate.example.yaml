@@ -62,7 +62,7 @@ server:
   # Run the server in the operating system's sandbox (Linux needs bubblewrap; macOS and Windows need nothing installed).
   # The server sees only the folders listed here, system programs and a home folder of its own. Without
   # network: true it cannot reach the internet or the local network.
-  # On Windows, a server started with npx also needs a one-time grant by an administrator (see the README).
+  # On Windows, a server started with npx also needs a one-time grant by an administrator (see USAGE.md).
   # A server fetched by npx or uvx needs network: true. For different settings per server, use one policy file each (--policy).
   # sandbox:
   #   read: [/home/me/project]

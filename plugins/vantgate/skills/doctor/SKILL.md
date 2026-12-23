@@ -12,7 +12,7 @@ npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.15 activity
 ```
 
 How to report:
-- First the `[fail]` lines, then the `[warn]` lines, each with the fix the line itself names. Leave the `[ok]` lines out,
+- First the `[FAIL]` lines, then the `[warn]` lines, each with the fix the line itself names. Leave the `[ok]` lines out,
   give their number.
 - A server that is "not behind vantgate" is not checked or logged. Offer `/vantgate:setup` for it; do not change any
   config file yourself.

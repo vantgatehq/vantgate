@@ -41,7 +41,7 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
    vantgate doctor
    ```
 
-   Report its `[warn]` and `[fail]` lines and what each asks for. Lines about servers that are "not behind vantgate"
+   Report its `[warn]` and `[FAIL]` lines and what each asks for. Lines about servers that are "not behind vantgate"
    matter most: those servers are not checked.
 
 5. Tell the user, in this order:

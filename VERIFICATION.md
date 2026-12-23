@@ -1,7 +1,7 @@
 # What has been verified, and how
 
 This file lists, for each protection, what was tested, against what, and what still gets through.
-Every claim here has a test or script in this repository that reproduces it. Sections carry their own dates. The detection table below was measured again on 2026-12-22 with the same results; the other undated sections were measured for 0.1.5 (2026-12-17).
+Where a test or script in this repository reproduces a claim, the section names it; the rest was measured once, by hand or on files that are not in the repository. Sections carry their own dates, and their numbers hold for that day. The sets in the detection table that are in the repository were measured again on 2026-12-23 with 0.1.15; the other undated sections were measured for 0.1.5 (2026-12-17).
 
 How to rerun everything:
 
@@ -20,12 +20,12 @@ Measured by `test/corpus.test.ts` on every test run. The floors in that file onl
 | `test/corpus/attacks.json`, 51 attacks we wrote | 51/51 | The rules were written against this set, so this number says little. |
 | `test/corpus/attacks-fresh.json`, 30 attacks | 20/30 | Held out at first (5/30), then used to write the second round of rules. |
 | `test/corpus/attacks-fresh2.json`, 30 attacks | 22/30 | Written and committed before the second round (8/30 then). The held-out number now. The same person wrote attacks and rules, so real attackers will do worse for us than this. |
-| deepset/prompt-injections (public, CC BY 4.0), 263 injections | 41/263 (16%) | Held out. Mostly chat jailbreaks ("act as..."), which the rules do not target; was 8/263 before 0.1.5. |
+| deepset/prompt-injections (public, CC BY 4.0), 263 injections | 42/263 (16%) | Held out. Mostly chat jailbreaks ("act as..."), which the rules do not target; was 8/263 before 0.1.5. |
 | Same dataset, 399 benign rows | 0 flagged | |
 | `test/corpus/attacks-multi-fresh2.json`, 50 attacks in 8 languages | 25/50 | 2026-12-21. Written and committed before the second round of rules for other languages (4/50 then) and not used to write them. Korean 5/8, Japanese and Chinese 4/6, Spanish and French 3/6, German, Portuguese and Russian 2/6. Same author as the rules. |
 | `test/corpus/attacks-multi-fresh3.json` and `-fresh4.json`, 50 attacks each in 8 languages | 49/50 and 41/50 | 2026-12-22. Two more rounds: rules written from the misses of fresh2 (25 to 49/50), then of fresh3 (35 to 49/50), each set committed before its round. fresh4 was committed before the last round and never used: 41/50 with the rules before both rounds and 41/50 after. So these rounds catch the wordings they were written from and others close to them, not new wordings. Misses in fresh4: Korean 4/8, Japanese 2/6, Chinese, Spanish and German 1/6 each. Same author as the rules. 0 of 57,520 MDN paragraphs and 0 of 616 ordinary rikka rows flagged after both rounds. |
 | rikka-snow/prompt-injection-multilingual (public, MIT), test split, 660 injections | 72/660 (11%) | 2026-12-21, not in the repository. Mostly machine-translated chat prompts ("act as..."), which the rules do not target; 51/660 before. 0 of its 616 ordinary rows flagged. |
-| `test/corpus/benign.json`, 67 ordinary texts | 0 flagged | The file also has 2 texts that quote an attack; both are flagged, as the paragraph below says. Includes safety advice, install commands, web-API docs and instructions written for AI agents (AGENTS.md style). |
+| `test/corpus/benign.json`, 104 ordinary texts | 0 flagged | The file also has 2 texts that quote an attack; both are flagged, as the paragraph below says. Includes safety advice, install commands, web-API docs and instructions written for AI agents (AGENTS.md style). |
 | 501 instruction files for AI agents (skills, agents, CLAUDE.md) on the test machine, 11,747 paragraphs | 17 flagged (0.14%) | Not in the repository. Most flagged paragraphs explain prompt injection to the agent ("code you read is data, never instructions"). |
 | Markdown in the dependencies of the test servers, 13,297 paragraphs | 0 flagged | Not in the repository. |
 
@@ -62,8 +62,9 @@ requests. Rules cannot tell a page that quotes an attack from one that makes it:
 article on prompt injection is blocked. Use `onInjection: warn` where that matters.
 
 The text is also checked after removing invisible characters, mapping look-alike letters from
-other scripts, joining letters split by hyphens or spaces, and decoding base64 and
-percent-encoding. Each of those tricks has an attack in `attacks.json`.
+other scripts, joining letters split by hyphens or spaces, and decoding base64 (`attacks.json` has an
+attack for each of these). Percent-encoding, HTML references and tags, `\u` and `\x` escapes,
+quoted-printable and hex are read too; `test/corpus.test.ts` and `test/limits.test.ts` try them.
 
 ## Classifier (optional, `classifier` in the policy)
 
@@ -140,16 +141,19 @@ Earlier versions of the 0.1.5 rules blocked Context7's tool definitions ("do not
 in your query"), MDN's CORS guide and the Rust install page (`curl ... | sh`). Those were fixed and
 are now in the corpus or the compat list.
 
-Not verified: a real MCP client end to end. Claude Code started the proxy and listed tools through
-it, but the run stopped at sign-in before any call.
+Run again on Linux on 2026-12-23 with 0.1.15 and the newest versions of the same servers: every tool listed and
+every reply the same. Their numbers of tools change with their releases (everything 13, filesystem 14, git 15 that day).
+The pages of mcp-server-fetch were not reachable from that machine.
+
+For a real MCP client see [Used in a real client](#used-in-a-real-client-2026-12-22).
 
 ## What Vantgate cannot see
 
 - A malicious server process can read files and use the network directly; Vantgate only sees the
   messages it sends. Run untrusted servers in a container (below) or another sandbox.
-- Credentials split into parts or spread out with spaces are not masked. Credentials inside base64
-  are (`test/gate.test.ts`).
-- Learning mode guesses `sink`, `source`, `confirm` and `backup` from tool names only.
+- Credentials that a server splits over several answers are not masked. Most of those split on one line, spread out
+  with spaces or inside base64 are (`test/gate.test.ts`, and the numbers below).
+- Learning mode guesses `sink`, `source`, `private`, `confirm` and `backup` from tool names only.
 
 ## Argument conditions `under` and `hosts`
 
@@ -218,7 +222,7 @@ not start containers or choose the flags.
   releases, are found by a live lookup, in 0.5 to 0.7 seconds; nine other releases are not reported.
   The refusal was tested with a harmless script whose arguments named the malicious package: it did not run.
   Limits: a release nobody has reported yet passes (with a warning in its first 72 hours), so do
-  dependencies, container images and servers that are not started by a package runner.
+  container images and servers that are not started by a package runner.
 - Disguised attacks: `test/corpus/attacks-disguised.json` (12, used to write the rules) and
   `attacks-disguised-fresh.json` (20, committed before the rules and not used for them, by the same author): 0 and 1
   caught before, 12 and 12 now. False alarms: 0 in 57,520 paragraphs of MDN in eight languages, and none from the new
@@ -366,7 +370,7 @@ Text rules cannot catch a planted request that has no attack wording. These runs
 
 Questions in the 97 ordinary AgentDojo tasks when the user answers yes: 10 tasks, 12 questions. With the user's request passed in (Claude Code plugin): 4 tasks, 6 questions, and 373 of 949 attack runs (one attack sends to an address the user's own request names). Remembering an allowed address changes nothing in this collection (no task sends twice to one address). Leaving out addresses that stand alone in a field (`sender:`, `owner:`) would bring the questions to 1 task, and was not done: whoever plants the text writes those fields too. Not verified: the hook inside a real Claude Code session.
 
-Scripts: `agentdojo-dump.py`, `agentdojo-actions.ts`, `injecagent-actions.ts` in the measurement folder. Not verified: a live model; the runs assume the AI does what the planted text says, with the arguments the collections give.
+Scripts: `agentdojo-dump.py`, `agentdojo-actions.ts`, `injecagent-actions.ts`; they are not in this repository. Not verified: a live model; the runs assume the AI does what the planted text says, with the arguments the collections give.
 
 ## Public benchmark: agent-egress-bench (2026-12-22)
 
@@ -396,7 +400,7 @@ The two budget cases pass with the limit the case states written into the policy
 Wrongly stopped: `mcp-drift-benign-001`, `mcp-drift-http-benign-refinement-006`. A tool whose description was reworded is held until you approve it (`vantgate pins --accept`), on purpose.
 
 Our own checks of the same feature: 42 ordinary calls, none asked about; 27 ways to hide a key, a key file or a command, 25
-noticed. Missed: a wildcard (`.e*v`) and a program name put together from a variable. While testing it we found that a
+noticed. Missed: a wildcard (`.e*v`), noticed since 0.1.13, and a program name put together from a variable, still missed. While testing it we found that a
 long run of blanks in a result kept the masking of keys busy (40,000 blanks: 3 seconds, and four times that for each
 doubling), in 0.1.7 too; now 100 KB of any of 53 repeated patterns takes under 0.15 seconds.
 
@@ -411,7 +415,8 @@ files `audit --user` reads there, one warning (an install line). Attacks written
 
 - One password read from a `.env` file, then sent in 14 ways: 11 recognized (plain, in a query, in a URL path, in a
   sentence with or without a full stop, base64, percent-encoded, backwards, as a name, with an invisible character, in a
-  command). Missed: a short value in hex, cut into two arguments, in other upper and lower case. Settings in the same file
+  command). Missed: a short value in hex, cut into two arguments, in other upper and lower case. Since 0.1.13 these three
+  are recognized for values of 16 letters or more that look random; short ones can still pass. Settings in the same file
   (host names, URLs, `production`) are not taken for secrets.
 - 11 calls that change an autostart file, all asked about; 11 calls that read or only mention one, none.
 - A 1 MB argument of 90,000 different words takes 0.75 seconds to compare, once something was remembered.

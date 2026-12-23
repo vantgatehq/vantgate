@@ -19,6 +19,8 @@ Vantgate runs on your computer, between your MCP client and one MCP server. It h
 | Memory of private data | `private-prints.txt`, `key-prints.txt`, `address-prints.txt`, `address-trusted.txt`, `private-key.json` | Keyed hashes of pieces of what `private` tools and key files returned, and of the e-mail addresses, links and bank accounts in tool results | The text or the keys themselves; the hashes cannot be turned back into them | Until you delete them |
 | Session marks | `taint.json`, `stopped`, `warned-<number>` | A time and the server command without secrets; the last one is empty | | Replaced on the next session |
 | Bug records | `bugs.sqlite` | When Vantgate itself fails: the error type, the message with quoted text and long tokens removed, shortened stack lines, a count | Paths, arguments, results, environment | Until you delete it |
+| Your choice about bug sharing | `bug-sharing.json` | On or off, the address you gave, a random install id | | Until you delete it |
+| Key for log receipts | `log-key.json` | The key `vantgate verify-log --sign` signs with, encrypted with a key the system keeps where it can be | | Until you delete it |
 | Decoy keys | `sandbox/<name>/` | Random keys that work nowhere, placed in the sandbox's home folder | Any real key | Until you delete the folder |
 
 The state folder is created for your user only (mode `0700`; on Windows it is under your profile). A folder you made yourself is closed to other accounts at the next `vantgate` command, and refused when something in it belongs to another account; on Windows, a folder outside your profile (`--dir`) is closed when vantgate makes it, and one that was there before is only reported. Another program that runs as you can read it. A proxy cannot protect against that.
@@ -50,4 +52,4 @@ A server may return personal data (an email address, a phone number, a card numb
 
 ## To remove everything
 
-Run `vantgate setup --undo` to restore your client configs, `vantgate logout --url ...` for each login, then delete the state folder.
+Run `vantgate setup --undo --write` to restore your client configs, `vantgate logout --url ...` for each login, then delete the state folder.

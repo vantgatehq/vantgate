@@ -198,7 +198,7 @@ Claude Code의 Bash 도구는 MCP를 거치지 않아 프록시가 보지 못합
 - 나중에 저절로 실행되는 파일을 바꿈: 셸 설정, git 훅, cron, 시작 프로그램, `authorized_keys`, AI 클라이언트 설정
 - `echo ... | base64 -d | sh`처럼 무엇을 실행하는지 숨긴 명령
 
-같은 호출은 한 세션에 한 번만 묻고, 물어볼 수 없으면 막습니다. 정책의 `onRiskyCall`을 `block`이나 `warn`으로 바꿀 수 있고, 원래 그런 일을 하는 도구에는 `risky: true`를 적습니다. 와일드카드(`.e*v`)나 변수로 조합한 이름은 알아내지 못하므로, 확실한 제한은 폴더 규칙(`under`)과 격리 실행으로 거세요.
+같은 호출은 한 세션에 한 번만 묻고, 물어볼 수 없으면 막습니다. 정책의 `onRiskyCall`을 `block`이나 `warn`으로 바꿀 수 있고, 원래 그런 일을 하는 도구에는 `risky: true`를 적습니다. 와일드카드(`.e*v`)는 알아보지만 변수나 중괄호로 조합한 이름은 알아내지 못하므로, 확실한 제한은 폴더 규칙(`under`)과 격리 실행으로 거세요.
 
 ## AI가 지어낸 패키지 설치 막기
 
@@ -336,7 +336,7 @@ npm pack           # 배포 파일 만들기 (dist/와 예시 정책만 들어�
 
 ## 라이선스
 
-다음 버전부터 Vantgate는 [Functional Source License 1.1, MIT Future License](LICENSE.md)(FSL-1.1-MIT)를 따릅니다.
+0.1.7부터 Vantgate는 [Functional Source License 1.1, MIT Future License](LICENSE.md)(FSL-1.1-MIT)를 따릅니다.
 
 - 경쟁 상용 제품이나 서비스로 제공하는 것만 빼고, 어떤 목적으로든 쓰고 복사하고 고칠 수 있습니다. 회사 안에서 쓰기, 개인 업무, 연구, 교육은 모두 허용됩니다.
 - 각 버전은 나온 지 2년이 지나면 MIT 라이선스로 바뀝니다.
