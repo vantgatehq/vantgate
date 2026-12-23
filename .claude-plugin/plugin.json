@@ -1,0 +1,25 @@
+{
+  "name": "vantgate",
+  "version": "0.1.15",
+  "description": "Vantgate for Claude Code: /vantgate:setup puts your MCP servers behind the Vantgate security proxy, /vantgate:doctor checks them, and a hook stops the Bash tool from installing npm or PyPI packages that do not exist (names an AI made up)",
+  "author": {
+    "name": "Vantgate"
+  },
+  "homepage": "https://github.com/vantgatehq/vantgate",
+  "repository": "https://github.com/vantgatehq/vantgate",
+  "license": "FSL-1.1-MIT",
+  "keywords": [
+    "mcp",
+    "security",
+    "proxy",
+    "prompt-injection"
+  ],
+  "network": {
+    "hosts": [
+      "registry.npmjs.org",
+      "pypi.org",
+      "api.osv.dev",
+      "api.deps.dev"
+    ]
+  }
+}
