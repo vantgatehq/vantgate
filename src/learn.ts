@@ -61,6 +61,8 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
 }
 
 export function ruleFor(name: string, flagged: boolean): { rule: Record<string, boolean>; why: string[] } {
+  // getComments and listMessages read like get_comments and list_messages.
+  name = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   const rule: Record<string, boolean> = {};
   const why: string[] = [];
   if (name.split(/[_-](?:and|then|or)[_-]/i).some((part) => SINK.test(part) && !READS.test(part))) (rule.sink = true), why.push('its name suggests it sends data out (sink)');

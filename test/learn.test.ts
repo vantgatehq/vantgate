@@ -66,6 +66,10 @@ test('learn: suggestions come from the tools really used, with kinds guessed fro
   assert.deepEqual(s.unused, ['read_file']);
   assert.deepEqual(s.neverUsed, ['never_called']);
   assert.deepEqual(ruleFor('get_weather', false).rule, { source: true });
+  // Names written getComments are read like get_comments: a tool that reads is not marked as one that sends, and one that sends still is.
+  for (const name of ['getComments', 'listEmails', 'searchEmails', 'getEmailDetail', 'listJobRequests']) assert.equal(ruleFor(name, false).rule.sink, undefined, name);
+  for (const name of ['sendEmail', 'postComment', 'createIssue', 'getAndSendEmail', 'addComment', 'uploadFile', 'send_message', 'getThenPostMessage', 'HTTPRequest', 'emailReport']) assert.equal(ruleFor(name, false).rule.sink, true, name);
+  assert.deepEqual(ruleFor('readFile', false).rule, ruleFor('read_file', false).rule);
 });
 
 test('changes: a backup tool call is marked, its files are copied, and rollback restores them', () => {
