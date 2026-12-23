@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const VERSION = '0.1.15';
+const VERSION = '0.1.16';
 const LIMIT_MS = 45_000; // less than the timeout in hooks.json
 const MOST_BYTES = 32e6;
 

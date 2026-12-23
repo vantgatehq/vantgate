@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.16 (beta, 2026-12-24)
+
+**What you may notice after the update.** Your policy, approved tools, logins and audit log keep working as they are. A shell script of more than 10,000 characters given as one command is asked about more often (16 of 35 public scripts instead of 7). `vantgate audit` marks four files of oh-my-zsh as holding a hidden command; they are harmless.
 
 ### New
 
