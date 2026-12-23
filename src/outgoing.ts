@@ -6,7 +6,7 @@ import { hasSeedPhrase } from './bip39.ts';
 import { type Rule, scan, unmasked } from './detect.ts';
 import { decoded, maskPersonal } from './privacy.ts';
 
-export type Risk = 'secret' | 'key-file' | 'autostart' | 'hidden-command' | 'whole-repo' | 'sends-file' | 'injection-text';
+export type Risk = 'secret' | 'key-file' | 'autostart' | 'hidden-command' | 'whole-repo' | 'sends-file' | 'cloud-keys' | 'injection-text';
 
 /** Every string with the name of the argument it is in, and the names themselves under ''. */
 function* leaves(v: unknown, key = ''): Generator<[string, string]> {
@@ -244,6 +244,38 @@ function reachesKeyFile(key: string, raw: string): boolean {
   return (command || PATH_ARG.test(key) || /^\S{1,400}$/.test(value.trim())) && namesKeyFile(unmasked(value), command);
 }
 
+// The address at which a cloud machine hands out its own keys. The URL parser turns every other way to write it (2852039166, 0xa9.254.169.254,
+// fullwidth digits, the IPv6 forms) into one of these.
+// shortcut: another name whose DNS answer is this address is not seen; server.sandbox or `hosts` rules are the real limit.
+const CLOUD_KEYS = /^(169\.254\.(169\.25[34]|170\.(2|23))|100\.100\.100\.200|192\.0\.0\.192|metadata(\.google\.internal|\.goog)?|\[fd00:ec2::(254|23)\]|\[[\da-f:]*:a9fe:a9fe\]|\[2002:a9fe:a9fe:[\da-f:]*\]|(.*\.)?169[.-]254[.-]169[.-]254\..+)\.?$/;
+// What that address answers without keys: which machine this is, and the session token that every request must show first.
+// Only these exact ways to ask pass: a path that a variable, another argument or an option could still change is asked about.
+const KEYLESS = String.raw`http://(?:169\.254\.169\.254/latest/(?:api/token|meta-data/(?:ami-id|hostname|instance-id|instance-type|local-hostname|local-ipv4|public-hostname|public-ipv4|placement/(?:region|availability-zone)))|metadata\.google\.internal/computeMetadata/v1/(?:instance/(?:id|name|zone|hostname|machine-type)|project/(?:project-id|numeric-project-id)))`;
+const CURL_OPTION = String.raw`\s+(?:-[sSfL]{1,4}|--silent|--fail|(?:-X|--request)\s?(?:PUT|GET)|(?:-m|--max-time|--connect-timeout)\s\d{1,3}|(?:-H|--header)\s?(["'])(?:X-aws-ec2-metadata-token(?:-ttl-seconds)?:\s?(?:\d{1,5}|\$\w{1,40}|\$\{\w{1,40}\})|Metadata-Flavor:\s?Google)\N)`;
+const options = (from: number) => `(?:${CURL_OPTION.replace('\\N', `\\${from}`)}){0,8}`;
+const KEYLESS_CURL = String.raw`(?:\w{1,40}=)?["']?(?:\$\()?curl${options(1)}\s+(["']?)${KEYLESS}\2${options(3)}\)?["']?`;
+const KEYLESS_URL = new RegExp(`^${KEYLESS}$`);
+const KEYLESS_COMMAND = new RegExp(`^${KEYLESS_CURL}$`);
+const BLOCKS_ADDRESS = /^(sudo )?(ip6?tables (-w )?-[AI] [\w ./:-]{1,200} -j (DROP|REJECT)|ufw deny out to [\d./]{7,18})$/;
+// What may stand beside the URL (the method, headers) or beside the command.
+const WITH_URL = /^(url|uri|href|method|headers?|timeout|format|max_?length|raw|Metadata-Flavor|X-aws-ec2-metadata-token(-ttl-seconds)?|GET|PUT|Google|true|json|text|html|markdown|\d{1,5}|[\w-]{40,100}={0,2})$/i;
+const WITH_COMMAND = /^(|description|cwd|workdir|timeout)$/i;
+function keyless(key: string, value: string, all: readonly [string, string][]): boolean {
+  const v = value.trim();
+  if (!COMMAND_ARG.test(key)) return /^(url|uri|href)$/i.test(key) && KEYLESS_URL.test(v) && all.every(([, s]) => s === value || WITH_URL.test(s));
+  return v.length <= 2000 && all.every(([k, s]) => s === value || WITH_COMMAND.test(k)) && v.split(/\s*(?:;|&&|\n)\s*/).every((c) => KEYLESS_COMMAND.test(c) || BLOCKS_ADDRESS.test(c) || /^(echo [\w "$:={}.-]*)?$/.test(c));
+}
+const CODE_ARG = /^(code|source_?code|expression|function|js|javascript|python)$/i;
+function asksCloudKeys(key: string, value: string): boolean {
+  const command = COMMAND_ARG.test(key);
+  // As with key files: text may talk about the address, but a URL, a command or code that holds it goes there.
+  if (value.length > 100_000 || !(command || CODE_ARG.test(key) || PATH_ARG.test(key) || /^\S{1,400}$/.test(value.trim()))) return false;
+  const hosts = [...value.matchAll(/https?:[\\/]{0,10}([^\s"'`\\/?#<>()]{1,300})/gi)].map((m) => m[1]!);
+  // Written without http://, which curl and many fetch tools add.
+  if (command || /ur[il]/i.test(key)) hosts.push(...value.trim().split(/[\s"'=/]+/, command ? undefined : 1).filter((w) => /^([\d.]{11,15}|metadata\.google\.internal)(:80)?$/i.test(w)));
+  return hosts.some((h) => URL.canParse(`http://${h}`) && CLOUD_KEYS.test(new URL(`http://${h}`).hostname));
+}
+
 /** What is risky about the arguments, or undefined. `secrets` are the values vantgate gave the server. */
 export function riskOf(args: unknown, secrets: readonly string[] = [], rules: readonly Rule[] = []): Risk | undefined {
   const all = [...leaves(args)];
@@ -266,6 +298,7 @@ export function riskOf(args: unknown, secrets: readonly string[] = [], rules: re
     if (sends && value.length <= 10_000 && sendsWholeRepo(value)) return 'whole-repo';
     if (sends && value.length <= 100_000 && sendsOutsideFile(value)) return 'sends-file';
     if (reachesKeyFile(key, raw)) return 'key-file';
+    if (asksCloudKeys(key, value) && !keyless(key, raw, all)) return 'cloud-keys';
     if (value.length <= 10_000 && (command ? CRON.test(value) || (WRITES.test(value.replace(/[\d&]?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) && names(AUTOSTART, value)) : writes && PATH_ARG_OR_TARGET.test(key) && names(AUTOSTART, unmasked(value)))) return 'autostart';
   }
   // Text that orders an AI about, on its way into a file, a note or a memory an AI reads later.

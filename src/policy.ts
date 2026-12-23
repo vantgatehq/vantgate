@@ -326,7 +326,7 @@ export function urlHostAllowed(value: string, hosts: readonly string[]): boolean
 }
 
 // Arguments that servers commonly pass to a command line (git, rg, ffmpeg, ...) as a path, ref or name.
-const OPTION_LIKE_ARG = /^(paths?|files?|filename|filepath|dir|directory|source|destination|target|root|repo|repository|branch|ref|refs|revision|rev|commit|tag|remote|name|base|head|contains|not_contains|model|profile|provider|engine|agent|user|username|host|hostname|package|config)$|(path|_dir|Dir|directory|_file|File|branch|Branch|_ref|Ref|_name|Name|_repo|Repo)$/;
+const OPTION_LIKE_ARG = /^(paths?|files?|filename|filepath|dir|directory|source|destination|target|root|repo|repository|branch|ref|refs|revision|rev|commit|tag|remote|name|base|head|contains|not_contains|model|profile|provider|engine|agent|user|username|host|hostname|package|config|sha)$|(path|Path|_dir|Dir|directory|Directory|_sha|Sha|_file|File|branch|Branch|_ref|Ref|_name|Name|_repo|Repo)$/;
 
 // Arguments that hold one word (a model, a branch, a revision): an option after a space is no part of such a value.
 const ONE_WORD_ARG = /^(model|profile|provider|engine|agent|branch|ref|revision|rev|commit|tag|remote|base|head)$|(_model|Model|branch|Branch|_ref|Ref)$/;
@@ -335,17 +335,25 @@ const ONE_WORD_ARG = /^(model|profile|provider|engine|agent|branch|ref|revision|
  * A path, ref or name argument that starts with "-": a server that hands it to a command line makes it an
  * option (`--output=...`, `--upload-pack=...`, `-c core.sshCommand=...`), which is how mcp-server-git was
  * turned into command execution in 2026. Blocked unless the policy sets `options: true` for that argument.
+ * `outer`: the argument that holds this one ({ files: [{ path }] }), whose `options: true` counts. Inside it a "name" is often data (a flag or CSS property being described), so it is left alone.
  */
-function optionInjection(args: unknown, rule: ToolRule | undefined): string | undefined {
+function optionInjection(args: unknown, rule: ToolRule | undefined, outer?: string): string | undefined {
   if (!isRec(args)) return undefined;
   for (const [key, given] of Object.entries(args)) {
-    if (!OPTION_LIKE_ARG.test(key) || rule?.args.get(key)?.options) continue;
+    const top = outer ?? key;
+    if (rule?.args.get(top)?.options) continue;
+    if (key === 'scripts' && isRec(given)) continue; // package.json: a name for each command, and a command has options
+    for (const part of Array.isArray(given) ? given.flat(Infinity) : [given]) {
+      const deeper = optionInjection(part, rule, top);
+      if (deeper) return deeper;
+    }
+    if (!OPTION_LIKE_ARG.test(key) || (outer !== undefined && /name$/i.test(key))) continue;
     const values = typeof given === 'string' ? [given] : Array.isArray(given) ? given : [];
     if (values.some((v) => typeof v === 'string' && /^\s*-/.test(v)))
-      return `argument "${key}" starts with "-", which a command-line tool would read as an option; set options: true for it in the policy if that is intended`;
+      return `argument "${key}" starts with "-", which a command-line tool would read as an option; set options: true for ${outer === undefined ? 'it' : `"${outer}"`} in the policy if that is intended`;
     // "gpt-5 --yolo", "main --upload-pack=...": a server that splits the value on spaces hands the rest to the program as options.
     if (ONE_WORD_ARG.test(key) && values.some((v) => typeof v === 'string' && /\s--?[A-Za-z]/.test(v)))
-      return `argument "${key}" carries an option after a space ("-x" or "--x"), which a command-line tool would read as its own; set options: true for it in the policy if that is intended`;
+      return `argument "${key}" carries an option after a space ("-x" or "--x"), which a command-line tool would read as its own; set options: true for ${outer === undefined ? 'it' : `"${outer}"`} in the policy if that is intended`;
   }
   return undefined;
 }
@@ -359,6 +367,8 @@ export function decide(policy: Policy, tool: string, args: unknown, learning = f
   if (!rule) return undefined;
   for (const [key, r] of rule.args) {
     const given = isRec(args) ? args[key] : undefined;
+    // With options: true alone, an argument that holds others passes too, and those may start with "-".
+    if (r.options && !r.pattern && !r.under && !r.hosts && typeof given === 'object' && given !== null) continue;
     // A list of strings (read_multiple_files' "paths") passes only if every item does; an empty list passes nothing.
     const values = typeof given === 'string' ? [given] : Array.isArray(given) && given.length && given.every((v) => typeof v === 'string') ? (given as string[]) : undefined;
     if (!values) return `argument "${key}" does not match the policy`;

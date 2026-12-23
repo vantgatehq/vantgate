@@ -55,7 +55,7 @@ The short version is in the [README](README.md). This page has every command in 
      run_query: { action: deny }
    ```
 
-   A path, ref or name argument (`path`, `target`, `branch_name`, `revision`, `repo`, `files`, ...) that starts with `-` is blocked for every tool: a server that passes it to a command line such as git would read it as an option (`--output=...`, `--upload-pack=...`), which is how mcp-server-git was turned into command execution. Set `options: true` for an argument that may legitimately start with `-`.
+   A path, ref or name argument (`path`, `target`, `branch_name`, `revision`, `repo`, `files`, ...) that starts with `-` is blocked for every tool, also inside another argument (`{ files: [{ path }] }`): a server that passes it to a command line such as git would read it as an option (`--output=...`, `--upload-pack=...`), which is how mcp-server-git was turned into command execution. Set `options: true` for an argument that may legitimately start with `-`; on an argument that holds others it counts for those too.
 
 2. Check your setup. Without a server command, `doctor` checks every server that `vantgate setup` put behind Vantgate in your client configs, one after the other. Given a server command, `doctor` starts the server briefly and shows which tools would be allowed, blocked or hidden. For allowed tools that take paths or URLs with no limit, it prints policy lines that add `under` (the folders in the server command) or `hosts`, to paste in place of those tools' lines. It writes nothing.
 
@@ -263,6 +263,7 @@ Before a call leaves, Vantgate looks at its arguments and asks you first when th
 
 - carry a key or password in a known format or a value from `secrets.env`, also when it is encoded or cut into pieces,
 - carry the recovery phrase of a crypto wallet (12 to 24 words of the BIP-39 list with a fitting checksum),
+- open the address where a cloud machine hands out its own keys (`http://169.254.169.254/`, `metadata.google.internal`), however it is written; another host name that leads there is not noticed. Asking it which machine this is (`curl http://169.254.169.254/latest/meta-data/instance-id`, the region, the zone, a session token) or blocking it with a firewall passes when that is all the call does,
 - name a file where keys are kept: `.env`, private keys in `.ssh`, `.aws/credentials`, `.npmrc`, browser password stores and similar (not `.env.example` or public keys),
 - carry a value that a tool read from such a file earlier, or from an environment variable named like a key (`get_env API_TOKEN`, `printenv`), whatever its format and also through another server,
 - post a file from outside the working folder to an address (`curl -d @/etc/passwd ...`, `-F f=@~/...`, `-T`, `wget --post-file`), in a command or in a shell script the call writes; files under the working folder or `/tmp` and local addresses pass,

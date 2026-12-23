@@ -94,6 +94,15 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
         !sent(9, { model: 'gpt-5 --dangerously-skip-permissions' }) &&
         !sent(10, { branch: 'main\t-c core.sshCommand=calc' }) &&
         !sent(11, { profile: '-o ProxyCommand=calc' }) &&
+        !sent(15, { filePath: '--pre=sh' }) &&
+        !sent(16, { commit_sha: '--output=/tmp/x' }) &&
+        !sent(17, { options: { branch: '--output=/tmp/x' } }) &&
+        !sent(18, { files: [{ path: 'a' }, [{ path: '--upload-pack=calc', content: '' }]] }) &&
+        !sent(19, { requests: [{ model: 'gpt-5 --yolo' }] }) &&
+        sent(20, { options: [{ name: '--verbose', text: '-x' }], ops: [{ path: '/a/-' }], filePath: 'my-file.ts' }) &&
+        !sent(21, { scripts: [{ path: '--output=/tmp/x' }] }) &&
+        !sent(22, { scripts: { profile: 'make -C bench' }, repository: { directory: '--x' } }) &&
+        sent(23, { json: { name: 'lru-cache', scripts: { profile: 'make -C benchmark profile' }, repository: { directory: 'packages/x' } } }) &&
         sent(12, { model: 'claude-opus-5 (latest)' }) &&
         sent(13, { model: 'Mistral Large 2 - instruct' }) &&
         sent(14, { message: 'use --force only when asked', name: 'release notes -- draft' }) &&
