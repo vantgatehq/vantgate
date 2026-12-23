@@ -4,6 +4,9 @@
 
 import { EventEmitter } from 'node:events';
 
+/** How much of each end of an oversized line is kept. */
+const ENDS = 4096;
+
 /** Bytes of one message that arrive in pieces, in one buffer: kept as a list, a message sent byte by byte took 140 times its size. */
 export class Bytes {
   size = 0;
@@ -18,6 +21,14 @@ export class Bytes {
     this.#buf.set(piece, this.size);
     this.size += piece.length;
   }
+  bytes(): Buffer {
+    return this.#buf.subarray(0, this.size);
+  }
+  keepLast(n: number) {
+    const last = Buffer.from(this.bytes().subarray(-n));
+    this.clear();
+    this.add(last);
+  }
   /** The text so far; empty again afterwards. */
   take(): string {
     const text = this.#buf.toString('utf8', 0, this.size);
@@ -30,9 +41,11 @@ export class Bytes {
   }
 }
 
-export class LineReader extends EventEmitter<{ line: [string]; close: [] }> {
+export class LineReader extends EventEmitter<{ line: [string]; dropped: [head: string, tail: string]; close: [] }> {
   #line = new Bytes();
   #skipping = false;
+  #head = '';
+  #tail = new Bytes();
   #closed = false;
   #input: NodeJS.ReadableStream;
 
@@ -40,14 +53,26 @@ export class LineReader extends EventEmitter<{ line: [string]; close: [] }> {
     super();
     this.#input = input;
     const take = (piece: Buffer) => {
-      if (this.#skipping || !piece.length) return;
+      if (!piece.length) return;
+      if (this.#skipping) {
+        this.#tail.add(piece.subarray(-ENDS));
+        if (this.#tail.size > 16 * ENDS) this.#tail.keepLast(ENDS);
+        return;
+      }
       if (this.#line.size + piece.length > max) {
-        this.#line.clear();
+        // Its two ends stay, to tell whose message it was.
+        this.#tail = this.#line;
+        this.#tail.add(piece.subarray(0, ENDS));
+        this.#head = this.#tail.bytes().toString('utf8', 0, ENDS);
+        this.#tail.add(piece.subarray(ENDS).subarray(-ENDS));
+        this.#tail.keepLast(ENDS);
+        this.#line = new Bytes();
         this.#skipping = true;
         onTooLong();
       } else this.#line.add(piece);
     };
     const flush = () => {
+      if (this.#skipping) this.emit('dropped', this.#head, this.#tail.take());
       if (!this.#skipping && this.#line.size) this.emit('line', this.#line.take().replace(/\r$/, ''));
       this.#line.clear();
       this.#skipping = false;

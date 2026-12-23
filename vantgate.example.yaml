@@ -70,7 +70,7 @@ server:
   #   network: false
 
 limits:
-  maxMessageBytes: 4194304   # larger messages are dropped (default 4 MiB)
+  maxMessageBytes: 4194304   # larger messages are refused (default 4 MiB)
   maxDepth: 64               # JSON nested deeper than this is dropped
   callTimeoutSeconds: 120    # with no answer in this time, the client gets a timeout answer
 

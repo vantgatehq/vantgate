@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { type Rule, MAX_MS, scan, TOO_SLOW, unmasked, visible } from './detect.ts';
-import { DuplicateKeyError, parseExact, parseStrict, TooDeepError } from './json.ts';
+import { DuplicateKeyError, idFromEnds, parseExact, parseStrict, TooDeepError } from './json.ts';
 import { stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { namesKeyFiles, readsSecretEnv, type Risk, riskOf } from './outgoing.ts';
@@ -619,6 +619,18 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     return count;
   }
 
+  /** A message larger than limits.maxMessageBytes, of which the caller kept only the two ends: whoever waits for it is told. */
+  function tooLarge(from: 'client' | 'server', head: string, tail: string): Out {
+    const { id, request } = idFromEnds(head, tail) ?? {};
+    if (!isId(id)) return {};
+    const size = `larger than the ${policy.limits.maxMessageBytes} bytes the policy allows (limits.maxMessageBytes)`;
+    if (from === 'client') return request ? { toClient: error(id, -32600, `Invalid request: ${size}`) } : {};
+    const asked = request ? undefined : fromClientPending.get(id);
+    if (!asked) return {};
+    fromClientPending.delete(id);
+    return { toClient: asked.method === 'tools/call' ? blocked(id, `the answer is ${size}`) : error(id, -32603, `Blocked: the answer is ${size}`) };
+  }
+
   let answering: [Id, Pending] | undefined; // the request whose answer is being checked
 
   function fromServer(line: string): Out {
@@ -787,7 +799,12 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
       if (!viaTool || policy.tools.get(request.tool!)?.source) taint();
       if (readsKeys.delete(id as Id)) keyMemory.add(msg.result);
-      if (viaTool) addressMemory.add(msg.result);
+      if (viaTool) {
+        // The first result opens the key store of the operating system, which takes seconds on a slow computer. That is not the server's doing, so it does not count against the time of the check.
+        const before = performance.now();
+        addressMemory.add(msg.result);
+        until += performance.now() - before;
+      }
       if (viaTool && policy.tools.get(request.tool!)?.private) privateMemory.add(msg.result ?? msg.error);
       const rules = scan(msg.result ?? msg.error, 'result', packRules, until);
       if (rules.length) {
@@ -846,5 +863,5 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     return out;
   }
 
-  return { fromClient, fromServer, tick, isTainted, taint, answer };
+  return { fromClient, fromServer, tooLarge, tick, isTainted, taint, answer };
 }

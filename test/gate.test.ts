@@ -1759,3 +1759,12 @@ test('key memory: pieces of 4 to 7 characters are known by what they say, in any
     for (const c of [{ command: 'cdk deploy Staging' }, { body: 'release build7 2026 Inventory Service Deploy' }, { path: '/srv/Inventory/release/2026/0314' }, { q: 'Staging Deploy 0314 build7' }])
       assert.ok(!memory.carried(c), JSON.stringify(c));
 });
+
+test('a slow key store at the first result does not use up the time of the check', () => {
+  // Windows asks the key store through a helper program: on a loaded computer that took longer than the 5 seconds of the check, and an ordinary first answer was withheld.
+  const slow = { add: () => { const end = performance.now() + 5200; while (performance.now() < end); }, carried: () => false as const };
+  const { gate, log } = setup('default: allow\n', undefined, { addressMemory: slow });
+  gate.fromClient(call(1, 'echo', { text: 'hello' }));
+  assert.equal(JSON.parse(gate.fromServer(result(1, { content: [{ type: 'text', text: 'hello' }] })).toClient!).result.content[0].text, 'hello');
+  assert.equal(log.some((e) => JSON.stringify(e).includes('too-slow-to-check')), false);
+});

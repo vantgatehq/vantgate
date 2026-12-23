@@ -7,9 +7,9 @@
 | New behaviour | To go back |
 | --- | --- |
 | A tool that sends things out is asked about when it sends to an e-mail address, link host or bank account that first appeared in a tool result. | `risky: true` under that tool, or `onRiskyCall: warn` for all |
-| Also asked about: a wallet recovery phrase in a call, a file from outside the working folder posted with curl or wget, and text written to a file, note or memory that reads like hidden instructions to an AI. | the same |
+| Also asked about: a wallet recovery phrase in a call, a file from outside the working folder posted with curl or wget, text written to a file, note or memory that reads like hidden instructions to an AI, and a key encoded twice or written as `\u0067...`. | `risky: true` under that tool, or `onRiskyCall: warn` for all |
 | A server that runs from a folder on this computer is not started when its code does what malware loaders do. | `server.sandbox` to run it shut in, or `server.malwareCheck: false` |
-| `npm install`, `pip install -r ...`, `uv sync` and `poetry install` are refused when a file they install from names a package the registry does not know. | `server.packageCheck: false` turns off all lookups of package names |
+| `npm install`, `pip install -r ...`, `uv sync` and `poetry install` are refused when a file they install from names a package the registry does not know, and so is `npm i <name>` with such a name. A project that uses a company registry (`.npmrc`, `pip.conf`) is not looked up. | `server.packageCheck: false` turns off all lookups of package names |
 | A tool whose definition carries a document, archive or program in base64 is left out of the tool list. | only `onInjection: warn`, which loosens every injection check |
 | More wording counts as an injection (see Rules). | `onInjection: warn` under the tool |
 | Vantgate's own connections use `HTTPS_PROXY` or `ALL_PROXY` when set. A SOCKS address there stops remote servers with an error. | `NO_PROXY` for the server's host |
@@ -18,7 +18,8 @@
 | The check of one message from a server stops after 5 seconds; what could not be checked is handled like a suspected injection. Ordinary text of 4 MB takes about two seconds. | `onInjection: warn` under the tool |
 | Linux and macOS: vantgate does not start when the state folder, or a file in it, belongs to another account. | delete that file, or name another folder with `--dir` |
 | `vantgate audit --sarif`, and so the GitHub Action, fails on server code in the repository that looks like a malware loader. | none |
-| After the policy or the approved tools changed, by you or by a program, the first tool call asks whether you did it, once per change. The same after `vantgate resume`, for servers that were running. | none; `--unattended` before the `--` in the client's config only logs it, for places where nobody can be asked: calls are refused there otherwise |
+| After the policy or the approved tools changed, by you or by a program, the first tool call asks whether you did it, once per change. That includes a change made just before the update; 0.1.12 kept no copy, so the question cannot show the lines then, and a comment counts as well. The same after `vantgate resume`, for servers that were running. | none; `--unattended` before the `--` in the client's config only logs it, for places where nobody can be asked: calls are refused there otherwise |
+| Linux and macOS: a state folder (`--dir`) that several accounts share is closed to all but its owner, and vantgate does not start for the others (exit code 2). | none; give each account its own folder |
 
 If you go back to 0.1.12 later, take `perMinuteBy` and `server.packageCheck` out of the policy first: 0.1.12 does not start with a setting it does not know.
 
@@ -83,6 +84,7 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 
 - Whole numbers past 2^53 (ids of Discord or X, 64-bit database keys) reach the server and the AI with all their digits. They were rounded, so a tool could act on another item.
 - A remote server that sends an answer in tiny pieces, a stdio server that prints broken lines, a list of thousands of tools, and a client that reads slowly no longer hold Vantgate up or fill memory and disk. Of more than 100 log lines a minute of one kind the rest is counted (`repeated`).
+- A request or an answer larger than `limits.maxMessageBytes` gets an error at once that names the limit. The request was dropped without a word, and the client waited for good.
 - A batch, a message with a duplicate key or too deep nesting, and an answer that cannot be checked get an error at once instead of none.
 - What a server asks the model or the user (`server.requests`) goes through the injection check, and members of a message that the checks do not read are not passed on.
 
@@ -93,7 +95,7 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 - Looking for keys and card numbers in results and calls takes less than half the time (8,793 files: 14.7 s before, 6.0 s now): text without any part of a key format is no longer searched for all of them.
 - A server pinned to exact releases that got a clean answer from the malware list within the last day starts at once; the lookup runs while the server is running, and a bad answer stops it. Windows, `npx @modelcontextprotocol/server-filesystem@2.5.0`: 2.36 s before, 1.54 s now, 1.34 s without Vantgate (median of 7).
 - Checking a 100 KB answer: 209 ms before, 121 ms now (median).
-- No new dependency. The package grows from 642 KB to about 770 KB unpacked, about half of it for the five languages.
+- No new dependency. The package grows from 642 KB to about 830 KB unpacked, about half of the growth for the five languages.
 
 ## 0.1.12 (beta, 2026-12-22)
 

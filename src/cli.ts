@@ -815,6 +815,7 @@ async function runProxy() {
   // Before the reader: nothing may wait between it and its listeners, or a line would be lost.
   const oauth = url ? await import('./oauth.ts') : undefined;
   const client = new LineReader(process.stdin, policy.limits.maxMessageBytes, tooLong('client'));
+  client.on('dropped', (head, tail) => write(gate.tooLarge('client', head, tail)));
   const timer = setInterval(() => (lookAround(), gate.tick().forEach(write)), 1000);
   timer.unref();
   const finish = (code: number) => {
@@ -857,6 +858,7 @@ async function runProxy() {
     const answers = new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server'));
     toClient = answers.into(process.stdout);
     answers.on('line', guarded('server', gate.fromServer));
+    answers.on('dropped', (head, tail) => write(gate.tooLarge('server', head, tail)));
     child.on('close', (code) => {
       classifier?.stop();
       finish(code ?? 1);

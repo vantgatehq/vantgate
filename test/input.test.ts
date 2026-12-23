@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { createGate } from '../src/gate.ts';
 import { createHttpUpstream } from '../src/http.ts';
-import { parseExact } from '../src/json.ts';
+import { idFromEnds, parseExact } from '../src/json.ts';
 import { LineReader } from '../src/lines.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
@@ -138,4 +138,46 @@ test('input: a client that reads slowly holds a remote stream up', async () => {
   release();
   await new Promise((r) => setTimeout(r, 50));
   assert.ok(sent >= 2 && sent <= 3, `${sent}`);
+});
+
+test('input: a message over the size limit is answered, whichever end has its id', async () => {
+  const { gate, ask } = setup('version: 1\ndefault: allow\nlimits: { maxMessageBytes: 20000 }\n');
+  const read = async (line: string, size: number) => {
+    const input = new PassThrough();
+    const got: unknown[] = [];
+    const reader = new LineReader(input, 20_000, () => got.push('too long'));
+    reader.on('line', (l) => got.push(l));
+    reader.on('dropped', (head, tail) => got.push([head, tail]));
+    const bytes = Buffer.from(`${line}\n{"next":1}\n`);
+    for (let i = 0; i < bytes.length; i += size) input.write(bytes.subarray(i, i + size));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(got[0], 'too long');
+    assert.equal(got[2], '{"next":1}');
+    return got[1] as [string, string];
+  };
+  const args = JSON.stringify({ name: 'echo', arguments: { text: 'é'.repeat(30_000) } });
+  for (const size of [1, 1000, 4096, 5000, 200_000]) {
+    for (const line of [`{"jsonrpc":"2.0","id":9007199254740993,"method":"tools/call","params":${args}}`, `{"method":"tools/call","params":${args},"jsonrpc":"2.0","id":9007199254740993}`]) {
+      const ends = await read(line, size);
+      assert.ok(line.startsWith(ends[0].slice(0, 1000)) && line.endsWith(ends[1].slice(-1000)) && ends[1].length >= 2000, `${size}`);
+      assert.match(gate.tooLarge('client', ...ends).toClient!, /"id":9007199254740993,"error":.*larger than the 20000 bytes/);
+    }
+  }
+  ask(7);
+  const answer = await read(`{"result":${args},"jsonrpc":"2.0","id":7}`, 1000);
+  assert.deepEqual(gate.tooLarge('client', ...answer), {}, 'an answer of the client is no request of its own');
+  assert.match(gate.tooLarge('server', ...answer).toClient!, /"id":7,"result":.*the answer is larger/);
+  assert.deepEqual(gate.tooLarge('server', ...answer), {}, 'only once');
+});
+
+test('input: text inside an oversized message cannot pass for its id', () => {
+  const ends = (s: string) => idFromEnds(s.slice(0, 4096), s.slice(-4096));
+  const pad = 'x'.repeat(9000);
+  for (const [text, id] of [
+    [{ method: 'm', params: { a: pad + '","id":5}', id: 6 } }, undefined],
+    [{ method: 'm', params: { a: pad }, id: 'a","id":5}' }, 'a","id":5}'],
+    [{ params: { a: pad, id: 6 } }, undefined],
+    [{ method: 'm', params: { id: 6, a: pad }, id: 7 }, 7],
+    [[{ method: 'm', params: pad, id: 7 }], undefined],
+  ] as const) assert.equal(ends(JSON.stringify(text))?.id, id, JSON.stringify(text).slice(-40));
 });

@@ -236,6 +236,7 @@ test('http: an oversized line from the client or an oversized response body is d
   for (let i = 0; i < 50; i++) proxy.stdin.write('{"jsonrpc":"2.0","pad":"' + 'y'.repeat(1000)); // 50 kB, no newline yet
   proxy.stdin.write('"}\n');
   assert.deepEqual((await request(1, 'ping', { _meta: META })).result, {}, 'the next message still gets through');
+  assert.match((await request(3, 'tools/call', { name: 'echo', arguments: { text: big } })).error.message, /larger than the 2000 bytes/);
   assert.match((await request(2, 'tools/list', { _meta: META })).error.message, /larger than the message limit/);
   proxy.stdin.end();
   await once(proxy, 'close');

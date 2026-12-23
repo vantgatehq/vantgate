@@ -64,3 +64,25 @@ function checkStructure(text: string, maxDepth: number): void {
     }
   }
 }
+
+// Members that may stand before or after the id at either end of a message, as MCP programs write them.
+const ID = String.raw`"id"\s*:\s*("(?:[^"\\]|\\.){0,1024}"|-?\d{1,40})`;
+const PLAIN = String.raw`"(?:jsonrpc|method)"\s*:\s*"[^"\\]{0,100}"`;
+const ID_AT_START = new RegExp(String.raw`^\s*\{\s*(?:${PLAIN}\s*,\s*)*${ID}\s*,`);
+const ID_AT_END = new RegExp(String.raw`,\s*${ID}\s*(?:,\s*${PLAIN}\s*)*\}\s*$`);
+const START = new RegExp(String.raw`^\s*\{\s*(?:(?:${PLAIN}|${ID})\s*,\s*)*`);
+const END = new RegExp(String.raw`(?:,\s*(?:${PLAIN}|${ID})\s*)*\}\s*$`);
+
+/**
+ * The id of a message of which only the two ends were kept, and whether it is a request. Undefined when neither end says it.
+ * Inside a string every quote has a backslash before it, so text in the message cannot pass for one of these members.
+ */
+export function idFromEnds(head: string, tail: string): { id: unknown; request: boolean } | undefined {
+  const found = ID_AT_START.exec(head) ?? ID_AT_END.exec(tail);
+  if (!found) return undefined;
+  try {
+    return { id: parseExact(found[1]!), request: /"method"\s*:/.test(START.exec(head)![0] + END.exec(tail)![0]) };
+  } catch {
+    return undefined;
+  }
+}
