@@ -174,7 +174,7 @@ const tidy = (s: string) => {
 const squeeze = (s: string) => s.replace(/\\\r?\n/g, '').replace(/[ \t]{2,}/g, ' ').replace(/(?:""|'')+/g, '');
 /**
  * The ways a command can be read: as squeezed, and with the line ends kept that only look taken back, after a comment, after an escaped backslash
- * after a Windows folder (cd C:\\) and before a Windows line end, where a shell takes back only the \\r. What follows such a line is a command of its own.
+ * after a Windows folder (cd C:\\) and before a Windows line end, where bash on Linux takes back only the \\r. What follows such a line is a command of its own.
  */
 function readings(s: string, drop = squeeze): string[] {
   const joined = drop(s);
