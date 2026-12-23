@@ -49,9 +49,11 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
     if (typeof e.ts !== 'string' || Date.parse(e.ts) < since) continue;
     if (e.event === 'tools' && Array.isArray(e.names)) for (const n of e.names) if (typeof n === 'string') offered.add(n);
     if (e.event === 'list' && typeof e.tool === 'string') offered.add(e.tool);
-    if ((e.event === 'call' || e.event === 'result') && typeof e.tool === 'string') {
+    // A call the user said yes to is mostly logged as that answer alone.
+    const said = e.event === 'confirm' && e.decision === 'allow';
+    if ((e.event === 'call' || e.event === 'result' || said) && typeof e.tool === 'string') {
       const u = uses.get(e.tool) ?? { name: e.tool, calls: 0, blocked: 0, flagged: 0 };
-      if (e.event === 'call' && e.decision === 'allow') u.calls++;
+      if (said || (e.event === 'call' && e.decision === 'allow')) u.calls++;
       else if (e.event === 'call') u.blocked++;
       else u.flagged++;
       uses.set(e.tool, u);

@@ -10,6 +10,7 @@
 ### Fixed
 
 - `vantgate setup --undo` turned a server whose own argument is `--url` into a remote server when the kept copy of the config was gone.
+- `vantgate learn` left out a tool you had been asked about and allowed, so it was blocked once learning mode ended.
 
 ## 0.1.15 (beta, 2026-12-23)
 

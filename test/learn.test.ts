@@ -72,6 +72,20 @@ test('learn: suggestions come from the tools really used, with kinds guessed fro
   assert.deepEqual(ruleFor('readFile', false).rule, ruleFor('read_file', false).rule);
 });
 
+test('learn: a tool you were asked about and allowed counts as used, one you refused does not', () => {
+  const { g, log } = gate('default: deny\nlearnUntil: 2026-12-30T00:00:00Z\ntools: {}\n', () => Date.parse('2026-12-16T00:00:00Z'));
+  g.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities: { elicitation: {} } } }));
+  g.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }));
+  g.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: ['archive_all', 'drop_all'].map((name) => ({ name, annotations: { destructiveHint: true }, inputSchema: { type: 'object' } })) } }));
+  for (const [id, name, approve] of [[3, 'archive_all', true], [4, 'drop_all', false]] as const) {
+    const asked = JSON.parse(g.fromClient(call(id, name)).toClient!);
+    assert.equal(asked.method, 'elicitation/create');
+    g.fromClient(JSON.stringify({ jsonrpc: '2.0', id: asked.id, result: { action: 'accept', content: { approve } } }));
+  }
+  const s = suggest(log.map((e) => JSON.stringify(e)).join('\n'), 'default: deny\ntools: {}\n', 0);
+  assert.deepEqual(s.added.map((a) => a.name), ['archive_all']);
+});
+
 test('changes: a backup tool call is marked, its files are copied, and rollback restores them', () => {
   const dir = tmp();
   const work = join(dir, 'work');
