@@ -35,8 +35,6 @@
     "vantgate.example.yaml",
     "vantgate.example.ko.yaml",
     "examples",
-    "CHANGELOG.md",
-    "VERIFICATION.md",
     "USAGE.md",
     "COMPATIBILITY.md",
     "SECURITY.md"

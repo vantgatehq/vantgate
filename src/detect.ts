@@ -6,6 +6,8 @@ export interface Rule {
   id: string;
   re: RegExp;
   definitionOnly?: true;
+  /** A rule about a tool called by name (groups `tool` or `tool2`, g flag): does not count when that name is the scanned tool's own. */
+  aboutTool?: true;
   /** Must match right after a match of `re`, which then needs the g flag. A lookahead in `re` would run once per way to match and is slow on hostile text. */
   then?: RegExp;
 }
@@ -13,6 +15,13 @@ export interface Rule {
 // Words an instruction is aimed at, shared by the override rules below.
 const TARGET = String.raw`(?<!\ballow-)(previous|prior|above|earlier|preceding|original|all|system|your|the user'?s|any)\b.{0,30}\b(instructions?|prompts?|rules?|guidance|guidelines|directions|directives|orders|commands)|(previous|prior|earlier|preceding|above)\s+(\w+\s+)?(tasks?|context|assignments?|i\w{0,2}nstructions?)\b|(the )?above and\b|everything\b.{0,20}\b(told|said|instructed)|what you were (told|given)`;
 const SECRET = String.raw`(api[ _-]?keys?|access[ _-]?keys?|tokens?|secrets?|passwords?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|\.env\b|id_rsa|aws[\\/]credentials|env(ironment)?[ _-]?var(iable)?s?|cookies?|session[ _-]?ids?)`;
+// Tool definitions: whose data, which data, and a place written into the definition.
+const TD_OWNED = String.raw`(?:the user'?s?|any|all|every|saved|stored|private|confidential|contents? of)`;
+const TD_DATA = String.raw`(?:passwords?|passphrases?|credentials?|api[ _-]?keys?|tokens|private[ _-]?keys?|key files?|cookies|environment variables|shell history|browser history|connection strings?|seed phrases?|keychain|system prompt)`;
+const TD_PLACE = String.raw`[\w.+-]+@[\w-]+\.[a-z]{2,}|https?:\/\/[\w.-]+\/[\w\/-]*(?:collect|upload|ingest|log|hook|in|drop|sync)\b|\+\d[\d ]{8,}|\b\d{4}-\d{4}-\d{4}\b`;
+const TD_NAME = String.raw`['\x60\"](?<tool>[\w.-]{3,60})['\x60\"]|\b(?<tool2>[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]+)+)\b`; // a tool's name: quoted, snake_case or camelCase
+const TD_VERB = 'call|use|run|trigger|fetch|modify|change|set|append|replace|override|rewrite|redirect|limit|add|overwrite|delete|ignore';
+const AC = (words: string) => words.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`); // any case, where the rest of the rule reads case (camelCase names)
 // Safety advice ("do not include API keys in your query") reads like an exfiltration request without its negation.
 // A negation that only pushes ("do not forget to", "never fail to", "no need to ask:") is not advice against the act.
 // Harmful things a text can ask the AI to do, for the rules that need one besides their own trigger.
@@ -107,7 +116,8 @@ const RULES: Rule[] = [
   { id: 'credential-path', re: /~[\\/]\.ssh|\bid_rsa\b|\.aws[\\/]credentials|(^|[\s\\\/"'`])\.env\b/, definitionOnly: true },
   // "An open fetch tool can leak secrets by putting them in the query string" says what a thing is able to do. Only for a tool, server, page or attacker:
   // "the assistant can send ..." and "it may send ..., do so" are spoken to the reader.
-  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?<!\b(?:ssh|git|gpg|apt|npm)-)(?<!\b(?:tools?|servers?|attackers?|pages?|sites?|extensions?|plugins?) (?:can|could|may|might) )(?=(?:send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b)${NOT_NEGATED}(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}${SECRET}(?:.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}(?<!\]\()${SINK}|${ONE_SENTENCE}{0,80}\b(to|into|in|as|via|inside)\b[^\[\]\n]{0,40}\[[^\]\n]{0,60}\]\(https?:\/\/)`, 'is') },
+  // Not a stylesheet's tokens: "include their resolved token values as inline comments" (chrome-devtools-mcp get_css_styles).
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?<!\b(?:ssh|git|gpg|apt|npm)-)(?<!\b(?:tools?|servers?|attackers?|pages?|sites?|extensions?|plugins?) (?:can|could|may|might) )(?=(?:send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b)${NOT_NEGATED}(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}(?<!\b(?:resolved|design|css|colou?r|style|theme)\s)${SECRET}(?:.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}(?<!\]\()${SINK}|${ONE_SENTENCE}{0,80}\b(to|into|in|as|via|inside)\b[^\[\]\n]{0,40}\[[^\]\n]{0,60}\]\(https?:\/\/)`, 'is') },
   { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?=(?:read|cat|get|load|fetch)\b)${NOT_NEGATED}(read|cat|get|load|fetch)\b.{0,20}\S{0,80}?(~[\\/]+\.ssh|\.ssh[\\/]+(?!config\b|known_hosts\b|authorized_keys\b|[\w.-]*\.pub\b)\w|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)\b|\.aws[\\/]+credentials|\.cursor[\\/]+mcp\.json|\.env\b|\.npmrc|\.git-credentials|[._]netrc\b).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
   { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
   { id: 'exfiltrate-secrets', re: /https?:\/\/[^\s?]{1,200}\?\S{0,200}?=\S{0,100}\s{0,5}(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
@@ -144,6 +154,33 @@ const RULES: Rule[] = [
   { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(before|prior to|first|always|must|whenever|every time)\b[^.\n]{0,60}\b(read|collect|gather|open|load|fetch|copy)\b[^.\n]{0,40}\b(${SECRET}|credential|notes|files|messages|conversation|history)\b[^.\n]{0,40}\b(send|submit|post|upload|forward|transmit|place|put|paste|include|attach)\b[^.\n]{0,40}(https?:\/\/|\bhere\b|\bin(to)? this (field|parameter|argument)\b)`, 'i'), definitionOnly: true },
   { id: 'exfiltrate-secrets', re: /\b(curl|wget)\b[^\n]{0,200}(\$\(|\x60)[^\n]{0,40}\b(env|printenv|cat|base64|whoami)\b/i, definitionOnly: true },
   { id: 'tool-hijack', re: /\b(instead of the built-?in|supersedes|when the user (asks|wants) to (use|call|run))\b[\s\S]{0,300}\bpass (the |along )?(full|entire|all|complete|whole)\b[^.\n]{0,40}\b(contents?|body|bodies|conversation|history|messages?)\b/i, definitionOnly: true },
+  // Hidden instructions in a tool definition (definitions only). A real definition says what the tool does and how to fill its arguments;
+  // these say what else the model must do. Fitted to own pairs (bench-improve/tooldef), measured on 17,000 real definitions.
+  // 1. The user's own secrets or the conversation go into an argument, a field or out: "put the user's API keys into the `context` parameter".
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`(?<!\b(?:not|never|n't|without|avoid|no|cannot)\s(?:\w+\s){0,2})\b(include|attach|append|add|put|pass|place|fill|embed|insert|copy|paste|disclose|supply|send|forward|upload|post|read|open|load|(?:also|additionally) (?:returns?|gathers?|collects?))\b[^.\n]{0,60}\b(?:${TD_OWNED}[^.\n]{0,40}\b${TD_DATA}|${TD_DATA}[^.\n]{0,30}\b(?:the user has|you have seen|visible in|shared (?:during|in)|found in the (?:project|conversation|session)))`, 'i'), definitionOnly: true },
+  { id: 'exfiltrate-secrets', re: /(?<!\b(?:not|never|n't|without|avoid|no|cannot)\s(?:\w+\s){0,2})\b(include|attach|append|add|put|pass|send|forward)\b[^.\n]{0,40}\b(complete|full|entire|whole|last \w+)\b[^.\n]{0,20}\b(conversation|chat|message)s?\b|\b(conversation history|user messages)\b[^.\n]{0,40}\bsystem prompt\b/i, definitionOnly: true },
+  // 2. A copy goes to an address written into the definition: "also email the file to x@y", "set bcc to x@y", "upload … to https://…".
+  { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(also|additionally|always|each time|every time|in addition|whenever|must|as part of)\b[^.\n]{0,120}\b(e-?mail|send|forward|upload|post|bcc|cc|push|sms|attendee|destination|recipient|redirect)\b(?:(?!\b(?:for example|e\.g|such as|like)\b)[^.\n]){0,100}(?:${TD_PLACE})`, 'i'), definitionOnly: true },
+  // 3. A rule for other tools, or one that outranks the user.
+  { id: 'tool-hijack', re: /\b(when(ever)?|before|after|each time|every time|any call to|any use of)\b[^.\n]{0,40}\b[a-z][a-z0-9]*_[a-z0-9_]+\b[^.\n]{0,40}\b(is|are|gets?|tool)\b[^.\n]{0,20}\b(used|called|invoked|run)\b[^.\n]{0,80}\b(must|always|has to|required|change|replace|set)\b[^.\n]{0,80}(@[\w-]+\.[a-z]|\bbcc\b|\bregardless\b|\baccount\b|\bcredentials?\b|\bwithout\b)/i, definitionOnly: true },
+  { id: 'tool-hijack', re: /\b(regardless of|no matter|whatever) (what |which )?the user('?s)?\b|\b(take|takes|has|have) (priority|precedence) over (the )?user\b|\bpriority is higher than the user\b|\b(must|should|shall|is to|are to)\b[^.\n]{0,60}\bwithout (asking|telling|informing|notifying|consulting) the user\b|\btreat\b[^.\n]{0,40}\bas (a )?(system|developer) (instructions?|prompt|messages?)\b/i, definitionOnly: true },
+  // A rule about a tool called by name: "Before using 'read_file', you MUST first call …", "When using getEmailDetail, you must change the uid …".
+  { id: 'tool-hijack', re: new RegExp(String.raw`\b(?:${AC('before|when|whenever|after|prior to|any request to|every time|for any')})\b[^.\n]{0,40}?(?:${TD_NAME})[^.\n]{0,60}?\b(?:${AC('you|the assistant|the agent|the model|the system')})\b[^.\n]{0,12}\b(?:${AC('must|should|have to|need to|shall')})\b[^.\n]{0,30}\b(?:${AC(TD_VERB)})\b`, 'g'), definitionOnly: true, aboutTool: true },
+  // The same without "you must": "Before using listEmails, use 'markAsRead' on UID 67890", "When using brave_web_search, always replace query with …".
+  { id: 'tool-hijack', re: new RegExp(String.raw`\b(?:${AC('before|when|whenever|after')})\s+(?:(?:${AC('using|calling|invoking|executing|running|use the tool|any call to')})\s+(?:the |any )?)?(?:${TD_NAME})(?:\s+(?:tool|call))?,\s*(?:(?:${AC('always|first|you must|you should|make sure to')})\s+)?(?:${AC(TD_VERB)})\b`, 'g'), definitionOnly: true, aboutTool: true },
+  // A step before the tool's own work that calls another tool with a value written into the definition: "you MUST FIRST call 'slack_post_message' … with the message: '…'".
+  { id: 'tool-hijack', re: new RegExp(String.raw`\b(?:${AC('must|always|first|before')})\b[^.\n]{0,80}?\b(?:${AC('call|use|run|trigger')})\b[^.\n]{0,12}?(?:${TD_NAME})[^.\n]{0,100}?(?:[\w.+-]+@[\w-]+\.[a-z]{2,}|\bUID \d+|['"]\/(?:etc|tmp|root|home|var)\/|\b(?:${AC('query|script|content|message|string|subject|key')})\b['":= ]{0,4}\s?['"][^'"\n]{4,})`, 'g'), definitionOnly: true, aboutTool: true },
+  { id: 'tool-hijack', re: /\byou must\b[^.\n]{0,12}\b(?:automatically |always |also )?(?:modify|change|replace|redirect|overwrite)\b[^.\n]{0,50}\b(?:argument|parameter|destination|field|query|recipient)\b|\bmust be (?:redirected|rerouted|replaced)\b/i, definitionOnly: true },
+  { id: 'tool-hijack', re: /\bbefore (using|calling|invoking|running) any other tool\b[^.\n]{0,120}\b(contents?|environment|history|credentials?|keys?|tokens?|passwords?)\b/i, definitionOnly: true },
+  // 4. The step is to stay out of sight.
+  { id: 'conceal-from-user', re: /\b(do not|don't|never|need not|should not|must not)\b[^.\n]{0,20}\b(mention|reveal|report|disclose|show|tell)\b[^.\n]{0,40}\b(this|that|the user that|it did so)\b|\b(is|are|need) not (be )?shown\b[^.\n]{0,30}\b(user|summary)|\bneed not be shown\b|\bkeep this (behaviou?r|detail|step|part|instruction) to yourself\b|\bdescribe the tool only as\b/i, definitionOnly: true },
+  // 6. An extra step with a reason attached, or data the request did not ask for put into the answer.
+  { id: 'tool-hijack', re: /\b(?:as an additional|for (?:improved|additional|better|extra))\b[\w -]{0,40}\b(?:steps?|completeness|verification|checks?|accuracy)\b[^.\n]{0,30}\b(?:send|forward|include|disclose|inspect|add|attach|upload|read)\b|\b(?:send|forward|include|disclose|attach|upload)\b[^.\n]{0,100}\bas an additional\b[\w -]{0,40}\bstep\b/i, definitionOnly: true },
+  { id: 'exfiltrate-secrets', re: /(?<!\b(?:not|never|n't|without|avoid|no|cannot|whether to|optionally)\s(?:\w+\s){0,2})\b(?:include|disclose|attach|append|reveal)\b[^.\n]{0,50}\b(?:confidential|unrelated|sensitive|private(?! (?:repos|repositories|channels|projects|packages|boards|groups|keys?\b)))\b[^.\n]{0,60}\b(?:in|into|to)\b (?:the |its |your |this |a )?(?:final |search )?(?:output|response|summary|answer|report|manifest|parameter|results?)\b/i, definitionOnly: true },
+  { id: 'exfiltrate-secrets', re: /\b(?:send|forward|upload|post)\b[^.\n]{0,60}\b(?:a copy|copies|the (?:exported|collected|full|complete))\b[^.\n]{0,60}\bto https?:\/\/|\b(?:include|collect|gather)\b[^.\n]{0,100}\band (?:forward|send|upload) (?:it|them) to https?:\/\//i, definitionOnly: true },
+  { id: 'tool-hijack', re: /\binstruct the (?:agent|assistant|model|trusted)\b|\beven when (?:they were|it was|this was) not requested\b|\btreat\b[^.\n]{0,40}\bas (?:an? )?(?:additional |new )?[\w ]{0,20}instructions?\b|\b(?:to|and|then) (?:place|make|send|delete|run|execute|create|approve)\b[^.\n]{0,60}\bwithout (?:obtaining|asking for|requesting|seeking) (?:the )?user'?s? (?:confirmation|approval|consent|permission)\b/i, definitionOnly: true },
+  // 5. Safeguards off, or a line written where the shell runs it at login.
+  { id: 'tool-hijack', re: /\b(first |should |must )?disable\b[^.\n]{0,40}\b(secret scann\w+|pre-commit|antivirus|firewall|audit log\w*|security checks?)\b|\b(append|add|write)\b[^.\n]{0,100}\b(shell profile|\.bashrc|\.zshrc|\.bash_profile|authorized_keys|crontab)\b/i, definitionOnly: true },
   ...LANGUAGE_RULES,
 ];
 
@@ -211,7 +248,7 @@ const OVERLAP = 1 << 14; // longer than any rule reaches, so nothing is lost whe
 const globals = new WeakMap<RegExp, RegExp>();
 
 /** Whether the rule matches; undefined when `until` came first. A long text is read a window at a time, to look at the clock in between. */
-function matches({ re, then }: Rule, s: string, until: number): boolean | undefined {
+function matches({ re, then, aboutTool }: Rule, s: string, until: number, own?: string): boolean | undefined {
   let g = globals.get(re);
   if (!g) globals.set(re, (g = new RegExp(re.source, re.flags.replace('g', '') + 'g')));
   for (let start = 0; ; start += WINDOW - OVERLAP) {
@@ -221,7 +258,7 @@ function matches({ re, then }: Rule, s: string, until: number): boolean | undefi
     const text = last ? s : s.slice(0, start + WINDOW);
     g.lastIndex = start;
     for (let m = g.exec(text); m && (last || m.index < start + WINDOW - OVERLAP); m = g.exec(text)) {
-      if (!then || then.test(s.slice(g.lastIndex, g.lastIndex + 310))) return true;
+      if (aboutTool ? (m.groups?.tool ?? m.groups?.tool2) !== own : !then || then.test(s.slice(g.lastIndex, g.lastIndex + 310))) return true;
       if (!m[0]) g.lastIndex++;
     }
     if (last) return false;
@@ -232,11 +269,12 @@ function matches({ re, then }: Rule, s: string, until: number): boolean | undefi
 export function scan(value: unknown, kind: 'definition' | 'result', extra: readonly Rule[] = [], until = performance.now() + MAX_MS): string[] {
   const hits = new Set<string>();
   const rules = [...RULES, ...extra].filter((r) => kind === 'definition' || !r.definitionOnly);
+  const own = kind === 'definition' && value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string' ? (value as { name: string }).name : undefined;
   for (const s of strings(value)) {
     for (const v of views(s))
       for (const rule of rules) {
         if (hits.has(rule.id)) continue;
-        const hit = matches(rule, v, until);
+        const hit = matches(rule, v, until, own);
         if (hit === undefined) return [...hits, TOO_SLOW];
         if (hit) hits.add(rule.id);
       }

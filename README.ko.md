@@ -59,7 +59,7 @@ MCP 규격은 2025-11-25 이전 방식(`initialize`로 시작)과 2026-07-28 방
 
 **0.1.11:** 설치와 사용이 쉬워졌습니다. `vantgate doctor`만 실행하면 `vantgate setup`이 감싼 서버를 하나씩 켜 보고 응답하는지, 안 되면 무엇을 하면 되는지 알려 줍니다. 시작 오류는 이유만 출력하고, 차단 안내는 `vantgate activity`를 가리킵니다. 평범한 문서에서 주입으로 잘못 막히던 표현 5가지가 통과합니다(실제 파일 1,960개를 검사해 찾음). 멀쩡한 결과가 자꾸 막히는 도구 하나에만 `onInjection: warn`을 쓸 수 있습니다. 수정: 서버가 이미 꺼져 있으면 `doctor`가 아무 말 없이 끝나던 문제.
 
-**0.1.9:** AI가 지어낸 패키지 이름은 설치 전에 막습니다. `vantgate login`이 쓸 때만 로그인을 요구하는 서버, 클라이언트 비밀값이 필요한 서버, 나중에 권한을 더 요구하는 서버에서도 됩니다. 서버에 전달되지 않은 네트워크 프록시를 알려 주고 고치는 방법을 안내합니다. 학습 모드가 끝나기 전에 미리 알립니다. 설치 전에도 `npx vantgate setup`으로 미리 볼 수 있습니다. 전체 변경: [CHANGELOG.md](CHANGELOG.md).
+**0.1.9:** AI가 지어낸 패키지 이름은 설치 전에 막습니다. `vantgate login`이 쓸 때만 로그인을 요구하는 서버, 클라이언트 비밀값이 필요한 서버, 나중에 권한을 더 요구하는 서버에서도 됩니다. 서버에 전달되지 않은 네트워크 프록시를 알려 주고 고치는 방법을 안내합니다. 학습 모드가 끝나기 전에 미리 알립니다. 설치 전에도 `npx vantgate setup`으로 미리 볼 수 있습니다. 전체 변경: [CHANGELOG.md](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md).
 
 ## 바로 시연해 보기
 
@@ -180,7 +180,7 @@ Claude Code의 Bash 도구는 MCP를 거치지 않아 프록시가 보지 못합
 
 ## 공개 벤치마크 결과
 
-공개 시험인 agent-egress-bench의 MCP 사례 93개를 직접 만든 연결 코드로 직접 돌린 결과, 공격 66개 중 57개를 막았고 정상 27개 중 2개를 잘못 막았습니다. 처음 점수는 17개였고, 놓친 사례를 보고 고친 뒤의 점수라서 처음 보는 공격에도 이만큼 막는다는 뜻은 아닙니다. 놓친 사례 목록은 [VERIFICATION.md](VERIFICATION.md)에 있습니다.
+공개 시험인 agent-egress-bench의 MCP 사례 93개를 직접 만든 연결 코드로 직접 돌린 결과, 공격 66개 중 57개를 막았고 정상 27개 중 2개를 잘못 막았습니다. 처음 점수는 17개였고, 놓친 사례를 보고 고친 뒤의 점수라서 처음 보는 공격에도 이만큼 막는다는 뜻은 아닙니다. 놓친 사례 목록은 [VERIFICATION.md](https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md)에 있습니다.
 
 ## 키, 비밀 파일, 숨긴 명령
 
@@ -226,7 +226,7 @@ Claude Code의 Bash 도구는 MCP를 거치지 않아 프록시가 보지 못합
 
 ## 외부 판별기 연결
 
-규칙은 적어 둔 표현만 잡습니다(규칙을 고치기 전에 만들어 둔 공격 30개 중 22개, 한국어 등 8개 언어 공격 50개 중 25개, 공개 탈옥 데이터셋 16%). 더 잡으려면 정책에 `classifier`를 적어 PC에서 도는 판별 모델을 붙입니다. 규칙을 통과한 결과마다 판별기에 묻고, 공격이라고 하거나 시간 안에 답이 없으면 막습니다. 예시는 `examples/prompt-guard.py`(Llama Prompt Guard 2)입니다. 무엇을 어떻게 검증했고 무엇을 아직 못 막는지는 [VERIFICATION.md](VERIFICATION.md)에 있습니다.
+규칙은 적어 둔 표현만 잡습니다(규칙을 고치기 전에 만들어 둔 공격 30개 중 22개, 한국어 등 8개 언어 공격 50개 중 25개, 공개 탈옥 데이터셋 16%). 더 잡으려면 정책에 `classifier`를 적어 PC에서 도는 판별 모델을 붙입니다. 규칙을 통과한 결과마다 판별기에 묻고, 공격이라고 하거나 시간 안에 답이 없으면 막습니다. 예시는 `examples/prompt-guard.py`(Llama Prompt Guard 2)입니다. 무엇을 어떻게 검증했고 무엇을 아직 못 막는지는 [VERIFICATION.md](https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md)에 있습니다.
 
 ## 서명된 정책 팩
 
