@@ -107,6 +107,10 @@ test('approval page: shows the exact arguments, needs the token and the right Ho
       r.end(opts.body);
     });
   assert.equal((await send(`/request?id=${p.get('id')}`)).status, 403, 'no token');
+  // Another site must not show this page inside its own (clickjacking): the browser is told so in both ways it understands.
+  const headers = await new Promise<Record<string, unknown>>((ok) => request({ host: '127.0.0.1', port: u.port, path: '/' }, (res) => { res.resume(); ok(res.headers); }).end());
+  assert.match(String(headers['content-security-policy']), /frame-ancestors 'none'/);
+  assert.equal(headers['x-frame-options'], 'DENY');
   assert.equal((await send(`/request?id=${p.get('id')}`, { token: p.get('t')!, host: 'evil.example:80' })).status, 421, 'rebinding host');
   assert.equal((await send('/answer', { method: 'POST', token: 'x'.repeat(48), body: JSON.stringify({ id: p.get('id'), yes: true }) })).status, 403, 'wrong token');
   const shown = JSON.parse((await send(`/request?id=${p.get('id')}`, { token: p.get('t')! })).body);

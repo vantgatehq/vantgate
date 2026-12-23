@@ -93,7 +93,8 @@ export function createApprovals({ open = true, timeoutMs }: { open?: boolean | (
     if (req.headers.host !== host) return json(res, 421, { error: 'wrong host' });
     if (!sameUser(req.socket)) return json(res, 403, { error: OTHER_USER });
     const url = new URL(`http://x/${(req.url ?? '').slice(1)}`);
-    if (req.method === 'GET' && url.pathname === '/') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'" }).end(PAGE);
+    // Never inside a frame: another site could lay its own picture over the page and take the click on Allow.
+    if (req.method === 'GET' && url.pathname === '/') return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'", 'x-frame-options': 'DENY' }).end(PAGE);
     if (!tokenOk(req)) return json(res, 403, { error: 'missing or wrong token' });
     if (req.method === 'GET' && url.pathname === '/request') {
       const w = waiting.get(url.searchParams.get('id') ?? '');

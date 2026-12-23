@@ -100,6 +100,7 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 - Audit log: a power cut, a stopped program or a full disk no longer breaks the log for good, and no line that was reported as written is lost. `export-log` no longer stops at a damaged line.
 - When the audit log cannot be written (a full disk), a tool call is refused with that reason, and calls go on as soon as there is room. Vantgate stopped, and the AI app lost all tools of that server.
 - A clock that is set back while a write waits for another proxy no longer holds up every call, and `verify-log` says when the clock went back.
+- The approval page can no longer be shown inside another site's page. The settings and login pages already refused that; the approval page did not. A site would have needed the page's secret address to use it, and no way to get that is known.
 - What a server asks the model or the user (`server.requests`) goes through the injection check, and members of a message that the checks do not read are not passed on.
 
 ### Faster
