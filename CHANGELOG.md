@@ -15,6 +15,7 @@
 ### Fixed
 
 - With several servers behind Vantgate in use at the same moment, a proxy that had run for more than 10 seconds could take the lock of the audit log from another one. Now and then a harmless call was refused ("the audit log was written by another program meanwhile"), and in rare cases two entries went in at once and `vantgate verify-log` said the log had been changed. This began with 0.1.13.
+- A call was refused with an internal error when another proxy deleted the file of the shared fingerprints at that moment, which happens when it is old or full. It is now tried again for a fifth of a second.
 - `vantgate doctor` starts a server that Claude Code has for one project (`claude mcp add` without `--scope user`) in that project, and one whose entry names a `cwd` there. Before, a server started by a path such as `node server.js` was reported as failed when doctor ran in another folder, as `/vantgate:doctor` does.
 - Before a server starts with `npx`, and in `vantgate doctor`, Vantgate has npm work out what the package depends on, without running any of it. With npm before 11.10 (Node.js 22 comes with npm 10), a dependency taken from git could still run its code there: also when the package was then refused as malicious, and outside of `server.sandbox`. npm may now start no other program while it does this.
 - A call that the client had cancelled, or stopped waiting for, still ran when the user said yes to Vantgate's question afterwards. It no longer does.

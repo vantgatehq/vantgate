@@ -193,7 +193,19 @@ export function openAddressMemory(dir: string, since: number, store: Keystore = 
   return { add: (result) => open().add(result), carried: (args) => (memory || existsSync(file) ? open().carried(args) : false), trust: (value) => open().trust!(value) };
 }
 
-function printFile(file: string, since: number): PrintStore {
+/** Another proxy may delete the file between two lines here. Windows answers EPERM or EBUSY meanwhile; that is over in a moment. */
+function again<T>(fn: () => T): T {
+  for (let left = 10; ; left--)
+    try {
+      return fn();
+    } catch (e) {
+      if (left === 0 || !/^(ENOENT|EPERM|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+}
+
+/** Exported for the tests. */
+export function printFile(file: string, since: number): PrintStore {
   if (existsSync(file) && statSync(file).mtimeMs < since) rmSync(file, { force: true });
   let offset = 0;
   const write = (prints: number[]) => {
@@ -221,5 +233,5 @@ function printFile(file: string, since: number): PrintStore {
       return Number(at) >= since ? prints.map((p) => parseInt(p, 36)) : [];
     });
   };
-  return { write, read };
+  return { write: (prints) => again(() => write(prints)), read: () => again(read) };
 }

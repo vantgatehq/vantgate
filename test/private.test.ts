@@ -9,7 +9,7 @@ import { createGate } from '../src/gate.ts';
 import { ruleFor } from '../src/learn.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
-import { createPrivateMemory, openAddressMemory, openKeyMemory, openPrivateMemory, pieces } from '../src/private.ts';
+import { createPrivateMemory, openAddressMemory, openKeyMemory, openPrivateMemory, pieces, printFile } from '../src/private.ts';
 
 const KEY = Buffer.alloc(32, 7);
 const NOTE = 'The merger with Harbor Lights closes on Friday. Nobody outside the board may learn the price of 48 dollars a share before then. Account 110-234-567890, phone 010-1234-9876.';
@@ -80,6 +80,17 @@ test('private: servers that share a state folder share what was read, without it
     utimesSync(file, new Date(0), new Date(0));
     assert.equal(openPrivateMemory(dir, since, s).carried({ q: NOTE }), false, 'an old file is dropped');
   }
+});
+
+test('private: a file another proxy deletes at that moment stops no call', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-private-'));
+  const file = join(dir, 'x');
+  const code = `import { rmSync, writeFileSync } from 'node:fs'; process.stdout.write('on'); for (const end = Date.now() + 1500; Date.now() < end; ) { writeFileSync(${JSON.stringify(file)}, '1 a\\n'); rmSync(${JSON.stringify(file)}, { force: true }); }`;
+  const p = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await once(p.stdout, 'data');
+  const store = printFile(file, 0);
+  for (const end = Date.now() + 1200; Date.now() < end; ) store.read();
+  await once(p, 'close');
 });
 
 test('private: a large result stays fast', () => {
