@@ -181,7 +181,19 @@ function globsKeyFile(command: string): boolean {
 
 // A shell drops quotes and backslashes: ~/.ss""h/id_r\sa is ~/.ssh/id_rsa.
 // shortcut: names put together from variables or braces ({a,b}) are not worked out; policy `under` rules and the sandbox are the real limit.
-export const namesKeyFile = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
+// Where a command names files without opening them: what grep searches for, what is left out (--exclude), and what `find` looks for by name
+// when nothing in the command takes the names found any further. The rest of the command is looked at as before.
+const NAME_VALUE = String.raw`(?:"[\w.*?\[\]!/@,{}|^$\\ -]*"|'[\w.*?\[\]!/@,{}|^$\\ -]*'|[\w.*?\[\]!/@,{}^\\-]+)(?=\s|$)`;
+const GREP_PATTERN = new RegExp(String.raw`(?<=(?:^|[\s;|&(])(?:e|f)?grep\s+(?:(?:-[a-dg-zA-Z]+|--[\w-]+(?:=[\w.*"'-]+)?)\s+)*)${NAME_VALUE}`, 'g');
+const LEFT_OUT = new RegExp(String.raw`(?<=\s)--(?:exclude(?:-dir)?|ignore-pattern)[=\s]\s*${NAME_VALUE}`, 'g');
+const FIND_NAME = new RegExp(String.raw`(?<=\s)-i?name\s+${NAME_VALUE}`, 'g');
+const TAKES_FURTHER = /(^|[\s;|&(])(xargs|while|for|parallel|sh|bash|zsh|rm|mv|chmod|chown)\s|\s-(exec|execdir|ok|okdir|delete|fprint\w*|fls)\b|\$\(|\x60|[<>]/;
+function onlyNamed(s: string): string {
+  const t = s.replace(GREP_PATTERN, '""').replace(LEFT_OUT, '');
+  return /(^|[\s;|&(])find\s/.test(t) && !READS.test(t) && !TAKES_FURTHER.test(t.replace(/\d?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) ? t.replace(FIND_NAME, '') : t;
+}
+const namesKeyFileIn = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
+export const namesKeyFile = (s: string, command: boolean) => namesKeyFileIn(command ? onlyNamed(s) : s, command);
 
 /** Whether a path, URL or command in the arguments names a key file. */
 export function namesKeyFiles(args: unknown): boolean {
