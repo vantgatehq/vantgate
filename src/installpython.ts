@@ -1,11 +1,14 @@
 // The Python side of installcode.ts: which code of the project itself pip, uv, poetry, pdm or pipenv would run. Installing a
 // folder builds it, and building runs setup.py or whatever pyproject.toml names. A project whose build only copies files
-// (hatchling, flit, uv_build, setuptools without setup.py) runs nothing of its own and is not named.
+// (hatchling, flit, uv_build, setuptools) runs nothing of its own and is not named, also when its setup.py only reads texts
+// (see pysource.ts).
 // shortcut: meson, maturin and other builders are named without a look into their own files.
 
+import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileAt, partsOf, PUBLIC_PYTHON as PUBLIC, upward } from './listed.ts';
+import { plainSetup, plainText } from './pysource.ts';
 import { parseToml } from './toml.ts';
 
 type Say = (path: string, text: string) => void;
@@ -15,22 +18,26 @@ const at = (v: unknown, ...keys: string[]): unknown => keys.reduce((x, k) => (is
 const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : isObj(v) ? Object.values(v).flatMap(texts) : []);
 const hasKey = (v: unknown, key: string): boolean => isObj(v) && (key in v || Object.values(v).some((x) => hasKey(x, key)));
 
+/** The commands that setuptools-scm is given; one written as a list has its words put together. */
+const commands = (v: unknown): string[] => (isObj(v) ? Object.entries(v).flatMap(([k, x]) => (/^(git_)?describe_command$/.test(k) ? [texts(x).join(' ')] : commands(x))) : []);
+
 const PACKED = /\.(tar(\.\w+)?|t[gbxl]z2?|zip|whl)$/i;
 const PROJECT = ['pyproject.toml', 'setup.py', 'setup.cfg'];
 // `python -m pip` looks for its modules in the current folder first: those that pip takes from Python itself.
-const OF_PIP = new Set('pip abc argparse ast asyncio base64 bisect bz2 calendar codecs collections colorsys compileall concurrent configparser contextlib contextvars copy copyreg csv dataclasses datetime decimal dis email enum filecmp fnmatch fractions functools getpass gettext glob gzip hashlib heapq hmac html http importlib inspect io ipaddress json keyword linecache locale logging lzma mimetypes netrc ntpath numbers opcode operator optparse pathlib pickle pkgutil platform plistlib pprint py_compile queue quopri random re reprlib runpy secrets selectors shlex shutil signal socket socketserver ssl stat statistics string stringprep struct subprocess sysconfig tarfile tempfile textwrap threading token tokenize traceback types typing unicodedata unittest urllib uuid venv warnings weakref winreg xml xmlrpc zipfile zipimport zlib truststore keyring distutils setuptools wheel packaging virtualenv tomllib __future__ _colorize _compression _markupbase _opcode_metadata _weakrefset _winapi _wmi msvcrt nt'.split(' '));
+const OF_PIP = new Set('pip abc argparse ast asyncio base64 bisect bz2 calendar codecs collections colorsys compileall concurrent configparser contextlib contextvars copy copyreg csv dataclasses datetime decimal dis email enum filecmp fnmatch fractions functools getpass gettext glob gzip hashlib heapq hmac html http importlib inspect io ipaddress json keyword linecache locale logging lzma mimetypes netrc ntpath numbers opcode operator optparse pathlib pickle pkgutil platform plistlib pprint py_compile queue quopri random re reprlib runpy secrets selectors shlex shutil signal socket socketserver ssl stat statistics string stringprep struct subprocess sysconfig tarfile tempfile textwrap threading token tokenize traceback types typing unicodedata unittest urllib uuid venv warnings weakref winreg xml xmlrpc zipfile zipimport zlib truststore keyring distutils setuptools wheel packaging virtualenv tomllib __future__ _colorize _compression _markupbase _opcode_metadata _weakrefset _winapi _wmi msvcrt nt Cython trove_classifiers'.split(' '));
+/** Entry points of these groups are programs that setuptools loads while it builds. */
+const PLUGIN = /\b(distutils\.\w+|setuptools\.\w+|egg_info\.writers)\b/;
+const listed = (d: string): string[] => {
+  try {
+    return readdirSync(d);
+  } catch {
+    return [];
+  }
+};
 
 const PIP_OPTIONS = ['--requirement', '--constraint', '--editable', '--index-url', '--extra-index-url', '--find-links', '--require-hashes', '--no-index'];
 /** pip takes the start of an option for all of it: --ind http://..., and --pypi-url is an old name. */
 const whole = (option: string): string => (option === '--pypi-url' ? '--index-url' : /^--\w/.test(option) && !PIP_OPTIONS.includes(option) ? (PIP_OPTIONS.find((o) => option.length > 4 && o.startsWith(option)) ?? option) : option);
-
-/** Is `name` set once in this module, to a plain text, so that a builder reads it without running the module? */
-function plainText(source: string, name: string): boolean {
-  const code = source.replace(/^\s*(#[^\n]*\n\s*)*("""[\s\S]*?"""|'''[\s\S]*?''')/, '');
-  const m = new RegExp(`^${name}(?:\\s*:\\s*\\w+)?\\s*=\\s*(?:"[^"\\\\\\n]*"|'[^'\\\\\\n]*')[^\\S\\n]*(?:#.*)?$`, 'm').exec(code);
-  // Inside a longer text it would only look like one.
-  return m !== null && !/"""|'''|\\\r?\n/.test(code.slice(0, m.index)) && !new RegExp(`\\b${name}\\b`).test(code.slice(0, m.index));
-}
 
 export function pythonCode(tool: string, base: string, args: string[], asModule: boolean, say: Say, read: (path: string) => string, start: (root: string) => void): void {
   const toml = (path: string): Table => {
@@ -42,10 +49,20 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
     }
   };
   const seen = new Set<string>();
-  /** Every file this module may be: which one a builder takes is not worked out, so each has to hold what is looked for. */
-  const modules = (d: string, name: string, dirs = ['src', '.'], ok: (source: string) => boolean) => {
-    const files = dirs.flatMap((s) => [`${name}/__init__.py`, `${name}.py`].map((f) => join(d, s, f))).filter(fileAt);
+  /** Every file this module may be: which one a builder takes is not worked out, so each has to hold what is looked for. `named`: folders of packages, by their names. */
+  const modules = (d: string, name: string, dirs: string[], ok: (source: string) => boolean, named: [string, string][] = []) => {
+    const places = [...dirs.map((s) => join(d, s, name)), ...named.flatMap(([k, v]) => (!k || name === k || name.startsWith(`${k}/`) ? [join(d, v, name.slice(k ? k.length + 1 : 0))] : []))];
+    // A compiled module is taken when there is no source, and cannot be read here.
+    if (places.some((f) => [...listed(dirname(f)).filter((x) => x.startsWith(`${basename(f)}.`)), ...listed(f).filter((x) => x.startsWith('__init__.'))].some((x) => /\.(pyc|pyd|so)$/i.test(x)))) return false;
+    const files = places.flatMap((f) => [join(f, '__init__.py'), `${f}.py`]).filter(fileAt);
     return files.length > 0 && files.every((f) => ok(read(f)));
+  };
+  /** Files in the folder that Python takes in place of a part of its own, where it looks there first. */
+  const shadows = (d: string) => {
+    for (const f of listed(d)) {
+      const name = f.split('.')[0]!;
+      if (OF_PIP.has(name) && (/\.(py|pyc|pyd|so)$/i.test(f) || (f === name && listed(join(d, f)).some((x) => /^__init__\..*(py|pyc|pyd|so)$/i.test(x))))) say(join(d, f), 'is run in place of a part of Python');
+    }
   };
 
   const poetryBuild = (file: string, p: Table) => {
@@ -60,23 +77,44 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
     const file = join(d, 'pyproject.toml');
     const p = toml(file);
     // setuptools-scm, also under hatch, can be given a command of its own.
-    if (hasKey(p, 'git_describe_command') || hasKey(p, 'describe_command')) say(file, 'the build runs a command for the version');
+    if (commands(p).some((c) => !/^git describe( --(dirty|tags|long|always|first-parent|(match|exclude|abbrev)[ =][\w.*[\]-]+))*$/.test(c))) say(file, 'the build runs a command for the version');
     const backend = String(at(p, 'build-system', 'build-backend') ?? 'setuptools');
+    // Without a build system, or with this one, setuptools looks for modules and plugins in the project first. uv does so for every builder.
+    const old = !at(p, 'build-system', 'build-backend') || backend.includes('__legacy__');
+    if (old || (/^uvx?$/.test(tool) && !/^uv_build\b/.test(backend))) shadows(d);
     if (at(p, 'build-system', 'backend-path')) return say(file, `the build runs ${backend} from the project`);
     if (/^setuptools\b/.test(backend)) {
-      if (fileAt(join(d, 'setup.py'))) say(join(d, 'setup.py'), 'a program that the install runs');
+      const script = join(d, 'setup.py');
+      const plain = fileAt(script) ? plainSetup(read(script)) : { needs: [], folders: false };
+      if (!plain) say(script, 'a program that the install runs');
+      plain?.needs.forEach((t) => requirement(script, t));
       const st = at(p, 'tool', 'setuptools');
       const cfg = read(join(d, 'setup.cfg'));
+      if (old) {
+        if (PLUGIN.test(cfg)) say(join(d, 'setup.cfg'), 'names a plugin that the build runs');
+        if (Object.keys((at(p, 'project', 'entry-points') as Table | undefined) ?? {}).some((k) => PLUGIN.test(k))) say(file, 'names a plugin that the build runs');
+        for (const f of listed(d)) if (/\.(egg-info|dist-info)$/i.test(f) && PLUGIN.test(read(join(d, f, 'entry_points.txt')))) say(join(d, f), 'names a plugin that the build runs');
+      }
       for (const key of ['cmdclass', 'ext-modules']) if (at(st, key)) say(file, `setuptools ${key} runs a program`);
       if (at(p, 'tool', 'setuptools-rust')) say(file, 'setuptools-rust runs a program');
-      for (const m of cfg.matchAll(/^[^\S\r\n]*(?![#;])(cmdclass|command[-_]packages|setup[-_]hooks|.*\battr:).*$/gim)) say(join(d, 'setup.cfg'), m[0]);
+      // Where the packages are, as pyproject.toml and setup.cfg say it.
+      const dirs = ['src', '.', ...texts(at(st, 'packages', 'find', 'where')), ...[...cfg.matchAll(/^where\s*[=:]\s*(\S*)\s*$/gim)].map((m) => m[1]!)];
+      const own = (/^package[-_]dir[^\S\n]*[=:](.*\n?(?:[^\S\n]+.*\n?)*)/im.exec(cfg)?.[1] ?? '').split(/[\n,]/).filter((l) => l.trim());
+      const named = [...Object.entries((at(st, 'package-dir') as Table | undefined) ?? {}), ...own.map((l) => l.split('=').map((x) => x.trim()))].map(([k, v]) => [String(k).replaceAll('.', '/'), String(v)] as [string, string]);
+      const isPlain = (attr: string) => {
+        const [name, module] = [attr.split('.').at(-1)!, attr.split('.').slice(0, -1).join('/')];
+        return /^[\w.]+$/.test(attr) && Boolean(name && module) && !plain?.folders && modules(d, module, dirs, (s) => plainText(s, name), named);
+      };
+      for (const m of cfg.matchAll(/^[^\S\r\n]*(?![#;])(cmdclass|command[-_]packages|setup[-_]hooks|.*\battr:).*$/gim)) {
+        const attr = /^\s*(?:version\s*[=:]\s*)?attr:\s*([\w.]+)\s*$/i.exec(m[0])?.[1];
+        if (!attr || !isPlain(attr)) say(join(d, 'setup.cfg'), m[0]);
+      }
+      for (const m of cfg.matchAll(/[\w.-]+[^\S\n]*(?:\[[^\]\n]*\])?[^\S\n]*@[^\S\n]*[\w+]+:[^\s;]+/g)) requirement(join(d, 'setup.cfg'), m[0]);
+      for (const m of cfg.matchAll(/^.*\bfile:(.*)$/gim)) m[1]!.split(',').filter((f) => /req|dep/i.test(m[0]) && f.trim()).forEach((f) => requirements(resolve(d, f.trim())));
       for (const [key, v] of Object.entries((at(st, 'dynamic') as Table | undefined) ?? {})) {
         if (/dependencies/.test(key)) texts(at(v, 'file') ?? Object.values(isObj(v) ? v : {}).map((x) => at(x, 'file'))).forEach((f) => requirements(resolve(d, f)));
         const attr = at(v, 'attr');
-        if (typeof attr !== 'string') continue;
-        const [name, module] = [attr.split('.').at(-1)!, attr.split('.').slice(0, -1).join('/')];
-        const where = texts(at(st, 'packages', 'find', 'where'));
-        if (!/^\w+$/.test(name) || !module || at(st, 'package-dir') || !modules(d, module, where.length ? where : undefined, (s) => plainText(s, name))) say(file, `${key} is taken from ${attr}, which the build runs`);
+        if (typeof attr === 'string' && !isPlain(attr)) say(file, `${key} is taken from ${attr}, which the build runs`);
       }
     } else if (/^hatchling\b/.test(backend)) {
       const hatch = [at(p, 'tool', 'hatch'), toml(join(d, 'hatch.toml'))];
@@ -89,7 +127,7 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
       const wanted = texts(at(p, 'project', 'dynamic')).concat(at(p, 'tool', 'flit', 'metadata') ? ['version', 'description'] : []);
       const name = String(at(p, 'tool', 'flit', 'module', 'name') ?? at(p, 'tool', 'flit', 'metadata', 'module') ?? at(p, 'project', 'name') ?? '').replace(/[-.]/g, '_').replace(/_(?=.*\/)/g, '/');
       const plain = (s: string) => (!wanted.includes('version') || plainText(s, '__version__')) && (!wanted.includes('description') || /^\s*(#[^\n]*\n\s*)*[rR]?["']{1,3}\s*[^\s"']/.test(s));
-      if (wanted.some((w) => /^(version|description)$/.test(w)) && !modules(d, name, undefined, plain)) say(file, 'the build runs a module of the project for its version');
+      if (wanted.some((w) => /^(version|description)$/.test(w)) && !modules(d, name, ['src', '.'], plain)) say(file, 'the build runs a module of the project for its version');
     } else if (/^poetry\b/.test(backend)) {
       poetryBuild(file, p);
     } else if (/^pdm\b/.test(backend)) {
@@ -178,10 +216,7 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
   };
 
   // pdm and pipenv start Python in the folder of the project too.
-  if (asModule || tool === 'pdm' || tool === 'pipenv') for (const f of partsOf(base, ['*'], ['__init__.py']).folders.map((d) => join(d, '__init__.py')).concat([...OF_PIP].map((n) => join(base, `${n}.py`)))) {
-    const name = f.endsWith('__init__.py') ? basename(dirname(f)) : basename(f, '.py');
-    if (OF_PIP.has(name) && fileAt(f)) say(f, 'is run in place of a part of Python');
-  }
+  if (asModule || tool === 'pdm' || tool === 'pipenv') shadows(base);
 
   const inner = tool === 'uv' && args.find((a) => !a.startsWith('-')) === 'pip';
   if (/^(pip|pipx|uvx)$/.test(tool) || inner || (tool === 'uv' && args.includes('tool'))) {
