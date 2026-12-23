@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**What you may notice after the update.** Your policy, approved tools, logins and audit log keep working as they are. Two kinds of install are asked about once for each project, where 0.1.13 let them run. In `claude -p`, where nobody can be asked, they are refused.
+
+| New behaviour | To go back |
+| --- | --- |
+| `npm install`, `npm ci`, `pnpm install`, `yarn` and `bun install` in a project whose `package.json` has install scripts (`postinstall`, `prepare` and the like). | Say yes once for the project, or install with `--ignore-scripts`. In the proxy also `server.sandbox`, or `server.packageCheck: false` |
+| An install in a project whose `.npmrc` names a registry of its own, a company registry too. `--ignore-scripts` does not change this one. | Say yes once for the project. In the proxy also `server.sandbox`, or `server.packageCheck: false` |
+
 ### New
 
 - When the package registry does not answer, about 7,000 much used packages go on without a question: a list of 32 KB that comes with Vantgate. A lock file or `node_modules` that came with the project no longer counts as "looked up"; 0.1.13 trusted them while the registry was away.
