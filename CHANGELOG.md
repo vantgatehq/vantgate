@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.15 (beta, 2026-12-23)
+
+**Update if you use the Claude Code hook.** Up to 0.1.14 a prompt that the AI had scheduled itself counted as typed by you, so an address in it could be sent to without a question (first line under Fixed).
 
 ### New
 
@@ -26,6 +28,7 @@
 ### Smaller
 
 - The list of much used packages that go on without a question while the registry does not answer takes 24 KB in place of 32, with about 6,000 names in place of 7,000.
+- No new dependency. The package grows from 809 KB to 834 KB unpacked (289 KB to 292 KB to download).
 
 ## 0.1.14 (beta, 2026-12-23)
 

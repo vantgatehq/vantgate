@@ -15,7 +15,7 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
 1. Show the plan. This changes nothing:
 
    ```
-   npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.14 setup
+   npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.15 setup
    ```
 
    Give the user its output as it is: which servers would be put behind Vantgate, which are left alone and why, and
@@ -27,7 +27,7 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
 3. Install the command the clients will start, then write:
 
    ```
-   npm install -g vantgate@0.1.14
+   npm install -g vantgate@0.1.15
    vantgate setup --write
    ```
 

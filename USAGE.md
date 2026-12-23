@@ -150,7 +150,7 @@ permissions:
   security-events: write
 steps:
   - uses: actions/checkout@v4
-  - uses: vantgatehq/vantgate@v0.1.14
+  - uses: vantgatehq/vantgate@v0.1.15
 ```
 
 To show the result in your README, use the status badge of that workflow (`https://github.com/<owner>/<repo>/actions/workflows/<file>.yml/badge.svg`). For a badge that also says what was found and when, the Action's output `badge` is a [shields.io endpoint](https://shields.io/badges/endpoint-badge) file (`vantgate audit --badge` prints the same); publish it somewhere public, such as GitHub Pages, and point shields.io at it.
