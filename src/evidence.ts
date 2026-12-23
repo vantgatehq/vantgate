@@ -18,6 +18,7 @@ const RISKS: [string, RegExp][] = [
 
 /** The group titles of activity.ts in Korean; test/evidence.test.ts fails when one is missing. */
 export const TITLES_KO: Record<string, string> = {
+  'Calls held because the settings had changed': '설정이 바뀌어 멈춘 호출',
   'Calls you were asked about and did not allow': '물어봤지만 허용하지 않은 호출',
   'Tools that are not in your policy': '정책에 없는 도구',
   'Tools your policy blocks': '정책이 막은 도구',

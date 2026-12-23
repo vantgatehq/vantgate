@@ -18,7 +18,7 @@
 | The check of one message from a server stops after 5 seconds; what could not be checked is handled like a suspected injection. Ordinary text of 4 MB takes about two seconds. | `onInjection: warn` under the tool |
 | Linux and macOS: vantgate does not start when the state folder, or a file in it, belongs to another account. | delete that file, or name another folder with `--dir` |
 | `vantgate audit --sarif`, and so the GitHub Action, fails on server code in the repository that looks like a malware loader. | none |
-| After the policy or the approved tools changed, by you or by a program, the first tool call asks whether you did it, once per change. The same after `vantgate resume`, for servers that were running. | none; without a client or a browser to ask in, it goes on and the audit log says so |
+| After the policy or the approved tools changed, by you or by a program, the first tool call asks whether you did it, once per change. The same after `vantgate resume`, for servers that were running. | none; `--unattended` before the `--` in the client's config only logs it, for places where nobody can be asked: calls are refused there otherwise |
 
 If you go back to 0.1.12 later, take `perMinuteBy` and `server.packageCheck` out of the policy first: 0.1.12 does not start with a setting it does not know.
 
@@ -39,7 +39,7 @@ If you go back to 0.1.12 later, take `perMinuteBy` and `server.packageCheck` out
 
 ### Fixed
 
-- **Settings changed behind your back.** An AI with a shell of its own could edit `policy.yaml`, approve a changed tool, delete the list of approved tools or take back `vantgate stop`, and nobody was told. Now the first tool call after that asks you and shows the lines that changed. A running proxy also remembers a stop and a read of untrusted content when their mark is deleted. This does not stop a program that rewrites the audit log to fit or takes Vantgate out of the client's config: see USAGE.md for the sandbox setting that does.
+- **Settings changed behind your back.** An AI with a shell of its own could edit `policy.yaml`, approve a changed tool, delete the list of approved tools or take back `vantgate stop`, and nobody was told. Now the first tool call after that asks you and shows the lines that changed. A running proxy also remembers a stop and a read of untrusted content when their mark is deleted. This does not stop a program that rewrites the audit log to fit or takes Vantgate out of the client's config: see USAGE.md for the sandbox setting that does. Where nobody can be asked (a client without questions, `claude -p`), calls are refused until you confirm, unless the server is started with `--unattended` in the client's config: a CI job that keeps the state folder and changes the policy needs that option.
 - `vantgate verify-log`, `doctor` and the compliance report no longer stop with `Unexpected end of JSON input`, or call the log cut off, when a running proxy writes a line at that moment: the log is looked at again first.
 - Checked against what other MCP proxies and clients fixed in late 2026 (Pipelock, Snyk agent-scan, Docker, LiteLLM, ToolHive, ContextForge, mcp-remote, Mission MCP, the official SDKs). Fixed here:
   - A remote address that holds an IPv4 address inside an IPv6 one (NAT64, 6to4) is checked as that IPv4 address, so it cannot stand for a cloud metadata service or this machine.

@@ -6,15 +6,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { activityText, summarize } from '../src/activity.ts';
 
 const root = join(import.meta.dirname, '..');
 const CLI = process.env.VANTGATE_CLI ?? join(root, 'src/cli.ts');
 const STRICT = 'default: allow\n# mine\ntools:\n  delete_all: { action: deny }\n  echo: {}\n';
 
 /** A session of a client that can ask its user, who says `yes` or no to everything. */
-function session(dir: string, { yes = false, ask = true, more = [] as string[] } = {}) {
+function session(dir: string, { yes = false, ask = true, more = [] as string[], options = [] as string[] } = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env, VANTGATE_NO_BROWSER: '1' };
-  const p = spawn(process.execPath, [CLI, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts'), ...more], { stdio: ['pipe', 'pipe', 'ignore'], env });
+  const p = spawn(process.execPath, [CLI, '--dir', dir, ...options, '--', process.execPath, join(root, 'test/fake-server.ts'), ...more], { stdio: ['pipe', 'pipe', 'ignore'], env });
   const asked: string[] = [];
   const waiting = new Map<number, (m: any) => void>();
   const say = (m: object) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
@@ -73,7 +74,7 @@ test('settings: a policy loosened behind vantgate is asked about, with the lines
   assert.deepEqual(await once1(dir, 'delete_all'), { said: 'ran', asked: [] });
 });
 
-test('settings: deleting the traces is asked about as well; where nobody can be asked the log says it', async () => {
+test('settings: deleting the traces is asked about as well; where nobody can be asked, calls are refused without --unattended', async () => {
   const wipe: Record<string, (dir: string) => void> = {
     'the log': (dir) => ['audit.jsonl', 'audit.jsonl.head'].forEach((f) => rmSync(join(dir, f))),
     'the approved tools': (dir) => readPins(dir).forEach((f) => rmSync(join(dir, f))),
@@ -86,9 +87,17 @@ test('settings: deleting the traces is asked about as well; where nobody can be 
     const { asked } = await once1(dir);
     assert.match(asked[0] ?? '', what === 'the log' ? /not the one used before/ : /approved tools of this server was deleted/, what);
     if (what !== 'the log') continue; // the same tools again are the approved ones
-    assert.deepEqual(await once1(dir, 'echo', { ask: false }), { said: 'ran', asked: [] });
+    for (let i = 0; i < 2; i++) assert.match((await once1(dir, 'echo', { ask: false })).said, /not the ones used last time.*cannot ask the user/);
+    assert.equal((await once1(dir)).asked.length, 1, 'a refusal is not a yes');
+    assert.match(activityText(summarize(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), 0), 7), /4 {2}Calls held because the settings had changed/);
+    const options = ['--unattended'];
+    assert.deepEqual(await once1(dir, 'echo', { ask: false, options }), { said: 'ran', asked: [] });
     assert.match(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), /"decision":"warn","reason":"vantgate's settings are not the ones used last time"/);
-    assert.equal((await once1(dir)).asked.length, 1, 'going on without a question is not a yes');
+    // An AI can start vantgate with the option too: that is no yes, and it takes no question away.
+    // Nor does a client that says no by itself (claude -p) hold it up.
+    assert.deepEqual(await once1(dir, 'echo', { options }), { said: 'ran', asked: [] });
+    assert.equal((await once1(dir)).asked.length, 1);
+    assert.match((await once1(dir, 'echo', { ask: false })).said, /cannot ask the user/);
   }
 });
 
@@ -107,4 +116,32 @@ test('settings: a running proxy asks before it goes on when the stop mark is gon
   assert.match(yes.asked[0]!, /"vantgate stop", and that was taken back/);
   assert.equal(yes.asked.length, 1);
   await Promise.all([no.end(), yes.end()]);
+  // The same without a way to ask: it waits for a restart, unless the user took that on.
+  for (const options of [[], ['--unattended']]) {
+    const mute = session(dir, { ask: false, options });
+    writeFileSync(join(dir, 'stopped'), '');
+    assert.match(await mute.call(), /stopped all tool use/);
+    rmSync(join(dir, 'stopped'));
+    assert.match(await mute.call(), options.length ? /^ran$/ : /cannot ask the user/);
+    await mute.end();
+  }
 });
+
+test('a proxy stopped on its first answer does not make the next start doubt the approved tools', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-used-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n');
+  const start = async (kill: boolean) => {
+    const p = spawn(process.execPath, [CLI, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, VANTGATE_NO_BROWSER: '1' } });
+    let err = '';
+    p.stderr.on('data', (d) => (err += d));
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } }) + '\n');
+    await once(p.stdout, 'data');
+    if (kill) p.kill();
+    else p.stdin.end();
+    await once(p, 'close');
+    return err;
+  };
+  await start(true);
+  assert.doesNotMatch(await start(false), /approved tools|policy file/);
+});
+

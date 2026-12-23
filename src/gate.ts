@@ -51,6 +51,8 @@ export interface GateOptions {
   isStopped?: () => boolean;
   /** The policy or the approved tools are not the ones last used, or a stop was taken back (see used.ts): the user is asked with the next call. */
   changed?: { note(): string | undefined; accept(): void };
+  /** The user said that nobody can be asked here: a change is then logged, not asked about. */
+  unattended?: boolean;
   /** The server is reached over HTTP: tools with invalid x-mcp-header annotations are held back. */
   remote?: boolean;
 }
@@ -214,7 +216,7 @@ export function askText(name: string, args: unknown, note?: string): string {
   return `vantgate: allow the tool "${oneLine(name, 80)}" to run?${note ? ` ${note}` : ''}\n${lines.join('\n') || '(no arguments)'}${unsure}`;
 }
 
-export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, changed, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), decoys, packages, otherTools = new Map(), localAsk = false, isStopped = () => false, changed, unattended = false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, { method: string; tool?: string; at: number }>();
   const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
@@ -400,11 +402,9 @@ export function createGate({ policy, pins, audit, isProtected = () => false, rea
       if (!reason && !why && !rule && policy.askFor === undefined && hint === 'destructive') why = CHANGES;
       const news = reason ? undefined : changed?.note();
       if (news !== undefined) {
-        const meta = isObj((params as Json)._meta) ? ((params as Json)._meta as Json) : {};
-        const caps = meta[CLIENT_CAPS_KEY];
-        if (localAsk || (typeof meta[PROTOCOL_KEY] === 'string' ? isObj(caps) && isObj(caps.elicitation) : legacyCanAsk))
-          why = { once: false, reason: CHANGED, refuse: CHANGED, note: `Before that: ${news} Yes means you did this yourself.${why ? ` About this call: ${why.note}` : ''}`, changed: news };
-        // Nobody can be asked here (a server without a screen): it goes on, as before, and the log says so.
+        // Where nobody can be asked, confirm() refuses the call: a program that changes the settings may also have picked the place.
+        if (!unattended)
+          why = { once: false, reason: CHANGED, refuse: `${CHANGED}, so tool calls wait until the user has confirmed that`, note: `Before that: ${news} Yes means you did this yourself.${why ? ` About this call: ${why.note}` : ''}`, changed: news };
         else if (!changeLogged) audit({ event: 'call', tool, decision: 'warn', reason: CHANGED });
         changeLogged = true;
       }

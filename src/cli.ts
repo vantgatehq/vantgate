@@ -35,8 +35,8 @@ import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locatio
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code and Cline configs behind vantgate; without --write it only shows what it would do)
-  vantgate [--policy <file>] [--dir <state dir>] -- <server command> [args...]
-  vantgate [--policy <file>] [--dir <state dir>] --url <https url of a remote MCP server>
+  vantgate [--policy <file>] [--dir <state dir>] [--unattended] -- <server command> [args...]
+  vantgate [--policy <file>] [--dir <state dir>] [--unattended] --url <https url of a remote MCP server>
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate)
   vantgate activity [--days <n>] [--lang <code>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong; in a terminal also in ko, ja, zh-Hans, es or pt-BR)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
@@ -103,7 +103,7 @@ if (argv[0] === 'feedback') {
 const sub = ['hook', 'probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'report', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message, true);
 }
@@ -134,6 +134,8 @@ if (sub === 'probe') {
   process.exit(report.failed ? 1 : 0);
 }
 const setup = resolveSetup(args.values, args.positionals);
+// Only an option in the client's config: an environment variable or a policy setting a shell can set along with the change.
+const unattended = args.values.unattended === true;
 if (sub !== 'doctor') {
   try {
     closeStateDir(setup.dir);
@@ -434,7 +436,7 @@ if (sub === 'init') {
   process.stdout.write(
     sub === 'stop'
       ? `Stopped: every tool call through the vantgate settings in ${setup.dir} is blocked from now on, running servers included.\nThis cannot call back what a tool has already done, and does not cover servers that run without vantgate.\nTurn it back on with: vantgate resume\n`
-      : `Tool calls through the vantgate settings in ${setup.dir} work again, under your policy.\n`,
+      : `Tool calls through the vantgate settings in ${setup.dir} work again, under your policy.\nServers that are running ask you about this first; where nobody can be asked, restart them.\n`,
   );
 } else if (sub === 'explain') {
   const { explain } = await import('./explain.ts');
@@ -580,7 +582,7 @@ async function runProxy() {
       audit({ event: 'pins', pinsId: used.pinsId, pins: logged });
     };
     if (changed === undefined) keepUsed(used);
-    else console.error(`vantgate: ${changed.trim()}\nIf you did not do this, check ${setup.policyFile} and what your AI client ran.`);
+    else console.error(`vantgate: ${changed.trim()}\nIf you did this, say yes when the first tool call asks; where nobody can be asked, calls are refused unless the server is started with --unattended. If you did not, check ${setup.policyFile} and what your AI client ran.`);
     // What was seen once stays seen: a program that deletes the mark does not undo it for a running proxy.
     let taintSeen = false;
     let stopSeen = false;
@@ -633,6 +635,7 @@ async function runProxy() {
           keepUsed(used);
         },
       },
+      unattended,
       remote: Boolean(setup.url),
     });
     lookAround = () => {
@@ -781,8 +784,9 @@ async function runProxy() {
   // A message that makes the gate throw is dropped, never forwarded unchecked.
   const guarded = (from: string, handle: (line: string) => Out) => (line: string) => {
     try {
-      write(handle(line));
-      notePins();
+      const out = handle(line);
+      notePins(); // before the answer leaves: a client that stops the proxy on that answer would leave approved tools the log does not name
+      write(out);
     } catch (e) {
       audit({ event: 'drop', from, reason: `internal error: ${scrubMessage((e as Error).message)}` });
       recordBug(e, `gate.from${from === 'client' ? 'Client' : 'Server'}`);

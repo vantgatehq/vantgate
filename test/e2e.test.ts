@@ -62,8 +62,13 @@ test('cli: stop blocks the calls of a running proxy at once, resume lets them th
   const env = { ...process.env, VANTGATE_NO_BROWSER: '1' };
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
   writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n');
-  const proxy = spawn(process.execPath, [CLI, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'], env });
-  const lines = createInterface({ input: proxy.stdout })[Symbol.asyncIterator]();
+  let lines!: AsyncIterator<string>;
+  const start = () => {
+    const p = spawn(process.execPath, [CLI, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'], env });
+    lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+    return p;
+  };
+  let proxy = start();
   let id = 0;
   const say = async () => {
     proxy.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hello' } } }) + '\n');
@@ -74,6 +79,10 @@ test('cli: stop blocks the calls of a running proxy at once, resume lets them th
   await cli('stop');
   assert.match(await say(), /stopped all tool use/);
   await cli('resume');
+  assert.match(await say(), /cannot ask the user/, 'nobody can be asked who took the stop back');
+  proxy.stdin.end();
+  await once(proxy, 'close');
+  proxy = start();
   assert.equal(await say(), 'hello');
   await cli('verify-log');
   proxy.stdin.end();
@@ -202,10 +211,10 @@ test('cli: doctor talks to servers of both protocol eras', async () => {
 });
 
 // One proxy over test/fake-server.ts; returns a function that sends a request and waits for its reply.
-function startProxy(dir: string, policyText: string) {
+function startProxy(dir: string, policyText: string, ...options: string[]) {
   const policy = join(dir, `policy-${Math.random().toString(36).slice(2)}.yaml`);
   writeFileSync(policy, policyText);
-  const proxy = spawn(process.execPath, [CLI, '--policy', policy, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, VANTGATE_NO_BROWSER: '1' } }); // a test never opens a window
+  const proxy = spawn(process.execPath, [CLI, '--policy', policy, '--dir', dir, ...options, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, VANTGATE_NO_BROWSER: '1' } }); // a test never opens a window
   const waiting = new Map<number, (r: { result?: { isError?: boolean; content: { text: string }[] } }) => void>();
   createInterface({ input: proxy.stdout }).on('line', (l) => {
     const msg = JSON.parse(l);
@@ -237,7 +246,7 @@ test('cli: an outside classifier judges results the built-in rules pass; no answ
   await p.stop();
   assert.ok(audited(dir).some((e) => e.event === 'result' && e.rules?.[0] === 'classifier' && e.decision === 'block'));
 
-  const silent = startProxy(dir, `default: allow\n${classifier('silent')}`);
+  const silent = startProxy(dir, `default: allow\n${classifier('silent')}`, '--unattended');
   const r = await silent.request(1, 'tools/call', { name: 'echo', arguments: { text: 'hello' } });
   assert.equal(r.isError, true, 'fail closed when the classifier does not answer');
   await silent.stop();
@@ -246,8 +255,8 @@ test('cli: an outside classifier judges results the built-in rules pass; no answ
 
 test('cli: untrusted content read through one server blocks sink tools of another server', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
-  const reader = startProxy(dir, 'default: deny\ntools:\n  echo: { source: true }\n');
-  const sender = startProxy(dir, 'default: deny\ntools:\n  echo: { sink: true }\n');
+  const reader = startProxy(dir, 'default: deny\ntools:\n  echo: { source: true }\n', '--unattended');
+  const sender = startProxy(dir, 'default: deny\ntools:\n  echo: { sink: true }\n', '--unattended');
   const elsewhere = startProxy(mkdtempSync(join(tmpdir(), 'vantgate-e2e-')), 'default: deny\ntools:\n  echo: { sink: true }\n');
   const call = { name: 'echo', arguments: { text: 'hi' } };
   assert.equal((await sender.request(1, 'tools/call', call)).isError, undefined, 'nothing untrusted read yet');

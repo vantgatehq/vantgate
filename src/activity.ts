@@ -50,6 +50,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['call', /times in the last minute/, 'Too many calls in one minute', 'A loop, usually. Raise perMinute for the tool if the pace was right.'],
   ['call', /definition changed|copies a tool|appeared after/, 'Tools held back because they are new or changed', 'Review them with vantgate pins, then accept the ones you trust.'],
   ['call', /prompt injection/, 'Calls to tools with hidden instructions in their description', `Do not use this server until you know why. ${FALSE_ALARM}`],
+  ['call', /settings are not the ones/, 'Calls held because the settings had changed', 'If you changed them, say yes when asked; where nobody can be asked, start the server with --unattended. If not, put the policy back and look at what the AI ran.'],
   ['call', /not approved/, 'Calls you were asked about and did not allow', 'If you saw no question, your client answered no by itself: it cannot show one when it runs without a window.'],
   ['call', /./, 'Calls to tools that were held back', 'vantgate pins shows tools that are new or changed.'],
   ['stopped', /.?/, 'Everything, because you used vantgate stop', 'Turn it back on with vantgate resume.'],
@@ -110,6 +111,7 @@ export function summarize(auditText: string, since: number): Activity {
       // A no has no reason of its own: it is listed under why the question was asked.
       if (e.decision === 'ask') asks.set(`${e.program} ${e.tool}`, String(e.reason ?? ''));
       else if (e.decision === 'block' && !e.reason) [event, reason] = ['call', `${asks.get(`${e.program} ${e.tool}`) ?? ''} not approved`];
+      else if (e.decision === 'block' && /settings are not the ones/.test(String(e.reason))) event = 'call';
     }
     if (e.event === 'list' && /denied by the policy/.test(String(e.reason))) {
       hidden.add(e.tool);

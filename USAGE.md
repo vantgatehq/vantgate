@@ -218,7 +218,7 @@ vantgate stop
 vantgate resume
 ```
 
-`stop` blocks every tool call of every server that uses the same settings folder, at once and without a restart, including answers that are still on their way. It cannot undo what a tool has already done, and it does not reach servers that run without Vantgate. `vantgate ui` has a button for it.
+`stop` blocks every tool call of every server that uses the same settings folder, at once and without a restart, including answers that are still on their way. It cannot undo what a tool has already done, and it does not reach servers that run without Vantgate. `vantgate ui` has a button for it. After `resume`, servers that are still running ask you whether it was you; where nobody can be asked, restart them.
 
 ## Switching protections on and off
 
@@ -332,20 +332,34 @@ The server receives only the basic variables it needs to run (such as `PATH`) pl
 
 An AI with its own shell runs as you, so it can edit Vantgate's files without going through Vantgate. Two things help:
 
-- **You are asked about changed settings.** When the policy or the approved tools are not the ones used last, the first tool call asks you, with the lines that changed. Say yes if you made the change; you are asked once, for all servers of the state folder. If you did not, say no, put the file back and look at what the AI ran. (For the approved tools: delete the `pins-*.json` file, start again, and approve the tools anew.) Comments and line ends do not count. Where nobody can be asked, the server goes on and the audit log has a `warn` line.
+- **You are asked about changed settings.** When the policy or the approved tools are not the ones used last, the first tool call asks you, with the lines that changed. Say yes if you made the change; you are asked once, for all servers of the state folder. If you did not, say no, put the file back and look at what the AI ran. (For the approved tools: delete the `pins-*.json` file, start again, and approve the tools anew.) Comments and line ends do not count. Where nobody can be asked (no screen, and a client that shows no questions or, like `claude -p`, says no to them by itself), every tool call is refused until the old settings are back or somebody said yes. For a place where that is always so and you edit the settings yourself, such as a CI job that keeps the state folder between runs, put `--unattended` before the `--` in the client's config: a change is then only a `warn` line in the audit log. A job that starts with an empty state folder does not need it.
 - **A sandbox around the shell keeps the files out of reach.** Only this also stops a program that knows how Vantgate works: one that rewrites the audit log to fit, empties the whole folder while no server runs, tells `vantgate hook` that you typed an address, or takes Vantgate out of the client's config. Claude Code has one on macOS, Linux and WSL2 ([its documentation](https://code.claude.com/docs/en/sandboxing)). In `~/.claude/settings.json`, with your state folder:
 
 ```json
 {
-  "permissions": { "deny": ["Edit(~/.local/state/vantgate/**)"] },
+  "permissions": {
+    "deny": ["Edit(~/.local/state/vantgate/**)", "Edit(~/.claude.json)", "Edit(~/.claude/settings.json)"]
+  },
   "sandbox": {
     "enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false,
-    "filesystem": { "denyWrite": ["~/.local/state/vantgate", "~/.claude.json", "~/.claude/settings.json"] }
+    "filesystem": {
+      "denyWrite": ["~/.local/state/vantgate", "~/.claude.json", "~/.claude/settings.json"],
+      "allowWrite": ["~/.npm", "~/.cache"]
+    },
+    "network": { "allowedDomains": ["registry.npmjs.org"] }
   }
 }
 ```
 
-MCP servers, and so Vantgate itself, run outside that sandbox and keep working.
+The `permissions` lines are needed as well: Claude Code's own file tools do not run in its sandbox. With `--dangerously-skip-permissions`, also deny `Edit(//**/.mcp.json)`, `Edit(//**/.claude/settings.json)` and `Edit(//**/.claude/settings.local.json)`, or the AI can switch the sandbox off for the next session.
+
+MCP servers and hooks, and so Vantgate itself, run outside that sandbox and keep working. What changes for the AI's shell (Claude Code 2.1.356 on Linux):
+
+- Linux and WSL2 need `bubblewrap` and `socat` installed. With `failIfUnavailable`, Claude Code does not start without them.
+- It reaches only the sites in `allowedDomains`, and Claude Code asks you about others. It writes only to the project, temporary folders and `allowWrite`; a folder listed there must exist. Add what your tools need.
+- `git add -A` and `git add .` fail with `can only add regular files`, because the sandbox puts empty stand-ins such as `.bashrc` in the project. Put these names in `~/.config/git/ignore`, one per line: `/.bash_profile /.bashrc /.claude/ /.gitconfig /.gitmodules /.idea /.mcp.json /.profile /.ripgreprc /.vscode /.zprofile /.zshrc`. Files that are already in git are not affected; add a new one of these with `git add -f` in your own terminal.
+- A server the AI starts in one command is not reachable from its next command.
+- Run `vantgate setup --write`, `vantgate stop` and `vantgate pins --accept` in your own terminal.
 
 ## Files in the state folder
 
