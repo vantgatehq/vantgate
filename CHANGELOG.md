@@ -33,6 +33,9 @@
 - `vantgate audit` says when a project starts Vantgate with its own policy, state folder or `--unattended`, and warns when it sets a variable such as `NODE_OPTIONS`, `PATH` or `VANTGATE_HOME` for it.
 - `vantgate setup`, `doctor` and `audit --user` also read the files of `codex --profile <name>`.
 - `vantgate activity` shows a yes under the reason of its own question when two questions about one tool were open at once. The hook writes only shell commands into the audit log, whatever tools it is set for.
+- A way to start Vantgate that you wrote yourself and that it does not know for certain (`env vantgate`, `volta run vantgate`, a relative path, `npx --prefix <folder>`) now counts as not behind Vantgate, and `vantgate setup --write` may put a second Vantgate in front of it. What `vantgate setup` wrote, in any version, is known as before.
+- When reading the files that an install names took more than ten seconds, a call to a server in the sandbox went on without a question. It is now asked about.
+- A lock left by a program that was killed while it cleaned up refused every call when the clock was then set back.
 - `vantgate setup --undo` turned a server whose own argument is `--url` into a remote server when the kept copy of the config was gone.
 - `vantgate learn` left out a tool you had been asked about and allowed, so it was blocked once learning mode ended.
 - `vantgate activity` left out calls you allowed when asked and counted a call with a warning twice.

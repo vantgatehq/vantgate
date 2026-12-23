@@ -53,7 +53,8 @@ export function clear(lock: string, staleMs: number, always = false) {
   const mark = `${lock}.clear`;
   try {
     if (!take(mark)) {
-      if (Date.now() - (statSync(mark, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 2000) rmSync(mark, { force: true });
+      // A mark from later than now, as after the clock was set back, would keep the dead lock for as long as that.
+      if (Math.abs(Date.now() - (statSync(mark, { throwIfNoEntry: false })?.mtimeMs ?? Date.now())) > 2000) rmSync(mark, { force: true });
       return;
     }
     try {

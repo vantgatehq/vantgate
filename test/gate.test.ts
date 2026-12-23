@@ -2103,6 +2103,25 @@ test('packages: code of the project itself is asked about until the user allows 
   assert.ok((await run('npm i first-lib')).ask, 'something else runs now');
 });
 
+test('packages: when the files of an install take too long to read, the call is asked about, also for a server in the sandbox', async () => {
+  const { packageFacts } = await import('../src/listed.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-long-list-'));
+  writeFileSync(join(dir, 'requirements.txt'), `${'# x\n'.repeat(1_000_000)}madeup-zz\n`);
+  const gone = (async () => new Response('', { status: 404 })) as typeof fetch;
+  const run = async (limit?: number) => {
+    // Without `project`, as cli.ts has it for a server in the sandbox: its code is not asked about.
+    const packages = packageFacts(dir, gone, undefined, undefined, limit);
+    const { gate } = setup('default: allow\n', undefined, { packages, localAsk: true });
+    const args = { command: 'pip install -r requirements.txt' };
+    await packages.prepare(args);
+    return gate.fromClient(call(1, 'shell', args));
+  };
+  assert.match((await run()).toClient!, /Blocked/);
+  const late = await run(1);
+  assert.equal(late.toServer, undefined);
+  assert.match(late.ask!.note!, /could not read/);
+});
+
 test('the metadata address of a cloud machine: asking which machine this is passes, every way to turn that into its keys is asked about', () => {
   const at = 'http://169.254.169.254/latest';
   const id = `${at}/meta-data/instance-id`;

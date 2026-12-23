@@ -313,14 +313,16 @@ test('hook: questions, refusals and what ran stand in the audit log, without the
 });
 
 // What an empty or relative home folder made of these: a folder in the project, where a repository can lay a policy or a remembered yes.
-const NO_HOME = ['', '.', 'sub'].map((v) => ({ HOME: v, USERPROFILE: v, APPDATA: v, XDG_STATE_HOME: v, VANTGATE_HOME: '' }));
-const inProject = (project: string, home: string) => resolve(project, defaultStateDir({ cwd: project, home, platform: process.platform, env: {} }));
+// With APPDATA or XDG_STATE_HOME set to the same it lay right in there, without them in the place under a home folder.
+const NO_HOME = ['', '.', 'sub'].flatMap((v) => [v, undefined].map((state) => ({ HOME: v, USERPROFILE: v, APPDATA: state, XDG_STATE_HOME: state, VANTGATE_HOME: '' })));
+const inProject = (project: string, env: (typeof NO_HOME)[number]) =>
+  resolve(project, env.XDG_STATE_HOME === undefined || process.platform === 'darwin' ? defaultStateDir({ cwd: project, home: env.HOME, platform: process.platform, env: {} }) : join(env.HOME, 'vantgate'));
 
 test('paths: with an empty or relative HOME a policy in the project is not taken for the own one', () => {
   const project = mkdtempSync(join(tmpdir(), 'vantgate-nohome-'));
   for (const env of NO_HOME) {
-    mkdirSync(inProject(project, env.HOME), { recursive: true });
-    writeFileSync(join(inProject(project, env.HOME), 'policy.yaml'), 'default: allow\n');
+    mkdirSync(inProject(project, env), { recursive: true });
+    writeFileSync(join(inProject(project, env), 'policy.yaml'), 'default: allow\n');
     const r = spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'doctor'], { cwd: project, encoding: 'utf8', input: '', env: { ...process.env, ...env } });
     assert.match(r.stdout, /state folder: /);
     assert.ok(r.stdout.includes(`state folder: ${defaultStateDir({ cwd: project, home: userInfo().homedir, platform: process.platform, env: {} })}`), r.stdout);
@@ -336,7 +338,7 @@ test('hook: with an empty or relative HOME a yes lying in the project does not c
   const hook = (event: string, id: string, env: object) =>
     spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'hook'], { cwd: project, input: JSON.stringify({ ...JSON.parse(call('npm install')), cwd: project, hook_event_name: event, session_id: 's', tool_use_id: id }), encoding: 'utf8', env: { ...process.env, ...env } }).stdout;
   for (const env of NO_HOME) {
-    const planted = { VANTGATE_HOME: inProject(project, env.HOME) };
+    const planted = { VANTGATE_HOME: inProject(project, env) };
     hook('PreToolUse', 'a', planted);
     hook('PostToolUse', 'a', planted);
     assert.equal(hook('PreToolUse', 'b', planted), '', 'the planted yes is a good one');

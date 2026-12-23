@@ -2,6 +2,7 @@
 // file, `uv sync` pyproject.toml. An AI tool that made a name up often writes it there first. Names in a lock file are
 // left out: a registry has already answered for them.
 
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
@@ -408,7 +409,7 @@ export async function askRegistries(wanted: Wanted[], { answers, doFetch = netFe
 }
 
 /** The answers so far, for the gate; `prepare` looks up what a call would install before the gate sees it. */
-export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, answers?: Answers, project?: { code(args: unknown): InstallCode | undefined; allow(code: InstallCode): void }) {
+export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, answers?: Answers, project?: { code(args: unknown): InstallCode | undefined; allow(code: InstallCode): void }, limit = LIMIT_MS) {
   const known = new Map<string, Fact>();
   const listed = new Map<string, Wanted[]>();
   let code: { args: string; code?: InstallCode } | undefined;
@@ -425,8 +426,15 @@ export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, ans
     code: (args: unknown): InstallCode | undefined => (code?.args === JSON.stringify(args) ? code.code : undefined),
     async prepare(args: unknown): Promise<void> {
       code = project && { args: JSON.stringify(args), code: project.code(args) };
-      const all = within(LIMIT_MS, () => allNames(args, cwd));
       listed.clear();
+      let all: Wanted[];
+      try {
+        all = within(limit, () => allNames(args, cwd));
+      } catch {
+        // No names must not read as nothing to look up. Here, as installCode is not asked for a server in the sandbox.
+        code = { args: JSON.stringify(args), code: { key: randomUUID(), what: ['files that Vantgate could not read'] } };
+        return;
+      }
       if (all.length) listed.set(JSON.stringify(args), all);
       const todo = all.filter((w) => (known.get(keyOf(w)) ?? 'unknown') === 'unknown').slice(0, MOST);
       const facts = await askRegistries(todo, { answers, doFetch });

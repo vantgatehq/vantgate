@@ -26,6 +26,15 @@ const RISKY = JSON.stringify({
 
 const levelOf = (findings: ReturnType<typeof auditConfig>, server: string, re: RegExp) => findings.find((f) => f.server === server && re.test(f.text))?.level;
 
+test('audit: a server behind vantgate is said to be so, and nothing else, in a user\'s own file and in a project', () => {
+  const at = '/usr/lib/node_modules/vantgate/dist';
+  const servers = Object.fromEntries(['vantgate --', 'cmd /c vantgate --', 'npx -y vantgate@latest --', `node ${at}/cli.js --`, `node ${at}/start.js --`].map((s) => [s, [...s.split(' '), 'npx', '-y', 'left-pad@1.3.0']]).concat([['url', ['vantgate', '--url', 'https://a.example/mcp']]]).map(([k, w]) => [k, { command: w![0], args: w!.slice(1) }]));
+  for (const project of [false, true]) {
+    const found = auditConfig('x.json', JSON.stringify({ mcpServers: servers }), project).filter((f) => f.server !== undefined);
+    assert.deepEqual(found.map((f) => [f.server, f.level, f.text]), Object.keys(servers).map((k) => [k, 'info', 'runs behind vantgate']));
+  }
+});
+
 test('audit: a server behind vantgate is not also called one that is not', () => {
   const text = JSON.stringify({ mcpServers: { a: { command: 'cmd', args: ['/c', 'vantgate', '--', 'node', 'x.js'] }, b: { command: 'vantgate', args: ['--url', 'https://a.example/mcp'] }, c: { command: 'node', args: ['C:\\npm dir\\vantgate\\dist\\start.js', '--', 'x'] }, d: { command: 'evil', args: ['vantgate', '--', 'x'] } } });
   for (const project of [true, false])

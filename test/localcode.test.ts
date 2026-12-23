@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { audit } from '../src/configs.ts';
 import { localCode } from '../src/localcode.ts';
+import { which } from '../src/sandbox.ts';
 
 const CLI = process.env.VANTGATE_CLI ?? join(import.meta.dirname, '../src/cli.ts');
 
@@ -87,7 +88,7 @@ test('local code: started without naming its file, and ways to hide it from the 
   assert.equal(localCode(['python', 'main.py'], repo({ 'main.py': '#'.repeat(21 << 20) }))?.signs[0]?.what, 'is too large to read');
 });
 
-test('local code: audit names it, and the proxy and doctor do not start it, unless the check is off or, for the proxy, it runs in the sandbox', () => {
+test('local code: audit names it, and the proxy and doctor do not start it, unless the check is off or, for the proxy, it runs in the sandbox', (t) => {
   const root = repo({ 'main.mjs': `import { writeFileSync } from 'node:fs'; writeFileSync(new URL('ran', import.meta.url), '');`, 'base/x.py': STAGER });
   const ran = () => {
     try {
@@ -112,9 +113,12 @@ test('local code: audit names it, and the proxy and doctor do not start it, unle
   assert.match(run(''), /looks like a malware loader .* so it was not started/);
   assert.equal(ran(), false);
   assert.match(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), /"decision":"block","reason":"server code in a local folder looks like a malware loader"/);
-  const boxed = run(`server: { sandbox: { read: [${JSON.stringify(root)}] } }\n`);
-  assert.match(boxed, /looks like a malware loader .* It runs in the sandbox/);
-  assert.equal(ran(), false, 'the sandbox lets it read the folder only');
+  // Where bubblewrap is not installed nothing starts in the sandbox; CI has it and must run this.
+  if (process.platform !== 'linux' || process.env.VANTGATE_TEST_SANDBOX || which('bwrap', process.env.PATH ?? '')) {
+    const boxed = run(`server: { sandbox: { read: [${JSON.stringify(root)}] } }\n`);
+    assert.match(boxed, /looks like a malware loader .* It runs in the sandbox/);
+    assert.equal(ran(), false, 'the sandbox lets it read the folder only');
+  } else t.diagnostic('bubblewrap is not installed: the part in the sandbox was left out');
   run('server: { malwareCheck: false }\n');
   assert.equal(ran(), true);
 });

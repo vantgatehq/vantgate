@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -122,6 +122,21 @@ test('audit: of programs that find the lock of a dead one, only one goes on', { 
   }));
   assert.ok(done.reduce((n, [held]) => n + held, 0) > 10, String(done));
   assert.equal(done.reduce((n, [, lost]) => n + lost, 0), 0, String(done));
+});
+
+test('audit: a mark left by one that was killed while it removed a dead lock holds nobody up, also when the clock was set back', () => {
+  for (const seconds of [-3600, 3600]) {
+    const { file, write } = make(1);
+    const lock = `${file}.lock`;
+    const dead = `${hostname()} ${spawnSync(process.execPath, ['-e', '']).pid}`;
+    for (const f of [lock, `${lock}.clear`]) writeFileSync(f, dead);
+    const at = Date.now() / 1000 + seconds;
+    utimesSync(`${lock}.clear`, at, at);
+    const start = performance.now();
+    write({ event: 'call', tool: 'after' });
+    assert.ok(performance.now() - start < 5000, String(performance.now() - start));
+    assert.deepEqual([existsSync(lock), existsSync(`${lock}.clear`)], [false, false]);
+  }
 });
 
 test('audit: when the log cannot be written a call is refused, and goes on when it can', { timeout: 30_000 }, async () => {
