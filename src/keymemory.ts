@@ -273,8 +273,11 @@ export const createKeyMemory = (key: Buffer = randomBytes(32), share?: PrintStor
   memory('key', key, share, readValues, tokens, undefined, true);
 
 // An e-mail address, the host of a link, a bank account (IBAN).
-const ADDRESS = /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}|(?<=\bhttps?:\/\/|(?<![\w.@-])www\.)[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}|\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/g;
-const addresses = (text: string) => (text.match(ADDRESS) ?? []).map((a) => a.toLowerCase()).slice(0, 2000);
+const HOST_OR_ACCOUNT = String.raw`(?<=\bhttps?:\/\/|(?<![\w.@-])www\.)[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}|\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b`;
+const ADDRESS = new RegExp(String.raw`[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}|${HOST_OR_ACCOUNT}`, 'g');
+// The part for e-mail reads up to 64 characters at every place in a long run of letters: half the time the gate spent on 1.5 MB of base64. Without an @ it finds nothing.
+const NO_MAIL = new RegExp(HOST_OR_ACCOUNT, 'g');
+const addresses = (text: string) => (text.match(text.includes('@') ? ADDRESS : NO_MAIL) ?? []).map((a) => a.toLowerCase()).slice(0, 2000);
 /** The address an argument is, when it is nothing else: "a@b.example", "https://b.example/path". A text that mentions one is not. */
 const addressOnly = (arg: string) => (/^\s*(mailto:)?\S{4,2000}\s*$/.test(arg) ? addresses(arg).slice(0, 1) : []);
 

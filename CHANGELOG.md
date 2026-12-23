@@ -7,6 +7,8 @@
 - When the package registry does not answer, about 7,000 much used packages go on without a question: a list of 32 KB that comes with Vantgate. A lock file or `node_modules` that came with the project no longer counts as "looked up"; 0.1.13 trusted them while the registry was away.
 - A package you allowed is not asked about again in the session when another command installs it. The plugin's hook does the same, for up to a day.
 - Skills that MCP servers offer now pass Vantgate. They are approved like tools: a new or changed skill is held back until `vantgate pins --accept`, each file has to match its digest, and its text is read for hidden instructions. See [USAGE.md](USAGE.md#claude-codes-own-bash-tool).
+- A skill's text is held back only for a strong sign of hidden instructions; a weak sign is let through with a warning in the log.
+- After a text with signs of hidden instructions was let through, the Claude Code hook also asks about shell commands that send something out or show a key (`curl` with data, `git push`, `cat .env`), until the client is restarted. See [USAGE.md](USAGE.md#claude-codes-own-bash-tool).
 
 ### Fixed
 
@@ -19,7 +21,7 @@
 
 ### Faster
 
-- Large results are checked in less than half the time: 3 MB of ordinary text took 6 to 7 seconds and takes about 2.5, so a git diff of 2.5 MB is no longer withheld as "too-slow-to-check" (4 of 420 calls to a git server were). Two things cost the time: rules that begin with "not after a letter" could not skip ahead in the text, and the text was read three times in nearly the same shape. What is found is the same.
+- Large results are checked in less than half the time: 3 MB of ordinary text took 6 to 7 seconds and takes about 2.5, so a git diff of 2.5 MB is no longer withheld as "too-slow-to-check" (4 of 420 calls to a git server were). Two things cost the time: rules that begin with "not after a letter" could not skip ahead in the text, and the text was read three times in nearly the same shape. What is found is the same. Text on one long line (a minified file, a JSON answer) gains as well, an answer that a server gives twice (as text and as structured content, as the filesystem server does) is checked once, and looking for addresses no longer takes a second on 1.5 MB of base64: a file of 1.5 MB read through the filesystem server took 5 to 6 seconds, or was withheld as too slow, and takes 1 to 2.
 
 ## 0.1.13 (beta, 2026-12-23)
 

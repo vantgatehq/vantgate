@@ -1,8 +1,10 @@
 // The plugin's hook. Most shell commands install nothing and are let through here, without starting Vantgate.
-// The others go to `vantgate hook`. When that gives no answer (no network, an error, too slow) the user is asked:
+// The others go to `vantgate hook`, and so does every command while a proxy runs that let a flagged text through. When that gives no answer (no network, an error, too slow) the user is asked:
 // Claude Code itself lets a call go on when a hook fails.
 
 import { spawn, spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -16,7 +18,22 @@ export const mayInstall = (command) => {
   return /np[mx]|\bpn(pm|x|px)?\b|yarn|bun|pip|uv|poetry|pdm|rye|cargo|deno|\balias\b/i.test(plain) || (/\$/.test(plain) && /=/.test(plain));
 };
 
-const ask = (why) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `Vantgate could not check the packages this command installs (${why}). Allow it only if you know them.` } });
+/** Vantgate's state folder; the same as defaultStateDir in src/paths.ts. */
+export const stateDir = (env = process.env, platform = process.platform, home = homedir()) =>
+  env.VANTGATE_HOME ||
+  (platform === 'win32' ? join(env.APPDATA ?? join(home, 'AppData', 'Roaming'), 'vantgate')
+  : platform === 'darwin' ? join(home, 'Library', 'Application Support', 'vantgate')
+  : join(env.XDG_STATE_HOME ?? join(home, '.local', 'state'), 'vantgate'));
+
+const warned = () => {
+  try {
+    return readdirSync(stateDir()).some((n) => /^warned-\d+$/.test(n)); // `vantgate hook` checks that its proxy still runs
+  } catch {
+    return false;
+  }
+};
+
+const ask = (why) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `Vantgate could not check this command (${why}). Allow it only if you know what it installs or sends.` } });
 
 /** What the hook prints for one call; '' lets it go on. */
 export async function check(text, { command = 'npx', args = ['-y', '--prefix', '.', `vantgate@${VERSION}`, 'hook'], limit = LIMIT_MS } = {}) {
@@ -28,7 +45,7 @@ export async function check(text, { command = 'npx', args = ['-y', '--prefix', '
   }
   const prompt = input?.hook_event_name === 'UserPromptSubmit';
   const silent = prompt || /^PostToolUse/.test(input?.hook_event_name); // only told: an answer would reach the model
-  if (!prompt && (typeof input?.tool_input?.command !== 'string' || !mayInstall(input.tool_input.command))) return '';
+  if (!prompt && (typeof input?.tool_input?.command !== 'string' || (!mayInstall(input.tool_input.command) && !warned()))) return '';
   const answer = await new Promise((done) => {
     const win = process.platform === 'win32';
     // Started in the plugin's own folder: in the project npx would run the project's copy of vantgate, or get one from

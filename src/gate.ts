@@ -5,7 +5,7 @@ import { stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { namesKeyFiles, readsSecretEnv, type Risk, riskOf } from './outgoing.ts';
 import type { Pins } from './pins.ts';
-import { auditInstructions, bytesOf, filesOf, SKILL, skillRules, SKILL_TEXT } from './skills.ts';
+import { auditInstructions, bytesOf, filesOf, SKILL, skillRules, SKILL_TEXT, strongRules } from './skills.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
 import { headerParams } from './xheaders.ts';
@@ -664,12 +664,15 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     const mark = bytes!.subarray(0, 2).toString('hex');
     const text = new TextDecoder(mark === 'fffe' ? 'utf-16le' : mark === 'feff' ? 'utf-16be' : 'utf-8').decode(bytes);
     const found = auditInstructions(uri, text);
-    const rules = [...skillRules(uri, text, (s) => scan(s, 'result', packRules, until)), ...(found.some((f) => f.level === 'fail') ? ['hides-something'] : [])];
+    const look = (s: string | string[]) => scan(s, 'result', packRules, until);
+    const rules = [...skillRules(uri, text, look), ...(found.some((f) => f.level === 'fail') ? ['hides-something'] : [])];
     if (found.some((f) => f.level === 'warn')) say('warn', found.find((f) => f.level === 'warn')!.text);
-    // An ordinary skill sometimes reads like an attack (3 of 100), so the user can approve this exact text.
+    // An ordinary skill sometimes reads like an attack (1 of 100), so the user can approve this exact text.
     if (!rules.length || pins.check({ name: `${SKILL_TEXT}${uri}`, description: 'flagged text', ...{ digest } }, false) === 'same') return undefined;
-    say(policy.onInjection, 'the text of a skill looks like a prompt injection', rules);
-    if (policy.onInjection !== 'block') {
+    // A weak sign lets the text through, but the session then counts as one that read untrusted text.
+    const action = policy.onInjection === 'block' && !strongRules(uri, text, rules, look).length ? 'warn' : policy.onInjection;
+    say(action, 'the text of a skill looks like a prompt injection', rules);
+    if (action !== 'block') {
       taint();
       return undefined;
     }

@@ -17,7 +17,7 @@ Vantgate runs on your computer, between your MCP client and one MCP server. It h
 | Known packages | `known-packages.txt` | Names of public packages that calls installed and a registry knew, to go by when it does not answer | Names the registry did not know, versions, when or by which call | Until you delete it |
 | Questions of the plugin's hook | `asked-packages.jsonl` | Package names you were asked about, with the time, the ids of the Claude Code session and call, and whether the call ran | The command itself | A line counts for one day; the file is emptied at 1 MB |
 | Memory of private data | `private-prints.txt`, `key-prints.txt`, `address-prints.txt`, `address-trusted.txt`, `private-key.json` | Keyed hashes of pieces of what `private` tools and key files returned, and of the e-mail addresses, links and bank accounts in tool results | The text or the keys themselves; the hashes cannot be turned back into them | Until you delete them |
-| Session marks | `taint.json`, `stopped` | A time and the server command without secrets | | Replaced on the next session |
+| Session marks | `taint.json`, `stopped`, `warned-<number>` | A time and the server command without secrets; the last one is empty | | Replaced on the next session |
 | Bug records | `bugs.sqlite` | When Vantgate itself fails: the error type, the message with quoted text and long tokens removed, shortened stack lines, a count | Paths, arguments, results, environment | Until you delete it |
 | Decoy keys | `sandbox/<name>/` | Random keys that work nowhere, placed in the sandbox's home folder | Any real key | Until you delete the folder |
 

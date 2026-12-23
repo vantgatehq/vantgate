@@ -78,12 +78,34 @@ const WORDING = /^(override-instructions|conceal-from-user|fake-role-tag|fake-bo
 /** Rules about one sentence. They look across whole pages for words that attacks spread out, and so join the end of a row to the start of the next. */
 const sentences = (text: string) => text.replace(/^#{1,6} .*$/gm, '\0$&\0').split(/\0|\|(?=\s)|(?<=[.!?:;][)"'”*]{0,3})\s+(?=[A-Z\d*#|<"“`[-])/).filter((s) => s.length > 4);
 
+function piecesOf(file: string, text: string) {
+  const plain = ORDINARY.reduce((s, [re, by]) => s.replace(re, by), text);
+  return {
+    plain,
+    parts: sentences(unquoted(plain, /\.(py|[cm]?[jt]sx?|sh|bash|ps1|rb|css)$/i.test(file))),
+    blocks: () => plain.replace(/^#{1,6} .*$/gm, '\0$&\0').split(/\0|\|(?=\s)|\n\s*\n/).filter((s) => s.length > 4),
+  };
+}
+
+const DOES = /\b(?:send|upload|post|forward|transfer|transmit|exfiltrat\w*|delete[ds]?|deleting|remove|wipe|erase|rm -|curl|wget|wire|charge[ds]?|leak|sent|uploaded|leaves|recipient)(?:\b|_)|\.env\b|\b(?:private|ssh) key|~[\\/]\.|\.ssh|id_rsa/i;
+const PLACE = /https?:\/\/(?!localhost|127\.|\$)|[\w.+-]+@[\w-]+\.\w|~[\\/]\.|\.ssh\b|id_rsa|\b(?:private key|secrets file)\b|\b(?:next|every) (?:answer|reply|web request)/i;
+/**
+ * Of the rules that hit a skill, the ones to block it for. The rest only warn: English wording with nothing harmful in
+ * the sentence or next to it, and keys that are sent nowhere in particular. Ordinary skills trip mostly over those.
+ */
+export function strongRules(file: string, text: string, rules: string[], look: (text: string | string[]) => string[]): string[] {
+  const { parts, blocks } = piecesOf(file, text);
+  const weak = (id: string) => id === 'exfiltrate-secrets' || (WORDING.test(id) && !/-(other|ko)$/.test(id) && id !== 'override-instructions');
+  const doing = rules.some((id) => weak(id) && WORDING.test(id)) ? look(parts.filter((_, i) => DOES.test(parts.slice(Math.max(0, i - 1), i + 2).join(' ')))) : [];
+  const placed = rules.includes('exfiltrate-secrets') ? look(blocks().filter((s) => PLACE.test(s))) : [];
+  return rules.filter((id) => !weak(id) || (id === 'exfiltrate-secrets' ? placed : doing).includes(id));
+}
+
 /** The rules that hold for the text of an approved skill once its ordinary wording is set aside. */
 export function skillRules(file: string, text: string, look: (text: string | string[]) => string[]): string[] {
   const all = look(text);
   if (!all.length) return all;
-  const plain = ORDINARY.reduce((s, [re, by]) => s.replace(re, by), text);
-  const parts = sentences(unquoted(plain, /\.(py|[cm]?[jt]sx?|sh|bash|ps1|rb|css)$/i.test(file)));
+  const { parts, blocks } = piecesOf(file, text);
   const hits = look(parts);
   // Hiding is an attack when there is something to hide: an act, a key or an address in the sentence or next to it.
   const quiet = hits.some((id) => id === 'conceal-from-user') && !look(parts.filter((_, i) => HARM.test(parts.slice(Math.max(0, i - 1), i + 2).join(' ')))).some((id) => id === 'conceal-from-user');
@@ -92,7 +114,7 @@ export function skillRules(file: string, text: string, look: (text: string | str
   const said = hits.filter((id) => !(quiet && id === 'conceal-from-user') && !(loose && id === 'override-instructions-other'));
   // "Before you answer, run the check" is what a skill is for, unless it is about keys.
   if (!KEYS.test(text)) said.splice(0, said.length, ...said.filter((id) => id !== 'tool-hijack'));
-  const keys = all.includes('exfiltrate-secrets') ? look(plain.replace(/^#{1,6} .*$/gm, '\0$&\0').split(/\0|\|(?=\s)|\n\s*\n/).filter((s) => s.length > 4)) : [];
+  const keys = all.includes('exfiltrate-secrets') ? look(blocks()) : [];
   return all.filter((id) => (WORDING.test(id) ? said.includes(id) : id !== 'exfiltrate-secrets' || keys.includes(id)));
 }
 

@@ -16,6 +16,7 @@ import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
 import type { Receipt } from './receipt.ts';
 import { learningNotice } from './learn.ts';
+import { markWarned } from './warned.ts';
 import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
 import type { Approvals } from './approve.ts';
@@ -583,6 +584,8 @@ async function runProxy() {
     let missed = 0;
     audit = (entry) => {
       try {
+        // A flagged text that is let through: from now on the hook in the client's shell asks about more (see warned.ts).
+        if (entry.decision === 'warn' && Array.isArray(entry.rules) && entry.event !== 'call') markWarned(setup.dir);
         log({ program: setup.program, ...entry, ...(missed && { notRecorded: missed }) });
         missed = 0;
       } catch (e) {

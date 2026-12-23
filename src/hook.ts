@@ -1,5 +1,6 @@
 // `vantgate hook`: a PreToolUse hook for the shell of Claude Code (Bash, and PowerShell on Windows) and Codex, which never passes through an MCP proxy.
 // It refuses installs of package names the registry does not know and asks about very new ones (see invented.ts).
+// While a proxy runs that let a flagged text through (see warned.ts), it also asks about commands that send something out or show a key.
 // Prints the hook's JSON answer, or nothing to let the call go on. Claude Code lets a call go on when a hook fails or
 // takes too long, so whatever goes wrong here is answered with a question to the user.
 
@@ -7,11 +8,13 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import type { Fact, Wanted } from './invented.ts';
 import { allNames, askRegistries, keyOf, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
 import { netFetch } from './netproxy.ts';
+import { leaks } from './outgoing.ts';
+import { isWarned } from './warned.ts';
 
 const answer = (permissionDecision: 'deny' | 'ask', permissionDecisionReason: string) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
-const unchecked = (why: string) => answer('ask', `Vantgate could not check the packages this command installs (${why}). Allow it only if you know them.`);
+const unchecked = (why: string) => answer('ask', `Vantgate could not check this command (${why}). Allow it only if you know what it installs or sends.`);
 
-export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked): Promise<object | undefined> {
+export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked, warned = false): Promise<object | undefined> {
   const i = input as { cwd?: unknown; turn_id?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } } | null;
   if ((i?.tool_name !== 'Bash' && i?.tool_name !== 'PowerShell') || typeof i.tool_input?.command !== 'string') return undefined;
   // Not vantgate itself: this hook is that package already running, and its own skills (/vantgate:setup) would be asked about for its first 30 days.
@@ -35,10 +38,11 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   if (facts.includes('new')) return answer(i.turn_id === undefined ? 'ask' : 'deny', `Vantgate: ${named('new')} was first published less than 30 days ago, or is a scoped name the public registry does not know. Install it only if you know it${i.turn_id === undefined ? '' : ': the user can run the command in their own terminal'}.`);
   if (facts.includes('unknown')) return unchecked(`the registry did not answer about ${named('unknown')}`);
   if (all.length > MOST) return unchecked(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`);
+  if (warned && leaks(args.command)) return answer('ask', 'Vantgate: an MCP server gave the AI a text with signs of hidden instructions, and this command sends something out or shows a key. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the client.');
   return undefined;
 }
 
-const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined);
+const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir !== undefined && isWarned(dir));
 
 /** The answer to one call as Claude Code sends it, within `ms`. A long one is checked in a thread, which can be stopped in the middle of a search. */
 export function hookAnswer(text: string, ms = 30_000, dir?: string): Promise<object | undefined> {

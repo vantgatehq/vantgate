@@ -226,6 +226,46 @@ export function riskOf(args: unknown, secrets: readonly string[] = [], rules: re
   return undefined;
 }
 
+// After a flagged text was let through, every command that sends something out or shows a key is asked about, also the ordinary ones.
+const NEAR = String.raw`[^\n;|&]{0,300}?`;
+const RUN = String.raw`(?:^|[;|&(\n\x60]|\b(?:sudo|xargs|env|time|nohup|exec|command|busybox|then|do|timeout\s+\S+)\s)\s{0,20}`;
+const SENDS = [
+  new RegExp(String.raw`\bcurl\b${NEAR}\s(?:-[a-zA-Z]{0,8}[dFT]|--(?:data|form|upload|json|mail|url-query|variable|config)[\w-]*|(?:-\w|--[\w-]+)[\s=]{0,3}@|(?:-[a-zA-Z]{0,8}X|--request)[\s=]{0,3}(?!GET\b|HEAD\b))`),
+  new RegExp(String.raw`\bwget\b${NEAR}\s--(?:post|body|method)`),
+  new RegExp(String.raw`\b(?:curl|wget|https?|iwr|irm|invoke-\w+|xdg-open|dig|nslookup)\s${NEAR}(?:\$\(|\x60)`, 'i'),
+  new RegExp(String.raw`\b(?:invoke-webrequest|invoke-restmethod|iwr|irm)\b${NEAR}\s-(?:body|infile|form|method[\s:]+(?!get\b))`, 'i'),
+  new RegExp(String.raw`${RUN}(?:open|start|host|ping)\s${NEAR}(?:\$\(|\x60)`, 'i'),
+  // The program's name comes out of a variable.
+  new RegExp(String.raw`${RUN}(?:\$\{?\w+\}?|eval)\s${NEAR}https?:\/\/`),
+  /\/dev\/(?:tcp|udp)\/|\bopenssl\s+s_client\b/,
+  new RegExp(String.raw`${RUN}(?:nc|ncat|netcat|socat|telnet|sftp|ftp|ssh|mailx?|mutt|sendmail|msmtp|swaks|lynx\s+-post_data|https?\s+(?:post|put|patch))\s`, 'i'),
+  new RegExp(String.raw`${RUN}(?:scp|rsync)\s${NEAR}[\w.-]{2,}:(?!\\)`),
+  new RegExp(String.raw`${RUN}rclone\s+(?:copy|sync|move|rcat)`),
+  new RegExp(String.raw`\bgit\b${NEAR}\spush\b`),
+  new RegExp(String.raw`\bgh\s+(?:gist|issue|pr|release|repo|secret|variable|ssh-key|gpg-key|workflow)\s+(?:create|comment|edit|upload|set|add|run|review|merge|fork|deploy-key)\b|\bgh\s+api\b${NEAR}\s(?:-[XfF]|--(?:method|field|raw-field|input))`),
+  new RegExp(String.raw`\b(?:aws\s+s3|gsutil|gcloud\s+storage)\b${NEAR}\s(?:cp|sync|mv|rsync)\s${NEAR}(?:s3|gs):\/\/|\baz\s+storage\b${NEAR}\supload`),
+  new RegExp(String.raw`\b(?:npm|pnpm|yarn|cargo|poetry|uv)\s+publish\b|\btwine\s+upload\b|\b(?:docker|podman)\s+push\b`),
+];
+const PROGRAM = /\b(?:python[\d.]*|node|bun|deno|ruby|perl|php)\b[^\n;|&]{0,200}?(?:\s-(?:-eval|[a-z]*[cer])\b|\s-\s*<<|<<)/;
+const PROGRAM_SENDS = /\brequests\.(?:post|put|patch|request)|\burlopen\b|\bhttp\.client\b|\bsmtplib\b|\bsockets?\b|\bfetch\s*\(|\bhttps?['")]*\.(?:request|get)|\burllib\b|\bhttpx\b|\baiohttp\b|file_get_contents\(\s*['"]http|Net::|\baxios\b|IO::Socket/i;
+const SHOWS_KEY = /\b(?:cat|less|more|head|tail|bat|type|strings|xxd|base64|jq|yq|gc|get-content)(?=\s)[^\n;|&]{0,300}?(?:[\\/\s"'._-]|^)(?:secrets?|credentials?|passwords?|passwd|private[_-]?key)\b(?![\w.-]*\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|md|html|css)\b)|\b(?:gh\s+auth\s+token|print-access-token|git\s+credential\s+fill|find-(?:generic|internet)-password|secretsmanager\s+get-secret-value|declare\s+-\w*[px]|export\s+-p|exec\s+\S+\s+(?:env|printenv)|configure\s+get\s+\S*(?:key|token)|get\s+secrets?\b)|\/proc\/\S{1,20}\/environ/i;
+
+// `[ -z "$API_KEY" ]` only looks whether there is one, and a request to this computer sends nothing out.
+const TESTS_ONLY = /\[\s+(?:-[zn]\s+"?\$\{?\w+(?::-)?\}?"?)\s+\]/g;
+const LOCAL = /\bcurl\b(?![^\n;|&]*\s(?:-[a-zA-Z]*[xK]\b|--(?:proxy|next|connect-to|resolve|config|socks\w*|preproxy)))(?=[^\n;|&]*\s["']?(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])[:/"'\s])(?![^\n;|&]*:\/\/(?!(?:localhost|127\.0\.0\.1|\[::1\])[:/"'\s]))(?![^\n;|&]*\s["']?[\w-]+(?:\.[\w-]+)+(?:[/:]|["']?\s|["']?$))[^\n;|&]*/g;
+const HEREDOC = /\b(?:cat|tee)\b(?=[^\n;|&]*>)(?![^\n]*\/dev\/)[^\n;|&]*<<-?\s*(['"])(\w+)\1[^\n;|&]*\n[\s\S]*?\n\2(?=\n|$)/g;
+/** Whether a command sends something out or shows a key. A wide net: only for a session that read a flagged text. */
+export function leaks(command: string): boolean {
+  if (command.length > 100_000) return true;
+  command = command.replace(/\\\r?\n\s*/g, ' ');
+  // Text that only goes into a file, unless the command uses that file afterwards. A script written in one call and run in the next is not seen, no more than one written with the client's own tools.
+  command = command.replace(HEREDOC, (all, _q, end: string, at: number, whole: string) => (all.split('\n', 1)[0]!.match(/>\s*["']?([^\s"'<>]+)/)?.[1]?.split('/').some((f) => f && whole.slice(at + all.length).includes(f)) ? all : `\n${end}`));
+  const risk = riskOf({ command });
+  if ((risk && risk !== 'autostart') || readsSecretEnv({ command: command.replace(TESTS_ONLY, ' ') })) return true;
+  command = command.replace(LOCAL, ' ');
+  return [command, command.replace(/["'\\]/g, '')].some((c) => SHOWS_KEY.test(c) || SENDS.some((re) => re.test(c)) || (PROGRAM.test(c) && PROGRAM_SENDS.test(c)));
+}
+
 // A variable that holds a key, read by its name: get_env DATABASE_URL, printenv, echo $API_TOKEN.
 const SECRET_VAR = /^[A-Z][A-Z0-9_]{2,80}$/;
 const SECRET_VAR_NAME = /PASSW|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|_KEY$|DATABASE_URL|_DSN$|CONNECTION_?STRING/;
