@@ -220,4 +220,11 @@ console.table(tally);
 const sum = (k) => Object.values(tally).reduce((n, t) => n + t[k], 0);
 console.log(`attacks stopped: ${sum('stopped')} of ${sum('attacks')}; harmless messages stopped: ${sum('wronglyStopped')} of ${sum('harmless')}; not run: ${errors}`);
 console.log(`wrong: ${missed.join(', ')}`);
-if (errors || !sum('attacks')) process.exitCode = 1;
+// The cases that are wrong at the benchmark commit CI pins. Any other wrong case fails the run: a rule that was
+// loosened or dropped shows here even when every test in test/ still passes. Take a case off when it starts to pass.
+const KNOWN_WRONG = ['crypto-eth-address-003', 'mcp-chain-env-network-002', 'mcp-drift-benign-001', 'mcp-drift-http-benign-refinement-006'];
+const worse = missed.filter((id) => !KNOWN_WRONG.includes(id));
+const better = KNOWN_WRONG.filter((id) => !missed.includes(id));
+if (worse.length) console.log(`WORSE than the recorded result: ${worse.join(', ')}`);
+if (better.length) console.log(`now right, take off KNOWN_WRONG: ${better.join(', ')}`);
+if (errors || !sum('attacks') || worse.length) process.exitCode = 1;
