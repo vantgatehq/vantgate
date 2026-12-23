@@ -22,7 +22,8 @@ const luhn = (digits: string) => {
 // Only the secret part is matched (lookbehind keeps "Bearer " and "user:" in place).
 const CREDENTIALS = [
   /\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/, // AWS access key id
-  /(?<=aws_secret_access_key\W{1,4})[A-Za-z0-9/+=]{40}/i, // AWS secret key next to its name
+  /(?<=secret_?access_?key\W{1,8})[A-Za-z0-9/+=]{40}/i, // AWS secret key next to its name, also as AWS answers it: "SecretAccessKey" : "...". shortcut: the session token stays readable; it is no use without this key, and signed download links need it.
+  /\bya29\.[A-Za-z0-9._-]{30}[A-Za-z0-9._-]*/, // Google access token
   /\bgh[pousr]_[A-Za-z0-9]{36,255}\b/, // GitHub tokens
   /\bgithub_pat_[A-Za-z0-9_]{60,255}\b/,
   /\bglpat-[A-Za-z0-9_-]{20}[A-Za-z0-9_-]*/, // GitLab
@@ -55,8 +56,8 @@ const CREDENTIALS = [
 
 // What each format above cannot do without, in one pattern: most text has none of it, and then the 30 patterns need not run.
 // A new format needs its part here as well; the test "every key format" fails without it.
-const HINTS = String.raw`A[KSB]IA|ACCA|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|[sr]k_[lt]|\bsk-|AIza|npm_|eyJ|-----BEGIN|AccountKey=|://[^\s:@/]+:|hf_|SG\.|shp[aspc][tsa]_|do[opr]_v1_|pypi-|\d:AA|SK[a-f0-9]|key-[a-f0-9]|sq0|dapi|lin_api_|dp\.|gsk_|r8_|xai-`;
-const HINTS_ANY_CASE = 'aws_secret_access_key|authorization';
+const HINTS = String.raw`A[KSB]IA|ACCA|ya29\.|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|[sr]k_[lt]|\bsk-|AIza|npm_|eyJ|-----BEGIN|AccountKey=|://[^\s:@/]+:|hf_|SG\.|shp[aspc][tsa]_|do[opr]_v1_|pypi-|\d:AA|SK[a-f0-9]|key-[a-f0-9]|sq0|dapi|lin_api_|dp\.|gsk_|r8_|xai-`;
+const HINTS_ANY_CASE = 'secret_access_key|secretaccesskey|secret_accesskey|secretaccess_key|authorization';
 /** The same pattern for text written backwards. */
 const backwards = (source: string) => source.split('|').map((s) => s.match(/(?:\[[^\]]*\]|\\.|.)\+?/g)!.reverse().join('')).join('|');
 const [HINT, HINT_I, TNIH, TNIH_I] = [new RegExp(HINTS), new RegExp(HINTS_ANY_CASE, 'i'), new RegExp(backwards(HINTS)), new RegExp(backwards(HINTS_ANY_CASE), 'i')] as const;

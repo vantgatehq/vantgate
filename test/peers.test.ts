@@ -78,6 +78,7 @@ test('http: the media type of an answer is read in any case', async () => {
 
 // Text without any of the parts in HINTS is not looked at further, so every format must have its part there.
 const KEYS = [
+  '"SecretAccessKey" : "' + 'aB3dE5fG7h'.repeat(4) + '"', 'AWS_SECRET_ACCESS_KEY=' + 'aB3dE5fG7h'.repeat(4), 'ya29.c.' + 'aB3dE5fG7h'.repeat(12),
   'AKIA' + 'Q7'.repeat(8), 'ASIA' + 'Q7'.repeat(8), 'ABIA' + 'Q7'.repeat(8), 'ACCA' + 'Q7'.repeat(8),
   'AWS_Secret_Access_Key = ' + 'aB3/'.repeat(10), 'gho_' + 'aB3d'.repeat(9), 'ghu_' + 'aB3d'.repeat(9), 'ghs_' + 'aB3d'.repeat(9), 'ghr_' + 'aB3d'.repeat(9), KEY,
   'github_pat_' + 'aB3d'.repeat(16), 'glpat-' + 'aB3d'.repeat(6), ...[...'abposr'].map((c) => `xox${c}-${'1a2B'.repeat(5)}`),
