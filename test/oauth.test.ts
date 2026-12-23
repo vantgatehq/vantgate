@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { type AddressInfo, connect } from 'node:net';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { createApprovals } from '../src/approve.ts';
 import { addressProblem, pinnedFetch } from '../src/http.ts';
 import { type Keystore, keystoreWorks, seal, systemKeystore, unseal } from '../src/keystore.ts';
 import { discover, login, loginIsEncrypted, logout, openTokens, readLogin, resourceCovers } from '../src/oauth.ts';
@@ -374,4 +375,114 @@ test('keystore: a changed file, a lost key and a replaced key are refused; witho
   assert.equal(readFileSync(kept, 'utf8'), before);
   assert.equal(loginIsEncrypted(kept), true);
   s.close();
+});
+
+/** A stored login whose token is about to be renewed at a login server that takes `ms` to answer. */
+async function renewing(ms: number, answer: (n: number) => { status: number; body: Json }) {
+  let asked = 0;
+  const revoked: string[] = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    if (req.url === '/revoke') return revoked.push(new URLSearchParams(body).get('token')!), res.writeHead(200).end();
+    const a = answer(++asked);
+    setTimeout(() => res.writeHead(a.status, { 'content-type': 'application/json' }).end(JSON.stringify(a.body)), ms);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const file = tmpFile();
+  const url = `${base}/mcp`;
+  const stored = (over: Json = {}) => writeFileSync(file, JSON.stringify({ url, resource: url, issuer: base, tokenEndpoint: `${base}/token`, revocationEndpoint: `${base}/revoke`, clientId: 'c', accessToken: 'access-old', refreshToken: 'refresh-old', expiresAt: 1, ...over }));
+  stored();
+  return { file, url, stored, revoked, asked: () => asked, tokens: openTokens(file, url, fetch, () => {}, keystore), close: () => (server.closeAllConnections(), server.close()) };
+}
+const newer = (n: number, over: Json = {}) => ({ status: 200, body: { access_token: `access-new-${n}`, refresh_token: `refresh-new-${n}`, token_type: 'Bearer', expires_in: 3600, ...over } });
+
+test('tokens: a logout while a token is being renewed stays a logout', async () => {
+  const s = await renewing(200, newer);
+  const renewal = s.tokens.get();
+  await new Promise((r) => setTimeout(r, 50));
+  await logout(s.file, s.url, fetch, keystore);
+  await renewal;
+  assert.equal(existsSync(s.file), false);
+  assert.deepEqual(s.revoked, ['refresh-new-1'], 'the newest token is the one cancelled');
+  s.close();
+});
+
+test('tokens: the lock of a program that was killed holds nobody up, that of a running one does', async () => {
+  const s = await renewing(0, newer);
+  const child = spawn(process.execPath, ['-e', '0']);
+  await once(child, 'exit');
+  writeFileSync(`${s.file}.lock`, `${hostname()} ${child.pid}`);
+  const began = Date.now();
+  assert.equal(await s.tokens.get(), 'access-new-1');
+  assert.ok(Date.now() - began < 5000);
+  s.stored();
+  writeFileSync(`${s.file}.lock`, `${hostname()} ${process.ppid}`);
+  const waiting = s.tokens.get();
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(s.asked(), 1);
+  rmSync(`${s.file}.lock`);
+  assert.equal(await waiting, 'access-new-2');
+  s.close();
+});
+
+test('tokens: no renewal per call for short-lived tokens, an ended login or a login server that is down', async () => {
+  const short = await renewing(0, (n) => newer(n, { expires_in: 30 }));
+  for (let i = 0; i < 5; i++) assert.equal(await short.tokens.get(), 'access-new-1');
+  assert.equal(short.asked(), 1);
+  short.close();
+
+  const ended = await renewing(0, () => ({ status: 400, body: { error: 'invalid_grant' } }));
+  for (let i = 0; i < 5; i++) assert.equal(await ended.tokens.renew('access-old'), undefined);
+  assert.equal(ended.asked(), 1);
+  assert.equal(ended.tokens.problem(), undefined); // only a new login helps
+  ended.stored({ refreshToken: 'refresh-of-a-new-login' });
+  await ended.tokens.renew('access-old');
+  assert.equal(ended.asked(), 2);
+  ended.close();
+
+  const down = await renewing(0, (n) => (n === 1 ? { status: 503, body: {} } : newer(n)));
+  for (let i = 0; i < 5; i++) assert.equal(await down.tokens.renew('access-old'), undefined);
+  assert.equal(down.asked(), 1);
+  assert.match(down.tokens.problem()!, /does not answer/);
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal(await down.tokens.renew('access-old'), 'access-new-2');
+  assert.equal(down.tokens.problem(), undefined);
+  down.close();
+});
+
+test('tokens: a renewed token that cannot be stored is still used', async () => {
+  const s = await renewing(0, newer);
+  mkdirSync(`${s.file}.${process.pid}.tmp`); // what is written first
+  assert.equal(await s.tokens.get(), 'access-new-1');
+  assert.equal(await s.tokens.get(), 'access-new-1');
+  assert.equal(s.asked(), 1);
+  s.close();
+});
+
+test('login and approval pages: a path that is no address does not stop the program', async () => {
+  const raw = async (page: string) => {
+    const { hostname: host, port } = new URL(page);
+    const socket = connect(Number(port), host);
+    socket.write(`GET // HTTP/1.1\r\nHost: ${host}:${port}\r\nConnection: close\r\n\r\n`);
+    let text = '';
+    for await (const c of socket) text += c;
+    return text;
+  };
+  const s = await fake();
+  let answer = '';
+  await run(s.url, undefined, async (page) => {
+    answer = await raw(page);
+    await browse(page);
+  });
+  assert.match(answer, /^HTTP\/1.1 404/);
+  s.close();
+  let shown: (page: string) => void;
+  const page = new Promise<string>((ok) => (shown = ok));
+  const approvals = createApprovals({ open: (u) => shown(u), timeoutMs: 2000 });
+  const asked = approvals.ask('t', {}, undefined);
+  assert.match(await raw(await page), /missing or wrong token/);
+  assert.equal(await asked, false);
 });

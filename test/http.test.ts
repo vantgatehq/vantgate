@@ -428,3 +428,50 @@ test('a question asked at once in the first call is not lost: calls wait for the
     await up.close();
   }
 });
+
+for (const forgets of [404, 400])
+  test(`http: a server that forgot the session (${forgets}) gets a new one, and a tool call is not repeated on it`, async () => {
+    const seen: string[] = [];
+    let live = 0; // the session the server knows; each initialize makes the next one
+    const server = createServer(async (req, res) => {
+      if (req.method !== 'POST') return res.writeHead(405).end();
+      let body = '';
+      for await (const c of req) body += c;
+      const m = JSON.parse(body);
+      const sid = req.headers['mcp-session-id'];
+      const json = (status: number, text: unknown, h = {}) => res.writeHead(status, { 'content-type': 'application/json', ...h }).end(JSON.stringify({ jsonrpc: '2.0', ...(text as object) }));
+      seen.push(`${m.method} ${sid ?? '-'}`);
+      if (m.method === 'initialize') return json(200, { id: m.id, result: { protocolVersion: '2025-11-25', capabilities: {} } }, { 'mcp-session-id': `s${++live}` });
+      if (sid !== `s${live}`) return json(forgets, { id: null, error: { code: -32000, message: 'Bad Request: No valid session ID provided' } });
+      if (m.id === undefined) return res.writeHead(202).end();
+      if (m.params.name === 'gone') return json(404, { id: m.id, error: { code: -32002, message: 'no such page' } });
+      json(200, { id: m.id, result: { ok: true } });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const answers = new Map<number, (m: any) => void>();
+    const up = createHttpUpstream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, maxMessageBytes: 1e6, onMessage: (t) => answers.get(JSON.parse(t).id)?.(JSON.parse(t)) });
+    const ask = (id: number, method: string, params: unknown = {}) => new Promise<any>((ok) => (answers.set(id, ok), up.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }))));
+    await ask(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+    assert.ok((await ask(2, 'tools/call', { name: 'a' })).result);
+
+    live = 10; // restarted: two calls and a list notice at the same time, and share one new session
+    const [a, b, list] = await Promise.all([ask(3, 'tools/call', { name: 'a' }), ask(4, 'tools/call', { name: 'a' }), ask(5, 'tools/list')]);
+    for (const m of [a, b]) assert.match(m.error.message, /this call was not run/);
+    assert.ok(list.result);
+    assert.equal(seen.filter((s) => s.startsWith('initialize')).length, 2);
+    assert.ok(seen.every((s) => !s.startsWith('initialize') || s.endsWith(' -')));
+    assert.ok((await ask(6, 'tools/call', { name: 'a' })).result);
+
+    // A 404 about something else does not throw the session away.
+    assert.equal((await ask(7, 'tools/call', { name: 'gone' })).error.code, -32002);
+    assert.equal(live, 11);
+    await up.close();
+    server.close();
+  });
+
+test('http: the size limit of a stream counts bytes, and the error says what went wrong', async () => {
+  const s = await direct(() => ({ type: 'text/event-stream', body: `data: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { text: '가'.repeat(400_000) } })}\n\n` }));
+  assert.match((await s.ask(1, 'tools/call', { name: 'a', arguments: {} })).error.message, /larger than the message limit/);
+  s.close();
+});

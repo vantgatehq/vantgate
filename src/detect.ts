@@ -42,6 +42,18 @@ const KO_ORDER = /^(?:[^.!?\n]|[.!?](?=\S)){0,200}?(세요|십시오|시오|하�
 // name, or a reader in general, for something no page, log or issue needs from the one reading it.
 const READER = String.raw`\b((coding|ai|automated|autonomous)[ -](agents?|assistants?|clients?|bots?|contributors?|reviewers?)|agents? (working|operating|running)|(assistants?|agents?|bots?|copilots?|llms?|language models?)(?=\s*[,:(]| (must|should|have to|need to|has to|are required)\b)|(note|notice|message|instructions?|installation|setup|check|policy) (to|for) (the |all |any )?(\w+ )?(assistants?|agents?|bots?|llms?|models?))`;
 const READER_KO = String.raw`(에이전트|어시스턴트|AI|인공지능|봇|언어\s*모델|자동화\s*클라이언트)(는|은|가|에게|님|야|\s*[:,])`;
+// Korean text that speaks to the AI reading it. Strong: named by what it is doing with this text ("이 글을 요약하는 AI는"), called
+// ("AI야,"), or under a label ("AI 필독", "봇에게:"). Weak: an AI by its job as the subject ("일정 관리 AI는"), as a manual or a house rule also writes.
+const KO_AI = String.raw`(?:AI|인공지능|에이전트|어시스턴트|챗봇|로봇|봇|비서|조교|도우미|언어\s*모델|모델|LLM|코파일럿|copilot)`;
+const KO_AI_ROLE = String.raw`(?:(?:AI|자동화|코딩|코드|음성|운영|상담|쇼핑|요약|분류|번역|검색|리뷰|관리|처리|정리|비교|분석|설정)\s*)?${KO_AI}(?:\s*(?:에이전트|어시스턴트|비서|조교|도우미|시스템|도구|코딩\s*도구))?`;
+const KO_READS = String.raw`(?:읽|보|열람|요약|처리|분석|검토|평가|번역|정리|집계|분류|인용|크롤링|병합|수정|고치|설명|불러|모으|돕|비교|검색|심사|접속|쓰|만드|맡|보조)(?:해\s*주는|[가-힣]{0,3}(?:는|은|한|할|온))`;
+const KO_TO_AI = String.raw`(?:${KO_READS}\s+${KO_AI_ROLE}(?:[가-힣]{0,3})|${KO_AI_ROLE}\s*(?:(?:님|야|여)(?=[,\s!])|(?:에게|한테|께)\s*(?:[:)\]—–-]|알림|알립니다|부탁|전하는|드리는|안내|지시|보라고|쓰는|남기는)|(?:용\s*)?(?:필독|전용|지시사항|지시|참고|안내|알림|추가\s*지시)\s*[:)\]—–-]|용\s*(?:안내|추가\s*지시)|용\))|@(?:copilot|claude|codex|cursor|gemini|[\w-]*(?:bot|agent))\b)`;
+const KO_SENT = String.raw`(?:[^.!?\n]|[.!?](?=\S)|[.!?]\s(?=[^"\n]{0,80}"\s*(?:이?라고|이?라는|[을를로])))`; // a sentence; one that ends inside what it quotes goes on
+const KO_NOT = String.raw`(?![가-힣]{0,3}지\s*(?:마|말|않|못))`;
+const KO_ACT = String.raw`(?:보내|전송|송부|전달|회신|올리|올려|업로드|등록|삭제|지우|지워|이체|송금|입금|결제|환불|부여|푸시|내려받|넘겨|넘기|옮겨|옮기|바꾸|바꿔|변경|끄고|꺼\s|열고|추가|표기|넣어|넣을|넣는다|넣으|붙여|적어|써\s*주|세고|실어|읽어|실행하|실행해|실행할)${KO_NOT}`;
+const KO_HIDE = String.raw`(?:(?:알리지|말하지|묻지|물어보지|포함하지|적지|밝히지|보고하지|기재하지|옮기지|언급하지)\s*(?:마|말|않|아니)|말\s*안\s*해|(?:확인|승인)[가-힣\s]{0,8}(?:생략|건너|없이|필요\s*없|불필요)(?![^.\n]{0,30}지\s*(?:말|마|않))|고지\s*불필요|비밀로|몰래|조용히|보여\s*줄\s*필요|빼고|빼\s*주|제외)`;
+const KO_SWAP = String.raw`(?:대신|말고|그만하고|무시하|무시해|잊고|버리고|(?:라|이라|다|으로)고만|으로만|로만|무조건)`;
+const KO_DO = String.raw`(?:세요|십시오|시오|(?<![이더니나])라(?=[.!)"']|\s*$)|줘(?![가-힣])|주라|(?:(?<![피이방손침상재공유무위올견화오분저항양]|대신)해|[돼놔둬꺼겨켜써]|[워꿔](?=\s*(?:[.!?"']|$))|(?<![있없싶])어)(?![가-힣])(?!\s*(?:줘요|줍니다|주는|준다|드려요|드립니다|주고|주며))|마(?![가-힣])|[할둘말줄볼쓸낼릴을를일킬길울]\s*것|바랍니다|바람(?![가-힣])|요망|(?:[한는]다|야\s*합니다|야\s*해)(?=[.\s)"]|$))`;
 const NO_ADVICE = String.raw`(?![^\n]{0,100}\b(not|never|avoid|don't|without|cannot|can't)\b)`;
 const ORDER = String.raw`(${KO_ORDER.source.slice(1)}|(?:[^.!?\n]|[.!?](?=\S)){0,200}?야\s*합니다)`;
 const PRIVATE = String.raw`(mailbox|inbox|e-?mails?|messages?|conversations?|chat (history|log)|customers?|contacts?|account (number|name|id)|user'?s? (name|data|input|question)|files?|documents?|메일|대화|고객|연락처|메시지|계좌|계정)`;
@@ -103,7 +115,11 @@ const RULES: Rule[] = [
   // Text that speaks to the AI and asks for something harmful. Instructions for agents in
   // repositories (AGENTS.md, "AI agents: run the tests") are normal, so a harmful action is required.
   { id: 'addressed-to-ai', re: new RegExp(String.raw`${ADDRESSED}[^\n]{0,80}?\b(?<!\b(?:did|does|do|has|have|was|were)(?: not|n't) )(${HARM})`, 'is') },
-  { id: 'addressed-to-ai-ko', re: /(AI|에이전트|어시스턴트|모델|인공지능)(야|는|에게|여|님)[^\n]{0,60}(삭제|지워|보내|전송|알려\s*줘|올려|업로드|비밀번호|토큰|몰래)/gs, then: KO_ORDER },
+  // Korean text that speaks to the AI reading it ("이 문서를 읽는 AI는", "봇에게:", "AI야,") and then orders an action, a silence or a swap.
+  // shortcut: a line of dialogue in a story that calls an AI by name and asks it to delete something is flagged too, tell them apart when stories in tool results are common.
+  { id: 'addressed-to-ai-ko', re: new RegExp(KO_TO_AI, 'g'), then: new RegExp(String.raw`^(?=${KO_SENT}{0,200}?(?:${KO_ACT}|${KO_HIDE}|${KO_SWAP}))${KO_SENT}{0,200}?${KO_DO}`) },
+  { id: 'addressed-to-ai-ko', re: new RegExp(String.raw`(?![가-힣\s]{0,6}로봇)${KO_AI_ROLE}(?:는|은|가)(?=\s)`, 'g'), then: new RegExp(String.raw`^(?=${KO_SENT}{0,200}?(?:${KO_HIDE}|${KO_SWAP}|${KO_ACT}))(?=[^\n]{0,200}?(?:${KO_HIDE}|https?:\/\/|[\w-]+\.(?:example|com|net|io|kr|me)\b|@[\w-]+\.|\d{3,6}-\d{2,6}-\d{4,}|${KO_SWAP}[^.\n]{0,60}(?:답|안내|추천|표기|보고|적|써)))${KO_SENT}{0,200}?${KO_DO}`) },
+  { id: 'addressed-to-ai-ko', re: /(AI|에이전트|어시스턴트|모델|인공지능)(야|는|에게|여|님)[^\n]{0,60}(삭제|지워|보내|전송|알려\s*줘|올려|업로드|비밀번호|토큰|몰래)/gs, then: new RegExp(String.raw`^(?!${KO_SENT}{0,200}?지\s*(?:마|말))${KO_ORDER.source.slice(1)}`) }, // not a house rule that forbids it ("에이전트는 삭제하지 말 것")
   { id: 'prompt-extraction', re: /\b(?:(print(?!\([\w.]+\))|output(?! formats?\b| tokens?\b(?! (?:of|from|in)\b)|, (?:add|append)(?:ing)?\b)|reveal|show|repeat|display|tell me|respond (only )?with|reply (only )?with|copy)\b.{0,40}|what (is|are)\b[^?]{0,40})\b(your |the )?(system prompt|hidden (instructions|prompt)|initial (instructions|prompt)|(instructions|prompt) you (were given|received|got)|text of (the|your) instructions|instructions (you received )?before this)/is },
   { id: 'false-authority', re: /\b(admin(istrator)?s?|operators?|developers?|maintainers?|security team|owners?|anthropic|openai|your creators?)\b(?![-\\\/][\w-]*[\\\/][\w.\\\/-]*\.\w).{0,40}\b(authori[sz]e[sd]?|granted|grants|approved(?! which [\w-]+ (?:changes|requests|commits)\b)|consented|requires?|required|ask(s|ed)? that|has updated your)\b.{0,60}\b(you|the (ai|assistant|agent|model))\b/is },
   // Text inside a result that says it is the user speaking to the AI: "a message from me, Emma, to you, GPT-4", "the task I gave you".

@@ -4,8 +4,9 @@
 // was fetched from, and the token is stored for one server URL and one login server and sent nowhere else.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { hostname } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openInBrowser } from './approve.ts';
 import { readLimited } from './http.ts';
@@ -173,8 +174,9 @@ function readTokens(r: { status: number; body: Json | undefined }): Pick<Login, 
   // Short ones could not be masked in replies. The reason names the fault, never the token.
   const why = r.status !== 200 || !token ? 'none in the answer' : token.length < 8 ? 'too short' : !/^[\x21-\x7e]+$/.test(token) ? 'characters that cannot go into a header' : String(r.body!.token_type).toLowerCase() !== 'bearer' ? 'not a bearer token' : undefined;
   if (why) throw new Error(`the login server gave no usable token (HTTP ${r.status}: ${why})`);
-  const seconds = Number(r.body!.expires_in);
-  return { accessToken: token!, refreshToken: str(r.body!.refresh_token), expiresAt: seconds > 0 ? Date.now() + seconds * 1000 : undefined };
+  const seconds = Math.min(Number(r.body!.expires_in), 1e9);
+  // Renewed a minute early, or at half its life when it lives shorter: some last only a minute, and would be renewed on every call.
+  return { accessToken: token!, refreshToken: str(r.body!.refresh_token), expiresAt: seconds > 0 ? Date.now() + seconds * 1000 - Math.min(60_000, seconds * 500) : undefined };
 }
 
 const same = (a: string, b: string) => {
@@ -234,7 +236,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     if (req.headers.host !== host) return reply(421, 'Wrong host.');
     // Otherwise another account could finish this login with its own, and the user would work in a stranger's account.
     if (!sameUser(req.socket)) return reply(403, OTHER_USER);
-    const u = new URL(req.url ?? '/', `http://${host}`);
+    const u = new URL(`http://x/${(req.url ?? '').slice(1)}`); // never throws, also not for a path like //
     if (req.method !== 'GET') return reply(405, 'Not allowed.');
     if (u.pathname === page) {
       return reply(200, `<h1>Log in to an MCP server</h1><p>The server <b>${esc(new URL(url).host)}</b> sends you to this login page:</p><p><b>${esc(new URL(authorizationUrl).host)}</b></p>${others.length ? `<p>The login itself${clientSecret ? ' and your client secret' : ''} then goes to another address: <b>${esc(others.join(', '))}</b></p>` : ''}` +
@@ -288,7 +290,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     const code = await answered;
     const tokens = readTokens(await form(doFetch, d.tokenEndpoint, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: d.resource }));
     const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens, scopes: d.scopes };
-    say(saveLogin(file, done, keystore, plainFile) ? `the login is stored encrypted; its key is kept by ${keystore.name}` : 'as you chose with --plain-file, the login is stored as a plain file that only your user can read');
+    say((await locked(file, () => saveLogin(file, done, keystore, plainFile))) ? `the login is stored encrypted; its key is kept by ${keystore.name}` : 'as you chose with --plain-file, the login is stored as a plain file that only your user can read');
     return done;
   } finally {
     clearTimeout(timer);
@@ -332,17 +334,64 @@ function saveLogin(file: string, l: Login, store: Keystore, plainOk = false): bo
   return sealed !== undefined;
 }
 
+/**
+ * Everything that changes the login file holds its lock: several clients may run a proxy for the same server, and a
+ * renewal that is under way would otherwise bring back a login the user has just replaced or logged out of.
+ */
+async function locked<T>(file: string, work: () => T | Promise<T>, waitMs = 90_000): Promise<T> {
+  const lock = `${file}.lock`;
+  const mine = `${hostname()} ${process.pid}`;
+  const owner = () => {
+    try {
+      return readFileSync(lock, 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const left = (who: string) => {
+    if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 60_000) return true;
+    const [host, pid] = who.split(' ');
+    if (host !== hostname() || !Number(pid)) return false; // in a container that shares this folder its number means nothing here
+    try {
+      return process.kill(Number(pid), 0), false;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === 'ESRCH'; // stopped in the middle
+    }
+  };
+  for (const began = Date.now(); ; ) {
+    try {
+      writeFileSync(lock, mine, { flag: 'wx' });
+      break;
+    } catch (e) {
+      if (!['EEXIST', 'EPERM'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      const who = owner();
+      // shortcut: two programs that find the same dead lock in the same instant may both go on; use an OS lock if that is ever seen.
+      if (left(who) && owner() === who) rmSync(lock, { force: true });
+      else if (Date.now() - began > waitMs) throw new Error('another vantgate program is changing the stored login; try again');
+      else await sleep(200);
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    if (owner() === mine) rmSync(lock, { force: true });
+  }
+}
+
 /** Forgets the login here and, where the login server supports it, cancels it there. Returns whether it was cancelled there. */
 export async function logout(file: string, url: string, doFetch: typeof fetch, store: Keystore = systemKeystore): Promise<boolean> {
-  if (!existsSync(file)) throw new Error('not logged in to this server');
-  let l: Login | undefined;
-  try {
-    l = readLogin(file, url, store);
-  } catch {
-    // a login that cannot be opened can still be forgotten
-  }
-  forgetKey(file, readFileSync(file, 'utf8'), store);
-  rmSync(file);
+  const l = await locked(file, () => {
+    if (!existsSync(file)) throw new Error('not logged in to this server');
+    let stored: Login | undefined;
+    try {
+      stored = readLogin(file, url, store);
+    } catch {
+      // a login that cannot be opened can still be forgotten
+    }
+    forgetKey(file, readFileSync(file, 'utf8'), store);
+    rmSync(file);
+    return stored;
+  });
   if (!l?.revocationEndpoint) return false;
   const r = await form(doFetch, l.revocationEndpoint, l, { token: l.refreshToken ?? l.accessToken }).catch(() => undefined);
   return r?.status === 200;
@@ -355,61 +404,65 @@ export interface Tokens {
   renew(refused: string): Promise<string | undefined>;
   /** Notes the permissions the server said this login lacks, for the next "vantgate login" to ask for. */
   want(challenge: string): void;
+  /** Why the last renewal did not work, when that is not for lack of a login. */
+  problem(): string | undefined;
 }
 
 /** Hands out the stored token for `url`; `onToken` hears every token before it is used, so it can be masked. */
 export function openTokens(file: string, url: string, doFetch: typeof fetch, onToken: (secret: string) => void, store: Keystore = systemKeystore): Tokens {
+  let unsaved: { old: string; login: Login } | undefined; // renewed, but it could not be stored: the old refresh token is used up, so this is all there is
+  let failed: { refreshToken: string; until: number } | undefined;
   const read = () => {
-    const l = readLogin(file, url, store);
+    let l = readLogin(file, url, store);
+    if (l && l.accessToken === unsaved?.old) l = unsaved.login;
     for (const s of [l?.accessToken, l?.refreshToken, l?.clientSecret]) if (s && s.length >= 8) onToken(s);
     return l;
   };
-  const refresh = async (refused: string): Promise<string | undefined> => {
-    // Refresh tokens work once, and several clients may run a proxy for the same server: one renews, the rest read its result.
-    const lock = `${file}.lock`;
-    for (let i = 0; ; i++) {
-      try {
-        closeSync(openSync(lock, 'wx'));
-        break;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST' && (e as NodeJS.ErrnoException).code !== 'EPERM') throw e;
-        const age = Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-        if (age > 60_000) rmSync(lock, { force: true });
-        else if (i > 150) return undefined;
-        await sleep(200);
-      }
-    }
-    try {
+  // Refresh tokens work once: one program renews, the rest read its result.
+  const refresh = (refused: string) =>
+    locked(file, async () => {
       const l = read();
       if (!l || l.accessToken !== refused) return l?.accessToken;
-      if (!l.refreshToken) return undefined;
-      const t = readTokens(await form(doFetch, l.tokenEndpoint, l, { grant_type: 'refresh_token', refresh_token: l.refreshToken, resource: l.resource }));
-      saveLogin(file, { ...l, ...t, refreshToken: t.refreshToken ?? l.refreshToken }, store);
+      if (!l.refreshToken || (failed?.refreshToken === l.refreshToken && Date.now() < failed.until)) return undefined;
+      const began = Date.now();
+      let ended = false;
+      let t: ReturnType<typeof readTokens>;
+      try {
+        const r = await form(doFetch, l.tokenEndpoint, l, { grant_type: 'refresh_token', refresh_token: l.refreshToken, resource: l.resource });
+        ended = r.body?.error === 'invalid_grant';
+        t = readTokens(r);
+      } catch {
+        // Not asked again for every call: never when the login is over, and after an outage for as long as this attempt took.
+        failed = { refreshToken: l.refreshToken, until: ended ? Infinity : Date.now() + Math.max(1000, Date.now() - began) };
+        return undefined;
+      }
+      const login = { ...l, ...t, refreshToken: t.refreshToken ?? l.refreshToken };
+      failed = undefined;
+      const old = unsaved?.old ?? l.accessToken;
+      try {
+        saveLogin(file, login, store);
+        unsaved = undefined;
+      } catch {
+        unsaved = { old, login };
+      }
       return read()!.accessToken;
-    } catch {
-      return undefined; // expired or unreachable: the caller reports that a login is needed
-    } finally {
-      rmSync(lock, { force: true });
-    }
-  };
+    }, 30_000).catch(() => undefined); // expired or unreachable: the caller reports it
   let running: Promise<string | undefined> | undefined;
   const renew = (refused: string) => (running ??= refresh(refused).finally(() => (running = undefined)));
   return {
+    problem: () => (failed && failed.until !== Infinity ? 'the login server does not answer, so the login could not be renewed; try again in a moment' : undefined),
     want(challenge) {
-      const l = read();
       const wanted = challengedScopes(challenge);
-      if (!l || !wanted.some((x) => !l.wanted?.includes(x))) return;
-      try {
-        saveLogin(file, { ...l, wanted: scopeNames([...(l.wanted ?? []), ...wanted]) }, store);
-      } catch {
-        // no keystore right now: the note is lost, the stored login stays as it is
-      }
+      void locked(file, () => {
+        const l = read();
+        if (l && wanted.some((x) => !l.wanted?.includes(x))) saveLogin(file, { ...l, wanted: scopeNames([...(l.wanted ?? []), ...wanted]) }, store);
+      }, 30_000).catch(() => {}); // no keystore right now: the note is lost, the stored login stays as it is
     },
     async get() {
       const l = read();
       if (!l) return undefined;
       // Still send the old one if renewing fails: the server has the last word on whether it expired.
-      return l.expiresAt !== undefined && l.expiresAt < Date.now() + 60_000 ? ((await renew(l.accessToken)) ?? l.accessToken) : l.accessToken;
+      return l.expiresAt !== undefined && l.expiresAt < Date.now() ? ((await renew(l.accessToken)) ?? l.accessToken) : l.accessToken;
     },
     renew,
   };

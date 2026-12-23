@@ -120,7 +120,7 @@ export function createCollector(opts: CollectorOptions): Server {
 
   const server = createServer(async (req, res) => {
     try {
-      const path = new URL(req.url ?? '/', 'http://x').pathname;
+      const path = new URL(`http://x/${(req.url ?? '').slice(1)}`).pathname;
       if (req.method === 'GET' && path === '/healthz') return send(res, 200, { ok: true });
       if (path !== '/v1/bugs') return send(res, 404, { error: 'not found' });
 

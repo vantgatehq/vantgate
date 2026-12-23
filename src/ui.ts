@@ -392,7 +392,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
     // A page on another site that points a name at 127.0.0.1 (DNS rebinding) sends its own Host.
     if (req.headers.host !== host) return json(res, 421, { error: 'wrong host' });
     if (!sameUser(req.socket)) return json(res, 403, { error: OTHER_USER });
-    const asked = new URL(req.url ?? '/', 'http://x');
+    const asked = new URL(`http://x/${(req.url ?? '').slice(1)}`);
     const path = asked.pathname;
     if (req.method === 'GET' && path === '/') {
       const nonce = randomBytes(16).toString('base64');

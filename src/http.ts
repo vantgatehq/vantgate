@@ -181,6 +181,8 @@ const MAX_RETRY_MS = 60_000;
 const MAX_RESUMES = 50;
 /** The longest a call waits for the session to start. shortcut: a server slower than this can still lose a question, raise it when one does. */
 const START_MS = 2000;
+/** How long a stream may stay open after its answer, for a last notice. */
+const ANSWERED_MS = 10_000;
 
 /** Splits an SSE byte stream into the data of each event, and notes in `place` how to go on after a break. */
 async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?: Place): AsyncGenerator<string> {
@@ -196,7 +198,7 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?:
     if (!buf) continue;
     if (cr && buf[0] === '\n') buf = buf.slice(1);
     cr = buf.endsWith('\r');
-    if (restSize + buf.length + size > max) throw new TooLarge('an SSE event is larger than the message limit');
+    if (restSize + Buffer.byteLength(buf) + size > max) throw new TooLarge('an SSE event is larger than the message limit');
     let start = 0;
     for (let m = end.exec(buf); m; m = end.exec(buf)) {
       const line = rest.join('') + buf.slice(start, m.index);
@@ -210,7 +212,7 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?:
         size = 0;
       } else if (line.startsWith('data:')) {
         data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
-        size += line.length;
+        size += Buffer.byteLength(line);
       } else if (place && /^id: ?[\x21-\x7e]{1,1024}$/.test(line)) {
         place.id = line.replace(/^id: ?/, '');
       } else if (place && /^retry: ?\d{1,9}$/.test(line)) {
@@ -219,7 +221,7 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?:
       // event: and comments are ignored.
     }
     if (start < buf.length) rest.push(buf.slice(start));
-    restSize += buf.length - start;
+    restSize += Buffer.byteLength(buf.slice(start));
   }
   if (data.some(Boolean)) yield data.join('\n');
 }
@@ -227,6 +229,8 @@ async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?:
 export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMessageBytes, fetch: givenFetch, allowPrivateNetwork = false, lookup = systemLookup, tokens }: HttpOptions): HttpUpstream {
   const doFetch = givenFetch ?? pinnedFetch(allowPrivateNetwork, lookup);
   let session: string | undefined; // 2025-11-25 only
+  let hello: string | undefined; // the client's initialize, for when the server forgets the session
+  let renewing: Promise<boolean> | undefined;
   let legacyVersion: string | undefined; // protocol version agreed by initialize
   const open = new Map<unknown, AbortController>();
   const mirrored = new Map<string, { header: string; path: string[] }[]>(); // tool -> parameters it wants as headers
@@ -277,15 +281,16 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
   let started: Promise<unknown> | undefined;
   let heard: Promise<unknown> | undefined;
 
-  const listening = new AbortController();
+  let listening = new AbortController();
   /** What the server sends on its own (a changed tool list, a question outside a call) comes on a GET stream, open for the whole session. */
   async function listen(tried: () => void): Promise<void> {
+    const { signal } = listening;
     const place: Place = { waitMs: RETRY_MS };
     let wait = 0;
-    while (!listening.signal.aborted) {
+    while (!signal.aborted) {
       const began = Date.now();
       try {
-        const body = await getStream(place, listening.signal).finally(tried);
+        const body = await getStream(place, signal).finally(tried);
         if (!body) return; // most servers have none and answer 405
         for await (const event of sseEvents(body, maxMessageBytes, place)) {
           onMessage(event);
@@ -296,8 +301,31 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
       }
       // A stream that ends at once every time is asked for less and less often.
       wait = Math.min(Math.max(place.waitMs, RETRY_MS, Date.now() - began > MAX_RETRY_MS ? 0 : wait * 2), MAX_RETRY_MS);
-      await sleep(wait, undefined, { signal: listening.signal, ref: false }).catch(() => {});
+      await sleep(wait, undefined, { signal, ref: false }).catch(() => {});
     }
+  }
+
+  /** The answer in a response that is for us and not for the client. */
+  async function answerIn(res: Response): Promise<unknown> {
+    if (!res.body) return undefined;
+    if (!(res.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) return tryJson((await readLimited(res.body, maxMessageBytes)) ?? '');
+    for await (const event of sseEvents(res.body, maxMessageBytes)) {
+      const m = tryJson(event);
+      if (isObj(m) && 'result' in m) return m;
+    }
+    return undefined;
+  }
+
+  /** Says hello again after the server forgot the session `old`, as the 2025-11-25 binding asks. Requests that notice together share one new session. */
+  async function newSession(old: string, send: (own: Record<string, string>, body: string) => Promise<Response>): Promise<boolean> {
+    if (session !== old || !hello) return session !== old;
+    const res = await send({ ...headers, Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json', 'Mcp-Method': 'initialize', 'MCP-Protocol-Version': String((JSON.parse(hello) as { params?: Json }).params?.protocolVersion ?? '') }, hello);
+    const answer = await answerIn(res);
+    if (!res.ok || !isObj(answer) || !isObj(answer.result)) return false;
+    session = res.headers.get('mcp-session-id') ?? undefined;
+    agree(answer);
+    await post(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+    return true;
   }
 
   async function post(line: string, again = false): Promise<void> {
@@ -317,7 +345,8 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
     if (method) h['Mcp-Method'] = headerValue(method);
     const name = method && NAMED.has(method) ? (params.name ?? params.uri) : undefined;
     if (typeof name === 'string') h['Mcp-Name'] = headerValue(name);
-    if (session) h['Mcp-Session-Id'] = session;
+    if (method === 'initialize') hello = line;
+    else if (session) h['Mcp-Session-Id'] = session;
     const modern = typeof meta[PROTOCOL_KEY] === 'string';
     const paramHeaders = () => {
       const out: Record<string, string> = {};
@@ -363,13 +392,15 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
       if (res.status === 401 || (res.status === 403 && /insufficient_scope/i.test(res.headers.get('www-authenticate') ?? ''))) {
         void res.body?.cancel().catch(() => {});
         if (res.status === 403) tokens?.want(res.headers.get('www-authenticate') ?? '');
-        return errorFor(id, res.status === 403 ? (tokens ? `the server wants more permissions than this login has; to ask for them, run: vantgate login --url ${url}` : 'the server wants more permissions than the token in server.bearer has') : tokens ? `the server asks for a login; run: vantgate login --url ${url}` : 'the server refused the token in server.bearer');
+        return errorFor(id, res.status === 403 ? (tokens ? `the server wants more permissions than this login has; to ask for them, run: vantgate login --url ${url}` : 'the server wants more permissions than the token in server.bearer has') : tokens ? tokens.problem() ?? `the server asks for a login; run: vantgate login --url ${url}` : 'the server refused the token in server.bearer');
       }
       const sid = res.headers.get('mcp-session-id');
-      if (method === 'initialize' && sid) session = sid;
+      if (method === 'initialize' && res.ok) session = sid ?? undefined;
       const type = (res.headers.get('content-type') ?? '').toLowerCase();
       nowStarted();
       if (method === 'notifications/initialized' && res.ok && legacyVersion) {
+        listening.abort(); // of a session that is gone
+        listening = new AbortController();
         void listen(nowHeard);
         nowHeard = () => {}; // the stream says so itself, not the end of this request
       }
@@ -384,7 +415,10 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
               const m = tryJson(event);
               if (method === 'tools/list') learn(m);
               if (method === 'initialize') agree(m);
-              answered ||= isObj(m) && !('method' in m) && m.id === id;
+              if (!answered && isObj(m) && !('method' in m) && m.id === id) {
+                answered = true;
+                setTimeout(() => abort.abort(), ANSWERED_MS).unref(); // a server that never closes the stream would leave one open per call
+              }
               onMessage(event);
               await ready?.();
               // A stream taken up again may stay open after the answer.
@@ -413,18 +447,22 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
           const body = JSON.stringify({ jsonrpc: '2.0', id: `vantgate-list-${page}`, method: 'tools/list', params: { _meta: meta, ...(cursor === undefined ? {} : { cursor }) } });
           const { 'Mcp-Name': _, ...own } = h;
           const r = await send(await tokens?.get(), { ...own, 'Mcp-Method': 'tools/list' }, body);
-          let list: unknown;
-          if (r.body && (r.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) {
-            for await (const event of sseEvents(r.body, maxMessageBytes)) {
-              const m = tryJson(event);
-              if (isObj(m) && 'result' in m) list = m;
-            }
-          } else list = tryJson((r.body ? await readLimited(r.body, maxMessageBytes) : '') ?? '');
+          const list = await answerIn(r);
           learn(list);
           cursor = isObj(list) && isObj(list.result) ? list.result.nextCursor : undefined;
           if (cursor === undefined) break;
         }
         if (JSON.stringify(paramHeaders()) !== before) return await post(line, true);
+      }
+      const used = h['Mcp-Session-Id'];
+      const problem = isObj(parsed) && isObj(parsed.error) ? parsed.error : {};
+      // The binding says 404; servers made from the SDK's examples say 400. An error about something else keeps the session.
+      if (used && id !== undefined && !again && (/session/i.test(String(problem.message)) ? res.status === 404 || res.status === 400 : res.status === 404 && !Object.keys(problem).length)) {
+        const renewed = await (renewing ??= newSession(used, async (own, body) => send(await tokens?.get(), own, body)).finally(() => (renewing = undefined)));
+        if (abort.signal.aborted) return;
+        // What the calls before it set up (a chosen project, a login) is gone with the session, so a call is not repeated behind the model's back.
+        if (renewed && method === 'tools/call') return errorFor(id, 'the server restarted or ended the session, and this call was not run. A new session is open; anything set up earlier in the old one is gone. Call the tool again if it still makes sense');
+        if (renewed) return await post(line, true);
       }
       // Not JSON-RPC: report the status only, never the server's text.
       if (isObj(parsed)) {
@@ -434,10 +472,9 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
         if (method === 'initialize') agree(parsed);
         onMessage(text);
       } else errorFor(id, `the server answered HTTP ${res.status}`);
-      if (res.status === 404 && session) session = undefined; // the old binding: the session expired
     } catch (e) {
       if (abort.signal.aborted) return;
-      errorFor(id, (e as Error).name === 'ProxyProblem' ? (e as Error).message : `cannot reach the server (${(e as Error).name})`);
+      errorFor(id, (e as Error).name === 'ProxyProblem' || e instanceof TooLarge ? (e as Error).message : `cannot reach the server (${(e as Error).name})`);
     } finally {
       nowStarted();
       nowHeard();
