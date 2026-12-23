@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 // Loaded at the start: what the proxy needs. A module that one command needs is loaded by that command, so a server starts sooner.
 import { openAudit, readAudit, verifyAudit } from './audit.ts';
@@ -18,7 +18,7 @@ import type { Receipt } from './receipt.ts';
 import { learningNotice } from './learn.ts';
 import { markWarned } from './warned.ts';
 import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
-import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
+import { listSessions, openChanges, openToOthers, planRollback, rollback } from './changes.ts';
 import type { Approvals } from './approve.ts';
 import { warmUp } from './detect.ts';
 import { crashReport, feedbackUrl, isMistake, linkNote, openCrashNotes } from './feedback.ts';
@@ -26,7 +26,7 @@ import { createGate, NoRecordError, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { netFetch } from './netproxy.ts';
 import { checkedStart, checkPackages } from './packages.ts';
-import { defaultStateDir, homeDir, protectPaths } from './paths.ts';
+import { defaultStateDir, elsewhere, homeDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
 import { openAnswers, openAsked, packageFacts } from './listed.ts';
@@ -35,22 +35,23 @@ import { changedSettings, keepUsed, short } from './used.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
 import { loadPolicy, noPolicy, parsePolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
+import { rootProblem } from './held.ts';
 import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
 const USAGE = `usage:
-  vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code, Cline and Codex configs behind vantgate; without --write it only shows what it would do)
+  vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code, GitHub Copilot, Cline and Codex configs behind vantgate; without --write it only shows what it would do)
   vantgate [--policy <file>] [--dir <state dir>] [--unattended] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] [--unattended] --url <https url of a remote MCP server>
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate)
   vantgate activity [--days <n>] [--lang <code>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong; in a terminal also in ko, ja, zh-Hans, es or pt-BR)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
-  vantgate audit [--user] [--sarif | --badge] [<project folder>]   (checks the MCP servers in client config files, and skills and rule files for hidden instructions)
+  vantgate audit [--user] [--sarif | --badge] [<project folder>]   (checks the MCP servers in client config files, what a project runs by itself, and skills and rule files for hidden instructions)
   vantgate learn --start [--days <n>] | --stop   (learning mode: unlisted tools are allowed and logged for n days, 7 by default)
   vantgate learn [--days <n>] [--write]          (suggests policy entries from the tools used in the last n days)
   vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)
 experimental (these may change before 1.0):
-  vantgate login --url <https url> [--client-id <id>] [--port <n>] [--no-open] [--plain-file]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
+  vantgate login --url <https url> [--client-id <id>] [--port <n>] [--localhost] [--no-open] [--plain-file]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
   vantgate logout --url <https url>
   vantgate init [--preset <name>] [--policy <file>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
   vantgate feedback [--bug | --false-positive | --feature] [--no-open]   (opens a GitHub form with the version filled in; nothing is sent until you submit it)
@@ -122,7 +123,7 @@ process.on('uncaughtException', (e) => crashed(e, 'uncaughtException'));
 process.on('unhandledRejection', (e) => crashed(e, 'unhandledRejection'));
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message, true);
 }
@@ -133,13 +134,16 @@ if (sub === 'hook') {
   // What is longer than any command is cut off, so it cannot be read and the user is asked.
   for await (const c of process.stdin) if ((size += c.length) <= 32e6) parts.push(c);
   const text = Buffer.concat(parts).toString();
-  const dir = defaultStateDir({ cwd: process.cwd(), home: homeDir(), platform: process.platform, env: process.env });
+  const state = defaultStateDir({ cwd: process.cwd(), home: homeDir(), platform: process.platform, env: process.env });
+  // Where root would write through a link of another account, the answer is given without the folder.
+  const dir = rootProblem(state) ? undefined : state;
   const { hookAnswer, logged, typed } = await import('./hook.ts');
   let prompt = false;
   let ran = false;
   let input: any;
   // For `vantgate activity`. A log that cannot be written changes nothing about the answer.
   const log = (entry: Record<string, unknown>) => {
+    if (dir === undefined) return;
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       // The id is the client's own text, so only a hash of it is kept.
@@ -153,10 +157,10 @@ if (sub === 'hook') {
     ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
     const shell = /^(Bash|PowerShell)$/.test(input?.tool_name);
     // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
-    if (ran && shell && input.is_interrupt !== true) log({ event: openAsked(dir, input)?.ran() ? 'confirm' : 'call', decision: 'allow' });
+    if (ran && shell && input.is_interrupt !== true) log({ event: dir !== undefined && openAsked(dir, input)?.ran() ? 'confirm' : 'call', decision: 'allow' });
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
     const own = prompt ? typed(input) : undefined;
-    if (own) openAddressMemory(dir, 0).trust?.(own);
+    if (own && dir !== undefined) openAddressMemory(dir, 0).trust?.(own);
   } catch {
     // an address not remembered is asked about; a call that cannot be read is answered below
   }
@@ -166,7 +170,7 @@ if (sub === 'hook') {
   if (out && input) {
     const entry = logged(out);
     // Also what was asked for want of an answer in time, so that the user's yes to it is known.
-    if (entry.decision === 'ask') openAsked(dir, input)?.asked([]);
+    if (entry.decision === 'ask' && dir !== undefined) openAsked(dir, input)?.asked([]);
     log(entry);
   }
   process.exit(0);
@@ -186,11 +190,20 @@ if (sub === 'mcp') {
   process.exit(0);
 }
 const setup = resolveSetup(args.values, args.positionals);
+/** Commands that write nothing in the state folder. Every other one is taken to write: a new command is safe until it is named here. */
+function readsOnly(name: string, { write, sign, start, stop, accept, 'accept-all': all }: { write?: boolean; sign?: boolean; start?: boolean; stop?: boolean; accept?: string; 'accept-all'?: boolean }, action = 'status'): boolean {
+  if (['audit', 'explain', 'activity', 'report', 'export-log', 'changes', 'wrap'].includes(name)) return true;
+  if (name === 'setup' || name === 'rollback') return !write;
+  if (name === 'learn') return !write && !start && !stop;
+  if (name === 'verify-log') return !sign;
+  if (name === 'pins') return accept === undefined && !all;
+  return name === 'pack' && action === 'status';
+}
 // Only an option in the client's config: an environment variable or a policy setting a shell can set along with the change.
 const unattended = args.values.unattended === true;
 if (sub !== 'doctor') {
   try {
-    closeStateDir(setup.dir);
+    closeStateDir(setup.dir, sub === undefined ? 'serve' : readsOnly(sub, args.values, args.positionals[0]) ? 'read' : [setup.dir, dirname(setup.policyFile)]);
   } catch (e) {
     fail(e);
   }
@@ -288,7 +301,7 @@ if (sub === 'init') {
       const port = args.values.port === undefined ? 0 : Number(args.values.port);
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a port number');
       const done = await login({
-        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), checkAddress: (u) => addressProblem(u, allowPrivate), clientId: args.values['client-id'], clientSecret: process.env.VANTGATE_CLIENT_SECRET || undefined, port, plainFile: args.values['plain-file'],
+        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), checkAddress: (u) => addressProblem(u, allowPrivate), clientId: args.values['client-id'], clientSecret: process.env.VANTGATE_CLIENT_SECRET || undefined, port, localhost: args.values.localhost, plainFile: args.values['plain-file'],
         say: (t) => console.error(`vantgate: ${t}`),
         open: (page) => {
           console.error(`vantgate: open this page to continue: ${page}`);
@@ -315,10 +328,18 @@ if (sub === 'init') {
     // Without a server it goes on to every server that setup put behind vantgate.
     const { behind, outside } = clientServers(homeDir(), process.platform, process.env);
     if (!behind.length) out('[info] no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to check one server');
+    const here = process.cwd();
     for (const w of behind) {
       out('');
       out(`${w.name} (${w.file})`);
-      code = Math.max(code, await doctor(resolveSetup({ policy: args.values.policy, dir: args.values.dir, url: w.url }, w.inner), out, true));
+      // Where the client starts it: `node server.js` is a file of that folder.
+      process.chdir(here);
+      try {
+        if (w.cwd && !elsewhere(w.cwd)) process.chdir(w.cwd);
+      } catch {
+        // the project is gone: started from here, as before
+      }
+      code = Math.max(code, await doctor(resolveSetup({ policy: setup.policyFile, dir: setup.dir, url: w.url }, w.inner), out, true));
     }
     // What was not looked at is said, not passed over as fine.
     out('');
@@ -390,6 +411,7 @@ if (sub === 'init') {
   process.exitCode = check.ok ? 0 : 1;
 } else if (sub === 'audit') {
   const { toBadge, toSarif } = await import('./sarif.ts');
+  const { auditAutoRuns } = await import('./autorun.ts');
   const { auditSkills } = await import('./skills.ts');
   const { plain, plainPath } = await import('./names.ts');
   const root = resolve(args.positionals[0] ?? process.cwd());
@@ -402,6 +424,11 @@ if (sub === 'init') {
     findings.push(...s.findings);
     files.push(...new Set(s.findings.map((f) => f.file)));
   }
+  // What the project starts by itself: hooks, tasks and dev containers.
+  for (const own of roots.map(auditAutoRuns)) {
+    findings.push(...own.findings);
+    files.push(...own.files);
+  }
   const checked = skills.reduce((n, s) => n + s.files.length, 0);
   if (args.values.badge) {
     process.stdout.write(JSON.stringify(toBadge(findings)) + '\n');
@@ -413,7 +440,7 @@ if (sub === 'init') {
   }
   const MARK = { fail: '[FAIL]', warn: '[warn]', info: '[info]' } as const;
   if (!configs) process.stdout.write(`no MCP client config files found in ${root}${args.values.user ? ' or in your user folder' : ' (add --user to also check your own client configs)'}\n`);
-  for (const file of files) {
+  for (const file of new Set(files)) {
     process.stdout.write(`${plainPath(file.startsWith(root) ? relative(root, file) : file)}\n`);
     if (!findings.some((x) => x.file === file)) process.stdout.write('  [info] no MCP servers defined\n');
     for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${plain(f.server)}": `}${f.line ? `line ${f.line}: ` : ''}${f.text}\n`);
@@ -488,6 +515,9 @@ if (sub === 'init') {
     for (const e of m.entries) process.stdout.write(`${e.at}  ${e.tool}  ${e.path}  (before: ${e.before})\n`);
   } else {
     if (m.rolledBack) process.stderr.write(`note: this session was already rolled back at ${m.rolledBack}\n`);
+    // A list that another account can write would tell root what to write where.
+    const open = args.values.write && process.getuid?.() === 0 ? openToOthers(setup.dir, m.session) : undefined;
+    if (open) fail(`${open} belongs to another account or can be changed by another account, so root does not follow what is written there; run this as the account that the AI client runs as, without sudo`);
     const steps = args.values.write ? rollback(setup.dir, m) : planRollback(setup.dir, m);
     for (const s of steps) process.stdout.write(`${s.action.padEnd(13)} ${s.path}  (${s.why})\n`);
     process.stderr.write(args.values.write ? `Rolled back session ${m.session}.\n` : `Nothing was changed. Add --write to roll back session ${m.session}.\n`);
@@ -750,7 +780,7 @@ async function runProxy() {
       console.error(`vantgate: the server command runs ${fetched}. The malware list and the version checks cannot cover it; whoever controls that address controls what runs here.`);
     }
     // Code in a folder of this computer runs as soon as it starts, before there is a message to check.
-    const local = command && policy.server.malwareCheck ? localCode([command, ...commandArgs], setup.penv.cwd) : undefined;
+    const local = command && policy.server.malwareCheck ? localCode([command, ...commandArgs], setup.penv.cwd, true) : undefined;
     if (local?.signs.length) {
       const boxed = policy.server.sandbox !== undefined;
       audit({ event: 'server', decision: boxed ? 'warn' : 'block', reason: 'server code in a local folder looks like a malware loader', signs: [...new Set(local.signs.map((x) => x.what))] });
@@ -820,6 +850,14 @@ async function runProxy() {
     stopServer();
     process.exit(70);
   };
+  // The client is gone and reads no more answers, so the server is stopped too. That is not an error of ours.
+  process.stdout.on('error', (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EPIPE') return crashed(e, 'stdout');
+    stopServer();
+    // A login that is being renewed must still be stored, or the user is logged out: this ends when that is done.
+    if (url) finish(0);
+    else process.exit(0);
+  });
 
   let toServer: (line: string) => void = () => {};
   let toClient = (line: string): void => void process.stdout.write(line + '\n');
@@ -845,7 +883,7 @@ async function runProxy() {
         const b = url ? { noted: 0, notCopied: 0 } : changes!.backup(out.backup.tool, out.backup.args);
         // A path without a copy is said, so "the call worked" is not read as "there is a backup".
         if (b.noted) audit({ event: 'backup', tool: out.backup.tool, files: b.noted - b.notCopied, notCopied: b.notCopied || undefined, session: changes!.session });
-        if (b.notCopied) console.error(`vantgate: ${b.notCopied} path(s) that ${out.backup.tool} names have no backup (a folder, or a file over 20 MB); "vantgate changes ${changes!.session}" lists them`);
+        if (b.notCopied) console.error(`vantgate: ${b.notCopied} path(s) that ${out.backup.tool} names have no backup (a folder, a file over 20 MB, or one on another computer); "vantgate changes ${changes!.session}" lists them`);
         if (url) audit({ event: 'backup', tool: out.backup.tool, skipped: 'remote server' });
       } catch (e) {
         // Fail closed: a call the user asked to protect is not sent without its backup.

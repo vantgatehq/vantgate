@@ -2,10 +2,11 @@
 // with a policy that starts in learning mode, so nothing the user relies on stops working on the first day.
 // `--undo` takes vantgate out again. Without --write it only says what it would do.
 
-import { chmodSync, chownSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, type Stats, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, type Stats, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { isMap, parseDocument } from 'yaml';
 import { behindVantgate, byHand, guide, isToml, readConfig, serversIn, unwrapConfig, unwrapToml, userFiles, wrapConfig, wrapToml } from './configs.ts';
+import { linkedTo } from './held.ts';
 import { setLearning } from './learn.ts';
 import { withFolderLock } from './lock.ts';
 import { plain } from './names.ts';
@@ -67,12 +68,13 @@ function put(file: string, text: string, mode: number, like?: Stats, last = () =
     try {
       writeFileSync(fd, text);
       fsyncSync(fd); // or a power cut could leave the new name with nothing in it
+      // By the open file and not by its name, which whoever owns the folder can give to a link meanwhile.
+      fchmodSync(fd, mode & 0o777);
+      // Run with sudo, the file still has to belong to its user.
+      if (like && process.getuid && (like.uid !== process.getuid() || like.gid !== process.getgid!())) fchownSync(fd, like.uid, like.gid);
     } finally {
       closeSync(fd);
     }
-    chmodSync(tmp, mode & 0o777);
-    // Run with sudo, the file still has to belong to its user.
-    if (like && process.getuid && (like.uid !== process.getuid() || like.gid !== process.getgid!())) chownSync(tmp, like.uid, like.gid);
     for (let left = 10; ; left--) {
       last();
       try {
@@ -95,6 +97,8 @@ function put(file: string, text: string, mode: number, like?: Stats, last = () =
  * Throws, with the file as it was, when it is read-only or no longer holds `before`.
  */
 export function replaceConfig(file: string, before: string, after: string, suffix: string): string {
+  const link = linkedTo(file);
+  if (link) throw new Error(`${link} is a link that another account made to a file it does not own`);
   const target = realpathSync(file);
   // Beside the link, not beside what it points to: that is where Claude Code makes it.
   return withFolderLock(file, () => {
@@ -118,9 +122,12 @@ function keptCopies(file: string): string[] {
   const base = `${basename(file)}.before-vantgate`;
   return readdirSync(dirname(file))
     .filter((n) => n.startsWith(base) && !n.startsWith(`${base}-undo`))
-    .map((n) => join(dirname(file), n))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
-    .map((f) => readFileSync(f, 'utf8'));
+    .flatMap((n) => {
+      const st = statSync(join(dirname(file), n), { throwIfNoEntry: false });
+      return st?.isFile() ? [{ at: st.mtimeMs, text: readFileSync(join(dirname(file), n), 'utf8') }] : []; // no folder or broken link of that name keeps a server behind vantgate
+    })
+    .sort((a, b) => b.at - a.at)
+    .map((c) => c.text);
 }
 
 export interface OnboardResult {
@@ -186,7 +193,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       servers++; // unread, so do not say there are none
     }
   }
-  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, Cline, Codex and Grok)', NO_SERVERS], changed: false, failed: 0 };
+  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, GitHub Copilot, Cline, Codex and Grok)', NO_SERVERS], changed: false, failed: 0 };
 
   // The policy goes first: a client that starts vantgate without one gets no server at all.
   let policy: string | undefined;
@@ -202,7 +209,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
     else lines.push(next === now ? '  your policy is kept as it is' : `  ${write ? 'now passes' : 'would also pass'} the environment variables your servers use: ${[...envNames].sort().join(', ')}`);
     const kept = held.filter((n) => !parsePolicy(next).server.env.includes(n));
     if (kept.length) lines.push(`  not passed on, because the address holds a user name or password: ${kept.join(', ')}. A server that has to download something needs it; to allow that, add the name to server.env in this file`);
-    if (!fresh && parsePolicy(now).learnUntil === undefined && parsePolicy(now).default === 'deny') lines.push('  it blocks tools it does not list; to learn them from use: vantgate learn --start');
+    if (!fresh && (parsePolicy(now).learnUntil ?? 0) < Date.now() && parsePolicy(now).default === 'deny') lines.push('  it blocks tools it does not list; to learn them from use: vantgate learn --start');
   }
   if (!write) {
     lines.push(jobs.length || policy !== undefined ? `Nothing was changed. ${missing ? 'Install it first (npm install -g vantgate), close' : 'Close'} your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : servers || undo ? 'Nothing to change.' : `These files have no MCP servers yet. ${NO_SERVERS}`);

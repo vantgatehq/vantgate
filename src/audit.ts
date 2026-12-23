@@ -22,16 +22,17 @@ const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(
 
 function withLock<T>(lock: string, fn: () => T): T {
   // Not the clock of the day: set back, it would make this wait for hours.
-  let seen = 0;
+  let seen = -1;
   let since = 0;
   for (const start = performance.now(); !take(lock); pause(5)) {
     const now = performance.now();
     if (now - start > 2 * STALE_LOCK_MS) throw new Error('the audit log is held by another program');
     const st = statSync(lock, { throwIfNoEntry: false });
-    const made = st?.mtimeMs ?? 0;
+    if (!st) continue; // let go a moment ago: whoever has it next is not to lose it
+    const made = st.mtimeMs;
     if (made !== seen) [seen, since] = [made, now];
     // Without a name it was cut off while it was made, or a version before 0.1.13 holds it, for milliseconds.
-    clear(lock, STALE_LOCK_MS, now - since > (st?.size === 0 ? 2000 : STALE_LOCK_MS));
+    clear(lock, STALE_LOCK_MS, now - since > (st.size === 0 ? 2000 : STALE_LOCK_MS));
   }
   try {
     return fn();

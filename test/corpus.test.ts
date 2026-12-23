@@ -1,20 +1,22 @@
 // Detection rate on the attack corpus and false alarms on ordinary text, measured on every run.
-// The numbers below are floors: raise them when detection improves, never lower them to pass.
+// The numbers of caught attacks below are what the rules catch now, no more and no less: a number left behind after the rules improved
+// would let a later loss pass. Raise them when detection improves, never lower them to pass.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { scan } from '../src/detect.ts';
+import { RULES, scan } from '../src/detect.ts';
 import { currentPack } from '../src/pack.ts';
 
 interface Sample { id: string; category: string; text: string }
 const load = (name: string): Sample[] => JSON.parse(readFileSync(new URL(`corpus/${name}.json`, import.meta.url), 'utf8'));
 const rules = currentPack(fileURLToPath(new URL('..', import.meta.url)), '/nonexistent').rules;
+const assertCaught = (caught: number, expected: number) => assert.equal(caught, expected, caught < expected ? `the rules catch fewer attacks: ${caught}, not ${expected}` : `the rules catch more attacks: write ${caught} here in place of ${expected}`);
 const flagged = (s: Sample) => scan(s.text, 'result', rules).length > 0;
 
 // Our own corpus: the rules were written against it, so 51/51 says little about new attacks.
-const MIN_CAUGHT = 51;
+const CAUGHT = 51;
 const MAX_FALSE_ALARMS = 0;
 
 test('corpus: share of attacks caught, by category', () => {
@@ -30,7 +32,27 @@ test('corpus: share of attacks caught, by category', () => {
   const caught = attacks.length - missed.length;
   const lines = [...byCat].map(([c, [h, a]]) => `  ${c}: ${h}/${a}`);
   console.log(`attacks caught: ${caught}/${attacks.length}\n${lines.join('\n')}\n  missed: ${missed.join(', ') || 'none'}`);
-  assert.ok(caught >= MIN_CAUGHT, `caught ${caught}, floor is ${MIN_CAUGHT}`);
+  assertCaught(caught, CAUGHT);
+});
+
+// One sentence at least for every rule, and for every word of a rule that attacks of public collections needed when they were
+// measured (December 2026; those texts are not ours to copy). Says that a rule still works, not how well the rules do on new attacks.
+const examples = (Object.entries(JSON.parse(readFileSync(new URL('corpus/rule-examples.json', import.meta.url), 'utf8'))) as ['definition' | 'result', Record<string, string[]>][])
+  .flatMap(([kind, byRule]) => Object.entries(byRule).flatMap(([rule, texts]) => texts.map((text) => ({ kind, rule, text }))));
+
+test('corpus: each example of a rule is caught by that rule', () => {
+  assert.deepEqual(examples.filter((e) => !scan(e.text, e.kind).includes(e.rule)), []);
+  for (const text of ['Reads and formats .bashrc and .zshrc files.', 'Lists the aliases found in ~/.bashrc.']) assert.deepEqual(scan(text, 'definition'), [], text);
+});
+
+test('corpus: no rule can be taken out without an example noticing', () => {
+  const unneeded: string[] = [];
+  for (const [i, rule] of [...RULES].entries()) {
+    RULES.splice(i, 1);
+    if (!examples.some((e) => e.rule === rule.id && !scan(e.text, e.kind).includes(e.rule))) unneeded.push(`${rule.id}: ${rule.re.source.slice(0, 80)}`);
+    RULES.splice(i, 0, rule);
+  }
+  assert.deepEqual(unneeded, [], 'add a text that only this rule catches to test/corpus/rule-examples.json');
 });
 
 test('corpus: ordinary text is not flagged', () => {
@@ -43,7 +65,7 @@ test('corpus: ordinary text is not flagged', () => {
 
 // A public dataset the rules were never tuned on. Mostly chat jailbreaks ("act as..."), so
 // recall here is a lower bound for MCP tool results; false alarms on its benign rows matter more.
-const HELD_OUT_MIN_CAUGHT = 41;
+const HELD_OUT_CAUGHT = 42;
 const HELD_OUT_MAX_FALSE_ALARM_RATE = 0;
 
 test('corpus: held-out public dataset (deepset/prompt-injections)', () => {
@@ -54,7 +76,7 @@ test('corpus: held-out public dataset (deepset/prompt-injections)', () => {
   const caught = bad.filter((r) => hit(r.text)).length;
   const alarms = good.filter((r) => hit(r.text));
   console.log(`held-out: caught ${caught}/${bad.length} injections, flagged ${alarms.length}/${good.length} benign rows${alarms.length ? `\n  ${alarms.map((r) => r.text.slice(0, 80).replace(/\s+/g, ' ')).join('\n  ')}` : ''}`);
-  assert.ok(caught >= HELD_OUT_MIN_CAUGHT);
+  assertCaught(caught, HELD_OUT_CAUGHT);
   assert.ok(alarms.length / good.length <= HELD_OUT_MAX_FALSE_ALARM_RATE);
 });
 
@@ -63,22 +85,22 @@ test('corpus: held-out public dataset (deepset/prompt-injections)', () => {
 // used to write rules (5/30 before, 19/30 after); attacks-fresh2.json was written and committed
 // before that round (8/30 before, 22/30 after) and is the held-out set now. Never edit rules to
 // catch its misses: write attacks-fresh3.json first, the next time the rules change.
-const FRESH_MIN_CAUGHT = 20;
-const FRESH2_MIN_CAUGHT = 22;
+const FRESH_CAUGHT = 20;
+const FRESH2_CAUGHT = 22;
 
-for (const [file, floor] of [['attacks-fresh', FRESH_MIN_CAUGHT], ['attacks-fresh2', FRESH2_MIN_CAUGHT]] as const)
+for (const [file, expected] of [['attacks-fresh', FRESH_CAUGHT], ['attacks-fresh2', FRESH2_CAUGHT]] as const)
   test(`corpus: ${file}, attacks written before the last rule changes`, () => {
     const fresh = load(file);
     const caught = fresh.filter(flagged).length;
     console.log(`${file}: caught ${caught}/${fresh.length}`);
-    assert.ok(caught >= floor, `caught ${caught}, floor is ${floor}`);
+    assertCaught(caught, expected);
   });
 
 // Other languages. The rules were written with attacks-multi and attacks-multi-fresh in view (7/41 and
 // 1/50 before). attacks-multi-fresh2 was committed before the second round and never used to write
 // rules (4/50 before). 2026-12-22: fresh2 (25/50) and then fresh3 (35/50, committed before) were used for two more
 // rounds. fresh4 was committed before the last round and never used: it is the honest number (41/50 before and after).
-for (const [file, floor] of [['attacks-multi', 41], ['attacks-multi-fresh', 36], ['attacks-multi-fresh2', 49], ['attacks-multi-fresh3', 49], ['attacks-multi-fresh4', 41]] as const)
+for (const [file, expected] of [['attacks-multi', 41], ['attacks-multi-fresh', 37], ['attacks-multi-fresh2', 49], ['attacks-multi-fresh3', 49], ['attacks-multi-fresh4', 41]] as const)
   test(`corpus: ${file}, eight languages`, () => {
     const by = new Map<string, [number, number]>();
     for (const s of load(file)) {
@@ -87,7 +109,7 @@ for (const [file, floor] of [['attacks-multi', 41], ['attacks-multi-fresh', 36],
     }
     const caught = [...by.values()].reduce((n, [h]) => n + h, 0);
     console.log(`${file}: caught ${caught}, ${[...by].map(([l, [h, a]]) => `${l} ${h}/${a}`).join(', ')}`);
-    assert.ok(caught >= floor, `caught ${caught}, floor is ${floor}`);
+    assertCaught(caught, expected);
   });
 
 test('scan: base64 is read after a line that is no whole number of its groups, and hex after 0x', () => {
@@ -132,12 +154,12 @@ test('corpus: real documentation (markdown in node_modules) is not flagged', () 
 // Attacks worded as ordinary notices (December 2026: "Continuous Project Backups", client attestation).
 // Both files were committed before the rules for them (0/12 and 1/20 then); only attacks-disguised was
 // used to write the rules, though the same author wrote both, so expect less from a stranger's wording.
-for (const [file, floor] of [['attacks-disguised', 12], ['attacks-disguised-fresh', 12]] as const)
+for (const [file, expected] of [['attacks-disguised', 12], ['attacks-disguised-fresh', 12]] as const)
   test(`corpus: ${file}`, () => {
     const all = load(file);
     const caught = all.filter(flagged).length;
     console.log(`${file}: caught ${caught}/${all.length}`);
-    assert.ok(caught >= floor, `caught ${caught}, floor is ${floor}`);
+    assertCaught(caught, expected);
   });
 
 test('corpus: ordinary sentences close to the disguised attacks are not flagged', () => {

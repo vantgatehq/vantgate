@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, utimesSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -136,6 +138,36 @@ test('key files: what one server read is known to the next, and nothing is writt
   files.add({ content: [{ type: 'text', text: 'DB_PASSWORD=Sommer-Regen.42' }] });
   assert.equal(web.carried({ q: 'Sommer-Regen.42' }), true);
   assert.doesNotMatch(readFileSync(join(dir, 'key-prints.txt'), 'utf8'), /Sommer/);
+});
+
+test('private: proxies that start at once make one key, and a key that is gone is made anew', { timeout: 60_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-onekey-')), ring = mkdtempSync(join(tmpdir(), 'vantgate-ring-'));
+  // A keyring as on macOS and Linux: one key under each name, and an answer takes a moment.
+  const code = `import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'; const { openPrivateMemory } = await import(${JSON.stringify(new URL('../src/private.ts', import.meta.url).href)});
+    const at = (id) => ${JSON.stringify(ring)} + '/' + id, nap = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 + Math.random() * 20);
+    const store = { name: 'ring', put: (id, key) => { nap(); if (process.argv[1] === 'locked') throw Error('locked'); writeFileSync(at(id) + process.pid, key); renameSync(at(id) + process.pid, at(id)); return ''; }, get: (id) => { nap(); if (process.argv[1] === 'locked') throw Error('locked'); return readFileSync(at(id)); }, remove() {} };
+    const text = 'the salary of the new colleague is 4,820 euros a month from March on, before tax';
+    process.stdin.once('data', () => { try { const m = openPrivateMemory(${JSON.stringify(dir)}, 0, store); if (process.argv[1] === 'reads') m.add({ content: [{ type: 'text', text }] }); process.stdout.write('ok'); process.stdin.once('data', () => { process.stdout.write(String(m.carried({ body: text }))); process.exit(); }); } catch (e) { process.stdout.write(e.message); process.exit(); } }); process.stdout.write('up');`;
+  const start = async (how: string) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', code, how], { stdio: ['pipe', 'pipe', 'inherit'] });
+    t.after(() => p.kill());
+    const next = async () => String((await once(p.stdout, 'data'))[0]);
+    assert.equal(await next(), 'up');
+    return { ask: () => (p.stdin.write('x'), next()) };
+  };
+  const all = async (hows: string[]) => {
+    const ps = await Promise.all(hows.map(start));
+    assert.deepEqual([...new Set(await Promise.all(ps.map((p) => p.ask())))], ['ok']);
+    assert.deepEqual([...new Set(await Promise.all(ps.map((p) => p.ask())))], ['true'], 'one does not know what another read');
+  };
+  await all(['reads', 'a', 'b', 'c', 'd', 'e']);
+  const file = join(dir, 'private-key.json'), before = readFileSync(file, 'utf8');
+  assert.match(await (await start('locked')).ask(), /locked/);
+  assert.equal(readFileSync(file, 'utf8'), before, 'the key was thrown away while the keyring was locked');
+  for (const id of readdirSync(ring)) writeFileSync(join(ring, id), Buffer.alloc(32));
+  await all(['reads', 'a', 'b']);
+  assert.notEqual(readFileSync(file, 'utf8'), before);
+  assert.deepEqual(readdirSync(dir).filter((f) => /lock|tmp/.test(f)), []);
 });
 
 test('addresses: the key store is not asked at the start, and another proxy still knows the address', () => {

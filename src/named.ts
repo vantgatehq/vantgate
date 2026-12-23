@@ -199,6 +199,12 @@ function onlyShows(c: Command): boolean {
   return false;
 }
 
+/** The end of a folder's path, with "." and ".." worked out: no key file is named by more than its last folders. */
+function lastSteps(path: string): string {
+  const out: string[] = [];
+  for (const step of path.split(/[\\/]+/)) if (step === '..' && out.length && out.at(-1) !== '..') out.pop(); else if (step && step !== '.') out.push(step);
+  return out.slice(-6).join('/');
+}
 const FOLDER = /(^|[\\/])\.(ssh|gnupg|aws)[\\/]*$/;
 const PACKS = /^(.*\/)?(tar|zip|7z|cp|scp|rsync|curl)$/;
 const READERS = /^(cat|tac|nl|head|tail|less|more|bat|base64|base32|xxd|od|hexdump|strings|sort|uniq|rev|paste|diff|cut|awk|gawk|sed|cp|scp|rsync|curl|tar|zip|openssl|gpg|dd|tee|for|perl|python3?|node|ruby)$/;
@@ -206,9 +212,9 @@ const READERS = /^(cat|tac|nl|head|tail|less|more|bat|base64|base32|xxd|od|hexdu
 /**
  * `rest`: the command without the names that nothing in it opens. `folder`: it opens what is in a key folder without naming a file of it
  * (grep -r "" ~/.aws, find ~/.ssh -type f | xargs cat, cd ~/.ssh && cat *). `picked`: the patterns with which a find picks files that are opened.
- * `inFolder`: what a command names after a cd into a key folder, with the folder in front.
+ * `inFolder`: what a command names after a cd, with the folder in front; for a folder that is no key folder also the name alone, which `rest` has decided on.
  */
-export function namesIn(s: string): { rest: string; folder: boolean; picked: { path: boolean; glob: string }[]; inFolder: Set<string> } {
+export function namesIn(s: string): { rest: string; folder: boolean; picked: { path: boolean; glob: string }[]; inFolder: Map<string, string> } {
   const { commands, loose } = shellCommands(s);
   // With POSIXLY_CORRECT, grep takes what follows its files for files too. For cmd.exe ";" is no more than a space: type a ; grep .env
   const other = s.includes('POSIXLY_CORRECT') || (s.includes(';') && commands.some((c) => /^(type|more|copy|xcopy|robocopy|findstr|certutil|cmd|curl)(\.exe)?$/i.test(c.words[0]!.text)));
@@ -219,15 +225,20 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
   const nested = commands.some((c) => c.group.length || c.words[0]!.text === '{');
   const out: { word: Word; as: string }[] = [];
   const picked: { path: boolean; glob: string }[] = [];
-  const inFolder = new Set<string>();
+  const inFolder = new Map<string, string>();
   let folder = false;
   let cwd: { name: string; group: number[] } | undefined;
+  let inside: { name: string; group: number[] } | undefined; // any other folder: cd ~/.codex && cat auth.json
   const lastUse = new Map<number, number>(); // of a pipeline, the last command that does more than show what it reads
   for (const [n, c] of commands.entries()) if (c.piped && !onlyShows(c)) lastUse.set(nested ? 0 : c.line, n);
   for (const [n, c] of commands.entries()) {
     const { name, args } = program(c);
     const goesOn = further || (lastUse.get(nested ? 0 : c.line) ?? -1) > n;
     if (cwd && !cwd.group.every((g) => c.group.includes(g))) cwd = undefined;
+    if (inside && !inside.group.every((g) => c.group.includes(g))) inside = undefined;
+    if (inside && name !== 'cd' && name !== 'pushd')
+      for (const a of (GREP.test(name) && grepArgs(args)?.files) || args)
+        for (const f of [a.text, a.text.replace(/^.*[=@]/s, '')]) if (f && !/^([-/~$]|\w+:\/\/)/.test(f)) inFolder.set(`${inside.name}/${f.replace(/^\.\//, '')}`, f);
     if (GREP.test(name) || (name === 'git' && args[0]?.text === 'grep')) {
       const g = grepArgs(name === 'git' ? args.slice(1) : args);
       if (g) {
@@ -235,7 +246,7 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
         if (!goesOn) for (const w of g.patterns) if (!w.glob && !w.open) out.push({ word: w, as: '""' });
         for (const w of g.leftOut) if (safe(w)) out.push({ word: w, as: '' });
         if (g.deep && (g.files.some((f) => FOLDER.test(f.text)) || (cwd && (!g.files.length || g.files.some((f) => /^\.?[\\/]?$/.test(f.text)))))) folder = true;
-        if (cwd) for (const f of g.files) inFolder.add(`${cwd.name}/${f.text.replace(/^\.\//, '')}`);
+        if (cwd) for (const f of g.files) inFolder.set(`${cwd.name}/${f.text.replace(/^\.\//, '')}`, '');
       } else if (args.some((w) => FOLDER.test(w.text)) && args.some((w) => /^-(-\w*rec|\w*[rR])/.test(w.text))) folder = true;
     } else if (name === 'find') {
       const start = args.findIndex((a) => !/^-([HLP]+|O\d)$/.test(a.text));
@@ -257,11 +268,12 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
       const key = FOLDER.exec(to);
       if (key) cwd = { name: `~/.${key[2]}`, group: c.group };
       else if (!/^\.?[\\/]?$/.test(to)) cwd = undefined;
+      if (!/^\.?$/.test(to)) inside = key ? undefined : { name: lastSteps(inside && !/^([\\/~$%]|[a-z]:)/i.test(to) ? `${inside.name}/${to}` : to), group: c.group };
     } else {
       if (LEAVES_OUT.test(name) || (STARTER.test(name) && LEAVES_OUT.test(args.find((a) => !STARTER.test(a.text))?.text ?? '')))
         for (const w of leftOut(name, args)) if (safe(w)) out.push({ word: w, as: '' });
       if (name === 'rg' && (args.some((a) => FOLDER.test(a.text)) || (cwd && args.filter((a) => !a.text.startsWith('-')).length < 2))) folder = true;
-      if (cwd && READERS.test(name)) for (const a of args) if (!/^([-/~$]|\w+:\/\/)/.test(a.text)) inFolder.add(`${cwd.name}/${a.text.replace(/^\.\//, '')}`);
+      if (cwd && READERS.test(name)) for (const a of args) if (!/^([-/~$]|\w+:\/\/)/.test(a.text)) inFolder.set(`${cwd.name}/${a.text.replace(/^\.\//, '')}`, '');
       // However far apart: tar czf - <many options> ~/.ssh
       if (c.words.some((w) => FOLDER.test(w.text)) && c.words.some((w) => PACKS.test(w.text))) folder = true;
     }

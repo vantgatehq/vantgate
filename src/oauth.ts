@@ -85,6 +85,9 @@ export function resourceCovers(resource: string, serverUrl: string): boolean {
   return r.origin === s.origin && !r.hash && (!r.search || r.search === s.search) && (s.pathname === base || s.pathname.startsWith(base + '/'));
 }
 
+/** https://a.example/ and https://a.example name the same login server: widely used libraries add or drop that one slash. Nothing else may differ. */
+const issuerName = (s: string) => s.replace(/^(https?:\/\/[^/]+)\/$/, '$1');
+
 export interface Discovered {
   resource: string;
   issuer: string;
@@ -126,8 +129,8 @@ export async function discover(serverUrl: string, doFetch: typeof fetch, knownIs
   if (!resource || !resourceCovers(resource, serverUrl)) throw new Error('the login information is for another server than this one');
 
   const servers = strings(prm.authorization_servers);
-  const issuer = remoteUrl(servers.find((x) => x === knownIssuer) ?? servers[0], 'login server address', serverUrl);
-  const i = new URL(issuer);
+  const loginServer = remoteUrl(servers.find((x) => knownIssuer !== undefined && issuerName(x) === issuerName(knownIssuer)) ?? servers[0], 'login server address', serverUrl);
+  const i = new URL(loginServer);
   const path = i.pathname.replace(/\/$/, '');
   const as = await firstJson(doFetch, [
     `${i.origin}/.well-known/oauth-authorization-server${path}`,
@@ -135,7 +138,8 @@ export async function discover(serverUrl: string, doFetch: typeof fetch, knownIs
     ...(path ? [`${i.origin}${path}/.well-known/openid-configuration`] : []),
   ]);
   if (!as) throw new Error('the login server has no metadata');
-  if (as.issuer !== issuer) throw new Error('the login server metadata names another issuer');
+  const issuer = str(as.issuer); // as the login server writes it, which is also how it signs its answer (iss)
+  if (!issuer || issuerName(issuer) !== issuerName(loginServer)) throw new Error('the login server metadata names another issuer');
   if (!strings(as.code_challenge_methods_supported).includes('S256')) throw new Error('the login server does not support PKCE (S256)');
   const scopes = scopeNames([...(/\bscope\s*=/i.test(challenge) ? challengedScopes(challenge) : strings(prm.scopes_supported)), ...more]);
   if (strings(as.scopes_supported).includes('offline_access') && !scopes.includes('offline_access')) scopes.push('offline_access');
@@ -172,7 +176,7 @@ function readTokens(r: { status: number; body: Json | undefined }): Pick<Login, 
   const token = str(r.body?.access_token);
   // The token goes into a header, so only visible ASCII (real servers use more than the RFC 6750 set, such as ':').
   // Short ones could not be masked in replies. The reason names the fault, never the token.
-  const why = r.status !== 200 || !token ? 'none in the answer' : token.length < 8 ? 'too short' : !/^[\x21-\x7e]+$/.test(token) ? 'characters that cannot go into a header' : String(r.body!.token_type).toLowerCase() !== 'bearer' ? 'not a bearer token' : undefined;
+  const why = r.status !== 200 || !token ? 'none in the answer' : token.length < 8 ? 'too short' : !/^[\x21-\x7e]+$/.test(token) ? 'characters that cannot go into a header' : String(r.body!.token_type ?? 'bearer').toLowerCase() !== 'bearer' ? 'not a bearer token' : undefined;
   if (why) throw new Error(`the login server gave no usable token (HTTP ${r.status}: ${why})`);
   const seconds = Math.min(Number(r.body!.expires_in), 1e9);
   // Renewed a minute early, or at half its life when it lives shorter: some last only a minute, and would be renewed on every call.
@@ -197,6 +201,8 @@ export interface LoginOptions {
   clientSecret?: string;
   /** Callback port; any free one by default. */
   port?: number;
+  /** Name this computer `localhost` in the callback address, for login servers that refuse 127.0.0.1. */
+  localhost?: boolean;
   keystore?: Keystore;
   /** The user's own choice (--plain-file) to store the login unencrypted where the system has no keystore. */
   plainFile?: boolean;
@@ -206,14 +212,14 @@ export interface LoginOptions {
 }
 
 /** Runs the whole login in the user's browser and stores the token. */
-export async function login({ url, file, fetch: doFetch, checkAddress, clientId, clientSecret, port = 0, keystore = systemKeystore, plainFile = false, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
+export async function login({ url, file, fetch: doFetch, checkAddress, clientId, clientSecret, port = 0, localhost = false, keystore = systemKeystore, plainFile = false, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
   // Before the browser opens: a login that cannot be stored the way the user expects is not started.
   if (!plainFile && !keystoreWorks(file, keystore)) throw new Error(NO_KEYSTORE);
   const old = readLogin(file, url, keystore);
   // What the last login had and what the server said was missing since are asked for again, so nothing is lost.
   const d = await discover(url, doFetch, old?.issuer, [...(old?.scopes ?? []), ...(old?.wanted ?? [])]);
   // A server that suddenly sends its users to another login page is what a takeover looks like.
-  if (old && old.issuer !== d.issuer) throw new Error(`the login server changed from ${old.issuer} to ${d.issuer}; if you expected this, run "vantgate logout --url ${url}" and log in again`);
+  if (old && issuerName(old.issuer) !== issuerName(d.issuer)) throw new Error(`the login server changed from ${old.issuer} to ${d.issuer}; if you expected this, run "vantgate logout --url ${url}" and log in again`);
 
   const bad = await checkAddress(d.authorizationEndpoint);
   if (bad) throw new Error(`the login page address is blocked: ${bad}`);
@@ -225,7 +231,9 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
   // The login page can be a well-known one while the answer goes somewhere else: then the user is told where.
   const [loginHost, tokenHost, issuerHost] = [d.authorizationEndpoint, d.tokenEndpoint, d.issuer].map((x) => new URL(x).host) as [string, string, string];
   const others = [...new Set([issuerHost, tokenHost])].filter((h) => h !== loginHost);
-  let host = '';
+  // `localhost` is only another name in the callback address: this still listens on 127.0.0.1 alone. A program of someone
+  // else on [::1] could catch the answer of the browser, but the code in it is worth nothing without our verifier.
+  let hosts: string[] = [];
   let settle: { ok: (code: string) => void; bad: (e: Error) => void };
   const answered = new Promise<string>((ok, bad) => (settle = { ok, bad }));
   answered.catch(() => {}); // awaited below; a failure before that must not count as unhandled
@@ -233,7 +241,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     const reply = (status: number, html: string) =>
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'", connection: 'close' })
         .end(`<!doctype html><meta charset="utf-8"><title>vantgate login</title><body style="font:15px system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem">${html}`);
-    if (req.headers.host !== host) return reply(421, 'Wrong host.');
+    if (!hosts.includes(req.headers.host ?? '')) return reply(421, 'Wrong host.');
     // Otherwise another account could finish this login with its own, and the user would work in a stranger's account.
     if (!sameUser(req.socket)) return reply(403, OTHER_USER);
     const u = new URL(`http://x/${(req.url ?? '').slice(1)}`); // never throws, also not for a path like //
@@ -260,23 +268,34 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     reply(200, 'Login received. You can close this tab and go back to the terminal.');
   });
   await new Promise<void>((ok, bad) => server.once('error', bad).listen(port, '127.0.0.1', ok));
-  host = `127.0.0.1:${(server.address() as { port: number }).port}`;
-  const redirectUri = `http://${host}/callback`;
+  hosts = ['127.0.0.1', 'localhost'].map((h) => `${h}:${(server.address() as { port: number }).port}`);
+  let redirectUri = `http://${hosts[localhost ? 1 : 0]}/callback`;
   const timer = setTimeout(() => settle.bad(new Error('no login within the time limit')), timeoutMs);
   try {
     let client: Pick<Login, 'clientId' | 'clientSecret' | 'clientAuth'>;
     if (clientId) client = { clientId, clientSecret, clientAuth: clientSecret && d.secretInBody ? 'client_secret_post' : undefined };
     else {
       // shortcut: no Client ID Metadata Document (it needs a page we host); add one when login servers drop registration.
-      if (!d.registrationEndpoint) throw new Error('this login server does not register clients itself; create a client there with the redirect address http://127.0.0.1:<port>/callback and pass --client-id and --port');
-      const r = await getJson(doFetch, d.registrationEndpoint, {
+      if (!d.registrationEndpoint) throw new Error('this login server does not register clients itself; create a client there with the redirect address http://127.0.0.1:<port>/callback and pass --client-id and --port (if it takes only http://localhost, add --localhost); the steps for GitHub, Slack and HubSpot: https://github.com/vantgatehq/vantgate/blob/main/USAGE.md#servers-that-need-a-client-of-your-own');
+      const register = (scope: string) => getJson(doFetch, d.registrationEndpoint!, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ client_name: 'Vantgate', application_type: 'native', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }),
+        body: JSON.stringify({ client_name: 'Vantgate', application_type: 'native', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...(scope ? { scope } : {}) }),
       });
+      const refused = (x: { status: number }) => x.status === 400 || x.status === 422;
+      // Many servers later allow only the scopes named here; a few refuse to be told, or take only `localhost`.
+      const scope = d.scopes.join(' ');
+      let r = await register(scope);
+      if (refused(r) && scope) r = await register('');
+      if (refused(r) && !localhost) {
+        redirectUri = `http://${hosts[1]}/callback`;
+        r = await register(scope);
+      }
       const id = str(r.body?.client_id);
       if (r.status >= 300 || !id) throw new Error(`the login server refused to register vantgate (HTTP ${r.status})`);
-      client = { clientId: id, clientSecret: str(r.body!.client_secret), clientAuth: str(r.body!.token_endpoint_auth_method) };
+      // Without a method in the answer the secret goes the way the login server says it takes one; with `none` it is not used.
+      const method = str(r.body!.token_endpoint_auth_method);
+      client = { clientId: id, clientSecret: method === 'none' ? undefined : str(r.body!.client_secret), clientAuth: method ?? (d.secretInBody ? 'client_secret_post' : undefined) };
     }
     const a = new URL(d.authorizationEndpoint);
     const query = { response_type: 'code', client_id: client.clientId, redirect_uri: redirectUri, state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: d.resource, ...(d.scopes.length ? { scope: d.scopes.join(' ') } : {}) };
@@ -286,7 +305,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     if (others.length) say(`the login itself${clientSecret ? ' and your client secret' : ''} then goes to another address: ${others.join(', ')}`);
     say(`permissions asked for: ${d.scopes.join(', ') || 'none named'}`);
     // Only our own local address goes to the operating system: nothing the server wrote reaches a command line.
-    open(`http://${host}${page}`);
+    open(`http://${hosts[0]}${page}`);
     const code = await answered;
     const tokens = readTokens(await form(doFetch, d.tokenEndpoint, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: d.resource }));
     const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens, scopes: d.scopes };
@@ -381,9 +400,12 @@ export interface Tokens {
   problem(): string | undefined;
 }
 
+/** The login is over, as the standard says it and as GitHub and Slack do: only a new one helps. */
+const ENDED = /^(invalid_grant|invalid_client|unauthorized_client|unsupported_grant_type|incorrect_client_credentials|bad_client_secret|(bad|invalid|expired)_refresh_token|token_(expired|revoked))$/;
+
 /** Hands out the stored token for `url`; `onToken` hears every token before it is used, so it can be masked. */
 export function openTokens(file: string, url: string, doFetch: typeof fetch, onToken: (secret: string) => void, store: Keystore = systemKeystore): Tokens {
-  let unsaved: { old: string; login: Login } | undefined; // renewed, but it could not be stored: the old refresh token is used up, so this is all there is
+  let unsaved: { old: string; login: Login; next: number } | undefined; // renewed, but it could not be stored: the old refresh token is used up, so this is all there is
   let failed: { refreshToken: string; until: number } | undefined;
   const read = () => {
     let l = readLogin(file, url, store);
@@ -391,18 +413,38 @@ export function openTokens(file: string, url: string, doFetch: typeof fetch, onT
     for (const s of [l?.accessToken, l?.refreshToken, l?.clientSecret]) if (s && s.length >= 8) onToken(s);
     return l;
   };
+  const keep = async (old: string, login: Login) => {
+    // On Windows a file that another program is just reading cannot be replaced for a moment.
+    for (let tries = 0; tries < 4; tries++, await sleep(150)) {
+      try {
+        saveLogin(file, login, store);
+        return void (unsaved = undefined);
+      } catch {
+        unsaved = { old, login, next: Date.now() + 60_000 };
+      }
+    }
+  };
   // Refresh tokens work once: one program renews, the rest read its result.
   const refresh = (refused: string) =>
     locked(file, async () => {
       const l = read();
-      if (!l || l.accessToken !== refused) return l?.accessToken;
+      if (!l || l.accessToken !== refused) {
+        failed = undefined; // another program renewed it, or the user logged in again
+        return l?.accessToken;
+      }
       if (!l.refreshToken || (failed?.refreshToken === l.refreshToken && Date.now() < failed.until)) return undefined;
       const began = Date.now();
       let ended = false;
       let t: ReturnType<typeof readTokens>;
       try {
-        const r = await form(doFetch, l.tokenEndpoint, l, { grant_type: 'refresh_token', refresh_token: l.refreshToken, resource: l.resource });
-        ended = r.body?.error === 'invalid_grant';
+        const ask = () => form(doFetch, l.tokenEndpoint, l, { grant_type: 'refresh_token', refresh_token: l.refreshToken!, resource: l.resource });
+        // When the answer is lost on the way, the token may be used up already. Many login servers still take it for some
+        // seconds, so it is sent once more now and not only with the next call. A server that is just slow is not asked twice.
+        const r = await ask().catch((e) => {
+          if (Date.now() - began > 5000) throw e;
+          return sleep(300).then(ask);
+        });
+        ended = ENDED.test(String(r.body?.error));
         t = readTokens(r);
       } catch {
         // Not asked again for every call: never when the login is over, and after an outage for as long as this attempt took.
@@ -411,19 +453,13 @@ export function openTokens(file: string, url: string, doFetch: typeof fetch, onT
       }
       const login = { ...l, ...t, refreshToken: t.refreshToken ?? l.refreshToken };
       failed = undefined;
-      const old = unsaved?.old ?? l.accessToken;
-      try {
-        saveLogin(file, login, store);
-        unsaved = undefined;
-      } catch {
-        unsaved = { old, login };
-      }
+      await keep(unsaved?.old ?? l.accessToken, login);
       return read()!.accessToken;
-    }, 30_000).catch(() => undefined); // expired or unreachable: the caller reports it
+    }, 30_000).catch(() => void (failed = { refreshToken: '', until: 0 })); // another program is still at it: that is no reason to log in again
   let running: Promise<string | undefined> | undefined;
   const renew = (refused: string) => (running ??= refresh(refused).finally(() => (running = undefined)));
   return {
-    problem: () => (failed && failed.until !== Infinity ? 'the login server does not answer, so the login could not be renewed; try again in a moment' : undefined),
+    problem: () => (failed && failed.until !== Infinity ? `the login server does not answer, so the login could not be renewed; try again in a moment. If it stays that way, run: vantgate login --url ${url}` : undefined),
     want(challenge) {
       const wanted = challengedScopes(challenge);
       void locked(file, () => {
@@ -434,6 +470,10 @@ export function openTokens(file: string, url: string, doFetch: typeof fetch, onT
     async get() {
       const l = read();
       if (!l) return undefined;
+      if (unsaved && unsaved.next < Date.now()) {
+        // Only while the stored login is still the one this came from: the user may have logged out or in since.
+        await locked(file, () => (unsaved && read()?.accessToken === unsaved.login.accessToken ? keep(unsaved.old, unsaved.login) : undefined), 1000).catch(() => {});
+      }
       // Still send the old one if renewing fails: the server has the last word on whether it expired.
       return l.expiresAt !== undefined && l.expiresAt < Date.now() ? ((await renew(l.accessToken)) ?? l.accessToken) : l.accessToken;
     },

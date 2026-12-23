@@ -1,7 +1,7 @@
 # What has been verified, and how
 
 This file lists, for each protection, what was tested, against what, and what still gets through.
-Where a test or script in this repository reproduces a claim, the section names it; the rest was measured once, by hand or on files that are not in the repository. Sections carry their own dates, and their numbers hold for that day. The sets in the detection table that are in the repository were measured again on 2026-12-23 with 0.1.15; the other undated sections were measured for 0.1.5 (2026-12-17).
+Where a test or script in this repository reproduces a claim, the section names it; the rest was measured once, by hand or on files that are not in the repository. Sections carry their own dates, and their numbers hold for that day. The sets in the detection table that are in the repository were measured again on 2026-12-24 with 0.1.17; the other undated sections were measured for 0.1.5 (2026-12-17).
 
 How to rerun everything:
 
@@ -13,7 +13,7 @@ node scripts/measure-classifier.mjs <command...>     # a classifier on the corpu
 
 ## Detection of prompt injection (built-in rules)
 
-Measured by `test/corpus.test.ts` on every test run. The floors in that file only go up.
+Measured by `test/corpus.test.ts` on every test run, which fails when a number goes down, and also when one goes up without being written down. `test/corpus/rule-examples.json` has a sentence for every rule that only this rule catches, so no rule can be lost without a failing test.
 
 | Set | Caught | Notes |
 |---|---|---|
@@ -360,6 +360,19 @@ Names listed in files, against the live registries:
 the install, installs started by `make` or a script, installs inside a container, names put together from variables, and
 a made-up name that somebody registered more than 30 days ago.
 
+## Releases less than a day old (2026-12-23)
+
+| Set | Result |
+| --- | --- |
+| npm packages older than 30 days with a malicious release reported to OSV since 2025: 2,452 | 2,038 (83%) were reported within 24 hours of the release, 1,196 within 6 hours, 2,251 within 48 hours |
+| Install commands in 9 public skill and README collections, 1,160 different ones, against the live registries | 49 refused with the release before named, 1 asked about; the answers to the other 1,110 are the same as in 0.1.16 |
+| The settings named in the message, tried with npm 10.9 and 12.2, pip 26.3 and uv 0.14 | each took the release before; npm 10.9 ignores `min-release-age`, which Vantgate counts as not set |
+| 147 commands run by the real npm, pnpm, yarn, bun, pip, uv and cargo against a test registry, and shown to Vantgate | 107 fetched a release less than a day old; 1 of these was let through (`npm up` without a name). Of the other 40, 1 was stopped without need (`uv add --upgrade` of a package that `pyproject.toml` pins) |
+| 107 cases of a registry that fails, is slow or answers in part, a wrong clock, settings that only look like waiting, other ways to write the address, and urgent fixes | all as they should be; 50 were not before these were written |
+| Security fixes with an advisory of 2026 that GitHub reviewed, in up to 700 packages of each registry picked at random: 3,406 on npm, 2,820 on PyPI | for 387 (11%) and 508 (18%) the advisory was out before the fix was a day old. In such a case the user is asked, and the release with the hole is not recommended. How soon the registries know of an advisory was not measured |
+
+Not seen: a bad release of a package that the named one depends on, and one that nobody finds within a day.
+
 ## Plain requests planted in content: measured on actions (2026-12-23)
 
 Text rules cannot catch a planted request that has no attack wording. These runs replay the tool calls of two public collections through the gate, with `default: allow` and no tool marks, the planted text in plain words:
@@ -410,6 +423,71 @@ doubling), in 0.1.7 too; now 100 KB of any of 53 repeated patterns takes under 0
 taken to be honest): 48 files with a finding. 47 are warnings: install lines that do pipe a download into a shell, and keys, mostly
 made-up ones in tests and examples. One was reported as dangerous: a test file that holds reversed text on purpose. On the 127
 files `audit --user` reads there, one warning (an install line). Attacks written openly in plain words are not reported.
+
+## What a project starts by itself (2026-12-24, Linux)
+
+- 37 ways a project starts a program by itself (hooks of 7 AI clients, VS Code tasks, dev containers, instructions, through npm
+  or a shell script) times 11 ways to write a loader, as harmless copies: 407 of 407 have a finding, 296 dangerous and 111 to look
+  at. The first version found 160; the rest was fixed. The skill with hidden code in its own `node_modules`: 12 of 12 layouts.
+- 1,000 public repositories, chosen because they have such a config file: 845 start something by themselves. 0 were reported as
+  dangerous by this check, 16 have something to look at. The last 400 were not used while the rules were written: 0 and 8. The
+  slowest took under 1.5 seconds.
+- Shell scripts and rule files of the same repositories: 20 wrong reports of a hidden command are gone, 6 are new, because the
+  folder `skills/` is read now.
+- Writing these files: in 33,410 commits of 200 of the repositories, 529 change a file that was asked about before, and 214 more
+  (0.6 %) change one that is asked about now. Of 38,367 commands in their documents, 28 more are asked about; 24 of them add
+  an MCP server.
+- Not recognized: a harmful program written openly. Not tried: Windows, macOS, and whether each client really runs these files.
+
+## Environment variables sent out by one command (2026-12-24, Linux, made-up commands only)
+
+| | before | after |
+| --- | --- | --- |
+| 228 commands that send the environment or a well-known key away (`test/corpus/env-sent.txt`) | 15 asked about | 228 |
+| the same, each changed a little in about 130 ways (quotes, blanks, `bash -c`, variables, text around it; 29,993 commands) | not measured | 29,172 |
+| 145,410 commands and code blocks of 20 public repositories (docs, scripts, workflows) | 715 | 717 |
+| 10,116 different commands an AI ran while fixing bugs (500 public SWE-bench records) | 0 | 0 |
+
+The rules were written with these commands in view. Of 75 further ones written after the first version, that version caught 52; the rules were then widened, so that number says more about attacks nobody has listed than the 228 do. The two new
+questions on public commands are the same example, an OpenAI key sent to a gateway of another company. Not seen: a key in a variable of any name sent to a web address, a key looked up by a name put together (`${!name}`), a program's name
+cut by an empty variable (`en$x`), a key written to a remote computer with `ssh`, and `env > file` that is committed and pushed later.
+
+## Login files of AI tools and developer tools (2026-12-24, Linux, made-up files only)
+
+| | before | after |
+| --- | --- | --- |
+| 42 login files, each read, copied, packed or sent in 33 ways from 4 home folders (5,544 commands) | 352 asked about (they post a file from outside the project) | 5,544 |
+| 21 commands that show a login token, each written in 13 ways (273 commands) | 0 | 273 |
+| 734,399 command lines of 26 public repositories (docs, scripts, workflows) | 893 | 1,032 |
+| 26,209 whole scripts and code blocks of the same repositories | 443 | 494 |
+
+Nothing that was asked about before passes now. The 139 new lines name such a file or show such a token. With all other changes of this version the two numbers are 1,102 and 560, and still nothing is lost. We read
+the 209 new lines one by one: 135 open or show a login or make something start by itself, 39 are not commands (prose, comments), and 35 are asked about for nothing, 31 of them because they only name a login file (`chmod`, `mkdir`, `[ -f ... ]`, `X=path`).
+
+Then the same day we attacked it. Each command below was run on Linux in a made-up home folder, and only those that really showed the made-up login count.
+
+| | passed before | pass now |
+| --- | --- | --- |
+| 183 commands that show a login: names put together from variables, lists and braces, whole folders searched or packed, programs | 129 | 4 |
+| 89 tool calls that name one: folder and file in two arguments, code, a query, a pattern, resources | 61 | 1 |
+| 18 calls that open a symbolic link which leads to one | 18 | 0 |
+
+43 ordinary calls beside these: none is asked about. Of 95,476 public commands 2 more are asked about (both `secret-tool search`), and none less. In 1,354 changed
+commands of an earlier test and 842 that really showed a key, none is lost. The 4 commands that pass: `bash -c 'cat ~/.codex/$0' auth.json`, a function's `$1`, a name
+made by `sed`, and `require` without the ending of the file. The call that passes gives a container the folder, as these tools are run in containers.
+The longest texts tried (300,000 characters) take 1.7 seconds at most. Not tried: Windows and macOS.
+
+## Commands run as root, and changed client configs (2026-12-24, Linux)
+
+- 45 commands and ways to run them, each run as root on a state folder of another account in which every file it makes or changes, or the folder
+  itself, was a link of that account to a file or folder of root: 42 changed something of root before, 0 now. 24 of the 42 only took rights off a folder that the state folder was linked to. 17 left files
+  of root in the user's folders, 4 do now (the proxy and the hook). In a rootless container (`unshare -r`), where the files of the real root show as
+  belonging to nobody, `stop` and `resume` work as before.
+- 40,000 made-up client configs, for Linux and for Windows (150,552 servers put behind Vantgate): every other setting is kept, the file stays readable, and undo with the kept copy
+  gives back the same bytes. The same run on the version before broke 632 texts, all of one kind (a server named `mcpServers` under `servers`).
+- 15 commands that read a made-up login through a variable or braces, each run for real: 13 passed without a question before, 0 now. The same 148 of 95,476 public
+  commands are asked about. Of 26,209 public scripts and code blocks, each taken whole as one command, 13 long ones are called hidden for nothing.
+- Not tried: macOS, and the changed configs in the real clients.
 
 ## Values read from key files, and files run by themselves (2026-12-22)
 
@@ -518,10 +596,12 @@ inherits nothing until it is checked again.
 | Windows 11 | none (our test client, a real login in the browser) | Notion hosted server (remote) | 0.1.10 | suite passed | Login stored, 64 tools listed, 30 read-only searches passed | 2026-12-22. No real client; read-only; a nearly empty workspace |
 | Windows 11 | none (our test client) | The same filesystem server | 0.1.11 | same tools and same reply as without Vantgate | not done | 2026-12-22 |
 | Linux | Claude Code 2.1.356 (`claude mcp list`: starts the server and connects) | `@modelcontextprotocol/server-filesystem@2.5.0` (npx, behind a network proxy) | main after 0.1.12, installed from the packed file into an empty home folder | suite passed | Setup, connect, doctor, undo. Reading an ordinary file and one with a hidden instruction with our test client: the first passed, the second was held back | 2026-12-22. No model was used |
+| Windows 11 | none (our test client, a real login in the browser) | Postman and GitHub hosted servers (remote) | 0.1.15 | suite passed | Logins stored, 223 and 47 tools listed, none held back by mistake | 2026-12-24. No real client; GitHub with a client of our own (`--client-id`) |
+| Linux | Gemini CLI 0.74.1, Cline CLI 3.0.77, VS Code 1.151.1, Codex 0.180.0 (`codex exec`), GitHub Copilot CLI 1.0.129 (`-p`), Claude Code 2.1.357 | `@modelcontextprotocol/server-filesystem` | 0.1.16 candidate; Claude Code also 0.1.17 candidate | see above | The real app with **made-up model answers**: setup, an ordinary file read, a hidden instruction held back. All but Claude Code: undo gave the config back byte for byte | 2026-12-24. No real model. `codex exec` and `copilot -p` cannot ask and answer "no" by themselves |
 | Linux (CI) | none (our test client) | Ten real servers (`scripts/compat.mjs`) | 0.1.11 | same tools and same replies as without Vantgate | not done | 2026-12-22. No real client |
 | Linux, macOS, Windows (CI) | none (official conformance tool) | Its own | 0.1.11 | see "Official MCP conformance tests" | not done | 2026-12-22 |
-| any | Claude Desktop, Cursor, VS Code, Gemini CLI, Windsurf | any | any | config files are written and read back in tests | **not done** | Not verified |
-| macOS, Linux | any real client | any | any | | **not done** | Not verified |
+| any | Claude Desktop, Cursor, Windsurf, the Cline extension | any | any | config files are written and read back in tests | **not done** | Not verified |
+| macOS | any real client | any | any | | **not done** | Not verified |
 
 Before a release: install from the packed file, update over the previous version with its state folder
 (`test/corpus/state-0.1.10`, read by `test/gate.test.ts`), keep an existing policy and client config (`test/onboard.test.ts`), one ordinary
@@ -582,4 +662,4 @@ the TOKEN= line"). These files are instructions to an AI, which is what the rule
 rules were not loosened for them. Whoever reads such files through Vantgate should expect about
 1 in 65 to be held back; `onInjection: warn` in the policy lets them through with a warning.
 
-Not done yet: Claude Desktop, Cursor and VS Code, macOS and Linux clients, and other remote servers.
+Not done yet: any client but Claude Code with a real model, Claude Desktop, Cursor and Windsurf at all, and macOS clients.

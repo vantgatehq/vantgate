@@ -1,5 +1,5 @@
 ---
-description: Put the MCP servers of this computer's AI clients (Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, Cline) behind Vantgate, so their tool calls are checked and logged. Use when the user asks to set up or install Vantgate, or to take it out again.
+description: Put the MCP servers of this computer's AI clients (Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, GitHub Copilot, Cline, Codex) behind Vantgate, so their tool calls are checked and logged. Use when the user asks to set up or install Vantgate, or to take it out again.
 disable-model-invocation: true
 argument-hint: "[undo]"
 ---
@@ -15,7 +15,7 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
 1. Show the plan. This changes nothing:
 
    ```
-   npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.16 setup
+   node "${CLAUDE_PLUGIN_ROOT}/run.mjs" setup
    ```
 
    Give the user its output as it is: which servers would be put behind Vantgate, which are left alone and why, and

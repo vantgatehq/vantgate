@@ -6,7 +6,7 @@
 
 import { readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { fileAt, partsOf, pipLines, PUBLIC_PYTHON as PUBLIC, upward } from './listed.ts';
+import { fileAt, fromUrl, near, partsOf, pipLines, PUBLIC_PYTHON as PUBLIC, upward } from './listed.ts';
 import { homeDir } from './paths.ts';
 import { plainSetup, plainText } from './pysource.ts';
 import { parseToml } from './toml.ts';
@@ -29,7 +29,7 @@ const OF_PIP = new Set('pip abc argparse ast asyncio base64 bisect bz2 calendar 
 const PLUGIN = /\b(distutils\.\w+|setuptools\.\w+|egg_info\.writers)\b/;
 const listed = (d: string): string[] => {
   try {
-    return readdirSync(d);
+    return near(d) ? readdirSync(d) : [];
   } catch {
     return [];
   }
@@ -137,7 +137,7 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
     } else if (!/^uv_build\b/.test(backend)) say(file, `built with ${backend}, which runs what the project says`);
   };
 
-  const place = (path: string, from: string) => (path.startsWith('file:') ? resolve(dirname(from), decodeURIComponent(path.replace(/^file:(\/\/(localhost)?(?=\/))?/, '').replace(/^\/(?=[A-Za-z]:)/, ''))) : resolve(dirname(from), path.replace(/^~(?=$|\/)/, () => homeDir())));
+  const place = (path: string, from: string) => resolve(dirname(from), fromUrl(path).replace(/^~(?=$|\/)/, () => homeDir()));
   /** A package that is not named by its name alone: a folder or file of the project, or an address. */
   const source = (from: string, text: string, name = '') => {
     const spec = text.replace(/\$\{PROJECT_ROOT\}|\{root(:uri)?\}/g, dirname(from)).replace(/(?<!:)#[^]*$/, '').replace(/\[[^\][]*\]$/, '').trim();
@@ -187,16 +187,16 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
   };
 
   const requirements = (path: string, depth = 0): void => {
-    if (seen.has(path) || depth > 20) return;
-    seen.add(path);
+    if (seen.has(`list ${path}`) || depth > 20) return; // `project` may have looked for a folder there
+    seen.add(`list ${path}`);
     if (path.endsWith('.toml')) return basename(path) === 'pyproject.toml' ? lists(path, toml(path), true) : lock(path);
     const list = read(path);
     // pip also reads other encodings, named in a comment or by the first bytes.
-    if (/[\0\ufffd]/.test(list) || /^(.*\n)?[^#\n\r\u2028\u2029]*#.*coding[:=]\s*(?!utf-?8\b)[-\w.]+/i.test(list)) say(path, 'not plain UTF-8 text');
+    if (/[\0\ufffd]/.test(list) || (list.includes('#') && /coding[:=]\s*(?!utf-?8\b)[-\w.]+/i.test(list))) say(path, 'not plain UTF-8 text');
     for (const text of pipLines(list)) {
       const option = /^(-[a-z](?!-)|--[\w-]+)[\s=]*(.*)$/.exec(text);
-      if (option) option[1] = whole(option[1]!);
-      if (option && /^(-r|--requirement|-c|--constraint)$/.test(option[1]!)) requirements(resolve(dirname(path), option[2]!.replace(/["']/g, '')), depth + 1);
+      if (option && /^--(requirement|constraint)$/.test(option[1]!) && /^\w+:\/|\$\{/.test(option[2]!)) say(path, `takes a list of packages from ${option[2]}`);
+      else if (option && /^(-r|--requirement|-c|--constraint)$/.test(option[1]!)) requirements(resolve(dirname(path), option[2]!.replace(/["']/g, '')), depth + 1);
       else if (option && /^(-e|--editable)$/.test(option[1]!)) source(path, option[2]!.replace(/["']/g, ''));
       else if (option && /^(-i|-f|--index-url|--extra-index-url|--find-links)$/.test(option[1]!)) PUBLIC.test(option[2]!) || say(path, `takes packages from ${option[2]}`);
       else if (/^[\w.-]+\s*(\[[^\]]*\]\s*)?@/.test(text) && !/^[\w.-]+@[\w.-]+:/.test(text)) requirement(path, text);
@@ -226,12 +226,12 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
       const w = args[i]!;
       const option = /^(-[rce](?=.)|--(?:requirements?|constraints?|editable|from|with|with-editable|with-requirements)(?==))=?(.*)$/.exec(w) ?? (/^(-[rce]|--(requirements?|constraints?|editable|from|with|with-editable|with-requirements)|-[a-zA-Z]*[re])$/.test(w) ? [w, w, args[++i] ?? ''] : undefined);
       const from = join(base, 'the command');
-      if (option && /^(-[a-zA-Z]*[rc]|--(req|con|with-req)\w*)/.test(option[1]!)) requirements(resolve(base, option[2]!));
+      if (option && /^(-[a-zA-Z]*[rc]|--(req|con|with-req)\w*)/.test(option[1]!)) requirements(place(option[2]!, from));
       else if (option || /^\.{1,2}(\[|$)|^(file:|~?[\\/]|\.{1,2}[\\/]|[A-Za-z]:[\\/])|^[\w.-]+[\\/]/.test(w)) {
         // An address in the command itself is not something the project hides.
         const v = option ? option[2]! : w;
         if (v && !v.includes('$') && !/^(\w+\+)?(?!file:)\w+:\/\//.test(v)) source(from, v);
-      } else if (inner && args[i - 1] === 'sync') requirements(resolve(base, w));
+      } else if (inner && args[i - 1] === 'sync') requirements(place(w, from));
     }
     if (tool !== 'uv') return;
   }

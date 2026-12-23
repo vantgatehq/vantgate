@@ -140,6 +140,8 @@ test('activity: each day in local time, with what can have been a false alarm', 
   assert.deepEqual(a.allowed.map((g) => [g.what, g.count]), [['Calls that carry a key, open a key file or hide what they run', 1], ['Tools your policy asks you about', 1], ['Installs that run code of the project itself', 1]]);
   const text = activityText(a, 7);
   assert.match(text, /^Day {9}Calls  Asked  Yes  No or no answer  Blocked\n2026-12-20 {6}2 {6}1 {4}1 {16}0 {8}1\n/m);
-  assert.match(text, /At most 5 of 9 calls \(55\.6%\) were false alarms/);
+  // The policy asks before every call of that tool: a yes to it says nothing about an alarm.
+  assert.equal(a.routine, 1);
+  assert.match(text, /At most 4 of 9 calls \(44\.4%\) were false alarms: .* Not counted: 1 you said yes to that/);
   assert.match(text, /Asked about, and you said yes\n/);
 });

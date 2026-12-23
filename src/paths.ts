@@ -86,6 +86,21 @@ export function protectPaths(paths: string[], penv: PathEnv): (value: string) =>
   };
 }
 
+const UNC = /^[\\/]{2}(?![?.][\\/][a-z]:)/i;
+/**
+ * Whether a path lies on another computer: \\host\share, //host/share, \\?\UNC\host\share. Windows connects there as soon as a program looks
+ * for the file, sends the user's login and waits, so Vantgate does not look: a command or a file somebody else wrote may name it.
+ * A share that we are started from, or that holds the home folder or the user's settings, is in use already. On other systems // is an ordinary path.
+ * shortcut: a link in the project that leads to another computer is not seen; git makes links on Windows only with core.symlinks.
+ */
+export function elsewhere(path: string, near?: string[], platform = process.platform): boolean {
+  if (platform !== 'win32') return false;
+  const full = win32.resolve(path);
+  if (!UNC.test(full) && !UNC.test(path)) return false;
+  const share = (p: string) => win32.parse(p.replace(/^\\\\\?\\UNC\\/i, '\\\\')).root.toLowerCase();
+  return !(near ?? [process.cwd(), homeDir(), process.env.APPDATA ?? '.']).some((n) => UNC.test(win32.resolve(n)) && share(win32.resolve(n)) === share(full));
+}
+
 export function* stringsIn(v: unknown): Generator<string> {
   if (typeof v === 'string') yield v;
   else if (Array.isArray(v)) for (const x of v) yield* stringsIn(x);

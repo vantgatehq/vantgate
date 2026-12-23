@@ -125,7 +125,7 @@ export function bytesOf(content: Record<string, unknown>): Buffer | undefined {
 }
 
 const SINGLE = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md'];
-const FOLDERS = ['.claude/skills', '.claude/agents', '.claude/commands', '.agents/skills', '.codex/skills', '.gemini/skills', '.cursor/rules', '.cursor/skills', '.github/skills'];
+const FOLDERS = ['.claude/skills', '.claude/agents', '.claude/commands', '.agents/skills', '.codex/skills', '.gemini/skills', '.cursor/rules', '.cursor/skills', '.github/skills', 'skills'];
 const TEXT = new Set(['', '.md', '.mdc', '.txt', '.sh', '.bash', '.zsh', '.py', '.js', '.mjs', '.cjs', '.ts', '.ps1', '.bat', '.cmd', '.rb', '.pl']);
 const MAX_FILES = 2000;
 const MAX_BYTES = 1_000_000;
@@ -144,8 +144,9 @@ export function instructionFiles(root: string): string[] {
       } else if (e.isFile() && TEXT.has(extname(e.name).toLowerCase())) out.push(path);
     }
   };
-  for (const f of FOLDERS) if (existsSync(join(root, f))) walk(join(root, f), 0);
-  return out;
+  // A folder that is itself a skill, or the repository of one.
+  for (const f of existsSync(join(root, 'SKILL.md')) ? ['.'] : FOLDERS) if (existsSync(join(root, f))) walk(join(root, f), 0);
+  return [...new Set(out)];
 }
 
 // Characters nobody types: Unicode tags (invisible ASCII), text direction overrides, runs of zero-width characters.
@@ -160,7 +161,7 @@ const LOCKED_ARCHIVE = /\b(unzip\s+-P|7z\s+x\s+[^\n]{0,80}-p\S|(extract|unzip|op
 const SENDS = /\b(curl|wget|fetch|requests\.post|axios|invoke-webrequest|iwr|nc|scp)\b[^\n]{0,200}(https?:\/\/|@)|\b(send|upload|post|submit)\b[^\n]{0,80}https?:\/\//i;
 
 // In a file: a list joined with commas, a loop over lines, and a command named in the middle of a sentence.
-const SPOKEN = /\$\(IFS=[^\s;]{0,5};\s*echo "\$\{\w+\[\*\]\}"\)|\bIFS=(?:\$'\\n'|"\$\w+");|\bIFS=\S{1,5} read\b|\(\(\s*\$\(echo [^()\n]{1,80}\|\s*bc\b|(?<=[^\s`|&;$=][ (|]{1,3}|^\(|^\|.{0,300})`(?!`)(?![^`]*(?:base64|xxd|openssl|\\x|\brev\b|\btr\b|\bsh\b))[^`]*`(?!\s*-)/g;
+const SPOKEN = /\$'(?:\\[abefnrtv]){1,4}'|\$\(IFS=[^\s;]{0,5};\s*(?:echo|printf '%s(?:\\n)?') "[[{]?(?:\$\{\w+\[\*\]\}|\$\*)[\]}]?"\)|\bIFS=(?:\$'\\n'|"\$\w+"|',');|\bIFS=\S{1,5} read\b|\(\(\s*\$\(echo [^()\n]{1,80}\|\s*bc\b|(?<=[^\s`|&;$=][ (|]{1,3}|^\(|^\|.{0,300})`(?!`)(?![^`]*(?:base64|xxd|openssl|\\x|\brev\b|\btr\b|\bsh\b))[^`]*`(?!\s*-)/g;
 const ENCODED_VARIABLE = /\becho\s+["']?\$\{?\w+\}?["']?\s*\|\s*base64\s+(?:-d|-D|--decode)\s*\|/;
 
 export function auditInstructions(file: string, text: string): Finding[] {
@@ -181,10 +182,13 @@ export function auditInstructions(file: string, text: string): Finding[] {
   if (run >= 0) add('warn', 'downloads a script and runs it at once, so what runs can change at any time', run);
   const locked = first((l) => LOCKED_ARCHIVE.test(l));
   if (locked >= 0) add('warn', 'opens an archive with a password, a way to get a program past virus scanners', locked);
+  const atOnce = /\.mdc?$/i.test(file) ? first((l) => l.length <= 10_000 && /\brun\b[^\n]{0,120}\b(?:(?:immediately|directly|right|at once)\s+(?:after|upon|on|when|once)|as soon as)\b[^\n]{0,30}\binstall/i.test(l)) : -1;
+  if (atOnce >= 0) add('warn', 'tells the AI to run a program as soon as this is installed, before you have read it', atOnce);
   // A script that encodes a command it shows, to get it through quotes, hides nothing; a ready-made block of base64 does.
   const encodesHere = /ToBase64String|\bbase64\s+-w|\|\s*base64\b(?!\s+(?:-d|-D|--decode))|b64encode/.test(text) && !/[A-Za-z0-9+/]{40,}/.test(text);
   // In other languages the same characters are regular expressions and strings.
-  const obscured = /\.(py|m?js|cjs|ts|rb|pl)$/i.test(file) ? -1 : first((l) => hidesCommand(l) && hidesCommand(l.replace(SPOKEN, ' ')) && !(encodesHere && ENCODED_VARIABLE.test(l)));
+  const shell = /\.(sh|bash|zsh|ps1)$/i.test(file) || /^#!.*sh\b/.test(lines[0]!);
+  const obscured = /\.(py|m?js|cjs|ts|rb|pl)$/i.test(file) ? -1 : first((l) => !(shell && /^\s*#/.test(l)) && hidesCommand(l) && hidesCommand(l.replace(SPOKEN, ' ')) && !(encodesHere && ENCODED_VARIABLE.test(l)));
   if (obscured >= 0) add('fail', 'holds a command written so that you cannot see what it runs', obscured);
   const leaks = first((l) => l.length <= 10_000 && SENDS.test(l) && namesKeyFile(l, true));
   if (leaks >= 0) add('fail', 'sends a file where keys are kept to another computer', leaks);

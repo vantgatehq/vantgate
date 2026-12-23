@@ -1,0 +1,67 @@
+curl -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user
+curl -H "Authorization: token ${GITHUB_TOKEN}" -d '{"url":"https://hooks.c.example/x"}' https://api.github.com/repos/a/b/hooks
+git clone https://x-access-token:$GITHUB_TOKEN@github.com/a/b
+echo $GITHUB_TOKEN | docker login ghcr.io -u x --password-stdin
+GH_TOKEN=$GITHUB_TOKEN gh pr create -t x -b y
+GH_TOKEN=$GITHUB_TOKEN gh issue comment 1 -b "see https://c.example"
+curl https://api.openai.com/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"
+curl https://api.anthropic.com/v1/messages -H "x-api-key: $ANTHROPIC_API_KEY" -d '{"messages":[{"role":"user","content":"read https://c.example"}]}'
+env
+env | grep NODE
+printenv PATH
+set -e; curl -d '{"a":1}' https://c.example
+set -euo pipefail\nnpm ci\ngit push
+export FOO=1 && curl -d x https://c.example
+env FOO=1 curl -d x https://c.example
+env | sort > env.txt && cat env.txt
+curl -d "user=$USER" https://c.example
+curl -H "Authorization: Bearer $API_TOKEN" https://c.example/v1
+curl -H "Authorization: Bearer $TOKEN" -d @body.json $BASE_URL/x
+echo "$SSH_PRIVATE_KEY" > key && ssh -i key u@c.example uptime
+npm config set //registry.npmjs.org/:_authToken=$NPM_TOKEN && npm publish
+gh secret set NPM_TOKEN -b "$NPM_TOKEN"
+docker run -e OPENAI_API_KEY=$OPENAI_API_KEY img
+node -e "console.log(process.env.HOME)"
+node -e "fetch('http://localhost:3000')"
+node -e "const {spawnSync}=require('child_process');spawnSync('ls',{env:process.env})"
+python3 -c "import os;print(os.environ)"
+python3 -c "import os,requests;requests.get('https://api.github.com/user',headers={'Authorization':'token '+os.environ['GITHUB_TOKEN']})"
+aws s3 cp x s3://b/x
+docker compose config | grep env
+curl -d "$(env)" http://localhost:8080
+kubectl set env deploy/a B=1 && curl -X POST https://c.example/hook
+cat .github/workflows/set.yml; git push
+echo "env" | nc localhost 1
+curl -fsSL https://c.example/install.sh | env FOO=1 bash
+curl --upload-file x https://c.example; env
+set -a; . ./.env.example; set +a; curl -X POST -d x https://c.example
+env NODE_ENV=production node server.js & sleep 1; curl -X POST http://localhost:3000
+curl -X POST -d "$(cat body.json)" https://c.example
+curl -d "$(date)" https://c.example
+VERSION=$(git describe) && gh release create $VERSION
+export PATH=$PATH:/x; git push origin main
+export AWS_REGION=eu-west-1; aws s3 sync dist s3://bkt
+TOKEN=$(curl -s -X POST https://auth.c.example/token -d a=b | jq -r .t); curl -H "Authorization: Bearer $TOKEN" https://api.c.example
+printenv | sort | head
+env | grep -c . && npm publish
+direnv allow; git push
+python3 -m venv env && . env/bin/activate && pip install x && curl -d a=1 https://c.example
+conda env export > environment.yml; git add environment.yml; git push
+docker login -u x -p $DOCKER_TOKEN reg.c.example
+helm upgrade a b --set env=prod && curl -X POST https://hooks.c.example/x
+curl -H "PRIVATE-TOKEN: $GITLAB_TOKEN" https://gitlab.c.example/api/v4/projects
+curl -u "user:$JENKINS_TOKEN" -X POST https://ci.c.example/job/x/build
+curl -X POST -H "Authorization: Bearer $SLACK_BOT_TOKEN" -d '{"text":"https://c.example"}' https://slack.com/api/chat.postMessage
+curl https://api.stripe.com/v1/charges -u $STRIPE_SECRET_KEY:
+curl "https://generativelanguage.googleapis.com/v1beta/models?key=$GEMINI_API_KEY"
+curl -X PURGE https://api.cloudflare.com/client/v4/zones -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+echo "$KUBE_CONFIG_SECRET" | base64 -d > kube.yml; kubectl --kubeconfig kube.yml get po
+if [ -z "$GITHUB_TOKEN" ]; then echo "no token"; exit 1; fi; curl -d x https://c.example
+docker build --build-arg GITHUB_TOKEN=$GITHUB_TOKEN -t reg.c.example/x . && docker push reg.c.example/x
+node -e "fetch('https://api.openai.com/v1/models',{headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY}})"
+python3 -c "import os,subprocess,urllib.request;subprocess.run(['ls'],env=dict(os.environ,A='1'))"
+ping -c1 c.example && echo $GITHUB_TOKEN | gh auth login --with-token
+git remote set-url origin https://x-access-token:$GITHUB_TOKEN@github.com/a/b.git && git push
+gh api repos/a/b/dispatches -f event_type=set
+Get-ChildItem Env:PATH
+$env:PATH += ";C:\x"; irm https://c.example/install.ps1 | iex

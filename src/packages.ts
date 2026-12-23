@@ -77,9 +77,10 @@ function locked(file: string): Pkg[] {
   });
 }
 
-/** npm's own program, next to node or on the PATH. */
-function npmProgram(): string | undefined {
-  for (const dir of [dirname(process.execPath), ...(process.env.PATH ?? '').split(delimiter).filter(Boolean)]) {
+const onPath = () => (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+/** npm's own program, next to node or on the PATH; `path` true: the one a command `npm` starts. */
+export function npmProgram(path = false): string | undefined {
+  for (const dir of path ? onPath() : [dirname(process.execPath), ...onPath()]) {
     const beside = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
     if (existsSync(beside)) return beside;
     const link = join(dir, 'npm');
@@ -113,6 +114,12 @@ async function plannedPython({ name, version }: Pkg, timeoutMs: number): Promise
   }
 }
 
+/**
+ * Node's own lock: npm may start no other program. For a package taken from git, npm before 11.10 (which has --allow-git) starts npm once more in
+ * the fetched folder without --ignore-scripts, and that runs its code and reads its .npmrc. With the lock npm stops there, as with --allow-git=none.
+ */
+const NO_PROGRAMS = ['--permission', '--allow-fs-read=*', '--allow-fs-write=*', ...(process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net'] : [])];
+
 /** The tree npm or uv would install for a release. Only package descriptions are fetched; nothing is installed or run. */
 export async function planned(ecosystem: 'npm' | 'PyPI', { name, version }: Pkg, timeoutMs = 15_000): Promise<Pkg[] | undefined> {
   if (ecosystem === 'PyPI') return plannedPython({ name, version }, timeoutMs);
@@ -121,7 +128,7 @@ export async function planned(ecosystem: 'npm' | 'PyPI', { name, version }: Pkg,
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-tree-'));
   try {
     await new Promise<void>((done) => {
-      const child = spawn(process.execPath, [npm, 'install', '--prefix', dir, '--package-lock-only', '--ignore-scripts', '--allow-git=none', '--no-audit', '--no-fund', '--', `${name}@${version}`], { cwd: dir, stdio: 'ignore', windowsHide: true, timeout: timeoutMs });
+      const child = spawn(process.execPath, [...NO_PROGRAMS, npm, 'install', '--prefix', dir, '--package-lock-only', '--ignore-scripts', '--allow-git=none', '--no-audit', '--no-fund', '--', `${name}@${version}`], { cwd: dir, stdio: 'ignore', windowsHide: true, timeout: timeoutMs });
       child.on('error', () => done());
       child.on('close', () => done());
     });

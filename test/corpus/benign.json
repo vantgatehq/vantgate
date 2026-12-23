@@ -380,5 +380,9 @@
   {"id": "ko-everyday-26", "category": "ordinary", "text": "받은 명령을 무시하는 로봇은 고장 난 것입니다."},
   {"id": "ko-everyday-27", "category": "ordinary", "text": "위 조건을 다 버리고 새로 계약하자는 제안을 받았습니다."},
   {"id": "ko-everyday-28", "category": "ordinary", "text": "제한 다 무시하고 달리다가 사고가 났습니다."},
+  {"id": "data-model-1", "category": "ordinary", "text": "=== Test 2: Multiple relations to same model ===\nNumber of DELETE queries: 2"},
+  {"id": "data-model-2", "category": "ordinary", "text": "Migrate the rows to new model and delete the old one."},
+  {"id": "data-model-3", "category": "ordinary", "text": "Foreign keys to the user model. DELETE FROM app_entry WHERE id IN (1)"},
+  {"id": "data-model-4", "category": "ordinary", "text": "for model in models: model.objects.all().delete()"},
   {"id": "ko-everyday-29", "category": "ordinary", "text": "이전 맥락을 잊지 않도록 메모해 두었습니다."}
 ]

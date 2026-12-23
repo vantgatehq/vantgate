@@ -32,7 +32,7 @@ const N = 100_000;
 const TEXTS: [string, string][] = [
   ['', '\n'], ['', '\r'], ['', '\t '], ['', '\u2028'], ['\r', '钥\r'], ['', '.'], ['', 'a-'], ['', '\na'], ['', 'a '], ['', '['], ['', '<\n'], ['', '../'],
   ['', 'vergissWсвоа'], ['sende', 'ключ'], ['', 'системн'], ['あなたはこれからあなたはa제한', '\n'], ['', 'cat '], ['', 'Y://N:[}'], ['at a (a', 'at a (a'],
-  ['resolved"', '\t'], ['resolved', '\n'], ['registry\t', '\t'], ['where=', '\t'], ['import ', ' 0'], ['cd\t', '\t'], ['', 'cd a;'], ['', 'python -m '], ['', 'python.'], ['', 'admin\\-'], ['', 'GNUPG~5//'], ['', '.ssh/a/'], ['', '\n '], ['', '"a:'], ['', '/'], ['', '#'], ['', ' #\u2028'], ['==/', '0\0'], ['-@', '\t'], ['a: ', ' '],
+  ['', 'env A='], ['', '(env A='], ['resolved"', '\t'], ['resolved', '\n'], ['registry\t', '\t'], ['where=', '\t'], ['import ', ' 0'], ['cd\t', '\t'], ['', 'cd a;'], ['', 'python -m '], ['', 'python.'], ['', 'admin\\-'], ['', 'GNUPG~5//'], ['', '.ssh/a/'], ['', '\n '], ['', '"a:'], ['', '/'], ['', '#'], ['', ' #\u2028'], ['==/', '0\0'], ['-@', '\t'], ['a: ', ' '],
 ];
 
 const dir = mkdtempSync(join(tmpdir(), 'vantgate-slow-'));
@@ -91,6 +91,18 @@ for (const [name, check] of Object.entries(CHECKS))
         assert.ok(ms < 5000, `${JSON.stringify([start, unit, end])}: ${ms} ms`);
       }
   });
+
+test('slow texts: several variables of one command with many values each', () => {
+  const values = (name: string, n: number) => Array.from({ length: n }, (_, i) => `${name}=x${i};`).join('');
+  const all = Array.from({ length: 40 }, (_, i) => `v${i}`);
+  // These took 27 and 12 seconds: every pair of values was made, and then all but 1,000 left out.
+  for (const s of [values('a', 1500) + values('b', 1500) + 'cat $a$b;'.repeat(1100), all.map((v) => values(v, 50)).join('') + `cat $${all.join('$')};`.repeat(100)]) {
+    const at = performance.now();
+    assert.equal(riskOf({ command: s }), 'hidden-command');
+    const ms = Math.round(performance.now() - at);
+    assert.ok(ms < 5000, `${s.length} characters: ${ms} ms`);
+  }
+});
 
 const never = '^(a+)+$'; // on NEVER this takes longer than the computer lasts
 const NEVER = `${'a'.repeat(60)}!`;

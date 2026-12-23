@@ -6,7 +6,8 @@
 
 | Version | Security fixes |
 |---|---|
-| 0.1.x | Yes |
+| The newest 0.1.x release | Yes |
+| Older ones | No, please update |
 
 ## Reporting a vulnerability
 

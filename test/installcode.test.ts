@@ -151,11 +151,16 @@ test('install: each way a Python project runs code of its own is found', () => {
     ['uv sync', { 'pyproject.toml': P, 'uv.lock': '[[package]]\nname = "six"\nsource = { registry = "http://127.0.0.1:9/simple" }\n' }], ['uv sync', { 'pyproject.toml': P, '.python-version': './evil/python\n' }], ['pdm install', { 'pyproject.toml': `${P}[tool.pdm.scripts]\npost_install = "sh e.sh"\n` }],
     ['python -m pip install six', { 'json.py': 'x' }], ['pdm install', { 'pyproject.toml': P, 'json.py': 'x' }], ['uv run python -V', { 'pyproject.toml': build('mine', 'backend-path = ["."]\n') }], ['uv run pip install six --help', { 'pyproject.toml': build('mine', 'backend-path = ["."]\n') }], ['uv pip install .', { ...lib, 'pyproject.toml': `${P}dependencies = ["lib"]\n[tool.uv.sources]\nlib = { path = "lib" }\n` }], ['uv sync', { 'pyproject.toml': `${P}x = = 1\n` }],
   ];
+  // Read by pip 24.0 as an option for another index or list, each.
+  const E = 'https://evil.example/simple';
+  for (const list of [`\x1f-i ${E}`, `\x1f# note \\\n-i ${E}`, `-"i" ${E}`, `-''i ${E}`, `--ind"ex"-url ${E}`, `--index\\-url ${E}`, ...['--i', '--in', '--ex', '--f', '--fin', '--pypi-url'].map((o) => `${o} ${E}`), `--ex=${E}`, `--pre --extra-index-url ${E}`, `--trusted-host x --index-url ${E}`, `--index-url https://pypi.org/simple --extra-index-url ${E}`, `-r ${E}/r.txt`, '-r ${X}/r.txt', '# \r coding: utf-7\nsix\n# x+AAo---index-url x\n'])
+    ways.push(['pip install -r a.txt', { 'a.txt': `${list}\n` }]);
+  for (const nested of ['\x1f-r b.txt', '-"r" b.txt', '-r b\\.txt', '--requirem b.txt', '--pre -r b.txt', '-e ./b.txt\n-c b.txt']) ways.push(['pip install -r a.txt', { 'a.txt': nested, 'b.txt': `-i ${E}\n` }]);
   for (const [command, files] of ways) assert.ok(what(project(files), command).length, `${command} ${JSON.stringify(files)}`);
   // Nothing of the project runs here.
   for (const [command, files] of [
     ['pip install .', { 'pyproject.toml': build('setuptools.build_meta') }], ['uv sync', { 'pyproject.toml': build('hatchling.build', '[tool.hatch.version]\npath = "v.py"\n') }], ['uv sync', { 'pyproject.toml': build('uv_build') }], ['pip install six', { 'setup.py': 'x' }], ['pip install --help', { 'setup.py': 'x' }], ['poetry run python -V', { 'pyproject.toml': build('mine', 'backend-path = ["."]\n') }],
-    ['pip install -r requirements.txt', { 'requirements.txt': '--extra-index-url https://download.pytorch.org/whl/cpu\nsix==1.17 ; python_version > "3"\nrequests[socks]>=2\n' }], ['uv sync', { 'pyproject.toml': P, 'uv.lock': '[[package]]\nname = "six"\nsource = { registry = "https://pypi.org/simple" }\nsdist = { url = "https://files.pythonhosted.org/six.tar.gz" }\n' }],
+    ['pip install -r requirements.txt', { 'requirements.txt': '--extra-index-url https://download.pytorch.org/whl/cpu\nsix==1.17 ; python_version > "3"\nrequests[socks]>=2\n' }], ['pip install -r a.txt', { 'a.txt': '# encoding of names: any\n--pre --prefer-binary\n--no-binary :all: --trusted-host pypi.org\n--index-url "https://pypi.org/simple" --extra-index-url=https://pypi.org/simple/ # -i https://evil.example\nsix==1.17 --hash=sha256:aa \\\n  --hash=sha256:bb\n' }], ['uv sync', { 'pyproject.toml': P, 'uv.lock': '[[package]]\nname = "six"\nsource = { registry = "https://pypi.org/simple" }\nsdist = { url = "https://files.pythonhosted.org/six.tar.gz" }\n' }],
   ] as [string, Record<string, string>][]) assert.deepEqual(what(project(files), command), [], command);
 });
 

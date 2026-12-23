@@ -7,8 +7,8 @@ description: Check that the MCP servers behind Vantgate start and are protected,
 Run these and report what they say. They only read; `doctor` starts each server once to look at its tools.
 
 ```
-npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.16 doctor
-npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.16 activity
+node "${CLAUDE_PLUGIN_ROOT}/run.mjs" doctor
+node "${CLAUDE_PLUGIN_ROOT}/run.mjs" activity
 vantgate --version
 ```
 

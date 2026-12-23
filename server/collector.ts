@@ -1,8 +1,45 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { scrubMessage } from '../src/bugs.ts';
-import { MAX_PAYLOAD_BYTES, validatePayload } from '../src/bugshare.ts';
+import { MAX_BUGS_PER_PAYLOAD, type Payload, type SharedBug } from '../src/bugshare.ts';
 import { parseStrict } from '../src/json.ts';
+
+const MAX_PAYLOAD_BYTES = 32 * 1024;
+
+const LIMITS: Record<string, [RegExp, number]> = {
+  fingerprint: [/^[0-9a-f]{16}$/, 16],
+  version: [/^[0-9A-Za-z.+-]+$/, 32],
+  kind: [/^[A-Za-z_$][\w$]*$/, 64],
+  where: [/^[\w.-]+$/, 64],
+  node: [/^[0-9A-Za-z.+-]+$/, 32],
+  os: [/^[\w .+-]+$/, 96],
+  first_seen: [/^\d{4}-\d\d-\d\dT[\d:.]+Z$/, 32],
+  last_seen: [/^\d{4}-\d\d-\d\dT[\d:.]+Z$/, 32],
+};
+
+/** Checks a payload strictly. Returns the payload, or a short reason it was refused. */
+export function validatePayload(body: unknown): Payload | string {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be an object';
+  const { install, bugs, ...extra } = body as Record<string, unknown>;
+  if (Object.keys(extra).length) return 'unknown fields';
+  if (typeof install !== 'string' || !/^[0-9a-f-]{36}$/.test(install)) return 'bad install id';
+  if (!Array.isArray(bugs) || bugs.length === 0 || bugs.length > MAX_BUGS_PER_PAYLOAD) return `bugs must be 1-${MAX_BUGS_PER_PAYLOAD} items`;
+  const keys = ['fingerprint', 'version', 'kind', 'where', 'method', 'message', 'stack', 'node', 'os', 'count', 'first_seen', 'last_seen'];
+  for (const b of bugs) {
+    if (typeof b !== 'object' || b === null || Array.isArray(b)) return 'bug must be an object';
+    const bug = b as Record<string, unknown>;
+    if (Object.keys(bug).some((k) => !keys.includes(k)) || keys.some((k) => !(k in bug))) return 'bug fields do not match';
+    for (const [field, [re, max]] of Object.entries(LIMITS)) {
+      const v = bug[field];
+      if (typeof v !== 'string' || v.length > max || !re.test(v)) return `bad ${field}`;
+    }
+    if (bug.method !== null && (typeof bug.method !== 'string' || !/^[\w/]{1,64}$/.test(bug.method))) return 'bad method';
+    if (typeof bug.message !== 'string' || bug.message.length > 300) return 'bad message';
+    if (typeof bug.stack !== 'string' || bug.stack.length > 1200) return 'bad stack';
+    if (!Number.isInteger(bug.count) || (bug.count as number) < 1 || (bug.count as number) > 1_000_000) return 'bad count';
+  }
+  return { install, bugs: bugs as SharedBug[] };
+}
 
 /**
  * The bug collector: receives what installs with `vantgate bugs share on` send, and keeps one

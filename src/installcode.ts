@@ -3,12 +3,12 @@
 // project, and again when what runs has changed. Packages from the public registry are not listed here (see invented.ts).
 // The same for pip, uv, poetry, pdm and pipenv is in installpython.ts.
 
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { installsIn, type Install, type InstallCode } from './invented.ts';
 import { pythonCode } from './installpython.ts';
-import { allNames, fileAt, fromDisk, MANIFESTS, npmParts, upward, yamlTop } from './listed.ts';
+import { allNames, fileAt, fromDisk, MANIFESTS, notRead, npmParts, opening, upward, yamlTop } from './listed.ts';
 import { homeDir } from './paths.ts';
 import { LIMIT_MS, within } from './within.ts';
 
@@ -145,9 +145,12 @@ function found({ tool, quiet, names, args, asModule }: Install, base: string): I
 /** Files made to break the reading, or to make it slow, must not stop the question: then it is asked every time. */
 export function installCode(args: unknown, cwd: string | undefined): InstallCode | undefined {
   try {
-    return within(LIMIT_MS, () => codeOf(args, cwd));
+    const [code, far] = opening(() => within(LIMIT_MS, () => codeOf(args, cwd)));
+    if (!far.length) return code;
+    const more = notRead(far);
+    return code ? { key: createHash('sha256').update(code.key + more.key).digest('hex'), what: [...more.what, ...code.what] } : more;
   } catch {
-    return { key: randomUUID(), what: ['files that Vantgate could not read'] };
+    return notRead([]);
   }
 }
 

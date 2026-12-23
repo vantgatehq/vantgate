@@ -106,6 +106,25 @@ test('audit: several programs write one log and are killed at any moment', { tim
   assert.deepEqual(acked.filter((t) => !written.has(t)), []);
 });
 
+test('audit: a lock let go between two looks is not taken from whoever has it next', async () => {
+  const { file } = make(1);
+  const lock = `${file}.lock`;
+  writeFileSync(lock, `${hostname()} ${process.pid}`);
+  // A program that has run for a minute, for which the lock is gone at the first look and held by another at the next.
+  const code = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+    const [stat, now] = [fs.statSync, performance.now.bind(performance)]; let looks = 0;
+    fs.statSync = (p, o) => (String(p).endsWith('.lock') && !looks++ ? undefined : stat(p, o)); syncBuiltinESMExports(); performance.now = () => now() + 60_000;
+    const { openAudit } = await import(${JSON.stringify(new URL('../src/audit.ts', import.meta.url).href)});
+    process.stdout.write('looking'); openAudit(${JSON.stringify(file)})({ event: 'call', tool: 'late' });`;
+  const p = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await once(p.stdout, 'data');
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(existsSync(lock), true, 'the lock of a running program was removed');
+  rmSync(lock);
+  assert.deepEqual(await once(p, 'close'), [0, null]);
+  assert.match(readAudit(file), /"late"/);
+});
+
 test('audit: of programs that find the lock of a dead one, only one goes on', { timeout: 60_000 }, async () => {
   const lock = JSON.stringify(join(mkdtempSync(join(tmpdir(), 'vantgate-lock-')), 'x.lock'));
   const dead = JSON.stringify(`${hostname()} ${spawnSync(process.execPath, ['-e', '']).pid}`);

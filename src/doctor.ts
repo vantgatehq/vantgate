@@ -14,6 +14,7 @@ import { openFolder } from './winacl.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { loginIsEncrypted, openTokens } from './oauth.ts';
 import { learningNotice } from './learn.ts';
+import { rootProblem } from './held.ts';
 import { childEnv, closedMode, foreignState, launch, loadSecrets, locationProblems, proxyHint, type Setup, stopTree } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
@@ -63,6 +64,8 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   if (!problems.length) say('ok', 'policy and state are outside the project and outside the folders given to the server');
   const foreign = foreignState(s.dir);
   if (foreign) say('fail', foreign);
+  const link = rootProblem(s.dir);
+  if (link) say('fail', link);
   const open = process.platform === 'win32' && existsSync(s.dir) ? openFolder(s.dir) : undefined;
   if (open) say('warn', open);
   const mode = closedMode(s.dir);
@@ -130,7 +133,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
     const fetched = fetchedCode([s.command, ...s.commandArgs]);
     if (fetched) say('warn', `the server command runs ${fetched}; the malware list and the version checks cannot cover it`);
     let malicious = false;
-    const local = localCode([s.command, ...s.commandArgs], s.penv.cwd);
+    const local = localCode([s.command, ...s.commandArgs], s.penv.cwd, true);
     if (local?.signs.length) {
       malicious = !box && policy?.server.malwareCheck !== false;
       say(malicious ? 'fail' : 'warn', `the server's code in ${local.folder} looks like a malware loader (${loaderSigns(local)})${malicious ? '; it was not started' : ''}`);
@@ -144,7 +147,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
       if (!p.malware.length && !p.unknown && p.dependencies === undefined) say('info', `no list of what ${p.what} depends on was found, so only the package itself was checked`);
       if (p.newHours !== undefined) say('warn', `${p.what} was published ${p.newHours} hours ago; hijacked releases are usually found within days`);
     }
-    if (policy && !malicious) await probe(s, policy, say);
+    if (policy && !malicious && !link) await probe(s, policy, say); // it makes the home of a server in the sandbox
   }
   return failed ? 1 : 0;
 }

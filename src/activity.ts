@@ -38,6 +38,8 @@ export interface Activity {
   flagged: number;
   /** Questions put to the user, and how they were answered. */
   asked: { allowed: number; denied: number; notPossible: number };
+  /** Of the questions with a yes: those asked before every such call, whatever is in it. They are no alarms. */
+  routine: number;
   /** Secrets and personal data cut out of answers. */
   masked: number;
   /** Tools left out of the list the AI sees, because the policy blocks them. */
@@ -59,7 +61,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['call', /read untrusted content/, 'Sending data out after reading content from strangers', 'Check what the AI tried to send. Restart the MCP client for a clean session.'],
   ['call', /vantgate's own files/, "Attempts to reach Vantgate's own files", 'Not something ordinary work does: look at what the AI had just read.'],
   ['call', /decoy key/, 'Calls that carried a decoy key from the sandbox', 'Something is collecting keys: stop the server and look at what the AI had just read.'],
-  ['call', /registry does not know|less than 30 days/, 'Installs of packages that do not exist or are very new', 'AI tools make up package names. Check the name on npmjs.com or pypi.org before installing it yourself.'],
+  ['call', /registry does not know|less than 30 days|release that came out less than a day/, 'Installs of packages that do not exist or are very new', 'AI tools make up package names. Check the name on npmjs.com or pypi.org before installing it yourself.'],
   ['call', /project itself/, 'Installs that run code of the project itself', 'An install in a folder from somebody else runs what its package.json says, with your rights. Look at the scripts there before you allow it, or install with --ignore-scripts.'],
   ['call', /could not be looked up/, 'Installs that could not be checked', 'The package registry did not answer. Check the network, or set server.packageCheck: false in the policy if this computer never reaches it.'],
   ['call', /starts with "-"/, 'Arguments that a command line would take as an option', 'If the tool needs it, set options: true for that argument in the policy.'],
@@ -103,11 +105,14 @@ export const KINDS: [string, RegExp, string, string][] = [
 /** Every group title, for the translations of the report. */
 export const TITLES = [...new Set(KINDS.map((k) => k[2]))];
 
+// The policy or the server's own mark asks before every call of the tool; the last is what a policy with `confirm` writes, no reason.
+const ROUTINE = /tool can change things|^$/;
+
 // Signs of an attack come first, however rare.
 const SEVERE = /hidden instructions|Malicious|own files|look like an attack|looks like malware|Sending data out|copy another/;
 
 export function summarize(auditText: string, since: number): Activity {
-  const out: Activity = { calls: 0, flagged: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, masked: 0, hidden: 0, groups: [], allowed: [], days: [] };
+  const out: Activity = { calls: 0, flagged: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, routine: 0, masked: 0, hidden: 0, groups: [], allowed: [], days: [] };
   const hidden = new Set<unknown>();
   const asks = new Map<string, { reason: string; day: Day }>();
   const days = new Map<string, Day>();
@@ -160,6 +165,7 @@ export function summarize(auditText: string, since: number): Activity {
       if (e.decision === 'allow') {
         out.asked.allowed++;
         (ask?.day ?? today).yes++;
+        if (ask && ROUTINE.test(ask.reason)) out.routine++;
         if (e.via !== 'hook') saidYes.set(about, at);
         put(allowed, e as Entry & { ts: string }, ask?.reason ? 'call' : 'confirm', ask?.reason ?? '', false);
       }
@@ -197,12 +203,12 @@ export const nameList = (names: Group['names'], more = (n: number) => ` and ${n}
   return names.length > 5 ? `${shown}${more(names.length - 5)}` : shown;
 };
 
-/** The days as a table, and the most that can have been false alarms: every block and every question that got a yes. */
+/** The days as a table, and the most that can have been false alarms: every block and every question that got a yes, but not the routine ones. */
 export function dayTable(a: Activity, words: Record<string, string>, width = (s: string) => s.length): { table: string[]; share: string } {
   const rows = [words['a.days']!.split('|'), ...a.days.map((d) => [d.day, ...[d.calls, d.asked, d.yes, Math.max(0, d.asked - d.yes), d.blocked].map(String)])];
   const wide = rows[0]!.map((_, i) => Math.max(...rows.map((r) => width(r[i]!))));
-  const n = a.days.reduce((s, d) => s + d.blocked + d.yes, 0);
-  const share = words['a.share']!.replace('{n}', String(n)).replace('{calls}', String(a.calls)).replace('{share}', ((100 * n) / a.calls).toFixed(1));
+  const n = a.days.reduce((s, d) => s + d.blocked + d.yes, 0) - a.routine;
+  const share = words['a.share']!.replace('{n}', String(n)).replace('{calls}', String(a.calls)).replace('{share}', ((100 * n) / a.calls).toFixed(1)) + (a.routine ? ` ${words['a.routine']!.replace('{n}', String(a.routine))}` : '');
   return { table: rows.map((r) => r.map((c, i) => (i ? ' '.repeat(wide[i]! - width(c)) + c : c + ' '.repeat(wide[i]! - width(c)))).join('  ')), share: a.calls ? share : '' };
 }
 

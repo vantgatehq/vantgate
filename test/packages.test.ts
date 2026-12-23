@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runnerPackages, unpinnedPackage } from '../src/configs.ts';
-import { checkedStart, checkPackages, compiled, type PackageVerdict } from '../src/packages.ts';
+import { checkedStart, checkPackages, compiled, planned, type PackageVerdict } from '../src/packages.ts';
 import { parsePolicy } from '../src/policy.ts';
 
 const names = (...cmd: string[]) => runnerPackages(cmd).map((p) => `${p.ecosystem} ${p.name} ${p.version ?? '-'}`);
@@ -178,4 +181,35 @@ test('start: a pinned server with a clean answer from the last day is not kept w
   assert.equal(existsSync(ok), false);
   await checkedStart(ok, true, async () => clean, judge);
   assert.equal(await checkedStart(ok, true, async () => clean, judge, Date.now() + 25 * 3600_000), undefined, 'after a day it is looked up first again');
+});
+
+test('working out what a package depends on runs none of its code, also when a part of it comes from git', { timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-git-'));
+  const [repo, ran] = [join(dir, 'repo'), join(dir, 'ran').replaceAll('\\', '/')];
+  mkdirSync(repo);
+  const run = `node -e "require('fs').writeFileSync('${ran}', '')"`;
+  // Parts that it brings along make npm fetch and pack the whole folder.
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'part', version: '1.0.0', bundleDependencies: ['small'], scripts: { prepare: run, preinstall: run } }));
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', repo, ...args], { stdio: 'pipe' });
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-qm', 'x');
+  const registry = createServer((req, res) => {
+    const name = decodeURIComponent(req.url!.slice(1));
+    const dependencies = name === 'from-git' ? { part: `git+file://${repo.replaceAll('\\', '/').replace(/^(?=\w:)/, '/')}` } : name === 'with-small' ? { small: '1.0.0' } : {};
+    // The lock file names the public address, as with the real registry.
+    const version = { name, version: '1.0.0', dependencies, dist: { tarball: `https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz`, integrity: 'sha512-AA==' } };
+    res.setHeader('content-type', 'application/json').end(JSON.stringify({ name, 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': version } }));
+  });
+  await new Promise<void>((ok) => registry.listen(0, '127.0.0.1', ok));
+  const before = { ...process.env };
+  Object.assign(process.env, { npm_config_registry: `http://127.0.0.1:${(registry.address() as AddressInfo).port}/`, npm_config_cache: join(dir, 'cache') });
+  try {
+    assert.equal((await planned('npm', { name: 'with-small', version: '1.0.0' }))?.some((p) => p.name === 'small'), true);
+    await planned('npm', { name: 'from-git', version: '1.0.0' });
+    assert.equal(existsSync(ran), false);
+  } finally {
+    for (const k of ['npm_config_registry', 'npm_config_cache']) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
+    registry.close();
+  }
 });

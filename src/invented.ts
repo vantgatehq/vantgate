@@ -1,11 +1,12 @@
 // Packages an AI tool may have made up (slopsquatting): a call whose arguments install an npm or PyPI package is
 // checked against the registry first. A name the registry does not know is refused; one first published less than
-// 30 days ago is asked about. The proxy looks the names up before the gate sees the call, so the gate stays free of I/O.
+// 30 days ago is asked about, and so is a release that came out less than a day ago (young.ts). The proxy looks the names up before the gate sees the call, so the gate stays free of I/O.
 
 import { runnerPackages } from './configs.ts';
+import { allows, type Known, type Release, settingsOf, youngRelease } from './young.ts';
 
 export type Ecosystem = 'npm' | 'PyPI' | 'crates.io';
-export type Fact = 'missing' | 'new' | 'ok' | 'unknown';
+export type Fact = 'missing' | 'new' | 'young' | 'ok' | 'unknown';
 export interface Wanted {
   ecosystem: Ecosystem;
   name: string;
@@ -13,6 +14,16 @@ export interface Wanted {
   dir?: string[];
   /** npx name, bunx name: runs what is installed under that name in the project, and fetches only what is not. */
   local?: true;
+  /** For a name in the command itself: what stands after it (a version, a range, a tag or nothing), the tool, and the command. */
+  spec?: string;
+  tool?: string;
+  line?: string;
+  /** Brings a package that is there already up to date: only how old the release is counts. Without a spec, what package.json says decides. */
+  update?: true;
+  /** The tool itself leaves young releases out. */
+  waits?: true;
+  /** The young release that would be installed; filled in with the fact 'young'. */
+  release?: Release;
 }
 
 const NPM_NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
@@ -26,6 +37,7 @@ const CWD_KEY = /^(cwd|workdir|working_?dir(ectory)?)$/i;
 // Tools that install or run a package, under each name they go by. One is looked for anywhere in a simple command
 // (sudo -u x npm, timeout 60 pip, docker exec app yarn), except after a tool that only shows or searches its words.
 const TOOL = /^(npm|npx|pnpm|pnpx|yarn|bunx?|pip|uvx?|pipx|poetry|pdm|pipenv|rye|cargo|deno|python)$/;
+const UPDATES: Record<string, RegExp> = { npm: /^u([pd]\w*)?$/i, pnpm: /^(up|update|upgrade)$/, yarn: /^(up|upgrade)$/, bun: /^update$/ };
 const TEXT = /^(echo|printf|cat|[ef]?grep|rg|ag|findstr|sed|awk|git|gh|man|which|type|alias)$/;
 const THROUGH = /^(poetry|pdm|pipenv|rye|uv)$/;
 const ELSEWHERE = /^(docker(-compose)?|podman|kubectl|ssh)$/;
@@ -33,10 +45,14 @@ const ELSEWHERE = /^(docker(-compose)?|podman|kubectl|ssh)$/;
 const ADDS: Record<string, RegExp> = { npm: /^(i|in|ins(t(al{0,2})?)?|isnt(al{0,2})?|install-?t(est?)?|add?|it)$/i, pnpm: /^(i|it|install(-test)?|add)$/, yarn: /^add$/, bun: /^(a|i|add|install)$/, pip: /^(install|download|wheel|lock)$/, uv: /^(add|install)$/, pipx: /^(install|inject)$/, poetry: /^add$/, pdm: /^add$/, pipenv: /^install$/, rye: /^(add|install)$/, cargo: /^(add|install|binstall)$/ };
 /** Words that may stand between the tool and what it does: yarn workspace web add, uv pip install, cargo +nightly add. */
 const BETWEEN = /^(global|workspace|workspaces|foreach|pip|tool|self|plugin|recursive|multi|m|runpip|\+.*)$/;
-const NPM_VALUE = /^(-w|-C|-F|--(workspace|prefix|registry|tag|omit|include|loglevel|filter|dir|cwd|cache|userconfig|install-strategy))$/;
+const NPM_VALUE = /^(-w|-C|-F|--(workspace|prefix|registry|tag|omit|include|loglevel|filter|dir|cwd|cache|userconfig|install-strategy|before|min-release-age|minimum-release-age))$/;
 const CARGO_VALUE = /^(-[FjpZ]|--(features|version|vers|root|rename|target|target-dir|profile|package|manifest-path|jobs|bin|example|config|color))$/;
-const PY_VALUE = /^(-[ceitpGE]|-[a-zA-Z]*r|--(requirements?|constraints?|editable|target|prefix|root|python|python-version|platform|abi|implementation|only-binary|no-binary|progress-bar|timeout|retries|proxy|trusted-host|cache-dir|log|find-links|group|extras?|optional|source|script|project|directory|package|tag|branch|rev|index-strategy|suffix))$/;
+const PY_VALUE = /^(-[ceitpGE]|-[a-zA-Z]*r|--(requirements?|constraints?|editable|target|prefix|root|python|python-version|platform|abi|implementation|only-binary|no-binary|progress-bar|timeout|retries|proxy|trusted-host|cache-dir|log|find-links|group|extras?|optional|source|script|project|directory|package|tag|branch|rev|index-strategy|suffix|uploaded-prior-to|exclude-newer(-package)?))$/;
 const OTHER_REGISTRY = /(^|\s)((--registry|--index-url|--extra-index-url|--index|--default-index)(\s|=)|-i[\s=]*["']?(\w+:\/\/|\$))/;
+
+/** The public registries under their own address say nothing new. */
+const PUBLIC_REGISTRY = /(?<!\S)(?:--registry|--(?:extra-)?index-url|--index|--default-index|-i)[\s=]{1,9}["']?https:\/\/(?:registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org\/simple)\/?["']?(?!\S)/g;
+const NPM_FILE = /^(?:[^:]+@)?https:\/\/registry\.(?:npmjs\.org|yarnpkg\.com)\/((?:@[\w.-]+(?:\/|%2f))?[\w.-]+)\/-\/[\w.-]+?-(\d+\.\d+\.\d+[\w.+-]*)\.tgz$/i;
 
 /** A file of package names that a command installs from, and the folder the command had changed to. */
 interface List {
@@ -156,27 +172,48 @@ const HEREDOC = /(?<![^\n])([^\n]*?)<<-?\s*(['"]?)([A-Za-z_]\w*)\b\2([^\n]*)\n([
 /** What one simple command (no pipes, no ;) installs or runs from a registry. */
 function namesIn(command: string): Wanted[] {
   const words = wordsOf(command);
+  // uv run --with x python y
+  const outer = /\buv\b/.test(command) && command.includes(' --with') ? wordsOf(command, true, true) : words;
+  return [...(outer[0] === 'uv' && words[0] !== 'uv' ? namesOf(command, outer) : []), ...namesOf(command, words)];
+}
+function namesOf(command: string, words: string[]): Wanted[] {
   const kind = words[0] ?? '';
   if (/^(npx|npm|pnpm|pnpx|yarn|bunx?|uvx?|pipx|deno)$/.test(kind)) {
     // npx -p a b and npx a@1 may fetch a also when it is installed.
     const local = (spec: string, name: string) => (/^(npx|npm|bunx)$/.test(kind) || (kind === 'bun' && words[1] === 'x')) && spec === name && !words.slice(0, words.indexOf(spec)).some((w) => /^(-p|--package)/.test(w));
-    const fetched = runnerPackages(words).flatMap((p) => (p.ecosystem === 'image' ? [] : [{ ecosystem: p.ecosystem, name: p.name, ...(local(p.spec, p.name) && { local: true as const }) }]));
+    const fetched = runnerPackages(words).flatMap((p) => (p.ecosystem === 'image' ? [] : [{ ecosystem: p.ecosystem, name: p.name, spec: p.ecosystem === 'npm' ? (p.version ?? '') : p.spec.replace(/^[\w.-]+\s*(?:\[[^\]]*\])?\s*@?|;.*$/g, ''), tool: settingsOf(kind), line: command, ...(local(p.spec, p.name) && { local: true as const }) }]));
     if (fetched.length) return fetched;
   }
   // npm pkg set dependencies.x=1 writes a name into package.json for the next install.
   if (kind === 'npm' && words[1] === 'pkg') return words.flatMap((w) => /^\w*[dD]ependencies\.([^=]+)=/.exec(w)?.[1] ?? []).map((name) => ({ ecosystem: 'npm', name }));
   // cargo add x --git ...: not from the registry.
   if (!Object.hasOwn(ADDS, kind) || (kind === 'cargo' && words.some((w) => /^--(git|path)(=|$)/.test(w)))) return [];
-  const at = words.findIndex((w, i) => i > 0 && ADDS[kind]!.test(w));
+  const at = words.findIndex((w, i) => i > 0 && (ADDS[kind]!.test(w) || UPDATES[kind]?.test(w)));
   // npm run add x installs nothing: only options, their values and BETWEEN may come first.
   if (at < 0 || words.slice(1, at).some((w, i) => !/^-/.test(w) && !/^-/.test(words[i]!) && !BETWEEN.test(w) && !/^(workspace|runpip)$/.test(words[i]!))) return [];
   const ecosystem = kind === 'cargo' ? 'crates.io' : /^(npm|pnpm|yarn|bun)$/.test(kind) ? 'npm' : 'PyPI';
   const value = ecosystem === 'npm' ? NPM_VALUE : ecosystem === 'PyPI' ? PY_VALUE : CARGO_VALUE;
   const names: Wanted[] = [];
+  const update = !ADDS[kind]!.test(words[at]!);
+  const option = (name: RegExp) => {
+    const i = words.findIndex((w) => name.test(w));
+    return i < 0 ? undefined : words[i]!.includes('=') ? words[i]!.slice(words[i]!.indexOf('=') + 1) : words[i + 1];
+  };
+  // What a name without a version stands for: npm --tag next, cargo install --version 1.2.3, yarn up.
+  const plain = (ecosystem === 'npm' ? option(/^--tag(=|$)/) : ecosystem === 'crates.io' ? option(/^--vers(ion)?(=|$)/) : undefined) ?? (update && ((kind === 'yarn' && words[at] === 'up') || words.some((w) => /^(--latest|-L|-g|--global)$/.test(w))) ? 'latest' : '');
+  const pre = ecosystem === 'PyPI' && (words.includes('--pre') || option(/^--prerelease(=|$)/) === 'allow');
   for (let i = at + 1; i < words.length; i++) {
     const w = words[i]!;
     if (value.test(w) && !(kind === 'pnpm' && w === '-w')) i++;
-    else if (!w.startsWith('-')) names.push({ ecosystem, name: ecosystem === 'npm' ? w.replace(/^(.+@)?npm:/, '').replace(/(?<=.)@[^/]*$/, '').replace(/[<>].*$/, '') : w.replace(/[[@=<>!~; ].*$/, '') });
+    else if (!w.startsWith('-')) {
+      const whole = ecosystem === 'npm' ? w.replace(/^(.+@)?npm:/, '').replace(NPM_FILE, (_, n: string, v: string) => `${n.replace(/%2f/i, '/')}@${v}`) : w;
+      const name = ecosystem === 'npm' ? whole.replace(/(?<=.)@[^/]*$/, '').replace(/[<>].*$/, '') : w.replace(/[[@=<>!~; ].*$/, '');
+      let spec = whole.slice(name.length).replace(/^\[[^\]]*\]/, '').replace(/^@|;.*$|\\$/g, '').trim() || plain;
+      // For `cargo add` 1.2.0 is each 1.x from there on.
+      if (kind === 'cargo' && words[at] === 'add' && /^\d/.test(spec)) spec = `^${spec}`;
+      if (pre && !/^==/.test(spec)) spec = `${spec && `${spec},`}>=0a0`;
+      names.push({ ecosystem, name, spec, tool: settingsOf(kind), line: command, ...(update && { update: true as const }) });
+    }
   }
   return words[at] === 'inject' ? names.slice(1) : names; // pipx inject app x: app is there already
 }
@@ -219,15 +256,17 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
     if (shell.length < 20_000) shell = shell.replace(/\bfor\s+(\w+)\s+in\s+([^\s;][^;\n]*)([;\n][\s\S]{0,2000}?)\bdone\b/g, (_, name: string, list: string, body: string) => body.replace(new RegExp(`\\$\\{?${name}\\b\\}?`, 'g'), () => (list.slice(0, 1000))));
     shell = shell.replace(/\becho\s+([^|;&\n]{1,500})\|\s*xargs\s+([^|;&\n]{1,500})/g, '$2 $1').replace(/\b(?:echo|printf)\s+("[^"]*"|'[^']*')\s*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/g, 'eval $1');
     // Continued lines are one; where output goes and what a comment says is not a package.
-    const plain = shell.replace(/[\\`]\r?\n/g, ' ').replace(/(^|\s)#[^\n]*/g, '$1').replace(/(^|\s)(?:\d?>&\d|&?\d?>>?\s*[^\s;|&]+|<\s*[^\s;|&<>()]+)/g, '$1 ');
-    for (const part of plain.match(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g) ?? []) {
+    const plain = shell.replace(/[\\`]\r?\n/g, ' ').replace(/(^|\s)#[^\n]*/g, '$1').replace(/(?<=\s)("[^"\n]*"|'[^'\n]*')(?=\s|$)|(^|\s)(?:\d?>&\d|&?\d?>>?\s*[^\s;|&]+|<\s*[^\s;|&<>()]+)/g, (_, quoted?: string, before = '') => quoted ?? `${before} `);
+    for (const piece of plain.match(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g) ?? []) {
+      const part = piece.replace(PUBLIC_REGISTRY, '');
       const to = /^(?:cd|pushd)\s+(?!\s)["']?([^"']+)["']?$/.exec(part.trim())?.[1];
       if (to && dir.length < 20) dir = [...dir, to];
       installs.push(...installsOf(part, dir));
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;
       lists.push(...listsIn(part, dir));
-      for (const w of namesIn(part.trim())) if ((w.ecosystem === 'npm' ? NPM_NAME : PY_NAME).test(w.name) && !/\.(tgz|tar\.gz|whl|zip)$/i.test(w.name)) out.set(`${w.ecosystem}:${w.name.toLowerCase()}:${w.local ?? ''}:${dir.join('/')}`, dir.length ? { ...w, dir } : w);
+      const timed = /age|before|newer|prior/i.test(part);
+      for (const w of namesIn(part.trim())) if ((w.ecosystem === 'npm' ? NPM_NAME : PY_NAME).test(w.name) && !/\.(tgz|tar\.gz|whl|zip)$/i.test(w.name)) out.set(`${w.ecosystem}:${w.name.toLowerCase()}:${w.local ?? ''}:${dir.join('/')}:${w.spec}:${timed}`, dir.length ? { ...w, dir } : w);
       // bash -c "npm i x", cmd /c "...", eval "...", ssh host "...": a command inside quotes.
       if (depth < 3 && !/^\s*findstr\b/i.test(part)) for (const q of part.matchAll(/(?:\s-\w*c|\s\/[ck]|\s-command|\s--run|<<<|\b(?:eval|iex|invoke-expression)|\btrap|\bconcurrently|\bssh\s[^"']{0,200}?)\s+(?:"([^"]*)"|'([^']*)')/gi)) read(q[1] ?? q[2]!, depth + 1);
     }
@@ -262,7 +301,8 @@ export interface InstallCode {
 /** As one sentence in a question. */
 export const runs = ({ what }: InstallCode): string => `This install runs code or takes packages that the project itself names: ${what.slice(0, 5).join('; ')}${what.length > 5 ? `; and ${what.length - 5} more` : ''}. Allow it if you trust this project.`;
 
-const DAYS_30 = 30 * 864e5;
+const DAY = 864e5;
+const DAYS_30 = 30 * DAY;
 
 /**
  * The end of npm's document about a package, as the document: `time` and what comes after it. The whole one is 31 MB for `next`, which many
@@ -270,18 +310,69 @@ const DAYS_30 = 30 * 864e5;
  * closing brackets after it than JSON allows here.
  */
 export function npmTail(text: string): Record<string, unknown> | undefined {
-  for (let i = text.lastIndexOf('"time":{'), n = 0; i >= 0 && n < 20; i = i ? text.lastIndexOf('"time":{', i - 1) : -1, n++) {
-    try {
-      return JSON.parse(`{${text.slice(i)}`);
-    } catch {
-      // not the document's own
-    }
+  // Read once from the first one on, counting brackets outside of strings; the end of the document says which depth is its own.
+  const start = text.indexOf('"time":{');
+  if (start < 0) return undefined;
+  const found: [number, number][] = [];
+  let depth = 0;
+  for (const m of text.slice(start).matchAll(/"(?:[^"\\]|\\.)*"|[[\]{}]/g)) {
+    if (m[0] === '"time"') found.push([depth, start + m.index]);
+    else if (m[0] === '{' || m[0] === '[') depth += 1;
+    else if (m[0] === '}' || m[0] === ']') depth -= 1;
   }
-  return undefined;
+  const own = found.find(([d, at]) => d === depth + 1 && text.startsWith('"time":{', at));
+  try {
+    return own && JSON.parse(`{${text.slice(own[1])}`);
+  } catch {
+    return undefined;
+  }
 }
 
+type More = (path: string, body?: object) => Promise<Record<string, unknown>>;
+/** When each release came out, and how to ask the registry again; that is only needed when something is young. */
+async function releases({ ecosystem, name }: Wanted, url: string, body: Record<string, unknown>, more: More, now: number): Promise<Known> {
+  const dates = (all: [string, unknown][]) => Object.fromEntries(all.map(([v, t]) => [v, Date.parse(String(t))]));
+  if (ecosystem === 'npm') {
+    const tags = body['dist-tags'] as Record<string, unknown> | undefined;
+    const { created: _, modified: __, ...time } = (body.time ?? {}) as Record<string, string>;
+    return {
+      out: dates(Object.entries(time)),
+      tags: async () => tags ?? more(url.replace('.org/', '.org/-/package/') + '/dist-tags'),
+      // npm keeps the date of a release that was taken down.
+      there: async (v) => (await more(`${url}/${v}`)).version === v,
+      async hole(older, version) {
+        const all = (await more('https://registry.npmjs.org/-/npm/v1/security/advisories/bulk', { [name]: [older] }))[name] as { url?: string; vulnerable_versions?: string }[] | undefined;
+        return all?.map((a) => !allows(a.vulnerable_versions ?? '', version, 'npm', true) && GHSA.exec(a.url ?? '')?.[0]).find(Boolean) || undefined;
+      },
+    };
+  }
+  if (ecosystem === 'PyPI') {
+    // A file added later to an old release counts from then on.
+    const files = Object.entries((body.releases ?? {}) as Record<string, { upload_time_iso_8601?: string; yanked?: boolean }[]>).filter(([, f]) => f.length);
+    return {
+      out: dates(files.map(([v, f]) => [v, f.map((x) => x.upload_time_iso_8601 ?? '').sort().at(-1)])),
+      yanked: files.filter(([, f]) => f.every((x) => x.yanked)).map(([v]) => v),
+      // pip and uv take the highest, whatever PyPI shows as the newest.
+      tags: async () => ({}),
+      there: async () => true,
+      async hole(older, version) {
+        const all = (await more(url.replace(/json$/, `${older}/json`))).vulnerabilities as { id?: string; aliases?: string[]; fixed_in?: string[]; withdrawn?: unknown }[] | undefined;
+        return all?.map((a) => !a.withdrawn && a.fixed_in?.some((f) => allows(`>${older},<=${version}`, f, 'PyPI', true)) && [a.id, ...(a.aliases ?? [])].map((x) => GHSA.exec(x ?? '')?.[0]).find(Boolean)).find(Boolean) || undefined;
+      },
+    };
+  }
+  const crate = body.crate as { updated_at?: string; max_stable_version?: string; newest_version?: string } | undefined;
+  const known = { tags: async () => ({ latest: crate?.max_stable_version }), there: async () => true };
+  if (now - Date.parse(crate?.updated_at ?? '') > DAY || !crate?.updated_at) return { out: {}, ...known };
+  const { versions } = (await more(url.replace('?include=', '/versions?per_page=100&sort=date')).catch(() => ({}))) as { versions?: { num: string; created_at: string; yanked: boolean }[] };
+  // Without the list, what changed today counts as the newest release.
+  return { out: versions ? dates(versions.map((v) => [v.num, v.created_at])) : dates([[crate.newest_version ?? '', crate.updated_at]]), yanked: versions?.filter((v) => v.yanked).map((v) => v.num), ...known };
+}
+const GHSA = /GHSA(-[\da-z]{4}){3}/;
+
 /** What the registry says of one name. */
-export async function lookUp(doFetch: typeof fetch, { ecosystem, name }: Wanted, now = Date.now(), timeoutMs = 5000): Promise<Fact> {
+export async function lookUp(doFetch: typeof fetch, wanted: Wanted, now = Date.now(), timeoutMs = 5000): Promise<Fact> {
+  const { ecosystem, name, spec } = wanted;
   const url = ecosystem === 'npm' ? `https://registry.npmjs.org/${name.replace('/', '%2F')}` : ecosystem === 'crates.io' ? `https://crates.io/api/v1/crates/${encodeURIComponent(name)}?include=` : `https://pypi.org/pypi/${encodeURIComponent(name)}/json`;
   try {
     const signal = AbortSignal.timeout(timeoutMs);
@@ -289,7 +380,9 @@ export async function lookUp(doFetch: typeof fetch, { ecosystem, name }: Wanted,
     // A package with thousands of versions has its dates further from the end.
     for (const last of ecosystem === 'npm' ? [300_000, 3_000_000] : [0]) {
       const r = await doFetch(url, { headers: { accept: 'application/json', 'user-agent': 'vantgate', ...(last && { range: `bytes=-${last}` }) }, redirect: 'follow', signal });
-      if (r.status === 404) return 'missing';
+      if (r.status === 404) return wanted.update ? 'ok' : 'missing';
+      // The registry's clock: this computer's may be wrong.
+      now = Date.parse(r.headers.get('date') ?? '') || now;
       if (!r.ok) return 'unknown';
       body = r.status === 206 && !/^bytes 0-/.test(r.headers.get('content-range') ?? '') ? npmTail(await r.text()) : ((await r.json()) as Record<string, unknown>);
       if (body) break;
@@ -297,7 +390,7 @@ export async function lookUp(doFetch: typeof fetch, { ecosystem, name }: Wanted,
     if (!body) return 'unknown';
     // npm keeps an empty package under names it took down or that are often made up ("security holding package").
     // The end of a long document has no dist-tags; there the newest release is the last date.
-    if (ecosystem === 'npm' && /-security(\.\d+)?$/.test(String((body['dist-tags'] as Record<string, unknown> | undefined)?.latest ?? Object.keys(body.time ?? {}).at(-1) ?? ''))) return 'missing';
+    if (ecosystem === 'npm' && /-security(\.\d+)?$/.test(String((body['dist-tags'] as Record<string, unknown> | undefined)?.latest ?? Object.keys(body.time ?? {}).at(-1) ?? ''))) return wanted.update ? 'ok' : 'missing';
     let first: number;
     if (ecosystem === 'npm') {
       const time = body.time as Record<string, string> | undefined;
@@ -310,7 +403,15 @@ export async function lookUp(doFetch: typeof fetch, { ecosystem, name }: Wanted,
       // A name with no files at all installs nothing; treat it as not there.
       if (!releases.length) return 'missing';
     }
-    return Number.isFinite(first) && now - first < DAYS_30 ? 'new' : 'ok';
+    if (Number.isFinite(first) && now - first < DAYS_30 && !wanted.update) return 'new';
+    if (spec === undefined || wanted.waits) return 'ok';
+    const more: More = async (path, ask) => {
+      const r = await doFetch(path, { headers: { accept: 'application/json', 'user-agent': 'vantgate', ...(ask && { 'content-type': 'application/json' }) }, redirect: 'follow', signal, ...(ask && { method: 'POST', body: JSON.stringify(ask) }) });
+      if (!r.ok) throw new Error(String(r.status));
+      return ((await r.json()) ?? {}) as Record<string, unknown>;
+    };
+    wanted.release = await youngRelease(spec, await releases(wanted, url, body, more, now), now, ecosystem);
+    return wanted.release ? 'young' : 'ok';
   } catch {
     return 'unknown';
   }

@@ -4,9 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { cleanStack, createCollector } from '../server/collector.ts';
+import { cleanStack, createCollector, validatePayload } from '../server/collector.ts';
 import { openBugStore } from '../src/bugs.ts';
-import { checkEndpoint, readShareConfig, shareBugs, validatePayload, writeShareConfig } from '../src/bugshare.ts';
+import { checkEndpoint, readShareConfig, shareBugs, writeShareConfig } from '../src/bugshare.ts';
 
 const TOKEN = 'admin-token-for-tests-0123456789';
 let dir: string;

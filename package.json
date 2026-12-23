@@ -34,23 +34,21 @@
     "dist",
     "presets",
     "vantgate.example.yaml",
-    "vantgate.example.ko.yaml",
     "examples",
-    "COMPATIBILITY.md",
     "SECURITY.md"
   ],
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --import ./test/temp.ts --test --test-timeout=300000 \"test/*.test.ts\"",
+    "test": "node --import ./test/temp.ts --test --test-timeout=900000 \"test/*.test.ts\"",
     "test:dist": "npm run build && node test/dist-smoke.ts",
     "demo": "node demo/run.ts",
     "demo:setup": "node demo/setup.ts",
     "doctor": "node src/cli.ts doctor",
     "stats": "node scripts/stats.mjs",
     "typecheck": "tsc",
-    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/shrink-dist.mjs",
     "prepack": "npm run build && node scripts/pack-readme.mjs",
     "postpack": "node scripts/pack-readme.mjs restore"
   },

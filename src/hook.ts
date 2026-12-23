@@ -7,11 +7,13 @@
 import { join } from 'node:path';
 import { installCode } from './installcode.ts';
 import { runs, type Fact, type Wanted } from './invented.ts';
-import { allNames, askRegistries, fileAt, fromDisk, keyOf, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
+import { allNames, askRegistries, fileAt, factKey, fromDisk, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
 import { netFetch } from './netproxy.ts';
 import { leaks } from './outgoing.ts';
+import { elsewhere } from './paths.ts';
 import { runsNewSender, warnedSince } from './warned.ts';
 import { wasStopped, within } from './within.ts';
+import { askYoung, stopYoung } from './young.ts';
 
 const answer = (permissionDecision: 'deny' | 'ask', permissionDecisionReason: string) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
 const uncheckedText = (why: string) => `Vantgate could not check this command (${why}). Allow it only if you know what it installs or sends.`;
@@ -32,12 +34,15 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   // The user's yes counts for what was asked: a name allowed while no registry answered is still refused when one says it does not exist.
   const code = inTime(() => installCode(args, cwd));
   const allowed = code || facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
-  facts.forEach((f, k) => allowed?.has(`${f} ${keyOf(wanted[k]!)}`) && (facts[k] = 'ok'));
+  facts.forEach((f, k) => allowed?.has(factKey(f, wanted[k]!)) && (facts[k] = 'ok'));
   const list = (ws: Wanted[]) => ws.slice(0, 20).map((w) => `${w.name} (${w.ecosystem})`).join(', ') + (ws.length > 20 ? ` and ${ws.length - 20} more` : '');
   const named = (f: Fact) => list(wanted.filter((_, k) => facts[k] === f));
   if (facts.includes('missing')) return answer('deny', `Vantgate: ${named('missing')} does not exist in its registry. AI tools make up package names, and attackers register them. Check the right name before installing.`);
+  const young = wanted.filter((_, k) => facts[k] === 'young');
+  if (young.some((w) => w.release?.older)) return answer('deny', `Vantgate: ${stopYoung(young.filter((w) => w.release?.older))}.`);
   const why: string[] = [];
   if (facts.includes('new')) why.push(`Vantgate: ${named('new')} was first published less than 30 days ago, or is a scoped name the public registry does not know. Install it only if you know it.`);
+  if (young.length) why.push(`Vantgate: ${askYoung(young)}`);
   if (facts.includes('unknown')) why.push(uncheckedText(`the registry did not answer about ${named('unknown')}`));
   if (all.length > MOST) why.push(uncheckedText(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`));
   const newCode = code && !allowed?.has(`code ${code.key}`) ? code : undefined;
@@ -45,7 +50,7 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   if (warned && inTime(() => leaks(args.command) || runsNewSender(args.command, cwd, warned))) why.push('Vantgate: an MCP server gave the AI a text with signs of hidden instructions, and this command, or a script it runs that was written since, sends something out or shows a key. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the client.');
   if (!why.length) return undefined;
   // One question about everything, so the user's yes counts for all of it.
-  asked?.asked([...wanted.flatMap((w, k) => (facts[k] === 'ok' ? [] : [`${facts[k]} ${keyOf(w)}`])), ...(newCode ? [`code ${newCode.key}`] : [])]);
+  asked?.asked([...wanted.flatMap((w, k) => (facts[k] === 'ok' ? [] : [factKey(facts[k]!, w)])), ...(newCode ? [`code ${newCode.key}`] : [])]);
   if (i.turn_id === undefined) return answer('ask', why.join(' '));
   // Codex, whose hook input has a turn_id, runs the command when a hook answers "ask" (seen in 0.179.0), so there it is refused.
   return answer('deny', `${why.join(' ')} The user can run the command in their own terminal.${newCode?.what.some((w) => /package\.json: \S+ runs /.test(w)) ? ' With --ignore-scripts no script runs.' : ''}`);
@@ -60,7 +65,7 @@ export function typed(input: { prompt?: unknown; transcript_path?: unknown; cwd?
   const { prompt, transcript_path: path, cwd } = input;
   if (typeof prompt !== 'string' || /<\/?[a-z][\w-]*[\s>]/i.test(prompt)) return undefined;
   const transcript = typeof path === 'string' ? fromDisk(path) : '';
-  if (typeof path === 'string' && !transcript && fileAt(path)) return undefined; // too large, or not readable
+  if (typeof path === 'string' && !transcript && (elsewhere(path) || fileAt(path))) return undefined; // too large, or not readable
   for (const text of [transcript, typeof cwd === 'string' ? fromDisk(join(cwd, '.claude/scheduled_tasks.json')) : ''])
     for (const [, written] of text.matchAll(/"prompt"\s*:\s*("(?:[^"\\]|\\.)*")/g)) {
       const own = (JSON.parse(written!) as string).trim();
@@ -75,6 +80,7 @@ export function logged(out: object) {
   const [, reason] = ([
     [/does not exist in its registry/, 'installs a package that its registry does not know'],
     [/first published less than 30 days ago/, 'installs a package first published less than 30 days ago'],
+    [/the bad release is mostly found within a day/, 'installs a release that came out less than a day ago'],
     [/could not check this command/, 'installs a package that could not be looked up'],
     [/signs of hidden instructions/, 'may send something out or show a key after the AI read untrusted content'],
   ] as const).find(([words]) => words.test(text)) ?? [, 'installs with code of the project itself'];

@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { openAudit } from './audit.ts';
 import { runnerPackages } from './configs.ts';
+import { rootOwns, rootProblem } from './held.ts';
 import { defaultStateDir, homeDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
 import { hasCredential } from './privacy.ts';
@@ -81,9 +82,18 @@ export function resolveSetup(options: { policy?: string; dir?: string; url?: str
   };
 }
 
+const linkTarget = (p: string) => {
+  try {
+    return readlinkSync(p);
+  } catch {
+    return undefined;
+  }
+};
+
 /** For `under` checks: the real path through symbolic links, via the deepest part of `p` that exists. */
 export function followLinks(p: string, mustExist: boolean): string | undefined {
   let head = p;
+  let links = 0;
   const rest: string[] = [];
   for (;;) {
     try {
@@ -91,6 +101,14 @@ export function followLinks(p: string, mustExist: boolean): string | undefined {
       return rest.length ? join(real, ...rest.reverse()) : real;
     } catch {
       if (mustExist) return undefined;
+      // A link to a file that is not there yet: writing to it makes that file, so what counts is where it points.
+      const to = links < 40 ? linkTarget(head) : undefined;
+      if (to !== undefined) {
+        links++;
+        head = resolve(realPath(dirname(head)), to);
+        continue;
+      }
+      if (links === 40) return undefined;
       const up = dirname(head);
       if (up === head) return undefined;
       rest.push(basename(head));
@@ -248,16 +266,26 @@ export function makeStateDir(dir: string): void {
   if (!untouched(made)) throw new Error(`something was put into ${dir} while it was being made; look at it, delete it and start again`);
 }
 
-/** Closes an existing state folder to the other accounts, before anything in it is read. Throws when it is not the user's own. */
-export function closeStateDir(dir: string): void {
+/**
+ * Closes an existing state folder to the other accounts, before anything in it is read. Throws when it is not the user's own.
+ * `use`: "read" for a command that writes nothing, "serve" for a proxy, or the folders that a command writes to.
+ */
+export function closeStateDir(dir: string, use: 'read' | 'serve' | string[] = [dir]): void {
   const foreign = foreignState(dir);
   if (foreign) throw new Error(foreign);
+  closeMode(dir);
+  const problem = use === 'read' ? undefined : rootProblem(dir, use === 'serve' ? [] : use);
+  if (problem) throw new Error(problem);
+}
+
+function closeMode(dir: string): void {
   const m = closedMode(dir);
   if (process.platform === 'win32' && existsSync(dir)) {
     const open = openFolder(dir);
     if (open) console.error(`vantgate: ${open}`);
   }
-  if (!m || m.now === m.want) return;
+  // Whoever holds the folder can make it a link to another one, so root leaves its mode alone.
+  if (!m || m.now === m.want || !rootOwns(dir)) return;
   try {
     chmodSync(dir, m.want);
   } catch {

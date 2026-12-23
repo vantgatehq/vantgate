@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { bashHook, hookAnswer, logged, typed } from '../src/hook.ts';
 import { openAsked } from '../src/listed.ts';
 import { suggest } from '../src/learn.ts';
@@ -96,6 +96,26 @@ test('hook: the plugin runs the same version as the package, for both shells', (
   assert.equal(market.plugins[0].name, plugin.name);
   // An https address: for "source": "github" Claude Code clones over SSH when ssh is there, and fails without a key of a GitHub account.
   assert.deepEqual(market.plugins[0].source, { source: 'url', url: 'https://github.com/vantgatehq/vantgate.git', ref: BRANCH });
+});
+
+test('plugin: a skill starts npx in the folder of the plugin, never in the project', () => {
+  for (const skill of ['doctor', 'setup']) {
+    const text = readFileSync(join(root, `plugins/vantgate/skills/${skill}/SKILL.md`), 'utf8');
+    assert.match(text, /^ *node "\$\{CLAUDE_PLUGIN_ROOT\}\/run\.mjs" \w+$/m);
+    assert.doesNotMatch(text, /npx/, 'started from the project, npx would run a node or sh that the project holds');
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-run-'));
+  const said = join(dir, 'said');
+  const js = join(dir, 'npx.mjs');
+  writeFileSync(js, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.cwd(), ...process.argv.slice(2)])); process.exit(3);`);
+  writeFileSync(join(dir, 'npx'), `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(dir, 'npx.cmd'), `@"${process.execPath}" "${js}" %*\r\n`);
+  const key = Object.keys(process.env).find((k) => /^path$/i.test(k)) ?? 'PATH';
+  const { status } = spawnSync(process.execPath, [join(root, 'plugins/vantgate/run.mjs'), 'setup', '--undo'], { cwd: dir, env: { ...process.env, [key]: `${dir}${delimiter}${process.env[key]}` } });
+  const [cwd, ...words] = JSON.parse(readFileSync(said, 'utf8'));
+  assert.equal(realpathSync(cwd), realpathSync(join(root, 'plugins/vantgate')));
+  assert.deepEqual(words, ['-y', '--prefix', '.', `vantgate@${JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version}`, 'setup', '--undo']);
+  assert.equal(status, 3, 'its exit code is passed on');
 });
 
 type Out = { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } } | undefined;

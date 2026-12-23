@@ -55,6 +55,15 @@ test('listed packages: Python requirements and pyproject.toml', () =>
     },
   ));
 
+test('listed packages: a file too large to read is not taken for an empty one', () =>
+  project({ 'requirements.txt': `zz\n${'# x\n'.repeat(8_000_001)}` }, (names) => assert.throws(() => names('pip install -r requirements.txt'), /requirements\.txt is too large to read/)));
+
+test('listed packages: names behind options written the ways pip takes them', () =>
+  project({ 'requirements.txt': '--pre --req"uirement" requirements/dev.txt\nzz --hash=sha256:aa\n', 'requirements/dev.txt': 'dd\n', 'own-requirements.txt': '--pre --ex https://pypi.corp.example/simple\ninside\n' }, (names) => {
+    assert.deepEqual(names('pip install -r requirements.txt'), ['PyPI:dd', 'PyPI:zz']);
+    assert.deepEqual(names('pip install -r own-requirements.txt'), []);
+  }));
+
 test('listed packages: a file the same command writes', () =>
   project({ 'package.json': { dependencies: { old: '1' } } }, (names) => {
     assert.deepEqual(names("cat > requirements.txt <<'EOF'\nzz\nyy==2\nEOF\npip install -r requirements.txt"), ['PyPI:yy', 'PyPI:zz']);

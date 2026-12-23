@@ -298,3 +298,18 @@ test('cli: doctor prints no escape sequence a server puts in a tool name or in i
   assert.match(out, /tool read/, 'the tool is still reported');
   assert.doesNotMatch(out, /[\u001b\u202e]/, 'no escape or direction character reaches the terminal');
 });
+
+test('cli: a client that goes away while the server answers is not an error of vantgate', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n');
+  const p = spawn(process.execPath, [CLI, '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const ask = (id: number) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list' }) + '\n');
+  p.stdin.on('error', () => {});
+  ask(1);
+  await once(p.stdout, 'data');
+  p.stdout.destroy();
+  for (let id = 2; id < 6; id++) ask(id);
+  assert.deepEqual(await once(p, 'exit'), [0, null]);
+  assert.doesNotMatch(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), /"event":"crash"/);
+  assert.ok(!readdirSync(dir).includes('bugs.sqlite'));
+});

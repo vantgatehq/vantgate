@@ -6,11 +6,12 @@
 // calls are not recognized; `confirm: true` on the sending tool covers those.
 
 import { createHmac, randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { views } from './detect.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
-import { type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
+import { isSealedText, type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
+import { clear, release, take } from './lock.ts';
 import { decoded } from './privacy.ts';
 
 const PIECE = 32;
@@ -132,17 +133,43 @@ export function createPrivateMemory(key: Buffer, share?: PrintStore): PrivateMem
   };
 }
 
-/** The key of the shared fingerprints, kept by the system's keystore where there is one. */
+/**
+ * The key of the shared fingerprints, kept by the system's keystore where there is one. One proxy at a time makes it:
+ * the keystore holds one key per file, so of two that make it at once the later one would replace the key of the file
+ * the earlier one wrote. A key that is gone is made anew, because every call needs it; the old fingerprints then match nothing.
+ */
 function sharedKey(file: string, store: Keystore): Buffer {
-  if (!existsSync(file)) {
-    const plain = JSON.stringify({ key: randomBytes(32).toString('base64') });
-    try {
-      writeFileSync(file, seal(file, plain, undefined, store) ?? plain, { mode: 0o600, flag: 'wx' });
-    } catch {
-      // another proxy made it first
-    }
+  const open = () => {
+    const key = Buffer.from(JSON.parse(unseal(file, readFileSync(file, 'utf8'), store)).key, 'base64');
+    if (key.length !== 32) throw new Error('not a key');
+    return key;
+  };
+  try {
+    return open();
+  } catch {
+    // not made yet, being made, or its key is gone
   }
-  return Buffer.from(JSON.parse(unseal(file, readFileSync(file, 'utf8'), store)).key, 'base64');
+  const lock = `${file}.lock`;
+  for (const start = performance.now(); !take(lock); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)) {
+    if (performance.now() - start > 60_000) throw new Error(`another program holds ${lock}`);
+    clear(lock, 60_000); // each of the two questions to the keystore may take 20 seconds
+  }
+  try {
+    try {
+      return open();
+    } catch (e) {
+      const key = randomBytes(32);
+      const plain = JSON.stringify({ key: key.toString('base64') });
+      const sealed = seal(file, plain, undefined, store);
+      // A keystore that does not answer now, such as a locked one, may still have the key.
+      if (!sealed && existsSync(file) && isSealedText(readFileSync(file, 'utf8'))) throw e;
+      writeFileSync(`${file}.tmp`, sealed ?? plain, { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
+      return key;
+    }
+  } finally {
+    release(lock);
+  }
 }
 
 /** The memory shared by the proxies of one state folder: what was read since `since`. */

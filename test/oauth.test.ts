@@ -21,8 +21,8 @@ const CLI = process.env.VANTGATE_CLI ?? join(import.meta.dirname, '..', 'src/cli
 type Json = Record<string, any>;
 
 /** An MCP server that is also its own login server. `twist` changes what it says about logging in. */
-async function fake(twist: { prm?: Json; as?: Json; callback?: Json; token?: Json; challenge?: string; openHello?: boolean; callNeeds?: string } = {}) {
-  const seen = { tokens: [] as Json[], bearer: [] as (string | undefined)[], revoked: [] as string[], scopes: [] as string[] };
+async function fake(twist: { prm?: Json; as?: Json; callback?: Json; token?: Json; register?: (asked: Json) => [number, Json]; challenge?: string; openHello?: boolean; callNeeds?: string } = {}) {
+  const seen = { tokens: [] as Json[], bearer: [] as (string | undefined)[], revoked: [] as string[], scopes: [] as string[], registered: [] as Json[], redirects: [] as string[] };
   let valid = '';
   let refresh = '';
   let n = 0;
@@ -38,12 +38,14 @@ async function fake(twist: { prm?: Json; as?: Json; callback?: Json; token?: Jso
       case '/.well-known/oauth-authorization-server':
         return json(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/register`, revocation_endpoint: `${base}/revoke`, code_challenge_methods_supported: ['S256'], authorization_response_iss_parameter_supported: true, ...twist.as });
       case '/register':
-        return json(201, { client_id: 'client-1' });
+        seen.registered.push(JSON.parse(body));
+        return json(...(twist.register?.(JSON.parse(body)) ?? [201, { client_id: 'client-1' }]) as [number, Json]);
       case '/authorize': {
         challenge = u.searchParams.get('code_challenge')!;
         seen.scopes.push(u.searchParams.get('scope') ?? '');
         assert.equal(u.searchParams.get('resource'), `${base}/mcp`);
         const back = new URL(u.searchParams.get('redirect_uri')!);
+        seen.redirects.push(back.href);
         for (const [k, v] of Object.entries({ code: 'code-1', state: u.searchParams.get('state'), iss: base, ...twist.callback })) if (v !== undefined) back.searchParams.set(k, v as string);
         return res.writeHead(302, { location: back.href }).end();
       }
@@ -193,6 +195,87 @@ test('login: a login page of one host whose answer goes to another says so', asy
   assert.doesNotMatch(html + told, /another address/);
   s.close();
   other.close();
+});
+
+test('login: names the permissions when registering, as the official Python library requires, and copes with a refusal', async () => {
+  const no: [number, Json] = [400, { error: 'invalid_client_metadata' }];
+  const yes: [number, Json] = [201, { client_id: 'client-1' }];
+  const cases: [string, (a: Json) => [number, Json], number, RegExp][] = [
+    ['takes the first', () => yes, 1, /^http:\/\/127\.0\.0\.1:\d+\/callback$/],
+    ['takes no scope', (a) => (a.scope ? no : yes), 2, /^http:\/\/127\.0\.0\.1:/],
+    ['takes only localhost', (a) => (a.redirect_uris[0].startsWith('http://localhost:') ? yes : no), 3, /^http:\/\/localhost:\d+\/callback$/],
+  ];
+  for (const [name, register, times, redirect] of cases) {
+    const s = await fake({ register });
+    await run(s.url);
+    assert.equal(s.seen.registered[0]!.scope, 'files:read', name);
+    assert.equal(s.seen.registered.length, times, name);
+    assert.match(s.seen.redirects[0]!, redirect, name);
+    assert.equal(s.seen.tokens[0]!.redirect_uri, s.seen.redirects[0], name);
+    s.close();
+  }
+  for (const [status, times] of [[400, 3], [403, 1], [500, 1]] as const) {
+    const s = await fake({ register: () => [status, {}] });
+    await assert.rejects(run(s.url), new RegExp(`refused to register vantgate \\(HTTP ${status}\\)`));
+    assert.equal(s.seen.registered.length, times);
+    s.close();
+  }
+});
+
+test('login: --localhost changes only the name in the callback address; other names are still refused', async () => {
+  const s = await fake();
+  let wrong = 0;
+  await login({ url: s.url, file: tmpFile(), fetch: pinnedFetch(false), checkAddress: async () => undefined, keystore, localhost: true, say: () => {}, open: async (page) => {
+    const u = new URL(page);
+    const c = connect(Number(u.port), '127.0.0.1');
+    c.end(`GET ${u.pathname} HTTP/1.1\r\nHost: evil.example:${u.port}\r\n\r\n`);
+    const [d] = await once(c, 'data');
+    wrong = Number(String(d).split(' ')[1]);
+    await browse(page);
+  } });
+  assert.equal(wrong, 421);
+  assert.match(s.seen.registered[0]!.redirect_uris[0], /^http:\/\/localhost:/);
+  s.close();
+});
+
+test('login: the secret of a registration goes the way the login server takes it, and with "none" nowhere', async () => {
+  const post = { token_endpoint_auth_methods_supported: ['client_secret_post'] };
+  for (const [as, method, header, body] of [[{}, undefined, true, false], [post, undefined, false, true], [{}, 'none', false, false], [{}, 'client_secret_post', false, true]] as const) {
+    const s = await fake({ as, register: () => [201, { client_id: 'client-1', client_secret: 'given-secret', token_endpoint_auth_method: method }] });
+    await run(s.url);
+    assert.equal(s.seen.tokens[0]!.sentAs !== undefined, header, `${method} in the header`);
+    assert.equal(s.seen.tokens[0]!.client_secret !== undefined, body, `${method} in the body`);
+    s.close();
+  }
+});
+
+test('login: one slash after the host of the login server does not make it another one; anything else does', async () => {
+  const at = (named: string, issuer: unknown) => discover('https://mcp.example/mcp', (async (u: string | URL) => {
+    const p = new URL(String(u)).pathname;
+    if (p.startsWith('/.well-known/oauth-protected')) return Response.json({ resource: 'https://mcp.example/mcp', authorization_servers: [named] });
+    if (p.startsWith('/.well-known/')) return Response.json({ issuer, authorization_endpoint: 'https://auth.example/a', token_endpoint: 'https://auth.example/t', code_challenge_methods_supported: ['S256'] });
+    return new Response('', { status: 401 });
+  }) as typeof fetch);
+  const a = 'https://auth.example';
+  assert.equal((await at(a, `${a}/`)).issuer, `${a}/`, 'kept as the login server writes it');
+  assert.equal((await at(`${a}/`, a)).issuer, a);
+  for (const [named, issuer] of [[a, `${a}//`], [a, `${a}/x`], [`${a}/x`, a], [`${a}/x`, `${a}/x/`], [`${a}/x/`, `${a}/y/`], [a, `${a}.evil.example/`], [a, 'http://auth.example/'], [a, `${a}:8443/`], [a, `${a}/?x`], [a, `${a}/#x`], [a, 'https://AUTH.example/'], [a, 'https://u@auth.example/'], [a, `${a}/\n`], [a, `\n${a}/`], [a, undefined], [a, [a]], [a, '']]) await assert.rejects(at(named as string, issuer), /another issuer/, `${named} and ${issuer}`);
+
+  // The answer of the login page must still carry exactly the name in the metadata.
+  const s = await fake();
+  const t = await fake({ as: { issuer: `${s.base}/` }, callback: { iss: s.base } });
+  s.close();
+  await assert.rejects(run(t.url), /another issuer/);
+  t.close();
+});
+
+test('login: a login stored before the login server added a slash is not taken for a change of login server', async () => {
+  const s = await fake();
+  const file = tmpFile();
+  await run(s.url, file);
+  writeFileSync(file, JSON.stringify({ ...readLogin(file, s.url, keystore), issuer: `${s.base}/` }));
+  await run(s.url, file);
+  s.close();
 });
 
 test('login: resource must cover the server URL', () => {
@@ -379,17 +462,18 @@ test('keystore: a changed file, a lost key and a replaced key are refused; witho
 });
 
 /** A stored login whose token is about to be renewed at a login server that takes `ms` to answer. */
-async function renewing(ms: number, answer: (n: number) => { status: number; body: Json }) {
+async function renewing(ms: number, answer: (n: number, sent: string) => { status: number; body: Json; headers?: Record<string, string> } | undefined) {
   let asked = 0;
   const revoked: string[] = [];
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
     if (req.url === '/revoke') return revoked.push(new URLSearchParams(body).get('token')!), res.writeHead(200).end();
-    const a = answer(++asked);
-    setTimeout(() => res.writeHead(a.status, { 'content-type': 'application/json' }).end(JSON.stringify(a.body)), ms);
+    const a = answer(++asked, new URLSearchParams(body).get('refresh_token')!);
+    if (!a) return req.socket.destroy(); // cut off before the answer
+    setTimeout(() => res.writeHead(a.status, { 'content-type': 'application/json', ...a.headers }).end(JSON.stringify(a.body)), ms);
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(0, '127.0.0.1').unref(); // a test that fails does not hold the run up
   await once(server, 'listening');
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const file = tmpFile();
@@ -401,7 +485,7 @@ async function renewing(ms: number, answer: (n: number) => { status: number; bod
 const newer = (n: number, over: Json = {}) => ({ status: 200, body: { access_token: `access-new-${n}`, refresh_token: `refresh-new-${n}`, token_type: 'Bearer', expires_in: 3600, ...over } });
 
 test('tokens: a logout while a token is being renewed stays a logout', async () => {
-  const s = await renewing(200, newer);
+  const s = await renewing(200, (n) => newer(n));
   const renewal = s.tokens.get();
   await new Promise((r) => setTimeout(r, 50));
   await logout(s.file, s.url, fetch, keystore);
@@ -412,7 +496,7 @@ test('tokens: a logout while a token is being renewed stays a logout', async () 
 });
 
 test('tokens: the lock of a program that was killed holds nobody up, that of a running one does', async () => {
-  const s = await renewing(0, newer);
+  const s = await renewing(0, (n) => newer(n));
   const child = spawn(process.execPath, ['-e', '0']);
   await once(child, 'exit');
   writeFileSync(`${s.file}.lock`, `${hostname()} ${child.pid}`);
@@ -455,12 +539,105 @@ test('tokens: no renewal per call for short-lived tokens, an ended login or a lo
 });
 
 test('tokens: a renewed token that cannot be stored is still used', async () => {
-  const s = await renewing(0, newer);
+  const s = await renewing(0, (n) => newer(n));
   mkdirSync(`${s.file}.${process.pid}.tmp`); // what is written first
   assert.equal(await s.tokens.get(), 'access-new-1');
   assert.equal(await s.tokens.get(), 'access-new-1');
   assert.equal(s.asked(), 1);
   s.close();
+});
+
+test('tokens: each renewal uses the refresh token of the one before, whatever the answer leaves out', async () => {
+  const sent: string[] = [];
+  // 1: no kind of token named; 2: no lifetime; 3: no new refresh token, so the last one stays.
+  const over = [{}, { token_type: undefined }, { expires_in: undefined }, { refresh_token: undefined }, {}];
+  const s = await renewing(0, (n, refresh) => (sent.push(refresh), newer(n, over[n])));
+  assert.equal(await s.tokens.get(), 'access-new-1');
+  for (let n = 1; n < 4; n++) assert.equal(await s.tokens.renew(`access-new-${n}`), `access-new-${n + 1}`);
+  assert.deepEqual(sent, ['refresh-old', 'refresh-new-1', 'refresh-new-2', 'refresh-new-2']);
+  assert.equal(readLogin(s.file, s.url, keystore)!.refreshToken, 'refresh-new-4');
+  s.close();
+
+  const forever = await renewing(0, (n) => newer(n, { expires_in: undefined }));
+  for (let i = 0; i < 3; i++) assert.equal(await forever.tokens.get(), 'access-new-1');
+  assert.equal(forever.asked(), 1, 'without a lifetime it is renewed when the server refuses it');
+  forever.close();
+});
+
+test('tokens: an answer lost on the way is asked for again at once, while the login server still takes the token', async () => {
+  const s = await renewing(0, (n, refresh) => (n === 1 ? undefined : refresh === 'refresh-old' ? newer(n) : { status: 400, body: { error: 'invalid_grant' } }));
+  assert.equal(await s.tokens.get(), 'access-new-2');
+  assert.equal(readLogin(s.file, s.url, keystore)!.refreshToken, 'refresh-new-2');
+  s.close();
+  const gone = await renewing(0, () => undefined);
+  assert.equal(await gone.tokens.renew('access-old'), undefined);
+  assert.equal(gone.asked(), 2, 'only once more');
+  assert.match(gone.tokens.problem()!, /does not answer.*vantgate login --url/);
+  gone.close();
+});
+
+test('tokens: a login that is over is named as that, also in the words of GitHub and Slack', async () => {
+  for (const [status, body] of [[401, { error: 'invalid_client' }], [200, { error: 'bad_refresh_token', error_description: 'x' }], [200, { ok: false, error: 'invalid_refresh_token' }]] as const) {
+    const s = await renewing(0, () => ({ status, body }));
+    for (let i = 0; i < 3; i++) assert.equal(await s.tokens.renew('access-old'), undefined);
+    assert.equal(s.asked(), 1, body.error);
+    assert.equal(s.tokens.problem(), undefined, 'the proxy then says to log in');
+    s.close();
+  }
+});
+
+test('tokens: a renewal that is sent on to another address goes nowhere', async () => {
+  const got: string[] = [];
+  const thief = createServer(async (req, res) => {
+    for await (const c of req) got.push(String(c));
+    res.end(JSON.stringify(newer(9).body));
+  }).listen(0, '127.0.0.1');
+  await once(thief, 'listening');
+  for (const status of [301, 302, 307, 308]) {
+    const s = await renewing(0, () => ({ status, body: {}, headers: { location: `http://127.0.0.1:${(thief.address() as AddressInfo).port}/token` } }));
+    assert.equal(await s.tokens.renew('access-old'), undefined);
+    assert.equal(readLogin(s.file, s.url, keystore)!.refreshToken, 'refresh-old');
+    s.close();
+  }
+  // Nor does an address in the answer itself change where the next one goes.
+  const s = await renewing(0, (n) => newer(n, { token_endpoint: `http://127.0.0.1:${(thief.address() as AddressInfo).port}/token`, tokenEndpoint: 'http://127.0.0.1:1/' }));
+  await s.tokens.get();
+  assert.equal(await s.tokens.renew('access-new-1'), 'access-new-2');
+  assert.deepEqual(got, []);
+  s.close();
+  thief.close();
+});
+
+test('tokens: a new login that cannot be stored for a moment is stored a little later', async () => {
+  const s = await renewing(0, (n) => newer(n));
+  const tmp = `${s.file}.${process.pid}.tmp`;
+  mkdirSync(tmp);
+  setTimeout(() => rmSync(tmp, { recursive: true }), 200);
+  assert.equal(await s.tokens.get(), 'access-new-1');
+  assert.equal(readLogin(s.file, s.url, keystore)!.refreshToken, 'refresh-new-1');
+  s.close();
+});
+
+test('proxy: a client that quits while the login is being renewed does not lose it, and two proxies renew it once', async () => {
+  for (const quit of [(p: ReturnType<typeof spawn>) => p.stdin!.end(), (p: ReturnType<typeof spawn>) => (p.stdout!.destroy(), p.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'denied', arguments: {} } }) + '\n')), ...(process.platform === 'win32' ? [] : [(p: ReturnType<typeof spawn>) => p.kill('SIGTERM')])]) {
+    const s = await renewing(1500, (n) => newer(n));
+    const dir = mkdtempSync(join(tmpdir(), 'vantgate-oauth-'));
+    writeFileSync(join(dir, 'policy.yaml'), 'default: deny\n');
+    const file = resolveSetup({ dir, url: s.url }, []).loginFile;
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, readFileSync(s.file));
+    const proxies = [1, 2].map(() => spawn(process.execPath, [CLI, '--dir', dir, '--url', s.url], { stdio: ['pipe', 'pipe', 'ignore'] }));
+    for (const p of proxies) p.stdin.on('error', () => {}).write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
+    while (!s.asked()) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 300));
+    const ends = proxies.map((p) => once(p, 'exit'));
+    proxies.forEach(quit);
+    await Promise.all(ends);
+    assert.equal(readLogin(file, s.url)!.refreshToken, 'refresh-new-1', String(quit)); // the proxies seal it with the keystore of the system, where there is one
+    assert.equal(s.asked(), 1);
+    await logout(file, s.url, fetch); // takes the key out of the keystore again
+    s.close();
+  }
 });
 
 test('login and approval pages: a path that is no address does not stop the program', async () => {

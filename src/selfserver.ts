@@ -14,7 +14,7 @@ const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint:
 const TOOLS = [
   {
     name: 'check_configs',
-    description: 'Checks the MCP servers, skills and rule files that the AI clients of this user are set up with: keys written in the open, servers without a fixed version, code fetched from an address, hidden instructions. Changes nothing.',
+    description: 'Checks the MCP servers, skills and rule files that the AI clients of this user are set up with: keys written in the open, servers without a fixed version, code fetched from an address, hidden instructions, and programs that a project starts by itself. Changes nothing.',
     inputSchema: none,
     annotations,
   },

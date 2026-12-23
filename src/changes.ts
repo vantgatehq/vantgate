@@ -2,8 +2,10 @@
 // arguments name are copied into <state>/changes/<session>/, and `vantgate rollback` puts them back.
 // Vantgate never deletes or changes a file on its own; only a rollback the user runs does.
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { heldBy } from './held.ts';
+import { elsewhere } from './paths.ts';
 
 /** Argument names that hold a file path in common MCP file tools. */
 const PATH_KEYS = new Set(['path', 'paths', 'source', 'destination', 'src', 'dest', 'file', 'files', 'filePath', 'file_path', 'filename', 'target']);
@@ -12,7 +14,7 @@ const MAX_BYTES = 20 * 1024 * 1024;
 export interface Entry {
   path: string;
   /** What was there before the first call in this session that named it. */
-  before: 'file' | 'missing' | 'directory' | 'too-large';
+  before: 'file' | 'missing' | 'directory' | 'too-large' | 'elsewhere';
   /** The copy, for a file: a name inside the session folder. */
   copy?: string;
   tool: string;
@@ -47,7 +49,7 @@ export function openChanges(stateDir: string, server: string, cwd = process.cwd(
     session,
     /**
      * Copies what the call may change. Throws if a copy fails, so the call is not sent unprotected.
-     * Returns how many paths it noted and how many of those have no copy (a folder, or a file over 20 MB).
+     * Returns how many paths it noted and how many of those have no copy (a folder, a file over 20 MB, or a file on another computer).
      */
     backup(tool: string, args: unknown): { noted: number; notCopied: number } {
       const fresh = pathsIn(args)
@@ -59,7 +61,8 @@ export function openChanges(stateDir: string, server: string, cwd = process.cwd(
       for (const path of fresh) {
         const at = new Date().toISOString();
         let entry: Entry;
-        if (!existsSync(path)) entry = { path, before: 'missing', tool, at };
+        if (elsewhere(path)) entry = { path, before: 'elsewhere', tool, at };
+        else if (!existsSync(path)) entry = { path, before: 'missing', tool, at };
         else {
           const st = statSync(path);
           if (st.isDirectory()) entry = { path, before: 'directory', tool, at };
@@ -70,7 +73,7 @@ export function openChanges(stateDir: string, server: string, cwd = process.cwd(
             entry = { path, before: 'file', copy, tool, at };
           }
         }
-        if (entry.before === 'directory' || entry.before === 'too-large') notCopied++;
+        if (entry.before === 'directory' || entry.before === 'too-large' || entry.before === 'elsewhere') notCopied++;
         manifest.entries.push(entry);
         seen.add(path);
       }
@@ -85,8 +88,22 @@ export function listSessions(stateDir: string): Manifest[] {
   if (!existsSync(root)) return [];
   return readdirSync(root)
     .filter((s) => existsSync(join(root, s, 'manifest.json')))
-    .map((s) => JSON.parse(readFileSync(join(root, s, 'manifest.json'), 'utf8')) as Manifest)
+    .map((s) => ({ ...(JSON.parse(readFileSync(join(root, s, 'manifest.json'), 'utf8')) as Manifest), session: s }))
     .sort((a, b) => b.started.localeCompare(a.started));
+}
+
+/** What on the way to a session, or in it, an account other than root owns, can write or can swap. */
+export function openToOthers(stateDir: string, session: string): string | undefined {
+  const root = resolve(stateDir, 'changes');
+  const dir = join(root, session);
+  const open = heldBy(dir);
+  if (open) return open;
+  // A copy keeps the mode of its file, which matters only where others can reach it.
+  const reached = [resolve(stateDir), root, dir].every((d) => statSync(d).mode & 0o011);
+  for (const f of readdirSync(dir).map((n) => join(dir, n))) {
+    const st = lstatSync(f);
+    if (st.uid !== 0 || !st.isFile() || (reached && st.mode & 0o022)) return f;
+  }
 }
 
 export interface Step {
@@ -99,6 +116,7 @@ export interface Step {
 export function planRollback(stateDir: string, m: Manifest): Step[] {
   const dir = join(stateDir, 'changes', m.session);
   return m.entries.map((e): Step => {
+    if (e.before === 'elsewhere') return { path: e.path, action: 'skip', why: 'on another computer, so it was not backed up' };
     const now = existsSync(e.path) ? statSync(e.path) : undefined;
     if (e.before === 'file') {
       const old = readFileSync(join(dir, e.copy!));

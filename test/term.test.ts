@@ -23,7 +23,7 @@ test('activity text: every title and advice has all five languages, and commands
 });
 
 test('approval notes: every fixed note of the gate is translated, and no translation is of a sentence that is gone', () => {
-  const source = ['gate', 'invented', 'used'].map((f) => readFileSync(join(import.meta.dirname, '..', 'src', `${f}.ts`), 'utf8')).join('\n');
+  const source = ['gate', 'invented', 'used', 'young'].map((f) => readFileSync(join(import.meta.dirname, '..', 'src', `${f}.ts`), 'utf8')).join('\n');
   const notes = [...source.matchAll(/\bnote: '([^']+)'/g)].map((m) => m[1]!);
   assert.ok(notes.length >= 15, `found ${notes.length} notes`);
   for (const s of notes) assert.ok(NOTE_TEXT[s], `no translation: ${s}`);

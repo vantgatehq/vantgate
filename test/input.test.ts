@@ -1,6 +1,7 @@
 // Broken and hostile input: what a fuzzer found in the readers (lines, SSE) and in the gate.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import fs, { mkdtempSync, readFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -95,9 +96,23 @@ test('input: a list of 3,000 tools is pinned with one write, and all of it', () 
   const { gate, ask, file } = setup();
   ask(1, 'tools/list');
   const tools = Array.from({ length: 3000 }, (_, i) => ({ name: `tool_${i}`, description: `does ${i}`, inputSchema: { type: 'object' } }));
-  const at = performance.now();
-  gate.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools } }));
-  assert.ok(performance.now() - at < 3000, `${Math.round(performance.now() - at)} ms`);
+  // Counted, not timed: on a busy computer the same work takes several times as long. So the clock stands still here: the gate hides the
+  // tools it has not read within the 5 seconds of a message (MAX_MS), and beside other tests this list, a second's work, took longer.
+  const clock = performance.now;
+  const at = clock.call(performance);
+  performance.now = () => at;
+  const write = fs.writeFileSync;
+  let writes = 0;
+  fs.writeFileSync = (...args) => (args[0] === file && writes++, write(...args));
+  syncBuiltinESMExports();
+  try {
+    gate.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools } }));
+  } finally {
+    performance.now = clock;
+    fs.writeFileSync = write;
+    syncBuiltinESMExports();
+  }
+  assert.equal(writes, 1);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).tools.length, 3000);
 });
 

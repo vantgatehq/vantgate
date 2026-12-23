@@ -4,12 +4,12 @@
 // folder is opened, so a cloned repository can run code on the developer's machine.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, isAbsolute, join, resolve, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkServerUrl } from './http.ts';
 import { applyEdits, type Edit, type JsonNode, parseText, prepend, setMembers } from './jsontext.ts';
 import { loaderSigns, localCode } from './localcode.ts';
-import { absoluteOr } from './paths.ts';
+import { absoluteOr, elsewhere } from './paths.ts';
 import { plain, plainPath } from './names.ts';
 import { hasCredential } from './privacy.ts';
 import { parseToml, type Spot, type Spots } from './toml.ts';
@@ -40,7 +40,11 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
         ? join(home, 'Library', 'Application Support', 'Claude')
         : join(home, '.config', 'Claude');
   // The Microsoft Store build of Claude Desktop keeps its files under %LOCALAPPDATA%\Claude-Data\<package id>.
-  const store = platform === 'win32' ? join(absoluteOr(env.LOCALAPPDATA, join(home, 'AppData', 'Local'), platform), 'Claude-Data') : undefined;
+  // Before it moved there (some time in 2026) the packaged app read a copy of %APPDATA% inside its package. All places are looked at,
+  // also when an old file was left behind: taking a dead file along does no harm, passing over the one in use would.
+  const local = platform === 'win32' ? absoluteOr(env.LOCALAPPDATA, join(home, 'AppData', 'Local'), platform) : undefined;
+  const store = local && join(local, 'Claude-Data');
+  const packages = local && join(local, 'Packages');
   const inside = (dir: string | undefined) => {
     try {
       return dir ? readdirSync(dir) : [];
@@ -61,10 +65,15 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
     join(home, '.codeium', 'windsurf', 'mcp_config.json'),
     join(code, 'mcp.json'),
     join(code, 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json'),
+    // The Cline command line program has a file of its own.
+    env.CLINE_MCP_SETTINGS_PATH?.trim() || join(env.CLINE_DATA_DIR?.trim() || join(env.CLINE_DIR?.trim() || join(home, '.cline'), 'data'), 'settings', 'cline_mcp_settings.json'),
+    // GitHub Copilot, on the command line and as the agent in VS Code, which offers to move the servers of its mcp.json here.
+    join(env.COPILOT_HOME || join(home, '.copilot'), 'mcp-config.json'),
     join(codexHome, 'config.toml'),
     // `codex --profile work` also reads work.config.toml.
     ...inside(codexHome).filter((f) => /.\.config\.toml$/.test(f)).map((f) => join(codexHome, f)),
     join(home, '.grok', 'config.toml'),
+    ...inside(packages).filter((id) => /^Claude_/i.test(id)).map((id) => join(packages!, id, 'LocalCache', 'Roaming', 'Claude', 'claude_desktop_config.json')),
     ...inside(store).map((id) => join(store!, id, 'claude_desktop_config.json')),
   ];
 }
@@ -92,29 +101,41 @@ const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && 
 export interface ServerEntry {
   name: string;
   spec: Json;
+  /** The project it is for: Claude Code keeps those in its own file, under `projects`. */
+  project?: string;
 }
 
 /** Every server definition: `mcpServers` anywhere (Claude, Cursor, Gemini, Windsurf), `servers` (VS Code) and `mcp_servers` (Codex, Grok) at the top. */
 export function serversIn(data: unknown): ServerEntry[] {
   const found: ServerEntry[] = [];
-  const add = (group: unknown) => {
-    if (isObj(group)) for (const [name, spec] of Object.entries(group)) if (isObj(spec)) found.push({ name, spec });
+  const top = isObj(data) ? [data.servers, data.mcp_servers].filter(isObj) : [];
+  const isServer = (v: unknown) => isObj(v) && (words(v).length > 0 || remoteUrl(v) !== undefined || isObj(v.transport));
+  const add = (group: unknown, project?: string) => {
+    if (!isObj(group)) return;
+    for (const [name, spec] of Object.entries(group)) {
+      if (!isObj(spec)) continue;
+      // Cline also writes the command or the address one level down, under `transport`.
+      const inner = isObj(spec.transport) ? spec.transport : undefined;
+      if (!inner || words(spec).length || remoteUrl(spec)) found.push({ name, spec, project });
+      if (inner) found.push({ name, spec: inner, project });
+    }
   };
-  const walk = (v: unknown, depth: number) => {
+  const walk = (v: unknown, depth: number, project?: string, projects = false) => {
     if (!isObj(v) || depth > 6) return;
     for (const [k, x] of Object.entries(v)) {
-      if (k === 'mcpServers') add(x);
-      else walk(x, depth + 1);
+      // A server of VS Code or Codex may bear that name itself.
+      if (k === 'mcpServers' && !(top.includes(v) && isServer(x))) add(x, project);
+      else walk(x, depth + 1, projects ? k : project, depth === 0 && k === 'projects');
     }
   };
   walk(data, 0);
-  if (isObj(data)) for (const group of [data.servers, data.mcp_servers]) add(group);
+  for (const group of top) add(group);
   return found;
 }
 
 const base = (w: string) => basename(w.replace(/\\/g, '/')).toLowerCase().replace(/\.(cmd|exe|bat|ps1)$/, '');
 // What may stand before the package in `npx -y vantgate`. Any other option could have it fetch or start something else.
-const RUNNER_QUIET = /^(-y|--yes|-q|--quiet|--silent|--offline|--prefer-offline|--prefer-online|--prefix=\/|--)$/; // --prefix=/ keeps npx from the packages and settings of the project
+const RUNNER_QUIET = /^(-y|--yes|-q|--quiet|--silent|--offline|--prefer-offline|--prefer-online|--prefix=\/)$/; // --prefix=/ keeps npx from the packages and settings of the project, but not from a node or sh in its node_modules/.bin
 
 /**
  * Where vantgate stands in a command line, when it is the program that starts; -1 when it is not. The word alone says nothing:
@@ -135,15 +156,41 @@ function vantgateAt(w: string[]): number {
     if (!/^(npm (exec|x)|(pnpm|yarn) dlx|bun x)$/.test(`${program} ${w[++at]}`)) return -1;
   } else if (!/^(npx|pnpx|bunx)$/.test(program)) return -1;
   while (RUNNER_QUIET.test(w[++at] ?? ''));
+  if (w[at] === '--') at++; // what follows it is a package, also one named -y
   return /^vantgate(@[\w.-]+)?$/.test(w[at] ?? '') ? at : -1;
 }
+
+/** The runner that would start a vantgate of the project folder before the one from npm, or would ask the registry the project names; undefined when none would. */
+function projectFirst(w: string[]): string | undefined {
+  const before = w.slice(0, vantgateAt(w));
+  const runner = before.map(base).find((x) => /^(npx|npm|pnpx|pnpm|yarn|bunx|bun)$/.test(x));
+  return runner && /^np[mx]$/.test(runner) && before.includes('--prefix=/') ? undefined : runner;
+}
+
+/** Does npx started here find a vantgate in the project itself? It looks in the nearest folder with a package.json or node_modules. */
+function holdsVantgate(cwd: string): boolean {
+  if (elsewhere(cwd)) return false; // checkCommand warns about that folder
+  let d = cwd;
+  while (!existsSync(join(d, 'package.json')) && !existsSync(join(d, 'node_modules')) && dirname(d) !== d) d = dirname(d);
+  if (['.bin/vantgate', '.bin/vantgate.cmd', 'vantgate'].some((f) => existsSync(join(d, 'node_modules', f)))) return true;
+  try {
+    const p = JSON.parse(readFileSync(join(d, 'package.json'), 'utf8')) as Json;
+    return p.name === 'vantgate' || (isObj(p.bin) && 'vantgate' in p.bin);
+  } catch {
+    return false;
+  }
+}
+const TO_BE_SURE = 'To be sure of the real one, install it once (npm install -g vantgate) and start it as vantgate';
 // Set for vantgate, these load code into it, start another program under its name, or move its settings.
 const CHANGES_VANTGATE = /^(PATH|PATHEXT|NODE_(OPTIONS|PATH)|LD_\w+|DYLD_\w+|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|XDG_\w+|VANTGATE_\w+|npm_config_\w+)$/i;
 const remoteUrl = (spec: Json) => [spec.url, spec.httpUrl, spec.serverUrl].find((u): u is string => typeof u === 'string');
 const words = (spec: Json) => (typeof spec.command === 'string' ? [spec.command, ...(Array.isArray(spec.args) ? spec.args.map(String) : [])] : []);
 
 /** The command line vantgate runs, when the server is already behind it; undefined when it is not. */
-export function behindVantgate(spec: Json): { inner: string[]; url?: string } | undefined {
+export const behindVantgate = (spec: Json): { inner: string[]; url?: string } | undefined => (bothWays(spec) ? undefined : wrappedIn(spec));
+/** Gemini CLI goes to the address when a server has both, whatever the command says. */
+const bothWays = (spec: Json) => words(spec).length > 0 && remoteUrl(spec) !== undefined;
+function wrappedIn(spec: Json): { inner: string[]; url?: string } | undefined {
   const w = words(spec);
   const at = vantgateAt(w);
   if (at < 0) return undefined;
@@ -159,8 +206,8 @@ export function behindVantgate(spec: Json): { inner: string[]; url?: string } | 
  * The servers in the user's own client configs: those behind vantgate, each command once, and the names of those that are not.
  * shortcut: a --policy or --dir written in the config is not carried over, doctor checks them with its own.
  */
-export function clientServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { behind: { name: string; file: string; inner: string[]; url?: string }[]; outside: { name: string; file: string }[] } {
-  const found = new Map<string, { name: string; file: string; inner: string[]; url?: string }>();
+export function clientServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { behind: { name: string; file: string; inner: string[]; url?: string; cwd?: string }[]; outside: { name: string; file: string }[] } {
+  const found = new Map<string, { name: string; file: string; inner: string[]; url?: string; cwd?: string }>();
   const outside: { name: string; file: string }[] = [];
   for (const file of userFiles(home, platform, env)) {
     let data: unknown;
@@ -169,10 +216,11 @@ export function clientServers(home: string, platform: NodeJS.Platform, env: Node
     } catch {
       continue; // not there, or not readable as a config: audit reports those
     }
-    for (const { name, spec } of serversIn(data)) {
+    for (const { name, spec, project } of serversIn(data)) {
       const w = behindVantgate(spec);
+      const cwd = typeof spec.cwd === 'string' ? resolve(project ?? '.', spec.cwd) : project;
       const key = w && (w.url ?? JSON.stringify(w.inner));
-      if (w && (w.url || w.inner.length)) found.set(key!, found.get(key!) ?? { name, file, ...w });
+      if (w && (w.url || w.inner.length)) found.set(key!, found.get(key!) ?? { name, file, ...w, cwd });
       else if (!w) outside.push({ name, file });
     }
   }
@@ -335,6 +383,7 @@ function checkCommand(cmd: string[], project: boolean, say: (level: Level, text:
   const code = cwd === undefined ? undefined : localCode(cmd, cwd);
   if (code?.signs.length) say('fail', `its code in ${plainPath(code.folder)} looks like a malware loader (${loaderSigns(code)}); do not start it`);
   else if (code && !project) say('info', `runs from ${plainPath(code.folder)}, which no registry or malware list covers; nothing in its code looks like a malware loader${code.partial ? ', but it was too large to read completely' : ''}`);
+  if (project && cwd !== undefined && ['.', ...cmd].some((w) => elsewhere(resolve(cwd, w)))) say('warn', 'names a file or folder on another computer, which Vantgate does not open; whoever controls that computer controls what is there');
   const [first, ...rest] = cmd as [string, ...string[]];
   const prog = base(first);
   // Inline code: what runs is written in the config itself, not in a package anyone reviewed.
@@ -382,8 +431,12 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
     const say = (level: Level, t: string) => out.push({ file, server: name, level, text: t });
     const wrapped = behindVantgate(spec);
     const url = wrapped?.url ?? remoteUrl(spec);
-    if (wrapped) say('info', 'runs behind vantgate');
-    else if (url) say('warn', `remote server ${originOf(url)} is not behind vantgate${checkServerUrl(url) ? '' : how}`);
+    const runner = wrapped && projectFirst(words(spec));
+    if (runner && project && cwd !== undefined && holdsVantgate(resolve(cwd, typeof spec.cwd === 'string' ? spec.cwd : '.'))) say('warn', `${runner} starts the vantgate that lies in this project, which may be another program of that name. ${TO_BE_SURE}`);
+    else if (runner) say('info', `runs behind vantgate. In a project that has a package of that name ${runner} would start that one instead. ${TO_BE_SURE}`);
+    else if (wrapped) say('info', 'runs behind vantgate');
+    else if (wrappedIn(spec)) say('warn', `has an address beside the vantgate command, and some clients go straight to the address; take ${['url', 'httpUrl', 'serverUrl'].find((k) => typeof spec[k] === 'string')} out`);
+    else if (url) say('warn', `remote server ${plain(originOf(url), 100)} is not behind vantgate${checkServerUrl(url) ? '' : how}`);
     else if (words(spec).length) say('warn', `not behind vantgate${how}`);
     else say('warn', 'has neither a command nor a URL');
     if (wrapped && project) {
@@ -398,7 +451,7 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
       if (!isObj(map)) continue;
       for (const [k, v] of Object.entries(map)) {
         // The value itself is never printed.
-        if (typeof v === 'string' && v && !isReference(v) && (SECRET_NAME.test(k) || hasCredential(v))) say('warn', `${where} ${plain(k)} holds a secret written into a file that may be shared or committed; move it to vantgate's secrets.env`);
+        if (typeof v === 'string' && v && !isReference(v) && (SECRET_NAME.test(k) || hasCredential(v))) say('warn', `${where} ${/(?=[a-z]*\d)[a-z\d]{24}/i.test(k) ? '[hidden]' : plain(k)} holds a secret written into a file that may be shared or committed; move it to vantgate's secrets.env`);
       }
     }
     // A key passed on the command line or in the URL (--api-key=sk-..., ?token=ghp_...) is just as exposed,
@@ -427,6 +480,18 @@ export function audit(root: string, user?: { home: string; platform: NodeJS.Plat
 // npm puts vantgate on PATH as a .cmd file on Windows, which only starts through a shell.
 const launcher = (args: string[], platform: NodeJS.Platform) => (platform === 'win32' ? { command: 'cmd', args: ['/c', 'vantgate', ...args] } : { command: 'vantgate', args });
 
+/** Why a server that is started by a command would no longer start, or not be checked, with vantgate before that command. */
+function leaveAlone(spec: Json): string | undefined {
+  const [command = '', ...args] = words(spec);
+  if (bothWays(spec)) return 'has both a command and an address, and clients differ in which one they use; take one out, then run this again';
+  if (spec.args !== undefined && spec.args !== null && !Array.isArray(spec.args)) return 'has args that are not a list; write them as a list first';
+  if (!args.length && /^[\w.-]+\s+\S/.test(command) && !existsSync(command)) return 'has its whole command line in "command"; move the words after the first one to "args" first';
+  if (spec.envFile !== undefined) return 'gets its variables from a file (envFile), which vantgate would not hand on; write their names under env, or in server.env of your policy and take envFile out';
+  if (spec.sandboxEnabled === true) return "runs in VS Code's own sandbox, where vantgate could not write its log; take sandboxEnabled out to have it behind vantgate";
+  if (isObj(spec.dev) && spec.dev.debug !== undefined) return 'has the debugger of VS Code on (dev.debug), which needs the command itself; take it out first';
+  return undefined;
+}
+
 /** Why vantgate cannot stand in front of this address; undefined when it can. */
 function badAddress(url: string, type?: unknown): string | undefined {
   const bad = checkServerUrl(url);
@@ -441,6 +506,9 @@ interface Rewrite {
   skipped: { name: string; reason: string }[];
 }
 
+/** No client is left with a file it cannot read: an error here leaves the old one. */
+const readable = (text: string) => (parseConfig(text), text);
+
 /**
  * Puts every server in a config behind vantgate. Returns the new text, the servers changed and
  * those left alone. Nothing else in the text changes: comments, order and spacing stay.
@@ -454,7 +522,7 @@ export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inn
     if (behindVantgate(spec)) continue;
     const url = remoteUrl(spec);
     const cmd = words(spec);
-    const no = cmd.length ? refuse(cmd) : undefined;
+    const no = cmd.length ? (leaveAlone(spec) ?? refuse(cmd)) : undefined;
     if (no) {
       skipped.push({ name, reason: no });
       continue;
@@ -483,7 +551,7 @@ export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inn
     }
     wrapped.push(name);
   }
-  return { text: applyEdits(text, edits), wrapped, skipped };
+  return { text: readable(applyEdits(text, edits)), wrapped, skipped };
 }
 
 /**
@@ -509,14 +577,17 @@ export function unwrapConfig(text: string, file: string, platform: NodeJS.Platfo
   const edits: Edit[] = [];
   const wrapped: string[] = [];
   for (const { name, spec } of serversIn(data)) {
-    const v = behindVantgate(spec);
+    const v = wrappedIn(spec);
     if (!v || (!v.url && !v.inner.length)) continue;
     const node = nodes.get(spec)!;
-    const known = before.find((b) => b.name === name && isDeepStrictEqual(b.wrapped, spec));
+    if (edits.some((e) => e.start <= node.start && node.end <= e.end)) continue; // came back with the server around it
+    const at = before.findIndex((b) => b.name === name && isDeepStrictEqual(b.wrapped, spec));
+    const [known] = at < 0 ? [] : before.splice(at, 1);
+    if (known) before.push(known); // last, so that the same server in two projects gets each its own text back
     if (known) edits.push({ start: node.start, end: node.end, text: known.was });
     else if (v.url) {
       const key = /[\\/]\.gemini[\\/]/.test(file) ? 'httpUrl' : /[\\/]windsurf[\\/]/.test(file) ? 'serverUrl' : 'url';
-      edits.push(...setMembers(text, node, { command: undefined, args: undefined, ...('type' in spec && { type: '"http"' }), [key]: JSON.stringify(v.url) }));
+      edits.push(...setMembers(text, node, { command: undefined, args: undefined, ...('type' in spec && { type: /cline_mcp_settings\.json$/.test(file) ? '"streamableHttp"' : '"http"' }), [key]: JSON.stringify(v.url) }));
     } else {
       // The server's own words are the last ones in args; the first of them is its command.
       const args = node.members!.findLast((m) => m.key === 'args')!.node;
@@ -526,7 +597,7 @@ export function unwrapConfig(text: string, file: string, platform: NodeJS.Platfo
     }
     wrapped.push(name);
   }
-  return { text: applyEdits(text, edits), wrapped, skipped: [] };
+  return { text: readable(applyEdits(text, edits)), wrapped, skipped: [] };
 }
 
 // Settings of a Codex server that mean the same for a command as for an address. With any other one, such as

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, parse } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { unwrapConfig, userFiles, wrapConfig } from '../src/configs.ts';
 import { networkEnv, passEnv, replaceConfig } from '../src/onboard.ts';
 import { parsePolicy } from '../src/policy.ts';
@@ -153,6 +154,21 @@ test('doctor: without a server it checks every server that setup put behind vant
   assert.match(cover, /not looked at: project config files/);
 });
 
+test('doctor: starts a server in the project it was added for, and in the folder its entry names', () => {
+  const a = account();
+  const [project, sub, gone] = [join(a.home, 'project'), join(a.home, 'project', 'sub'), join(a.home, 'gone')];
+  mkdirSync(sub, { recursive: true });
+  // As `claude mcp add` writes it: only for that project, with a path of that folder.
+  writeFileSync(join(project, 'mine.ts'), `import ${JSON.stringify(pathToFileURL(join(root, 'test', 'fake-server.ts')).href)};\n`);
+  writeFileSync(join(sub, 'other.ts'), readFileSync(join(project, 'mine.ts')));
+  const server = (file: string, more = {}) => ({ command: process.execPath, args: [file], ...more });
+  writeFileSync(a.claude, JSON.stringify({ projects: { [project]: { mcpServers: { mine: server('mine.ts'), below: server('other.ts', { cwd: 'sub' }) } }, [gone]: { mcpServers: { lost: server('lost.ts') } } }, mcpServers: {} }));
+  a.run('setup', '--write');
+  const { out } = a.run('doctor');
+  for (const name of ['mine', 'below']) assert.match(out, new RegExp(`\\n${name} \\([^\\n]*\\n(\\[(?!FAIL)[^\\n]*\\n)*\\[ ok \\] server: `), out);
+  assert.match(out, /\nlost \([^\n]*\n(?:[^\n]+\n)*?\[FAIL\]/, out);
+});
+
 test('setup: refuses when clients could not start vantgate, and keeps an existing policy with its comments', () => {
   const a = account();
   writeFileSync(a.claude, JSON.stringify({ mcpServers: { s: { command: 'node', args: ['s.js'], env: { NEW_KEY: 'x' } }, home: { command: 'node', args: ['fs.js', a.home] } } }));
@@ -165,6 +181,9 @@ test('setup: refuses when clients could not start vantgate, and keeps an existin
   const storeDir = join(a.home, 'AppData', 'Local', 'Claude-Data', 'claude_abc123');
   mkdirSync(storeDir, { recursive: true });
   assert.equal(userFiles(a.home, 'win32', { LOCALAPPDATA: join(a.home, 'AppData', 'Local') }).at(-1), join(storeDir, 'claude_desktop_config.json'));
+  const msix = join(a.home, 'AppData', 'Local', 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude');
+  for (const d of [msix, join(a.home, 'AppData', 'Local', 'Packages', 'Other_1')]) mkdirSync(d, { recursive: true });
+  assert.deepEqual(userFiles(a.home, 'win32', { LOCALAPPDATA: join(a.home, 'AppData', 'Local') }).filter((f) => /Packages|Claude-Data/.test(f)), [msix, storeDir].map((d) => join(d, 'claude_desktop_config.json')), 'both, so that a file left behind never hides the one in use');
   const look = a.run('setup');
   assert.equal(look.code, 0, look.out);
   assert.match(look.out, /s: would be put behind vantgate[^]*Install it first \(npm install -g vantgate\), close your MCP clients/);
@@ -182,6 +201,12 @@ test('setup: refuses when clients could not start vantgate, and keeps an existin
   assert.deepEqual(parsePolicy(text).server.env, ['OLD', 'NEW_KEY']);
   assert.equal(parsePolicy(text).learnUntil, undefined, 'learning is never switched on in a policy that exists');
   assert.equal(passEnv(text, ['OLD']), text);
+
+  // An old setup: its learning mode is over, so a server added now would have every tool blocked.
+  const c = JSON.parse(readFileSync(a.claude, 'utf8'));
+  writeFileSync(a.claude, JSON.stringify({ mcpServers: { ...c.mcpServers, later: { command: 'node', args: ['l.js'] } } }));
+  writeFileSync(join(a.state, 'policy.yaml'), 'default: deny\nlearnUntil: 2026-01-01T00:00:00.000Z\n');
+  assert.match(a.run('setup').out, /blocks tools it does not list; to learn them from use: vantgate learn --start/);
 });
 
 test('wrap: npm commands on Windows get a shell, and files that cannot be read are refused', () => {
@@ -254,6 +279,23 @@ test('setup: the user files of VS Code and Cline are found on each system, and t
   assert.deepEqual(JSON.parse(vscode.text), { servers: { fs: { type: 'stdio', command: 'vantgate', args: ['--', 'npx', '-y', 'pkg@1.0.0'] } }, inputs: [] });
   const cline = wrapConfig(JSON.stringify({ mcpServers: { fs: { command: 'npx', args: ['-y', 'pkg@1.0.0'], disabled: false, autoApprove: ['read'] } } }), 'linux');
   assert.deepEqual(JSON.parse(cline.text).mcpServers.fs, { command: 'vantgate', args: ['--', 'npx', '-y', 'pkg@1.0.0'], disabled: false, autoApprove: ['read'] });
+  assert.ok(at('linux', {}).includes('/h/.copilot/mcp-config.json'));
+  assert.ok(at('linux', { COPILOT_HOME: '/c' }).includes('/c/mcp-config.json'));
+  // The Cline command line program: a folder of its own, and the command under `transport`.
+  assert.ok(at('linux', {}).includes('/h/.cline/data/settings/cline_mcp_settings.json'));
+  assert.ok(at('linux', { CLINE_DIR: '/c' }).includes('/c/data/settings/cline_mcp_settings.json'));
+  assert.ok(at('linux', { CLINE_MCP_SETTINGS_PATH: '/x.json' }).includes('/x.json'));
+  const nested = '{ "mcpServers": {\n  "a": { "transport": { "type": "stdio", "command": "npx", "args": ["-y", "pkg@1.0.0"], "env": { "K": "v" } }, "timeout": 9 },\n  "b": { "transport": { "type": "streamableHttp", "url": "https://b.example/mcp" } },\n  "both": { "command": "one", "transport": { "type": "stdio", "command": "two" } } } }';
+  const w = wrapConfig(nested, 'linux');
+  assert.deepEqual(JSON.parse(w.text).mcpServers, {
+    a: { transport: { type: 'stdio', command: 'vantgate', args: ['--', 'npx', '-y', 'pkg@1.0.0'], env: { K: 'v' } }, timeout: 9 },
+    b: { transport: { type: 'stdio', command: 'vantgate', args: ['--url', 'https://b.example/mcp'] } },
+    both: { command: 'vantgate', args: ['--', 'one'], transport: { type: 'stdio', command: 'vantgate', args: ['--', 'two'] } },
+  });
+  const file = '/h/.cline/data/settings/cline_mcp_settings.json';
+  assert.equal(unwrapConfig(w.text, file, 'linux', [nested]).text, nested);
+  // Without the kept copy the address comes back under the one type name Cline accepts.
+  assert.deepEqual(JSON.parse(unwrapConfig(w.text, file, 'linux').text).mcpServers.b, { transport: { type: 'streamableHttp', url: 'https://b.example/mcp' } });
 });
 
 test('stop: on Windows the program a launcher started is stopped too, not only the launcher', { skip: process.platform !== 'win32' }, async () => {
