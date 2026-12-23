@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "vantgate",
-      "source": { "source": "github", "repo": "vantgatehq/vantgate", "ref": "claude-plugin" },
+      "source": { "source": "url", "url": "https://github.com/vantgatehq/vantgate.git", "ref": "claude-plugin" },
       "description": "Puts MCP servers behind the Vantgate security proxy, checks them, and stops installs of package names an AI made up"
     }
   ]

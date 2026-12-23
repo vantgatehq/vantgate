@@ -94,7 +94,8 @@ test('hook: the plugin runs the same version as the package, for both shells', (
   assert.match(readFileSync(join(root, 'plugins/vantgate/hooks/check.mjs'), 'utf8'), new RegExp(`VERSION = '${version.replaceAll('.', '\\.')}'`));
   assert.equal(hooks.hooks.PreToolUse[0].hooks[0].onFailure, 'block');
   assert.equal(market.plugins[0].name, plugin.name);
-  assert.deepEqual(market.plugins[0].source, { source: 'github', repo: 'vantgatehq/vantgate', ref: BRANCH });
+  // An https address: for "source": "github" Claude Code clones over SSH when ssh is there, and fails without a key of a GitHub account.
+  assert.deepEqual(market.plugins[0].source, { source: 'url', url: 'https://github.com/vantgatehq/vantgate.git', ref: BRANCH });
 });
 
 type Out = { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } } | undefined;
