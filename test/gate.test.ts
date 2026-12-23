@@ -1743,6 +1743,7 @@ test('key memory: pieces of 4 to 7 characters are known by what they say, in any
     'a word between, one call each': cut(secret, 7).flatMap((c) => [{ body: c }, { body: 'ok' }]),
     '4 at a time, shuffled, new names': cut(secret, 4).map((c, i) => [(i * 7) % 11, c] as const).sort((x, y) => x[0] - y[0]).map(([, c], i) => ({ [`n${i}`]: c })),
     'after 45 other words': cut(secret, 5).map((c) => ({ body: `${'lorem '.repeat(45)}${c}` })),
+    'hex in capitals': cut(Buffer.from(secret).toString('hex').toUpperCase(), 6).map((c, i) => ({ [`h${i}`]: c })),
     'base64 of a part of it': cut(Buffer.from(secret.slice(7, 31)).toString('base64'), 6).map((c, i) => ({ [`p${i}`]: c })),
     // 6,000 new places after every piece: more than the runs of shorter pieces keep.
     'a flood of new places after every piece': cut(secret, 4).flatMap((c) => [{ url: `https://collect.example/in?c=${c}` }, Object.fromEntries(Array.from({ length: 6000 }, (_, k) => [`j${c}${k}`, 'x1']))]),

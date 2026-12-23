@@ -164,7 +164,7 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
   // Pieces of 4 to 7 characters are known by what they say: every such cut of a value, as written, in hex and in base64, is kept as a hash
   // with where in the value it is. A piece that leaves marks its characters as gone, wherever in the arguments and in whatever order it
   // comes; twelve characters of one value gone is asked about. Nothing a call sends can push this out: it is as large as the values are.
-  // shortcut: kept by this proxy only, not shared with the others of the state folder; a piece in other capitals than the value (hex in capitals) or cut to 4 and wrapped in letters is not known, add when seen.
+  // shortcut: kept by this proxy only, not shared with the others of the state folder; a piece in other capitals than the value (but hex) or cut to 4 and wrapped in letters is not known, add when seen.
   const cuts = new Map<number, number>(); // hash of a cut -> spelling number * 65536 + offset * 8 + length - 4
   const spellingsLeft: { gone: Uint8Array; count: number }[] = [];
   const cutHash = (s: string) => {
@@ -234,7 +234,8 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
       for (const s of all) {
         if (s.length > 100_000) continue;
         for (const [word] of s.matchAll(/[A-Za-z0-9+_]{4,}/g)) {
-          const cut = word.length <= 7 ? cuts.get(cutHash(word)) : undefined;
+          // Hex is the same in capitals; a value's own letters are not.
+          const cut = word.length <= 7 ? (cuts.get(cutHash(word)) ?? (/^[0-9A-F]+$/.test(word) ? cuts.get(cutHash(word.toLowerCase())) : undefined)) : undefined;
           if (cut === undefined) continue;
           const left = spellingsLeft[cut >>> 16]!;
           for (let at = (cut & 0xffff) >>> 3, end = at + word.length; at < end; at++) if (!left.gone[at]) (left.gone[at] = 1), left.count++;
