@@ -27,8 +27,17 @@ interface Shell {
   loose: boolean;
 }
 
-/** The simple commands of a command line, as sh reads it. */
+const PLAIN = /[\w./:=,+%@-]+/y;
+const IN_QUOTES = /[^"\\`$]+/y;
+const run = (re: RegExp, s: string, at: number) => ((re.lastIndex = at), re.exec(s)?.[0] ?? '');
+
+let last: { s: string; shell: Shell } | undefined;
+/** The simple commands of a command line, as sh reads it. The last answer is kept: several checks ask about the same command. */
 export function shellCommands(s: string): Shell {
+  if (last?.s !== s) last = { s, shell: read(s) };
+  return last.shell;
+}
+function read(s: string): Shell {
   const commands: Command[] = [];
   let loose = false;
   let line = 0;
@@ -48,11 +57,11 @@ export function shellCommands(s: string): Shell {
   };
   for (let i = 0; i < s.length; ) {
     const c = s[i]!;
-    const quiet = /^(?:\d?|&)>{1,2}[ \t]{0,5}(?:\/dev\/null(?![\w./-])|&\d)/.exec(word ? (c === '>' ? s.slice(i, i + 24) : '') : s.slice(i, i + 24));
+    const quiet = (word ? c === '>' : /[\d&>]/.test(c)) && /^(?:\d?|&)>{1,2}[ \t]{0,5}(?:\/dev\/null(?![\w./-])|&\d)/.exec(s.slice(i, i + 24));
     if (quiet) endWord(i), (i += quiet[0].length);
     else if (c === ' ' || c === '\t') endWord(i++); // no other blank splits words: `grep -v \f .env` looks for \f in .env
     else if (c === '\\' && /^\\\r?\n/.test(s.slice(i, i + 3))) i += s[i + 1] === '\r' ? 3 : 2;
-    else if (c === '#' && !word) while (i < s.length && s[i] !== '\n') i++;
+    else if (c === '#' && !word) i = s.indexOf('\n', i) < 0 ? s.length : s.indexOf('\n', i);
     else if (c === '|' && s[i + 1] !== '|') endCommand(i, true), (i += s[i + 1] === '&' ? 2 : 1);
     else if (c === '\n' || c === ';' || c === '&' || c === '|') endCommand(i, false), (i += s[i + 1] === c ? 2 : 1);
     else if (c === '(') {
@@ -75,6 +84,17 @@ export function shellCommands(s: string): Shell {
         i = end + 1;
       } else if (c === '"') {
         for (i++; i < s.length && s[i] !== '"'; i++) {
+          const plain = run(IN_QUOTES, s, i);
+          if (plain) {
+            word.text += plain;
+            i += plain.length - 1;
+            continue;
+          }
+          const cut = /^\\\r?\n/.exec(s.slice(i, i + 3));
+          if (cut) {
+            i += cut[0].length - 1;
+            continue;
+          }
           if (s[i] === '`' || (s[i] === '$' && s[i + 1] === '(')) loose = true;
           if (s[i] === '$') word.open = true;
           if (s[i] === '\\' && /["\\$`]/.test(s[i + 1] ?? '')) i++;
@@ -86,8 +106,9 @@ export function shellCommands(s: string): Shell {
         if (c === '`' || (c === '$' && /['"(_{]/.test(s[i + 1] ?? '')) || (c === '!' && /[$!:*^\d-]/.test(s[i + 1] ?? ''))) loose = true;
         if (/[*?[]/.test(c)) word.glob = true;
         if (/[{$~]/.test(c)) word.open = true;
-        word.text += c;
-        i++;
+        const plain = run(PLAIN, s, i) || c;
+        word.text += plain;
+        i += plain.length;
       }
     }
   }
@@ -125,7 +146,7 @@ function grepArgs(args: Word[]): { patterns: Word[]; leftOut: Word[]; files: Wor
       else if ((of === 'd' || of === 'directories') && /re/.test(v.text)) out.deep = true;
     };
     if (t === '--') {
-      plain.push(...args.slice(i + 1));
+      for (const a of args.slice(i + 1)) plain.push(a); // push(...a) stops at some 100,000 arguments
       break;
     }
     const long = GREP_VALUE.exec(t);
@@ -141,8 +162,7 @@ function grepArgs(args: Word[]): { patterns: Word[]; leftOut: Word[]; files: Wor
     } else plain.push(w);
   }
   if (!given && plain.length) out.patterns.push(plain.shift()!);
-  out.files.push(...plain);
-  return out;
+  return { ...out, files: [...out.files, ...plain] };
 }
 
 // Programs that know --exclude or --ignore-pattern, and what may stand before one of these without taking it as its own value.
@@ -179,6 +199,7 @@ function onlyShows(c: Command): boolean {
 }
 
 const FOLDER = /(^|[\\/])\.(ssh|gnupg|aws)[\\/]*$/;
+const PACKS = /^(.*\/)?(tar|zip|7z|cp|scp|rsync|curl)$/;
 const READERS = /^(cat|tac|nl|head|tail|less|more|bat|base64|base32|xxd|od|hexdump|strings|sort|uniq|rev|paste|diff|cut|awk|gawk|sed|cp|scp|rsync|curl|tar|zip|openssl|gpg|dd|tee|for|perl|python3?|node|ruby)$/;
 
 /**
@@ -186,18 +207,18 @@ const READERS = /^(cat|tac|nl|head|tail|less|more|bat|base64|base32|xxd|od|hexdu
  * (grep -r "" ~/.aws, find ~/.ssh -type f | xargs cat, cd ~/.ssh && cat *). `picked`: the patterns with which a find picks files that are opened.
  * `inFolder`: what a command names after a cd into a key folder, with the folder in front.
  */
-export function namesIn(s: string): { rest: string; folder: boolean; picked: { path: boolean; glob: string }[]; inFolder: string[] } {
+export function namesIn(s: string): { rest: string; folder: boolean; picked: { path: boolean; glob: string }[]; inFolder: Set<string> } {
   const { commands, loose } = shellCommands(s);
   // With POSIXLY_CORRECT, grep takes what follows its files for files too. For cmd.exe ";" is no more than a space: type a ; grep .env
   const other = s.includes('POSIXLY_CORRECT') || (s.includes(';') && commands.some((c) => /^(type|more|copy|xcopy|robocopy|findstr|certutil|cmd|curl)(\.exe)?$/i.test(c.words[0]!.text)));
-  const further = loose || commands.some((c) => c.words.some((w, i) => TAKES_FURTHER.test(w.text) && c.words.slice(0, i).every((b) => BEFORE.test(b.text) || /^(env|nohup|\w+=.*)$/.test(b.text))));
+  const further = loose || commands.some((c) => TAKES_FURTHER.test(c.words.find((w) => TAKES_FURTHER.test(w.text) || !(BEFORE.test(w.text) || /^(env|nohup|\w+=.*)$/.test(w.text)))?.text ?? ''));
   // In one word with its option (--exclude={.env,dist}) a value stays with it, unless the shell runs something in it.
   const safe = (w: Word) => (w.text.startsWith('--') ? !/[$`]/.test(s.slice(w.start, w.end)) : !w.glob && !w.open);
   // Of commands in ( ) or { } any later pipe may be the one that gets their output.
   const nested = commands.some((c) => c.group.length || c.words[0]!.text === '{');
   const out: { word: Word; as: string }[] = [];
   const picked: { path: boolean; glob: string }[] = [];
-  const inFolder: string[] = [];
+  const inFolder = new Set<string>();
   let folder = false;
   let cwd: { name: string; group: number[] } | undefined;
   const lastUse = new Map<number, number>(); // of a pipeline, the last command that does more than show what it reads
@@ -213,7 +234,7 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
         if (!goesOn) for (const w of g.patterns) if (!w.glob && !w.open) out.push({ word: w, as: '""' });
         for (const w of g.leftOut) if (safe(w)) out.push({ word: w, as: '' });
         if (g.deep && (g.files.some((f) => FOLDER.test(f.text)) || (cwd && (!g.files.length || g.files.some((f) => /^\.?[\\/]?$/.test(f.text)))))) folder = true;
-        if (cwd) inFolder.push(...g.files.map((f) => `${cwd!.name}/${f.text.replace(/^\.\//, '')}`));
+        if (cwd) for (const f of g.files) inFolder.add(`${cwd.name}/${f.text.replace(/^\.\//, '')}`);
       } else if (args.some((w) => FOLDER.test(w.text)) && args.some((w) => /^-(-\w*rec|\w*[rR])/.test(w.text))) folder = true;
     } else if (name === 'find') {
       const opens = args.some((a) => OPENS.test(a.text)) || goesOn;
@@ -237,7 +258,9 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
       if (LEAVES_OUT.test(name) || (STARTER.test(name) && LEAVES_OUT.test(args.find((a) => !STARTER.test(a.text))?.text ?? '')))
         for (const w of leftOut(name, args)) if (safe(w)) out.push({ word: w, as: '' });
       if (name === 'rg' && (args.some((a) => FOLDER.test(a.text)) || (cwd && args.filter((a) => !a.text.startsWith('-')).length < 2))) folder = true;
-      if (cwd && READERS.test(name)) inFolder.push(...args.filter((a) => !/^([-/~$]|\w+:\/\/)/.test(a.text)).map((a) => `${cwd!.name}/${a.text.replace(/^\.\//, '')}`));
+      if (cwd && READERS.test(name)) for (const a of args) if (!/^([-/~$]|\w+:\/\/)/.test(a.text)) inFolder.add(`${cwd.name}/${a.text.replace(/^\.\//, '')}`);
+      // However far apart: tar czf - <many options> ~/.ssh
+      if (c.words.some((w) => FOLDER.test(w.text)) && c.words.some((w) => PACKS.test(w.text))) folder = true;
     }
   }
   if (other) return { rest: s, folder, picked, inFolder };
@@ -245,4 +268,22 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
   let at = 0;
   for (const { word, as } of out.sort((a, b) => a.word.start - b.word.start)) (rest += s.slice(at, word.start) + as), (at = word.end);
   return { rest: rest + s.slice(at), folder, picked, inFolder };
+}
+
+/**
+ * The simple commands of a text as plain lines: as the shell splits it, and cut at every ; | & and line end for what stands inside quotes (bash -c "...").
+ * A rule that looks for two things in one command is tried on these, so that words put between them do not matter.
+ * Of a sentence in quotes only the part up to its first ; | & or line end stays in the command (die "curl failed; got $x").
+ */
+export function pieces(s: string): string[] {
+  return [...new Set([...s.split(/[\n;|&]+/), ...shellCommands(s).commands.map((c) => c.words.map((w) => (/\s/.test(w.text) ? w.text.split(/[\n;|&]/, 1)[0] : w.text)).join(' '))])];
+}
+/** Whether what a decoder writes goes to a shell: base64 -d <anything> | sh. */
+export function runsDecoded(s: string): boolean {
+  const from = new Set<number>();
+  return shellCommands(s).commands.some((c) => {
+    if (c.piped && from.has(c.line) && /^(\S*\/)?(ba|z|da)?sh$/.test(program(c).name)) return true;
+    if (c.words.some((w) => /^(\S*\/)?base64$/.test(w.text)) && c.words.some((w) => /^(-\w*[dD]|--decode)$/.test(w.text))) from.add(c.line);
+    return false;
+  });
 }
