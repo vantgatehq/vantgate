@@ -11,7 +11,7 @@ import { openInBrowser } from './approve.ts';
 import { nameList, summarize } from './activity.ts';
 import { actText } from './acttext.ts';
 import { OTHER_USER, sameUser } from './peer.ts';
-import { parsePolicy, type Policy } from './policy.ts';
+import { noPolicy, parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
 import { type Setup, setStopped } from './setup.ts';
 import { matchLang, UI_LANGS, UI_SCRIPT, UI_STYLE } from './uitext.ts';
@@ -413,7 +413,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
       const activity = summarize(readAudit(setup.auditFile, since), since);
       return json(res, 200, { days: ACTIVITY_DAYS, activity: { ...activity, groups: activity.groups.map((g) => ({ ...g, what: actText(lang, g.what), advice: actText(lang, g.advice), names: undefined, list: [nameList(g.names), g.programs.length ? `on ${g.programs.join(', ')}` : ''].filter(Boolean).join(' ') })) } });
     }
-    if (!existsSync(setup.policyFile)) return json(res, 409, { error: `no policy file at ${setup.policyFile}; run "vantgate init" first` });
+    if (!existsSync(setup.policyFile)) return json(res, 409, { error: noPolicy(setup.policyFile) });
     try {
       if (req.method === 'GET') return json(res, 200, state());
       if (req.method !== 'POST' || !String(req.headers['content-type']).startsWith('application/json')) return json(res, 405, { error: 'method not allowed' });

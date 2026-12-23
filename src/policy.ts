@@ -257,6 +257,8 @@ export function deniedOutright(policy: Policy, tool: string, learning = false): 
   return rule ? rule.action === 'deny' : policy.default === 'deny' && !learning;
 }
 
+/** What to say to someone who has not set vantgate up yet. */
+export const noPolicy = (file: string): string => `no policy file at ${file}; run "vantgate setup" to put the servers of your clients behind vantgate (it writes one), or "vantgate init" to write one by hand`;
 export const loadPolicy = (file: string): Policy => parsePolicy(readFileSync(file, 'utf8'));
 
 /** Returns the reason a call is denied, or undefined when it is allowed. */

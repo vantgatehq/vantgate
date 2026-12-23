@@ -4,7 +4,7 @@ import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
-import { loadPolicy, type Policy } from './policy.ts';
+import { loadPolicy, noPolicy, type Policy } from './policy.ts';
 import { fetchedCode, unpinnedPackage } from './configs.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { checkPackages } from './packages.ts';
@@ -71,6 +71,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
 
   let policy: Policy | undefined;
   try {
+    if (!existsSync(s.policyFile)) throw new Error(noPolicy(s.policyFile));
     policy = loadPolicy(s.policyFile);
     say('ok', 'policy loads without errors');
   } catch (e) {

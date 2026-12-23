@@ -10,6 +10,10 @@
 - The Claude Code plugin no longer names a version that npm does not have yet. For about 3 minutes at the release of 0.1.15 an update gave a plugin that asked about every install command, and whose `/vantgate:setup` and `/vantgate:doctor` failed. The marketplace now takes the plugin from the branch `claude-plugin`, which the release moves last, after npm has the version.
 - `vantgate setup`, `doctor` and `audit --user` also read Claude Code's config when `CLAUDE_CONFIG_DIR` is set. Before, setup said that there was no config.
 - `/vantgate:doctor` says when the installed `vantgate` command, which your servers run behind, is older than the plugin. Updating the plugin does not update it. How to update, turn off and remove the plugin is in [USAGE.md](USAGE.md#claude-codes-own-bash-tool).
+- On a Node.js too old to run Vantgate (18, for example), `vantgate` says which version it needs. Before, it stopped with `SyntaxError: The requested module 'node:crypto' does not provide an export named 'hash'`.
+- Someone who has set nothing up yet is told what to do next: `vantgate setup` without any MCP server, and `doctor`, `learn` and a server start without a policy file (before: `ENOENT: no such file or directory`).
+- `--help` after a command (`vantgate ui --help`) shows the list of commands, and a mistyped command points to it.
+- README: what to do when `npm install -g` stops with `EACCES`, a server to try Vantgate with, and the exact request that shows the first block.
 - README: `npm audit signatures` ends with an error for a global install, so the way to check a release now starts with an install in an empty folder.
 
 ## 0.1.16 (beta, 2026-12-24)

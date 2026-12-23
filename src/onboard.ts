@@ -12,6 +12,7 @@ import { parsePolicy } from './policy.ts';
 import { locationProblems, makeStateDir, type Setup } from './setup.ts';
 import { parseToml } from './toml.ts';
 
+const NO_SERVERS = "Add one in your client (for Claude Code: claude mcp add <name> -- <server command>), then run vantgate setup again. For the servers in a project's own .mcp.json: vantgate wrap .mcp.json";
 const NEW_POLICY = `# Created by "vantgate setup". Until learnUntil, tools that are not listed under "tools" are allowed and
 # logged; every other protection is on. Then "vantgate learn" suggests entries from the tools you used.
 # All settings: https://github.com/vantgatehq/vantgate/blob/main/vantgate.example.yaml
@@ -184,7 +185,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       servers++; // unread, so do not say there are none
     }
   }
-  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, Cline, Codex and Grok)'], changed: false, failed: 0 };
+  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, Cline, Codex and Grok)', NO_SERVERS], changed: false, failed: 0 };
 
   // The policy goes first: a client that starts vantgate without one gets no server at all.
   let policy: string | undefined;
@@ -203,7 +204,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
     if (!fresh && parsePolicy(now).learnUntil === undefined && parsePolicy(now).default === 'deny') lines.push('  it blocks tools it does not list; to learn them from use: vantgate learn --start');
   }
   if (!write) {
-    lines.push(jobs.length || policy !== undefined ? `Nothing was changed. ${missing ? 'Install it first (npm install -g vantgate), close' : 'Close'} your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : servers || undo ? 'Nothing to change.' : 'These files have no MCP servers yet. Add one in your client (for Claude Code: claude mcp add <name> -- <server command>), then run vantgate setup again.');
+    lines.push(jobs.length || policy !== undefined ? `Nothing was changed. ${missing ? 'Install it first (npm install -g vantgate), close' : 'Close'} your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : servers || undo ? 'Nothing to change.' : `These files have no MCP servers yet. ${NO_SERVERS}`);
     return { lines, changed: false, failed: 0 };
   }
   makeStateDir(s.dir);

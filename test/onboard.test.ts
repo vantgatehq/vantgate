@@ -160,7 +160,7 @@ test('setup: refuses when clients could not start vantgate, and keeps an existin
   a.env[a.pathKey] = join(a.home, 'nothing');
   const empty = account();
   writeFileSync(empty.claude, '{}');
-  assert.match(empty.run('setup').out, /have no MCP servers yet[^]*claude mcp add/);
+  assert.match(empty.run('setup').out, /have no MCP servers yet[^]*claude mcp add[^]*vantgate wrap \.mcp\.json/);
   // The Microsoft Store build of Claude Desktop keeps its config in another place.
   const storeDir = join(a.home, 'AppData', 'Local', 'Claude-Data', 'claude_abc123');
   mkdirSync(storeDir, { recursive: true });
@@ -307,4 +307,20 @@ test('a server whose own argument is --url is not taken for a remote one', () =>
   // The kept copies are gone, so undo has only the command line to go by.
   const was = '{ "mcpServers": { "a": { "command": "npx", "args": ["x", "--url", "https://a.example/mcp"] } } }';
   assert.equal(unwrapConfig(wrapConfig(was, 'linux').text, 'mcp.json', 'linux').text, was);
+});
+
+test('someone who has set nothing up is told what to do next, whatever they type first', () => {
+  const a = account();
+  assert.match(a.run('setup').out, /no MCP client configs found[^]*claude mcp add[^]*vantgate setup again/);
+  for (const c of [['doctor'], ['learn'], ['--', process.execPath, '-e', '0']]) assert.match(a.run(...c).out, /no policy file at .*run "vantgate setup"/, c.join(' '));
+  assert.match(a.run('ui', '--help').out, /^usage:/);
+  a.run('init');
+  assert.match(a.run('setpu').out, /cannot start the server[^]*vantgate --help/);
+  const own = a.run('--', process.execPath, '-e', 'console.error(process.argv[1])', '--', '--help'); // the server's own option
+  assert.doesNotMatch(own.out, /^usage:/);
+});
+
+test('the installed command can still speak on a Node too old for the rest', () => {
+  assert.equal(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).bin.vantgate, 'dist/start.js');
+  assert.doesNotMatch(readFileSync(join(root, 'src/start.ts'), 'utf8'), /^(import|export) /m); // loaded before the first line runs
 });

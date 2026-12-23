@@ -28,7 +28,7 @@
   },
   "type": "module",
   "bin": {
-    "vantgate": "dist/cli.js"
+    "vantgate": "dist/start.js"
   },
   "files": [
     "dist",

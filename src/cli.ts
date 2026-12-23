@@ -33,7 +33,7 @@ import { openAnswers, openAsked, packageFacts } from './listed.ts';
 import { installCode } from './installcode.ts';
 import { changedSettings, keepUsed, short } from './used.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
-import { loadPolicy, parsePolicy } from './policy.ts';
+import { loadPolicy, noPolicy, parsePolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
 import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
@@ -87,7 +87,8 @@ if (argv[0] === '--version' || argv[0] === '-v') {
   process.stdout.write(JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version + '\n');
   process.exit(0);
 }
-if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
+// After "--" it belongs to the server.
+if (argv[0] === '-h' || argv.length === 0 || (argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv).includes('--help')) {
   process.stdout.write(USAGE + '\n');
   process.exit(argv.length === 0 ? 2 : 0);
 }
@@ -542,7 +543,7 @@ if (sub === 'init') {
   const { setLearning, suggest } = await import('./learn.ts');
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');
-  if (!existsSync(setup.policyFile)) fail(`no policy file at ${setup.policyFile}; run "vantgate init" first`);
+  if (!existsSync(setup.policyFile)) fail(noPolicy(setup.policyFile));
   const text = readFileSync(setup.policyFile, 'utf8');
   const save = (next: string, event: Record<string, unknown>) => {
     const tmp = `${setup.policyFile}.${process.pid}.tmp`;
@@ -624,6 +625,7 @@ async function runProxy() {
   });
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
+    if (!existsSync(setup.policyFile)) throw new Error(noPolicy(setup.policyFile));
     const policyText = readFileSync(setup.policyFile, 'utf8');
     policy = parsePolicy(policyText);
     secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
@@ -925,7 +927,7 @@ async function runProxy() {
     child.on('error', (e) => {
       // On Windows npx and npm are batch files, which only cmd can start.
       const batch = process.platform === 'win32' && (e as NodeJS.ErrnoException).code === 'ENOENT' && !/[\\/.]/.test(start!.command);
-      console.error(`vantgate: cannot start the server: ${e.message}${batch ? `\nIf ${start!.command} is a batch file (npx and npm are), write the server command as: cmd /c ${start!.command} ...` : ''}`);
+      console.error(`vantgate: cannot start the server: ${e.message}${batch ? `\nIf ${start!.command} is a batch file (npx and npm are), write the server command as: cmd /c ${start!.command} ...` : ''}${process.argv.includes('--') || setup.url ? '' : '\nIf you meant a command of vantgate, run "vantgate --help" for the list.'}`);
       process.exit(1);
     });
     toServer = client.into(child.stdin);
