@@ -4,7 +4,7 @@ import { DuplicateKeyError, idFromEnds, parseExact, parseStrict, TooDeepError } 
 import { stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { namesKeyFiles, readsSecretEnv, type Risk, riskOf } from './outgoing.ts';
-import type { Pins } from './pins.ts';
+import { INSTRUCTIONS, type Pins } from './pins.ts';
 import { auditInstructions, bytesOf, filesOf, SKILL, skillRules, SKILL_TEXT, strongRules } from './skills.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
@@ -597,6 +597,10 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, reason: 'look-alike letters in the name' });
       if (policy.onInjection === 'block') return 'its name is written with look-alike or invisible letters';
     }
+    if (tool.name === INSTRUCTIONS) {
+      audit({ event: 'list', tool: tool.name, decision: 'block', reason: "tool named like the server's instructions" });
+      return "its name is reserved for the server's instructions";
+    }
     const rules = scan(tool, 'definition', packRules, until);
     if (rules.length) {
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, rules });
@@ -890,11 +894,15 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
 
     // Text a client puts in front of the model without anyone calling a tool: the server's own
     // instructions, and the descriptions of prompts and resources. Held to the same rules as tool definitions.
-    if (isObj(result) && typeof result.instructions === 'string') {
-      const rules = scan(result.instructions, 'definition', packRules, until);
-      if (rules.length) {
-        audit({ event: 'server', decision: policy.onInjection, reason: 'instructions look like a prompt injection', rules });
-        if (policy.onInjection === 'block') delete result.instructions;
+    if (isObj(result)) {
+      const text = typeof result.instructions === 'string' ? result.instructions : '';
+      const rules = scan(text, 'definition', packRules, until);
+      if (rules.length) audit({ event: 'server', decision: policy.onInjection, reason: 'instructions look like a prompt injection', rules });
+      if (rules.length && policy.onInjection === 'block') delete result.instructions;
+      // What is left is approved like a tool: the first text is accepted, another one later is held back.
+      else if ((request.method === 'initialize' || request.method === 'server/discover') && pins.checkInstructions(text) === 'changed') {
+        audit({ event: 'list', tool: INSTRUCTIONS, decision: policy.onToolChange, reason: 'definition changed' });
+        if (policy.onToolChange === 'block') delete result.instructions;
       }
     }
     const listKey = LISTS[request.method];

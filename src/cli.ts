@@ -322,13 +322,13 @@ if (sub === 'init') {
     }
   } else {
     const held = pins.pending();
-    if (!held.size) process.stdout.write('no tools or skills are held back\n');
+    if (!held.size) process.stdout.write('nothing is held back\n');
     const { SKILL_TEXT } = await import('./skills.ts');
     for (const [n, kind] of held) {
       process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies one another server already offers' : n.startsWith(SKILL_TEXT) ? 'flagged' : 'added after the list was approved'}\n`);
       for (const l of pins.changes(n)) process.stdout.write(`    ${l}\n`);
     }
-    if (held.size) process.stdout.write('read the tool or skill in the server first, then approve it with: vantgate pins --accept <name> -- <server command>  (--accept-all approves every one listed)\n');
+    if (held.size) process.stdout.write('read the change, or the tool or skill in the server, first, then approve it with: vantgate pins --accept <name> -- <server command>  (--accept-all approves every one listed)\n');
   }
 } else if (sub === 'verify-log') {
   const { fingerprint, readReceipt, receiptText, signReceipt } = await import('./receipt.ts');

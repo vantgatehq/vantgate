@@ -6,6 +6,9 @@ import { SKILL, SKILL_TEXT } from './skills.ts';
 export type PinState = 'new' | 'added' | 'copied' | 'same' | 'changed';
 export type HeldKind = 'changed' | 'added' | 'copied';
 
+/** The name under which a server's instructions are pinned, next to its tools. No tool may have it. */
+export const INSTRUCTIONS = 'server instructions';
+
 export interface Pins {
   /** A tool definition, pinned on first sight. */
   /**
@@ -14,6 +17,8 @@ export interface Pins {
    * tool whose definition repeats one that another program in the state folder already offers.
    */
   check(tool: { name: string; description?: unknown; inputSchema?: unknown }, acceptNew?: boolean): PinState;
+  /** The text a server gives the model when a client connects ("" for none), pinned on first sight like a tool. */
+  checkInstructions(text: string): PinState;
   /** Runs `fn` and writes the file once at its end instead of once per tool: a list of thousands of tools took seconds. */
   batch<T>(fn: () => T): T;
   /** How many tools were pinned when the pins file was opened. */
@@ -50,9 +55,9 @@ interface Shape {
 /** Text from a server or a config file, safe to print: no escape sequences, no characters that reorder or hide text. Line breaks stay. */
 export const printable = (s: string) => s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ');
 const shown = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
-const shapeOf = (tool: { description?: unknown; inputSchema?: unknown }): Shape => {
+const shapeOf = (tool: { name: string; description?: unknown; inputSchema?: unknown }): Shape => {
   const props = typeof tool.inputSchema === 'object' && tool.inputSchema !== null ? (tool.inputSchema as { properties?: unknown }).properties : undefined;
-  return { text: textOf(tool.description).slice(0, 600), params: typeof props === 'object' && props !== null ? Object.keys(props).sort().slice(0, 100) : [] };
+  return { text: textOf(tool.description).slice(0, tool.name === INSTRUCTIONS ? 10_000 : 600), params: typeof props === 'object' && props !== null ? Object.keys(props).sort().slice(0, 100) : [] };
 };
 
 /** The difference between two shapes in plain lines. `before` is missing for pins made before shapes were kept. */
@@ -60,12 +65,18 @@ export function describeChange(before: Shape | undefined, now: Shape | undefined
   if (!now) return ['the current definition was not kept; run the server through vantgate once more'];
   if (!before) return ['no earlier copy was kept, so only the current one can be shown', `description now:    ${shown(now.text) || '(none)'}`, `${what} now:`.padEnd(20) + `${now.params.map(shown).join(', ') || '(none)'}`];
   const out: string[] = [];
-  if (before.text !== now.text) out.push(`description before: ${shown(before.text) || '(none)'}`, `description now:    ${shown(now.text) || '(none)'}`);
+  if (before.text !== now.text) {
+    // From shortly before the first difference: a changed line far down a long text is easy to miss.
+    let same = 0;
+    while (same < before.text.length && before.text[same] === now.text[same]) same++;
+    const part = (s: string) => (same > 200 ? '... ' : '') + shown(s.slice(same > 200 ? same - 100 : 0));
+    out.push(`description before: ${part(before.text) || '(none)'}`, `description now:    ${part(now.text) || '(none)'}`);
+  }
   const added = now.params.filter((p) => !before.params.includes(p));
   const removed = before.params.filter((p) => !now.params.includes(p));
   if (added.length) out.push(`${what} added:`.padEnd(20) + `${added.map(shown).join(', ')}`);
   if (removed.length) out.push(`${what} removed:`.padEnd(20) + `${removed.map(shown).join(', ')}`);
-  return out.length ? out : ['the description and the parameter names are the same; something else in the definition changed (a type, a limit, an annotation)'];
+  return out.length ? out : ['the description and the parameter names are the same; something else in the definition changed (a type, a limit, an annotation, the end of a long text)'];
 }
 
 /** The distinct words of a tool's description, to recognize a copy of it. */
@@ -134,8 +145,9 @@ export function openPins(file: string, server: string, { readOnly = false, progr
     pending.set(name, { hash: h, kind, words: w, shape });
     save();
   };
+  // Not a tool: with the instructions alone pinned, the first tool list is still to come.
   return {
-    startSize: [...pinned.keys()].filter((n) => !n.startsWith(SKILL) && !n.startsWith(SKILL_TEXT)).length,
+    startSize: [...pinned.keys()].filter((n) => n !== INSTRUCTIONS && !n.startsWith(SKILL) && !n.startsWith(SKILL_TEXT)).length,
     startSkills: saved.skills === true || [...pinned.keys()].some((n) => n.startsWith(SKILL)),
     sawSkills() {
       if (skills) return;
@@ -156,7 +168,7 @@ export function openPins(file: string, server: string, { readOnly = false, progr
       const h = hash(tool);
       const known = pinned.get(tool.name);
       if (known === undefined) {
-        const kind = program !== undefined && copiesAnother(file, program, tool) ? 'copied' : acceptNew ? undefined : 'added';
+        const kind = program !== undefined && tool.name !== INSTRUCTIONS && copiesAnother(file, program, tool) ? 'copied' : acceptNew ? undefined : 'added';
         if (kind) {
           hold(tool.name, h, kind, wordsOf(tool), shapeOf(tool));
           return kind;
@@ -178,6 +190,10 @@ export function openPins(file: string, server: string, { readOnly = false, progr
       }
       hold(tool.name, h, 'changed', wordsOf(tool), shapeOf(tool));
       return 'changed';
+    },
+    checkInstructions(text) {
+      // Pinned also when there are none, so that instructions which turn up later count as changed. Taking them away needs no approval.
+      return !text && pinned.has(INSTRUCTIONS) ? 'same' : this.check({ name: INSTRUCTIONS, description: text });
     },
     pending: () => new Map([...pending].map(([n, p]) => [n, p.kind])),
     changes: (name) => name.startsWith(SKILL_TEXT) ? ['its text looks like a prompt injection or hides something; read this file before you approve it'] : describeChange(pending.get(name)?.kind === 'changed' ? shapes.get(name) : undefined, pending.get(name)?.shape, name.startsWith(SKILL) ? 'files' : 'parameters'),
