@@ -9,6 +9,7 @@
 - Skills that MCP servers offer now pass Vantgate. They are approved like tools: a new or changed skill is held back until `vantgate pins --accept`, each file has to match its digest, and its text is read for hidden instructions. See [USAGE.md](USAGE.md#claude-codes-own-bash-tool).
 - A skill's text is held back only for a strong sign of hidden instructions; a weak sign is let through with a warning in the log.
 - After a text with signs of hidden instructions was let through, the Claude Code hook also asks about shell commands that send something out or show a key (`curl` with data, `git push`, `cat .env`), until the client is restarted. See [USAGE.md](USAGE.md#claude-codes-own-bash-tool).
+- An `npm`, `pnpm`, `yarn` or `bun` install in a project that runs code of its own is asked about once for each project, with what would run, and again when that changes. Before, `npm install` in a folder just cloned ran its `postinstall` script with all your rights: SSH keys, logins, shell profile and Vantgate's own settings were in reach. Not asked with `server.sandbox`. Of 62 public projects, 24 are asked about.
 
 ### Fixed
 

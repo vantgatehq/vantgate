@@ -28,7 +28,8 @@ import { checkedStart, checkPackages } from './packages.ts';
 import { defaultStateDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
-import { openAnswers, packageFacts } from './listed.ts';
+import { openAnswers, openAsked, packageFacts } from './listed.ts';
+import { installCode } from './installcode.ts';
 import { changedSettings, keepUsed, short } from './used.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
 import { loadPolicy, parsePolicy } from './policy.ts';
@@ -124,7 +125,7 @@ if (sub === 'hook') {
     if (input?.hook_event_name === 'UserPromptSubmit') prompt = input.prompt ?? '';
     ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
     // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
-    if (ran && input.is_interrupt !== true) (await import('./listed.ts')).openAsked(dir, input)?.ran();
+    if (ran && input.is_interrupt !== true) openAsked(dir, input)?.ran();
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
     if (typeof prompt === 'string') openAddressMemory(dir, 0).trust?.(prompt);
   } catch {
@@ -570,7 +571,19 @@ async function runProxy() {
   let notePins = () => {}; // logs the approved tools when they changed
   let lookAround = () => {}; // reads the marks other programs can delete
   // The files a remote or container server installs from are not on this computer.
-  const packages = packageFacts(setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : setup.penv.cwd, undefined, openAnswers(setup.dir));
+  const here = setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : setup.penv.cwd;
+  const packages = packageFacts(here, undefined, openAnswers(setup.dir), {
+    code(args) {
+      // In the sandbox it reaches the folders the policy names and no more.
+      const code = policy.server.sandbox ? undefined : installCode(args, here);
+      return code && !openAsked(setup.dir, { session_id: 'proxy', tool_use_id: code.key })!.allowed().has(`code ${code.key}`) ? code : undefined;
+    },
+    allow(code) {
+      const asked = openAsked(setup.dir, { session_id: 'proxy', tool_use_id: code.key })!;
+      asked.asked([`code ${code.key}`]);
+      asked.ran();
+    },
+  });
   const masked: string[] = []; // grows when a login token is renewed; the gate reads it on every reply
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".

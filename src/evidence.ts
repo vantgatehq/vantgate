@@ -26,6 +26,7 @@ export const TITLES_KO: Record<string, string> = {
   "Attempts to reach Vantgate's own files": 'Vantgate 자체 파일에 접근하려는 시도',
   'Calls that carried a decoy key from the sandbox': '샌드박스의 미끼 키가 실린 호출',
   'Installs of packages that do not exist or are very new': '존재하지 않거나 아주 새로운 패키지 설치',
+  'Installs that run code of the project itself': '프로젝트 자체 코드를 실행하는 설치',
   'Installs that could not be checked': '확인하지 못한 패키지 설치',
   'Arguments that a command line would take as an option': '명령줄이 옵션으로 받아들일 인수',
   'Calls that carry a key, open a key file or hide what they run': '키가 실렸거나, 키 파일을 열거나, 실행 내용을 숨긴 호출',

@@ -1934,3 +1934,26 @@ test('packages: what the user allowed once is not asked about again in the sessi
   assert.ok((await run('npm i first-lib && npm test')).toServer);
   assert.ok((await run('npm i first-lib second-lib')).ask, 'a name that was not part of it');
 });
+
+test('packages: code of the project itself is asked about until the user allows it, with new packages in the same question', async () => {
+  const { packageFacts } = await import('../src/listed.ts');
+  let key = 'one';
+  const yes = new Set<string>();
+  const packages = packageFacts(process.cwd(), (async () => { throw new Error('down'); }) as typeof fetch, undefined, { code: () => (yes.has(key) ? undefined : { key, what: [`package.json: postinstall runs ${key}`] }), allow: (c) => void yes.add(c.key) });
+  const { gate } = setup('default: allow\n', undefined, { packages, localAsk: true });
+  let id = 0;
+  const run = async (command: string) => {
+    await packages.prepare({ command });
+    return gate.fromClient(call(++id, 'shell', { command }));
+  };
+  const first = await run('npm i first-lib');
+  assert.match(first.ask!.note!, /could not|did not answer/);
+  assert.match(first.ask!.note!, /postinstall runs one/);
+  gate.answer(first.ask!.id, false);
+  const again = await run('npm i first-lib');
+  assert.ok(again.ask, 'a no is not remembered as a yes');
+  assert.ok(gate.answer(again.ask.id, true).toServer);
+  assert.ok((await run('npm i first-lib')).toServer);
+  key = 'two';
+  assert.ok((await run('npm i first-lib')).ask, 'something else runs now');
+});

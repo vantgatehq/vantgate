@@ -9,7 +9,7 @@ import { auditInstructions, bytesOf, filesOf, SKILL, skillRules, SKILL_TEXT, str
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
 import { headerParams } from './xheaders.ts';
-import { installNames, type Wanted } from './invented.ts';
+import { installNames, runs } from './invented.ts';
 import type { PackageFacts } from './listed.ts';
 import { ruleFor } from './learn.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
@@ -46,7 +46,7 @@ export interface GateOptions {
   /** The decoy keys in the sandbox's home folder (see decoy.ts): a call that carries one is refused. */
   decoys?: KeyMemory;
   /** What the registries said of packages a call would install, looked up by the caller before the call comes here (see invented.ts). */
-  packages?: Pick<PackageFacts, 'get'> & Partial<Pick<PackageFacts, 'listed' | 'allow'>>;
+  packages?: Pick<PackageFacts, 'get'> & Partial<Pick<PackageFacts, 'listed' | 'allow' | 'code'>>;
   /** Values read from key files (see keymemory.ts), shared like privateMemory. */
   keyMemory?: KeyMemory;
   /** Addresses seen in tool results (see keymemory.ts), shared like privateMemory. */
@@ -168,6 +168,11 @@ const NOT_CHECKED: Why = {
   reason: 'installs a package that could not be looked up',
   note: 'The package registry did not answer, so Vantgate cannot say whether this package exists or is new. AI tools make up package names. Allow it only if you know the package.',
   refuse: 'it installs a package that could not be looked up, because the package registry did not answer',
+};
+const OWN_CODE: Why = {
+  reason: 'installs with code of the project itself',
+  note: '',
+  refuse: 'the install runs code or takes packages that the project itself names, and nobody has said yes to that yet',
 };
 const INVENTED = 'it installs a package that its registry does not know: AI tools make up package names, and attackers register them';
 const CHANGES: Why = {
@@ -292,7 +297,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
   const asking = new Map<string, { rid: Id; forward: string; tool: string; fp: string }>(); // legacy: our elicitation id -> held call
   const approved = new Map<string, number>(); // call fingerprint -> until, for the server's own follow-up rounds
   const addressAsked = new Map<string, unknown>(); // calls asked about for their address: allowed once, the address is not asked about again
-  const packagesAsked = new Map<string, Wanted[]>(); // the same for the packages a call installs
+  const installAsked = new Map<string, () => void>(); // what to remember when the user allows an install
   const accepted = new Set<string>(); // fingerprints of risky calls the user allowed, not asked about again this session
   let askSeq = 0;
   const shown = new Map<string, string>(); // call fingerprint -> the change of settings its question named
@@ -440,14 +445,18 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         audit({ event: 'decoy', tool });
       }
       let unsure: Why | undefined;
-      let doubted: Wanted[] = [];
+      let onYes: (() => void) | undefined;
       if (!reason && packages) {
         // A scoped npm name may live on a company's own registry, so it is asked about, not refused.
         // No entry at all: in a command, a name for a registry of the project's own; in a list, one past the most that is looked up.
         const facts = [...installNames((params as Json).arguments).map((w) => [w, packages.get(w)] as const), ...(packages.listed?.((params as Json).arguments) ?? []).map((w) => [w, packages.get(w) ?? 'unknown'] as const)].map(([w, f]) => [w, f === 'missing' && w.name.startsWith('@') ? 'new' : f] as const);
         const is = (fact: string) => facts.some(([, f]) => f === fact);
-        const doubt = is('new') ? NEW_PACKAGE : is('unknown') ? NOT_CHECKED : undefined;
-        doubted = facts.flatMap(([w, f]) => (f === 'new' || f === 'unknown' ? [w] : []));
+        const code = packages.code?.((params as Json).arguments);
+        const named = is('new') ? NEW_PACKAGE : is('unknown') ? NOT_CHECKED : undefined;
+        // One question about everything, so the user's yes counts for all of it. Asked again when what runs has changed, so not once a session.
+        const doubt = code ? { ...OWN_CODE, note: `${named ? `${named.note} ` : ''}${runs(code)}` } : named;
+        const doubted = facts.flatMap(([w, f]) => (f === 'new' || f === 'unknown' ? [w] : []));
+        onYes = () => packages.allow?.(doubted, code);
         if (is('missing') && !rule?.risky) reason = INVENTED;
         else if (doubt && !rule?.risky) {
           if (policy.onRiskyCall === 'block') reason = doubt.refuse;
@@ -481,7 +490,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         changeLogged = true;
       }
       if (!reason && (rule?.confirm || why)) {
-        const asked = confirm(rid, name, msg, why, rule?.confirm ?? false, unsure && unsure === why ? doubted : []);
+        const asked = confirm(rid, name, msg, why, rule?.confirm ?? false, unsure && unsure === why ? onYes : undefined);
         if (asked) return asked;
       }
       if (!reason && rule?.perMinute) {
@@ -507,13 +516,13 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
    * For a tool that needs the user's yes, or a call that needs it for the reason in `why`. Returns what to send instead of the call (a question or a
    * refusal), or undefined when the call may go on (msg may have lost vantgate's own answer fields).
    */
-  function confirm(rid: Id, name: string, msg: Json, why: Why | undefined, always: boolean, installs: Wanted[]): Out | undefined {
+  function confirm(rid: Id, name: string, msg: Json, why: Why | undefined, always: boolean, onYes: (() => void) | undefined): Out | undefined {
     const params = msg.params as Json;
     const fp = createHash('sha256').update(JSON.stringify([name, params.arguments ?? {}])).digest('hex');
     if (why?.once && !always && accepted.has(fp)) return undefined;
     if (why?.changed) shown.set(fp, why.changed);
     if (why === RISKS['result-address']) addressAsked.set(fp, params.arguments);
-    if (installs.length) packagesAsked.set(fp, installs);
+    if (onYes) installAsked.set(fp, onYes);
     const state = `vantgate:${createHmac('sha256', confirmKey).update(fp).digest('hex')}`;
     const t = now();
     for (const [k, until] of approved) if (until < t) approved.delete(k);
@@ -528,7 +537,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       accepted.add(fp);
       agreed(fp);
       addressMemory.trust?.(addressAsked.get(fp));
-      packages?.allow?.(packagesAsked.get(fp) ?? []);
+      installAsked.get(fp)?.();
       // The server never sees vantgate's own round.
       delete responses[CONFIRM_KEY];
       if (!Object.keys(responses).length) delete params.inputResponses;
@@ -961,7 +970,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     accepted.add(held.fp);
     agreed(held.fp);
     addressMemory.trust?.(addressAsked.get(held.fp));
-    packages?.allow?.(packagesAsked.get(held.fp) ?? []);
+    installAsked.get(held.fp)?.();
     fromClientPending.set(held.rid, { method: 'tools/call', tool: held.tool, at: now() });
     return { toServer: held.forward };
   }

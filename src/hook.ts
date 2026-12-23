@@ -5,14 +5,16 @@
 // takes too long, so whatever goes wrong here is answered with a question to the user.
 
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import type { Fact, Wanted } from './invented.ts';
+import { installCode } from './installcode.ts';
+import { runs, type Fact, type Wanted } from './invented.ts';
 import { allNames, askRegistries, keyOf, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
 import { netFetch } from './netproxy.ts';
 import { leaks } from './outgoing.ts';
 import { isWarned } from './warned.ts';
 
 const answer = (permissionDecision: 'deny' | 'ask', permissionDecisionReason: string) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
-const unchecked = (why: string) => answer('ask', `Vantgate could not check this command (${why}). Allow it only if you know what it installs or sends.`);
+const uncheckedText = (why: string) => `Vantgate could not check this command (${why}). Allow it only if you know what it installs or sends.`;
+const unchecked = (why: string) => answer('ask', uncheckedText(why));
 
 export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked, warned = false): Promise<object | undefined> {
   const i = input as { cwd?: unknown; turn_id?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } } | null;
@@ -25,21 +27,25 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   // A scoped npm name may live on a company's own registry.
   const facts: Fact[] = (await askRegistries(wanted, { answers, doFetch })).map((f, k) => (f === 'missing' && wanted[k]!.name.startsWith('@') ? 'new' : f));
   // The user's yes counts for what was asked: a name allowed while no registry answered is still refused when one says it does not exist.
-  const allowed = facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
+  const code = installCode(args, cwd);
+  const allowed = code || facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
   facts.forEach((f, k) => allowed?.has(`${f} ${keyOf(wanted[k]!)}`) && (facts[k] = 'ok'));
   const list = (ws: Wanted[]) => ws.slice(0, 20).map((w) => `${w.name} (${w.ecosystem})`).join(', ') + (ws.length > 20 ? ` and ${ws.length - 20} more` : '');
-  const named = (f: Fact) => {
-    const ws = wanted.filter((_, k) => facts[k] === f);
-    if (f !== 'missing') asked?.asked(ws.map((w) => `${f} ${keyOf(w)}`));
-    return list(ws);
-  };
+  const named = (f: Fact) => list(wanted.filter((_, k) => facts[k] === f));
   if (facts.includes('missing')) return answer('deny', `Vantgate: ${named('missing')} does not exist in its registry. AI tools make up package names, and attackers register them. Check the right name before installing.`);
+  const why: string[] = [];
+  if (facts.includes('new')) why.push(`Vantgate: ${named('new')} was first published less than 30 days ago, or is a scoped name the public registry does not know. Install it only if you know it.`);
+  if (facts.includes('unknown')) why.push(uncheckedText(`the registry did not answer about ${named('unknown')}`));
+  if (all.length > MOST) why.push(uncheckedText(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`));
+  const newCode = code && !allowed?.has(`code ${code.key}`) ? code : undefined;
+  if (newCode) why.push(`Vantgate: ${runs(newCode)}`);
+  if (warned && leaks(args.command)) why.push('Vantgate: an MCP server gave the AI a text with signs of hidden instructions, and this command sends something out or shows a key. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the client.');
+  if (!why.length) return undefined;
+  // One question about everything, so the user's yes counts for all of it.
+  asked?.asked([...wanted.flatMap((w, k) => (facts[k] === 'ok' ? [] : [`${facts[k]} ${keyOf(w)}`])), ...(newCode ? [`code ${newCode.key}`] : [])]);
+  if (i.turn_id === undefined) return answer('ask', why.join(' '));
   // Codex, whose hook input has a turn_id, runs the command when a hook answers "ask" (seen in 0.179.0), so there it is refused.
-  if (facts.includes('new')) return answer(i.turn_id === undefined ? 'ask' : 'deny', `Vantgate: ${named('new')} was first published less than 30 days ago, or is a scoped name the public registry does not know. Install it only if you know it${i.turn_id === undefined ? '' : ': the user can run the command in their own terminal'}.`);
-  if (facts.includes('unknown')) return unchecked(`the registry did not answer about ${named('unknown')}`);
-  if (all.length > MOST) return unchecked(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`);
-  if (warned && leaks(args.command)) return answer('ask', 'Vantgate: an MCP server gave the AI a text with signs of hidden instructions, and this command sends something out or shows a key. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the client.');
-  return undefined;
+  return answer('deny', `${why.join(' ')} The user can run the command in their own terminal.${newCode ? ' With --ignore-scripts no script runs.' : ''}`);
 }
 
 const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir !== undefined && isWarned(dir));

@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
-import { installsIn, lookUp, type Fact, type Wanted } from './invented.ts';
+import { installsIn, lookUp, type Fact, type InstallCode, type Wanted } from './invented.ts';
 import { netFetch } from './netproxy.ts';
 
 /** Names looked up for one call. shortcut: a longer list without a lock file is checked up to here. */
@@ -21,7 +21,7 @@ const isRequirements = (path: string) => {
 };
 
 /** The text of an ordinary file, or '' (no share on another computer: opening one sends Windows credentials there). */
-const fromDisk: Read = (path) => {
+export const fromDisk: Read = (path) => {
   try {
     return !/^[\\/]{2}/.test(path) && statSync(path).isFile() && statSync(path).size < 32e6 ? readFileSync(path, 'utf8').replace(/^\uFEFF/, '') : '';
   } catch {
@@ -29,7 +29,7 @@ const fromDisk: Read = (path) => {
   }
 };
 
-const fileAt = (path: string) => {
+export const fileAt = (path: string) => {
   try {
     return statSync(path).isFile();
   } catch {
@@ -125,22 +125,68 @@ function fromPyproject(text: string): string[] | undefined {
 }
 
 /** This folder and the ones above it. */
-const upward = (dir: string): string[] => (dirname(dir) === dir ? [dir] : [dir, ...upward(dirname(dir))]);
+export const upward = (dir: string): string[] => (dirname(dir) === dir ? [dir] : [dir, ...upward(dirname(dir))]);
 
-/** The project's package.json, or with workspaces those of all its parts, which are installed together. */
-function npmNames(dir: string, read: Read): string[] {
-  const members = (d: string) => [...fromPackageJson(read(join(d, 'package.json'))).workspaces, ...[...read(join(d, 'pnpm-workspace.yaml')).matchAll(/^[^\S\n]*-\s*['"]?([^'"\s#]+)/gm)].map((m) => m[1]!)];
+/** The keys at the top of a YAML file with the text of each; no answer when it is not written the usual way, line by line. */
+export function yamlTop(text: string): Map<string, string> | undefined {
+  const out = new Map<string, string>();
+  let key = '';
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (/^\s*(#.*)?$|^---\s*$/.test(line)) continue;
+    const at = /^(["']?)([\w@./-]+)\1\s*:(?=\s|$)(.*)$/.exec(line);
+    if (at) out.set((key = at[2]!), at[3]!);
+    else if (!key || !/^[\s-]/.test(line)) return undefined;
+    else out.set(key, `${out.get(key)}\n${line}`);
+  }
+  return out;
+}
+
+export const MANIFESTS = ['package.json', 'package.json5', 'package.yaml'];
+
+/**
+ * The folder of the whole project first, then this one and with workspaces those of all its parts, which are installed together.
+ * `odd`: patterns of parts that were not followed. A pattern that is not simple stands for all below its first folders.
+ */
+export function npmParts(dir: string, read: Read): { folders: string[]; odd: string[] } {
+  const members = (d: string) => {
+    const list = yamlTop(read(join(d, 'pnpm-workspace.yaml')))?.get('packages') ?? '';
+    return [...fromPackageJson(read(join(d, 'package.json'))).workspaces, ...(list.replace(/(^|\s)#.*$/gm, '').match(/"[^"\n]*"|'[^'\n]*'|[^\s,[\]"'][^\s,\]]*/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ''))].filter((w) => w !== '-');
+  };
   const root = upward(dir).find((d) => members(d).length) ?? dir;
-  const dirs = members(root).filter((w) => !w.startsWith('!') && !/^([\\/]|\.\.)/.test(w)).flatMap((w) => {
-    const at = join(root, w.replace(/\/?\*.*$/, ''));
-    if (!w.includes('*')) return [at];
+  const odd: string[] = [];
+  const folders = new Set([root, dir]);
+  let left = 20_000; // folders looked into: more than any project here has, and still within a second
+  const below = (d: string, deep: boolean, pattern: string): void => {
+    let entries;
     try {
-      return readdirSync(at, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(at, e.name));
+      entries = readdirSync(d, { withFileTypes: true });
     } catch {
-      return [];
+      return;
     }
-  });
-  const parts = [...new Set([root, dir, ...dirs])].map((d) => fromPackageJson(read(join(d, 'package.json'))));
+    for (const e of entries) {
+      if (e.name === 'node_modules' || e.name === '.git' || !(e.isDirectory() || e.isSymbolicLink())) continue;
+      if (left-- <= 0) return void (odd.includes(pattern) || odd.push(pattern));
+      const at = join(d, e.name);
+      if (MANIFESTS.some((f) => fileAt(join(at, f)))) folders.add(at);
+      if (deep && e.isDirectory()) below(at, deep, pattern);
+    }
+  };
+  for (const w of members(root)) {
+    if (w.startsWith('!')) continue;
+    const plain = w.replace(/^(\.\/)+|\/+$/g, '');
+    if (/^([\\/~]|[a-z]:)|(^|[\\/])\.\.([\\/]|$)|\\/i.test(plain)) odd.push(w);
+    else if (!/[*?[{(+@!]/.test(plain.replace(/(^|\/)@/g, ''))) folders.add(join(root, plain));
+    else {
+      const fixed = plain.split('/').slice(0, plain.split('/').findIndex((x) => /[*?[{(+!]|.@/.test(x)));
+      const simple = plain.split('/').length === fixed.length + 1 && !/\*\*|[{(+!]/.test(plain);
+      below(join(root, ...fixed), !simple, w);
+    }
+  }
+  return { folders: [...folders], odd };
+}
+
+function npmNames(dir: string, read: Read): string[] {
+  const parts = npmParts(dir, read).folders.map((d) => fromPackageJson(read(join(d, 'package.json'))));
   const own = new Set(parts.map((p) => p.name));
   return parts.flatMap((p) => p.names).filter((n) => !own.has(n));
 }
@@ -234,7 +280,7 @@ export function openAnswers(dir: string): Answers {
 export const keyOf = (w: Wanted) => `${w.ecosystem}:${w.ecosystem === 'PyPI' ? w.name.toLowerCase().replace(/[-_.]+/g, '-') : w.name.toLowerCase()}`;
 
 /**
- * What the user allowed in one session of Claude Code. A hook is not told the user's answer, only that a call ran
+ * What the user allowed. A hook is not told the user's answer, only that a call ran
  * (PostToolUse). So what a question was about is written down under the id of the call, and counts once that call ran.
  * What the command names or its files list is not read again then: an install may have changed those.
  */
@@ -265,13 +311,14 @@ export function openAsked(dir: string, input: unknown): Asked | undefined {
       const lines = fromDisk(file).split('\n').flatMap((l) => {
         try {
           const j = JSON.parse(l) as { at: number; session: string; call: string; what?: string[]; ran?: true };
-          return j.session === session && Date.now() - j.at < 864e5 ? [j] : [];
+          return [{ ...j, call: `${j.session} ${j.call}`, here: j.session === session && Date.now() - j.at < 864e5 }];
         } catch {
           return [];
         }
       });
       const ran = new Set(lines.filter((j) => j.ran).map((j) => j.call));
-      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []) : [])));
+      // Packages count in this session for a day; a project's own code (its key names what runs) from then on.
+      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []).filter((w) => j.here || w.startsWith('code ')) : [])));
     },
   };
 }
@@ -300,16 +347,23 @@ export async function askRegistries(wanted: Wanted[], { answers, doFetch = netFe
 }
 
 /** The answers so far, for the gate; `prepare` looks up what a call would install before the gate sees it. */
-export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, answers?: Answers) {
+export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, answers?: Answers, project?: { code(args: unknown): InstallCode | undefined; allow(code: InstallCode): void }) {
   const known = new Map<string, Fact>();
   const listed = new Map<string, Wanted[]>();
+  let code: { args: string; code?: InstallCode } | undefined;
   return {
     get: (w: Wanted): Fact | undefined => known.get(keyOf(w)),
     /** What the call just prepared installs from files; the gate itself reads none. */
     listed: (args: unknown): Wanted[] => listed.get(JSON.stringify(args)) ?? [],
     /** The user allowed a call that installs these: other calls of this session with them are not asked about. */
-    allow: (names: Wanted[]): void => names.forEach((w) => known.set(keyOf(w), 'ok')),
+    allow(names: Wanted[], own?: InstallCode): void {
+      names.forEach((w) => known.set(keyOf(w), 'ok'));
+      if (own) project?.allow(own);
+    },
+    /** What the call just prepared runs out of the project itself, unless the user allowed that before. */
+    code: (args: unknown): InstallCode | undefined => (code?.args === JSON.stringify(args) ? code.code : undefined),
     async prepare(args: unknown): Promise<void> {
+      code = project && { args: JSON.stringify(args), code: project.code(args) };
       const all = allNames(args, cwd);
       listed.clear();
       if (all.length) listed.set(JSON.stringify(args), all);

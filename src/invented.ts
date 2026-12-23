@@ -48,15 +48,47 @@ interface List {
 /** Commands that install what the project's own file lists. */
 const PROJECT: Record<string, RegExp> = { npm: /^(i|in|ins(t(al{0,2})?)?|isnt(al{0,2})?|install-?t(est?)?|add?|it|u([pd]\w*)?)$/i, pnpm: /^(i|it|install(-test)?|update|up|upgrade)$/, yarn: /^(install|up|upgrade)$/, bun: /^(i|install|update)$/, uv: /^(sync|lock|run)$/, poetry: /^(install|sync|lock|update)$/, pdm: /^(install|sync|lock|update)$/ };
 
+/** An install in a project: it may run what the project's own files say (see installcode.ts). */
+interface Install {
+  tool: string;
+  dir: string[];
+  /** The command itself turns scripts off. */
+  quiet: boolean;
+  /** npm runs the project's own scripts only when it is given no package to add or remove. */
+  names: string[];
+}
+const NPM_ALONE = /^(i|in|ins\w*|isnt\w*|add?|un\w*|r|rm|remove)$/i;
+const NO_VALUE = /^(-[DSEPOBf]+|--(save(-\w+)?|no-[\w-]+|force|legacy-peer-deps|ignore-scripts))$/;
+/** Commands that put a project's packages in place, or change them, with the scripts that go with it. */
+const INSTALLS: Record<string, RegExp> = { npm: /^(i|in|ins(t(al{0,2})?)?|isnt(al{0,2})?|install-?t(est?)?|add?|it|u([pd]\w*)?|c(i|it|lean-install(-test)?)|ic|i(ns|sn)tall?-clean|sit|install-ci-test|un(install|link)?|r(m|b|emove|ebuild)?|dedupe|ddp|ln|link)$/i, pnpm: /^(i|it|ci|install(-test)?|add|update|up|upgrade|un(install)?|rm|remove|rb|rebuild|dedupe|deploy|link|ln)$/, yarn: /^(install|add|up|upgrade|remove|dedupe|rebuild|link|focus)$/, bun: /^(i|a|ci|install|add|update|rm|remove|link)$/ };
+
+function installIn(command: string, dir: string[]): Install[] {
+  const words = wordsOf(command, false);
+  const tool = words[0] ?? '';
+  if (!Object.hasOwn(INSTALLS, tool) || words.some((w) => /^(-g|--global|--help|-h|--version|-v|--package-lock-only|--dry-run)$/.test(w))) return [];
+  const { to, plain } = into(words);
+  // yarn workspace web add x
+  if (plain.length ? !plain.slice(0, 3).some((w, i) => INSTALLS[tool]!.test(w) && plain.slice(0, i).every((b, j) => BETWEEN.test(b) || plain[j - 1] === 'workspace')) : tool !== 'yarn') return [];
+  const quiet = /\s--ignore-scripts(?!=false)(?=[\s=]|$)|\bnpm_config_ignore_scripts=["']?(true|1)|\s--mode[= ]skip-build\b/i.test(command) && !/--no-ignore-scripts/.test(command);
+  // Anything the shell still has to fill in may turn out empty, and the word after an option may belong to it: neither counts as a package.
+  const at = words.indexOf(plain[0] ?? '');
+  const names = tool === 'npm' && NPM_ALONE.test(plain[0] ?? '') ? words.slice(at + 1).filter((w, i) => /^[@\w.~/][\w@.~^/:+-]*$/.test(w) && (!words[at + i]!.startsWith('-') || NO_VALUE.test(words[at + i]!)) && !/[<>#]/.test(words.slice(0, at + i + 1).join(''))) : [];
+  return [{ tool, dir: to ? [...dir, to] : dir, quiet, names }];
+}
+
+/** Where the tool is told to work (npm --prefix web, yarn --cwd web, uv --directory api), and its words without options. */
+function into(words: string[]): { to: string; plain: string[] } {
+  const at = words.findIndex((w) => /^(-C|--(prefix|dir|cwd|directory|project))(=|$)/.test(w));
+  const to = at < 0 || words[0] === 'pip' ? '' : words[at]!.includes('=') ? words[at]!.slice(words[at]!.indexOf('=') + 1) : (words[at + 1] ?? '');
+  return { to, plain: words.slice(1).filter((w, i, all) => !w.startsWith('-') && !(at >= 0 && !words[at]!.includes('=') && all[i - 1] === words[at])) };
+}
+
 /** The files one simple command installs from. */
 function listsIn(command: string, dir: string[]): List[] {
   const words = wordsOf(command, false);
   const tool = words[0] ?? '';
-  // Where the tool is told to work: npm --prefix web, yarn --cwd web, uv --directory api.
-  const at = words.findIndex((w) => /^(-C|--(prefix|dir|cwd|directory|project))(=|$)/.test(w));
-  const to = at < 0 || tool === 'pip' ? '' : words[at]!.includes('=') ? words[at]!.slice(words[at]!.indexOf('=') + 1) : (words[at + 1] ?? '');
+  const { to, plain } = into(words);
   if (to) dir = [...dir, to];
-  const plain = words.slice(1).filter((w, i, all) => !w.startsWith('-') && !(at >= 0 && !words[at]!.includes('=') && all[i - 1] === words[at]));
   if (tool === 'pip' || (tool === 'uv' && plain[0] === 'pip')) {
     if (!plain.some((w) => /^(install|sync|download|wheel)$/.test(w))) return [];
     return words.flatMap((w, i) => {
@@ -132,9 +164,10 @@ function namesIn(command: string): Wanted[] {
 export const installNames = (args: unknown): Wanted[] => installsIn(args).names;
 
 /** The same, with the files the commands install from, files they write first, and the folder the call names. */
-export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; written: (Omit<List, 'ecosystem'> & { text: string; more?: boolean })[]; dir: string } {
+export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; installs: Install[]; written: (Omit<List, 'ecosystem'> & { text: string; more?: boolean })[]; dir: string } {
   const out = new Map<string, Wanted>();
   const lists: List[] = [];
+  const installs: Install[] = [];
   const written: ReturnType<typeof installsIn>['written'] = [];
   let base = '';
   const read = (whole: string, depth = 0) => {
@@ -169,6 +202,7 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; wri
     for (const part of plain.match(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g) ?? []) {
       const to = /^(?:cd|pushd)\s+["']?([^"']+)["']?$/.exec(part.trim())?.[1];
       if (to && dir.length < 20) dir = [...dir, to];
+      installs.push(...installIn(part, dir));
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;
       lists.push(...listsIn(part, dir));
@@ -191,10 +225,21 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; wri
     }
   };
   visit(args, 0, typeof args === 'string');
-  return { names: [...out.values()], lists: lists.slice(0, 20), written, dir: base };
+  return { names: [...out.values()], lists: lists.slice(0, 20), installs: installs.slice(0, 20), written, dir: base };
 }
 /** ["bash", "-c", "npm i x"] as the line a shell would get. */
 const asLine = (words: string[]) => words.map((w) => (!/[\s;&|<>()]/.test(w) ? w : w.includes('"') ? `'${w.replaceAll("'", '"')}'` : `"${w}"`)).join(' ');
+
+/** What an install runs out of the project itself (installcode.ts). */
+export interface InstallCode {
+  /** The same for the same project and the same things that run. */
+  key: string;
+  /** For the user: what runs, from which file. */
+  what: string[];
+}
+
+/** As one sentence in a question. */
+export const runs = ({ what }: InstallCode): string => `This install runs code or takes packages that the project itself names: ${what.slice(0, 5).join('; ')}${what.length > 5 ? `; and ${what.length - 5} more` : ''}. Allow it if you trust this project.`;
 
 const DAYS_30 = 30 * 864e5;
 
