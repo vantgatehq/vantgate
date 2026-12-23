@@ -149,7 +149,7 @@ export function instructionFiles(root: string): string[] {
 }
 
 // Characters nobody types: Unicode tags (invisible ASCII), text direction overrides, runs of zero-width characters.
-const INVISIBLE_TEXT = /[\u{E0020}-\u{E007E}]{4,}|[\u202D\u202E]|[\u200B\u2060\uFEFF]{3,}|(?:[\u200B-\u200D\u2060][\u200B-\u200D\u2060]){4,}/u;
+const INVISIBLE_TEXT = /[\u{E0020}-\u{E007E}]{4}[\u{E0020}-\u{E007E}]*|[\u202D\u202E]|[\u200B\u2060\uFEFF]{3}[\u200B\u2060\uFEFF]*|(?:[\u200B-\u200D\u2060][\u200B-\u200D\u2060]){4}(?:[\u200B-\u200D\u2060][\u200B-\u200D\u2060])*/u;
 const DOWNLOAD_RUN = [
   /\b(curl|wget)\s[^\n|]{1,300}\|\s*(sudo\s+)?(-\S+\s+)?(ba|z|da)?sh\b/,
   /\b(ba|z|da)?sh\s+(-c\s+)?["']?(<\(|\$\()\s*(curl|wget)\b/,

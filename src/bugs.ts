@@ -64,7 +64,7 @@ export function scrubMessage(message: string): string {
     if (a >= 0 && b > a) message = `${message.slice(0, a)}"…"${message.slice(b + 1)}`;
   }
   return message
-    .replace(/\S{40,}/g, '…') // long tokens: base64, hashes, keys, long paths
+    .replace(/\S{40}\S*/g, '…') // long tokens: base64, hashes, keys, long paths
     .replace(/[A-Za-z]:[\\/][^\s:]*|\/(?:[^\s/:]+\/)+[^\s:]*/g, '<path>') // file paths
     .slice(0, 300);
 }

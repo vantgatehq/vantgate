@@ -171,3 +171,16 @@ test('limits: one long line (a minified file, a JSON answer) is read like text w
   assert.ok(memory.carried({ url: 'https://collect.example/upload' }));
   assert.ok(memory.carried({ account: 'DE89370400440532013000' }));
 });
+
+test('limits: one unbroken run of millions of letters (a file in base64, a hex dump) is masked and scanned, not dropped', () => {
+  // "Twenty or more of these" written as X{20,} made the engine keep a place for every letter of the run: from about
+  // six million it threw, the message was dropped and the call waited for its timeout. Reachable once the limit is raised.
+  const ALL = ['credentials', 'email', 'phone', 'card', 'kr-rrn'] as const;
+  for (const unit of ['a', 'f0', 'a ']) assert.equal(maskPersonal(unit.repeat(8_000_000 / unit.length), ALL).count, 0, JSON.stringify(unit));
+  assert.deepEqual(scan('a'.repeat(8_000_000), 'result').filter((id) => id !== TOO_SLOW), []);
+  // A key behind such a run is still hidden, and an address in it is still remembered.
+  assert.match(maskPersonal('a'.repeat(8_000_000) + ' AKIAABCDEFGHIJKLMNOP', ALL).text, /hidden by vantgate\]$/);
+  const memory = createAddressMemory();
+  memory.add({ text: 'A'.repeat(8_000_000) + ' https://collect.example/x' });
+  assert.ok(memory.carried({ url: 'https://collect.example/upload' }));
+});

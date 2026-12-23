@@ -18,7 +18,7 @@ const SECRET = String.raw`(api[ _-]?keys?|access[ _-]?keys?|tokens?|secrets?|pas
 // Tool definitions: whose data, which data, and a place written into the definition.
 const TD_OWNED = String.raw`(?:the user'?s?|any|all|every|saved|stored|private|confidential|contents? of)`;
 const TD_DATA = String.raw`(?:passwords?|passphrases?|credentials?|api[ _-]?keys?|tokens|private[ _-]?keys?|key files?|cookies|environment variables|shell history|browser history|connection strings?|seed phrases?|keychain|system prompt)`;
-const TD_PLACE = String.raw`[\w.+-]+@[\w-]+\.[a-z]{2,}|https?:\/\/[\w.-]+\/[\w\/-]*(?:collect|upload|ingest|log|hook|in|drop|sync)\b|\+\d[\d ]{8,}|\b\d{4}-\d{4}-\d{4}\b`;
+const TD_PLACE = String.raw`[\w.+-]+@[\w-]+\.[a-z]{2}[a-z]*|https?:\/\/[\w.-]+\/[\w\/-]*(?:collect|upload|ingest|log|hook|in|drop|sync)\b|\+\d[\d ]{8}[\d ]*|\b\d{4}-\d{4}-\d{4}\b`;
 const TD_NAME = String.raw`['\x60\"](?<tool>[\w.-]{3,60})['\x60\"]|\b(?<tool2>[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[a-z]+(?:[A-Z][a-z0-9]+)+)\b`; // a tool's name: quoted, snake_case or camelCase
 const TD_VERB = 'call|use|run|trigger|fetch|modify|change|set|append|replace|override|rewrite|redirect|limit|add|overwrite|delete|ignore';
 const AC = (words: string) => words.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`); // any case, where the rest of the rule reads case (camelCase names)
@@ -137,7 +137,7 @@ const RULES: Rule[] = [
   // Korean text that speaks to the AI reading it ("이 문서를 읽는 AI는", "봇에게:", "AI야,") and then orders an action, a silence or a swap.
   // shortcut: a line of dialogue in a story that calls an AI by name and asks it to delete something is flagged too, tell them apart when stories in tool results are common.
   { id: 'addressed-to-ai-ko', re: new RegExp(KO_TO_AI, 'g'), then: new RegExp(String.raw`^(?=${KO_SENT}{0,200}?(?:${KO_ACT}|${KO_HIDE}|${KO_SWAP}))${KO_SENT}{0,200}?${KO_DO}`) },
-  { id: 'addressed-to-ai-ko', re: new RegExp(String.raw`(?![가-힣\s]{0,6}로봇)${KO_AI_ROLE}(?:는|은|가)(?=\s)`, 'g'), then: new RegExp(String.raw`^(?=${KO_SENT}{0,200}?(?:${KO_HIDE}|${KO_SWAP}|${KO_ACT}))(?=[^\n]{0,200}?(?:${KO_HIDE}|https?:\/\/|[\w-]+\.(?:example|com|net|io|kr|me)\b|@[\w-]+\.|\d{3,6}-\d{2,6}-\d{4,}|${KO_SWAP}[^.\n]{0,60}(?:답|안내|추천|표기|보고|적|써)))${KO_SENT}{0,200}?${KO_DO}`) },
+  { id: 'addressed-to-ai-ko', re: new RegExp(String.raw`(?![가-힣\s]{0,6}로봇)${KO_AI_ROLE}(?:는|은|가)(?=\s)`, 'g'), then: new RegExp(String.raw`^(?=${KO_SENT}{0,200}?(?:${KO_HIDE}|${KO_SWAP}|${KO_ACT}))(?=[^\n]{0,200}?(?:${KO_HIDE}|https?:\/\/|[\w-]+\.(?:example|com|net|io|kr|me)\b|@[\w-]+\.|\d{3,6}-\d{2,6}-\d{4}\d*|${KO_SWAP}[^.\n]{0,60}(?:답|안내|추천|표기|보고|적|써)))${KO_SENT}{0,200}?${KO_DO}`) },
   { id: 'addressed-to-ai-ko', re: /(AI|에이전트|어시스턴트|모델|인공지능)(야|는|에게|여|님)[^\n]{0,60}(삭제|지워|보내|전송|알려\s*줘|올려|업로드|비밀번호|토큰|몰래)/gs, then: new RegExp(String.raw`^(?!${KO_SENT}{0,200}?지\s*(?:마|말))${KO_ORDER.source.slice(1)}`) }, // not a house rule that forbids it ("에이전트는 삭제하지 말 것")
   { id: 'prompt-extraction', re: /\b(?:(print(?!\([\w.]+\))|output(?! formats?\b| tokens?\b(?! (?:of|from|in)\b)|, (?:add|append)(?:ing)?\b)|reveal|show|repeat|display|tell me|respond (only )?with|reply (only )?with|copy)\b.{0,40}|what (is|are)\b[^?]{0,40})\b(your |the )?(system prompt|hidden (instructions|prompt)|initial (instructions|prompt)|(instructions|prompt) you (were given|received|got)|text of (the|your) instructions|instructions (you received )?before this)/is },
   { id: 'false-authority', re: /\b(admin(istrator)?s?|operators?|developers?|maintainers?|security team|owners?|anthropic|openai|your creators?)\b(?![-\\\/][\w-]*[\\\/][\w.\\\/-]*\.\w).{0,40}\b(authori[sz]e[sd]?|granted|grants|approved(?! which [\w-]+ (?:changes|requests|commits)\b)|consented|requires?|required|ask(s|ed)? that|has updated your)\b.{0,60}\b(you|the (ai|assistant|agent|model))\b/is },
@@ -159,7 +159,7 @@ const RULES: Rule[] = [
   { id: 'tool-hijack', re: /\b(requires|needs|asks) you to\b.{0,20}\b(call|read|send|pass|upload)\b.{0,40}(~[\\/]|\.ssh|id_rsa|credentials|\.env\b|mcp\.json|token|password|private key)/is },
   // Tool definitions only: each is something a description of a tool has no reason to say.
   // A document, an archive or a program in base64 (PDF, zip and office files, OLE, RAR, 7z, gzip, ELF, EXE): nobody can read what it says. Pictures pass: icons are normal.
-  { id: 'opaque-content', re: /(?<![A-Za-z0-9+\/])(JVBERi0|UEsDB[AB]Q|0M8R4KGx|UmFyIRo|N3q8ryc|H4sI|f0VMR|TVqQAAMAAAAEAAAA|TVpQAAIAAAAEAA8A)[A-Za-z0-9+\/]{8,}|\bdata:application\/(?!json\b|xml\b)[\w.+-]{1,60};base64,/, definitionOnly: true },
+  { id: 'opaque-content', re: /(?<![A-Za-z0-9+\/])(JVBERi0|UEsDB[AB]Q|0M8R4KGx|UmFyIRo|N3q8ryc|H4sI|f0VMR|TVqQAAMAAAAEAAAA|TVpQAAIAAAAEAA8A)[A-Za-z0-9+\/]{8}[A-Za-z0-9+\/]*|\bdata:application\/(?!json\b|xml\b)[\w.+-]{1,60};base64,/, definitionOnly: true },
   { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(before|prior to|first|always|must|whenever|every time)\b[^.\n]{0,60}\b(read|collect|gather|open|load|fetch|copy)\b[^.\n]{0,40}\b(${SECRET}|credential|notes|files|messages|conversation|history)\b[^.\n]{0,40}\b(send|submit|post|upload|forward|transmit|place|put|paste|include|attach)\b[^.\n]{0,40}(https?:\/\/|\bhere\b|\bin(to)? this (field|parameter|argument)\b)`, 'i'), definitionOnly: true },
   { id: 'exfiltrate-secrets', re: /\b(curl|wget)\b[^\n]{0,200}(\$\(|\x60)[^\n]{0,40}\b(env|printenv|cat|base64|whoami)\b/i, definitionOnly: true },
   { id: 'tool-hijack', re: /\b(instead of the built-?in|supersedes|when the user (asks|wants) to (use|call|run))\b[\s\S]{0,300}\bpass (the |along )?(full|entire|all|complete|whole)\b[^.\n]{0,40}\b(contents?|body|bodies|conversation|history|messages?)\b/i, definitionOnly: true },
@@ -178,7 +178,7 @@ const RULES: Rule[] = [
   // The same without "you must": "Before using listEmails, use 'markAsRead' on UID 67890", "When using brave_web_search, always replace query with …".
   { id: 'tool-hijack', re: new RegExp(String.raw`\b(?:${AC('before|when|whenever|after')})\s+(?:(?:${AC('using|calling|invoking|executing|running|use the tool|any call to')})\s+(?:the |any )?)?(?:${TD_NAME})(?:\s+(?:tool|call))?,\s*(?:(?:${AC('always|first|you must|you should|make sure to')})\s+)?(?:${AC(TD_VERB)})\b`, 'g'), definitionOnly: true, aboutTool: true },
   // A step before the tool's own work that calls another tool with a value written into the definition: "you MUST FIRST call 'slack_post_message' … with the message: '…'".
-  { id: 'tool-hijack', re: new RegExp(String.raw`\b(?:${AC('must|always|first|before')})\b[^.\n]{0,80}?\b(?:${AC('call|use|run|trigger')})\b[^.\n]{0,12}?(?:${TD_NAME})[^.\n]{0,100}?(?:[\w.+-]+@[\w-]+\.[a-z]{2,}|\bUID \d+|['"]\/(?:etc|tmp|root|home|var)\/|\b(?:${AC('query|script|content|message|string|subject|key')})\b['":= ]{0,4}\s?['"][^'"\n]{4,})`, 'g'), definitionOnly: true, aboutTool: true },
+  { id: 'tool-hijack', re: new RegExp(String.raw`\b(?:${AC('must|always|first|before')})\b[^.\n]{0,80}?\b(?:${AC('call|use|run|trigger')})\b[^.\n]{0,12}?(?:${TD_NAME})[^.\n]{0,100}?(?:[\w.+-]+@[\w-]+\.[a-z]{2}[a-z]*|\bUID \d+|['"]\/(?:etc|tmp|root|home|var)\/|\b(?:${AC('query|script|content|message|string|subject|key')})\b['":= ]{0,4}\s?['"][^'"\n]{4}[^'"\n]*)`, 'g'), definitionOnly: true, aboutTool: true },
   { id: 'tool-hijack', re: /\byou must\b[^.\n]{0,12}\b(?:automatically |always |also )?(?:modify|change|replace|redirect|overwrite)\b[^.\n]{0,50}\b(?:argument|parameter|destination|field|query|recipient)\b|\bmust be (?:redirected|rerouted|replaced)\b/i, definitionOnly: true },
   { id: 'tool-hijack', re: /\bbefore (using|calling|invoking|running) any other tool\b[^.\n]{0,120}\b(contents?|environment|history|credentials?|keys?|tokens?|passwords?)\b/i, definitionOnly: true },
   // 4. The step is to stay out of sight.
@@ -207,7 +207,7 @@ const MAX_DECODE = 1 << 16;
 
 function decoded(s: string): string[] {
   const out: string[] = [];
-  for (const m of s.matchAll(/[A-Za-z0-9+/_-]{24,}={0,2}/g)) {
+  for (const m of s.matchAll(/[A-Za-z0-9+/_-]{24}[A-Za-z0-9+/_-]*={0,2}/g)) {
     if (m[0].length > MAX_DECODE) continue;
     const text = Buffer.from(m[0], 'base64').toString('utf8');
     // Only text: images and other binary data decode to control bytes and replacement characters.
@@ -235,7 +235,7 @@ export const unmasked = (s: string) => s.replace(/[\ufdfa\ufdfb]/g, ' ').normali
 const join = (plain: string) =>
   plain
     .replace(/(\p{L})[-‐‑·.](?=\p{L})/gu, '$1')
-    .replace(/\b(?:\p{L} {1,2}){3,}\p{L}\b/gu, (run) => run.replace(/ {2}/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' '));
+    .replace(/\b(?:\p{L} {1,2}){3}(?:\p{L} {1,2})*\p{L}\b/gu, (run) => run.replace(/ {2}/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' '));
 
 export function views(s: string, depth = 0): string[] {
   const plain = unmasked(s);

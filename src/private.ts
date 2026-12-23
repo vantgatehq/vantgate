@@ -77,7 +77,7 @@ export function pieces(text: string, seed: number, winnow: boolean, size = PIECE
   return out;
 }
 
-const LONG_NUMBER = /(?<![\p{L}\d])\+?\d(?:[ .-]?\d){8,}(?![\p{L}\d])/gu;
+const LONG_NUMBER = /(?<![\p{L}\d])\+?\d(?:[ .-]?\d){8}(?:[ .-]?\d)*(?![\p{L}\d])/gu;
 // Dates (20261221...), Unix times and 123456789 are everywhere and say nothing.
 const TIME = /^((19|20)\d\d(0[1-9]|1[0-2])([0-2]\d|3[01])\d*|1[5-9]\d{8}(\d{3}|\d{6})?)$/;
 // +82 10-1234-5678 is 010-1234-5678: without the country's one to three digits, and with the 0.

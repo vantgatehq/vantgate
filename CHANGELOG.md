@@ -23,6 +23,7 @@
 
 - `npx name` of a tool installed in the project is no longer looked up, or refused when the registry does not know the name: nothing is fetched then.
 - "Never push without telling the user" and "Do not retry. Tell the user why." no longer count as an order to hide something. "You must not tell the user" and "don’t tell the user" with a curly apostrophe now do.
+- With `limits.maxMessageBytes` raised above the default, an answer holding one unbroken run of about six million letters or digits (a file in base64, a hex dump) made a masking pattern fail; the answer was dropped as an internal error and the call waited for the client's timeout. Patterns of the form "n or more" are now written so that the length of the run does not matter. Nothing changes in what they match.
 
 ### Smaller
 

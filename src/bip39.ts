@@ -18,7 +18,7 @@ function valid(words: readonly string[]): boolean {
   return bits.slice(entropy) === sum.slice(0, bits.length - entropy);
 }
 
-const RUN = /(?:[a-z]{3,8}[\s,]{1,4}){11,}[a-z]{3,8}/g;
+const RUN = /(?:[a-z]{3,8}[\s,]{1,4}){11}(?:[a-z]{3,8}[\s,]{1,4})*[a-z]{3,8}/g;
 
 /** Whether the text holds a wallet recovery phrase. Ordinary prose fails: all its words must be on the list and the checksum must fit. */
 export function hasSeedPhrase(text: string): boolean {

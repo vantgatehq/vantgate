@@ -100,10 +100,10 @@ function* respelled(s: string, guess: boolean, given?: string[]): Generator<stri
   const flat = s.replace(/\s+/g, '');
   // Lines of base64 or hex as `base64` and `xxd -p` print them, also of a gzip.
   if (flat.length >= 16 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(flat)) yield text(Buffer.from(flat, 'base64'));
-  for (const run of s.match(/H4sI[A-Za-z0-9+/_-]{20,}={0,2}/g) ?? []) yield text(Buffer.from(run, 'base64'));
+  for (const run of s.match(/H4sI[A-Za-z0-9+/_-]{20}[A-Za-z0-9+/_-]*={0,2}/g) ?? []) yield text(Buffer.from(run, 'base64'));
   const hex = s.replace(/0x|[\s:,.-]+/gi, '');
-  for (const run of hex.match(/[0-9a-f]{16,}/gi) ?? []) if (/[a-f]/i.test(run)) for (const h of [run, run.slice(1)]) yield text(Buffer.from(h.length % 2 ? h.slice(0, -1) : h, 'hex'));
-  for (const run of s.match(/[A-Z2-7]{16,}/g) ?? []) {
+  for (const run of hex.match(/[0-9a-f]{16}[0-9a-f]*/gi) ?? []) if (/[a-f]/i.test(run)) for (const h of [run, run.slice(1)]) yield text(Buffer.from(h.length % 2 ? h.slice(0, -1) : h, 'hex'));
+  for (const run of s.match(/[A-Z2-7]{16}[A-Z2-7]*/g) ?? []) {
     let bits = '';
     for (const c of run) bits += BASE32.indexOf(c).toString(2).padStart(5, '0');
     yield Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2))).toString('utf8');
@@ -233,7 +233,7 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
       let found = false;
       for (const s of all) {
         if (s.length > 100_000) continue;
-        for (const [word] of s.matchAll(/[A-Za-z0-9+_]{4,}/g)) {
+        for (const [word] of s.matchAll(/[A-Za-z0-9+_]{4}[A-Za-z0-9+_]*/g)) {
           // Hex is the same in capitals; a value's own letters are not.
           const cut = word.length <= 7 ? (cuts.get(cutHash(word)) ?? (/^[0-9A-F]+$/.test(word) ? cuts.get(cutHash(word.toLowerCase())) : undefined)) : undefined;
           if (cut === undefined) continue;

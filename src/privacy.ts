@@ -25,29 +25,29 @@ const CREDENTIALS = [
   /(?<=aws_secret_access_key\W{1,4})[A-Za-z0-9/+=]{40}/i, // AWS secret key next to its name
   /\bgh[pousr]_[A-Za-z0-9]{36,255}\b/, // GitHub tokens
   /\bgithub_pat_[A-Za-z0-9_]{60,255}\b/,
-  /\bglpat-[A-Za-z0-9_-]{20,}/, // GitLab
-  /\bxox[abposr]-[A-Za-z0-9-]{10,}/, // Slack
-  /\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}/, // Stripe
-  /\bsk-(?!ecdsa-|ssh-)(?:ant-[a-z0-9]+-|proj-|(?=[a-z_-]{0,40}[A-Z\d]))[A-Za-z0-9_-]{32,}/, // Anthropic, OpenAI; not sk-learn-...
+  /\bglpat-[A-Za-z0-9_-]{20}[A-Za-z0-9_-]*/, // GitLab
+  /\bxox[abposr]-[A-Za-z0-9-]{10}[A-Za-z0-9-]*/, // Slack
+  /\b[sr]k_(?:live|test)_[A-Za-z0-9]{20}[A-Za-z0-9]*/, // Stripe
+  /\bsk-(?!ecdsa-|ssh-)(?:ant-[a-z0-9]+-|proj-|(?=[a-z_-]{0,40}[A-Z\d]))[A-Za-z0-9_-]{32}[A-Za-z0-9_-]*/, // Anthropic, OpenAI; not sk-learn-...
   /\bAIza[0-9A-Za-z_-]{35}/, // Google API key
   /\bnpm_[A-Za-z0-9]{36}\b/, // npm
-  /\beyJ(?:(?!-eyJ)[A-Za-z0-9_-]){8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, // JWT; a first part is read up to the next place one could start, or a run of them would be read once from each
+  /\beyJ(?:(?!-eyJ)[A-Za-z0-9_-]){8}(?:(?!-eyJ)[A-Za-z0-9_-])*\.eyJ[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{8}[A-Za-z0-9_-]*/, // JWT; a first part is read up to the next place one could start, or a run of them would be read once from each
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/, // private key block
-  /(?<=AccountKey=)[A-Za-z0-9+/=]{40,}/, // Azure storage
-  /(?<=authorization:\s{0,9}bearer\s{1,9})[A-Za-z0-9._~+/-]{16,}=*/i, // bearer header written out
+  /(?<=AccountKey=)[A-Za-z0-9+/=]{40}[A-Za-z0-9+/=]*/, // Azure storage
+  /(?<=authorization:\s{0,9}bearer\s{1,9})[A-Za-z0-9._~+/-]{16}[A-Za-z0-9._~+/-]*=*/i, // bearer header written out
   /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)(?!(?:pass(?:word|wd)?|pwd|pw|secret|token|changeme|example|x{3,}|\*+|your[-_]?\w*|<[^>\s]*>|\[[^\]\s]*\]|\$\{?\w+\}?|\{\{?\w+\}?\}?|%\w+%)@)[^\s@/]+(?=@)/i, // password in a URL; not the placeholder of an example (user:password@host)
-  /\bhf_[A-Za-z0-9]{34,}/, // Hugging Face
+  /\bhf_[A-Za-z0-9]{34}[A-Za-z0-9]*/, // Hugging Face
   /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/, // SendGrid
   /\bshp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}\b/, // Shopify
   /\bdo[opr]_v1_[a-f0-9]{64}\b/, // DigitalOcean
-  /\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}/, // PyPI
+  /\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50}[A-Za-z0-9_-]*/, // PyPI
   /\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b/, // Telegram bot
   /\bSK[a-f0-9]{32}\b/, // Twilio API key
   /\bkey-[a-f0-9]{32}\b/, // Mailgun
-  /\bsq0(?:atp|csp)-[A-Za-z0-9_-]{22,}/, // Square
+  /\bsq0(?:atp|csp)-[A-Za-z0-9_-]{22}[A-Za-z0-9_-]*/, // Square
   /\bdapi[a-f0-9]{32}\b/, // Databricks
   /\blin_api_[A-Za-z0-9]{40}\b/, // Linear
-  /\bdp\.(?:st|ct|sa|scim|audit)\.[A-Za-z0-9_.-]{40,}/, // Doppler
+  /\bdp\.(?:st|ct|sa|scim|audit)\.[A-Za-z0-9_.-]{40}[A-Za-z0-9_.-]*/, // Doppler
   /\bgsk_[A-Za-z0-9]{52}\b/, // Groq
   /\br8_[A-Za-z0-9]{37}\b/, // Replicate
   /\bxai-[A-Za-z0-9]{80}\b/, // xAI
@@ -70,7 +70,7 @@ function turned(text: string): string {
 }
 
 // A run that starts like a published key format, then up to three more runs, each after at most 12 other characters.
-const SPLIT = /(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_|glpat-|xox[abposr]-|[sr]k_(?:live|test)_|sk-|AKIA|ASIA|AIza|npm_|eyJ|hf_|SG\.|shp(?:at|ss|ca|pa)_|do[opr]_v1_|pypi-|key-|sq0|dapi|lin_api_|dp\.|gsk_|r8_|xai-)[A-Za-z0-9_.+/-]*(?:[^A-Za-z0-9_\n]{1,12}[A-Za-z0-9_.+/-]{4,}){1,3}/g;
+const SPLIT = /(?<![A-Za-z0-9_])(?:gh[pousr]_|github_pat_|glpat-|xox[abposr]-|[sr]k_(?:live|test)_|sk-|AKIA|ASIA|AIza|npm_|eyJ|hf_|SG\.|shp(?:at|ss|ca|pa)_|do[opr]_v1_|pypi-|key-|sq0|dapi|lin_api_|dp\.|gsk_|r8_|xai-)[A-Za-z0-9_.+/-]*(?:[^A-Za-z0-9_\n]{1,12}[A-Za-z0-9_.+/-]{4}[A-Za-z0-9_.+/-]*){1,3}/g;
 
 const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
 
@@ -80,13 +80,13 @@ const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
 // on 200,000 letters); the callback decides whether the run is worth decoding.
 // The third entry is what the text must hold for it, if anything short says so: looking for that is much quicker than finding the runs.
 const DECODERS: [RegExp, (m: string) => string, RegExp?][] = [
-  [/[A-Za-z0-9+/_=-]{28,}/g, (m) => m.split(/=(?=[^=])/).map((part) => Buffer.from(part, 'base64').toString('utf8')).join('\n')], // base64, also right after a name and "="
-  [/[A-Za-z0-9+/=\r\n]{40,}/g, (m) => (/\n/.test(m) ? Buffer.from(m.replace(/\s/g, ''), 'base64').toString('utf8') : '')], // base64 broken into lines
-  [/[0-9a-fA-F]{40,}/g, (m) => Buffer.from(m.length % 2 ? m.slice(1) : m, 'hex').toString('utf8')], // hex
-  [/[A-Za-z0-9_.~+%-]{20,}/g, (m) => { if ((m.match(/%[0-9a-fA-F]{2}/g)?.length ?? 0) < 3) return ''; try { return decodeURIComponent(m); } catch { return ''; } }, /%/], // percent-encoding
-  [/(?:[!-~] ){15,}[!-~]/g, (m) => m.replace(/ /g, '')], // spread out with single spaces: "g h p _ a B 1 ..."
-  [/[A-Za-z0-9_.:&#;-]{20,}/g, (m) => (m.includes('&#') ? m.replace(/&#(x?)([0-9a-fA-F]{1,6});/g, (_, x, n) => String.fromCodePoint(Math.min(parseInt(n, x ? 16 : 10), 0x10ffff))) : ''), /&#/], // HTML character references
-  [/[A-Za-z0-9_.\\-]{20,}/g, (m) => (/\\[xu]/.test(m) ? m.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))/g, (_, x, u) => String.fromCharCode(parseInt(x ?? u, 16))) : ''), /\\[xu]/], // \x67\u0068 as in program text
+  [/[A-Za-z0-9+/_=-]{28}[A-Za-z0-9+/_=-]*/g, (m) => m.split(/=(?=[^=])/).map((part) => Buffer.from(part, 'base64').toString('utf8')).join('\n')], // base64, also right after a name and "="
+  [/[A-Za-z0-9+/=\r\n]{40}[A-Za-z0-9+/=\r\n]*/g, (m) => (/\n/.test(m) ? Buffer.from(m.replace(/\s/g, ''), 'base64').toString('utf8') : '')], // base64 broken into lines
+  [/[0-9a-fA-F]{40}[0-9a-fA-F]*/g, (m) => Buffer.from(m.length % 2 ? m.slice(1) : m, 'hex').toString('utf8')], // hex
+  [/[A-Za-z0-9_.~+%-]{20}[A-Za-z0-9_.~+%-]*/g, (m) => { if ((m.match(/%[0-9a-fA-F]{2}/g)?.length ?? 0) < 3) return ''; try { return decodeURIComponent(m); } catch { return ''; } }, /%/], // percent-encoding
+  [/(?:[!-~] ){15}(?:[!-~] )*[!-~]/g, (m) => m.replace(/ /g, '')], // spread out with single spaces: "g h p _ a B 1 ..."
+  [/[A-Za-z0-9_.:&#;-]{20}[A-Za-z0-9_.:&#;-]*/g, (m) => (m.includes('&#') ? m.replace(/&#(x?)([0-9a-fA-F]{1,6});/g, (_, x, n) => String.fromCodePoint(Math.min(parseInt(n, x ? 16 : 10), 0x10ffff))) : ''), /&#/], // HTML character references
+  [/[A-Za-z0-9_.\\-]{20}[A-Za-z0-9_.\\-]*/g, (m) => (/\\[xu]/.test(m) ? m.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))/g, (_, x, u) => String.fromCharCode(parseInt(x ?? u, 16))) : ''), /\\[xu]/], // \x67\u0068 as in program text
 ];
 
 /** What the encoded runs in the text say (base64, hex, character references and the like). */
@@ -109,7 +109,7 @@ const plainLetters = (s: string) => s.replace(/[\u{e0020}-\u{e007e}\uff01-\uff5e
 const PATTERNS: Record<PersonalKind, { re: RegExp | RegExp[]; ok?: (m: string) => boolean }> = {
   credentials: { re: CREDENTIALS.map((r) => new RegExp(r.source, r.flags + 'g')) },
   // At most 64 characters before the "@", as in the mail standard: without a limit, a long run without "@" took minutes.
-  email: { re: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
+  email: { re: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2}[A-Za-z]*/g },
   // International numbers written with a leading +, and Korean mobile and landline numbers.
   phone: { re: /(?<![\w+.\/])(?:\+\d{1,3}[ -]?\d{1,4}[ -]?\d{3,4}[ -]?\d{3,4}|0(?:1[016789]|2|[3-6][1-5])[ -]?\d{3,4}[ -]?\d{4})(?![\w\/])/g },
   // A card network prefix (Visa, Mastercard, Amex, JCB, Discover, UnionPay) and a valid Luhn
@@ -157,7 +157,7 @@ export function maskPersonal(text: string, kinds: readonly PersonalKind[]): { te
       // Split in parts on one line ("part1=ghp_abc part2=def", "'ghp_abc' + 'def'"): a run that starts like a
       // key is joined with later runs; if that makes a key, the text up to the last run used is hidden.
       text = text.replace(SPLIT, (stretch) => {
-        const runs = [...stretch.matchAll(/[A-Za-z0-9_.+/-]{4,}/g)];
+        const runs = [...stretch.matchAll(/[A-Za-z0-9_.+/-]{4}[A-Za-z0-9_.+/-]*/g)];
         if (runs.length < 2 || hasCredential(runs[0][0])) return stretch;
         // Joins that reach furthest are tried first, so a label like "part2" never ends the hidden text early.
         for (const pick of [[1, 2, 3], [2, 3], [1, 3], [3], [1, 2], [2], [1]]) {
