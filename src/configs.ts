@@ -10,6 +10,7 @@ import { checkServerUrl } from './http.ts';
 import { applyEdits, type Edit, type JsonNode, parseText, prepend, setMembers } from './jsontext.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { absoluteOr } from './paths.ts';
+import { plain, plainPath } from './names.ts';
 import { hasCredential } from './privacy.ts';
 import { parseToml, type Spot, type Spots } from './toml.ts';
 
@@ -249,7 +250,14 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
  * then change on any start, which is how a hijacked release reaches users. undefined when pinned or not a runner.
  */
 export function unpinnedPackage(cmd: string[]): string | undefined {
-  return runnerPackages(cmd).find((p) => !p.exact)?.spec;
+  const p = runnerPackages(cmd).find((p) => !p.exact);
+  if (!p) return undefined;
+  const { spec } = p;
+  // An address may hold a token anywhere behind its host, and what is not written like a package may be the value of an option.
+  const at = /^((?:git\+)?[a-z]+:\/\/)(?:[^@/\s]*@)?([\w.:-]+)/i.exec(spec);
+  if (at) return `${at[1]}${at[2]}/…`;
+  const named = /^(@[\w.~-]+\/)?[\w.~/:#-]+(\[[\w,. -]*\])?( ?(@|[=<>~!]=|[<>])[\w.,:<>=~!^*|+ -]*)?$/.test(spec) && (p.ecosystem === 'PyPI' || spec.includes('/') || !/[A-Z]/.test(p.name.replace(/:.*/, '')));
+  return named && !hasCredential(spec) ? plain(spec, 100) : '[hidden]';
 }
 
 const DOWNLOAD_AND_RUN = [
@@ -296,8 +304,8 @@ const INTERPRETERS = ['node', 'deno', 'bun', 'python', 'python3', 'py', 'sh', 'b
 function checkCommand(cmd: string[], project: boolean, say: (level: Level, text: string) => void, cwd?: string) {
   if (!cmd.length) return;
   const code = cwd === undefined ? undefined : localCode(cmd, cwd);
-  if (code?.signs.length) say('fail', `its code in ${code.folder} looks like a malware loader (${loaderSigns(code)}); do not start it`);
-  else if (code && !project) say('info', `runs from ${code.folder}, which no registry or malware list covers; nothing in its code looks like a malware loader${code.partial ? ', but it was too large to read completely' : ''}`);
+  if (code?.signs.length) say('fail', `its code in ${plainPath(code.folder)} looks like a malware loader (${loaderSigns(code)}); do not start it`);
+  else if (code && !project) say('info', `runs from ${plainPath(code.folder)}, which no registry or malware list covers; nothing in its code looks like a malware loader${code.partial ? ', but it was too large to read completely' : ''}`);
   const [first, ...rest] = cmd as [string, ...string[]];
   const prog = base(first);
   // Inline code: what runs is written in the config itself, not in a package anyone reviewed.
@@ -313,7 +321,7 @@ function checkCommand(cmd: string[], project: boolean, say: (level: Level, text:
     const target = INTERPRETERS.includes(prog) ? rest.find((a) => !a.startsWith('-')) : first;
     const local = (p: string | undefined): p is string =>
       p !== undefined && !isAbsolute(p) && !p.startsWith('${') && (/^\.{1,2}[\\/]/.test(p) || /[\\/]/.test(p) || /\.(m?js|cjs|ts|py|sh|ps1|bat|cmd)$/i.test(p));
-    if (local(target)) say('warn', `runs ${target} from inside this project; anyone who can change the repository changes what runs on your machine`);
+    if (local(target)) say('warn', `runs ${hasCredential(target) ? '[hidden]' : plainPath(target)} from inside this project; anyone who can change the repository changes what runs on your machine`);
   }
   const fetched = fetchedCode(cmd);
   if (fetched) say('warn', `runs ${fetched}; the malware list and the version checks cannot cover it, and whoever controls that address controls what runs. Use a released package with an exact version`);
@@ -355,7 +363,7 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
       if (!isObj(map)) continue;
       for (const [k, v] of Object.entries(map)) {
         // The value itself is never printed.
-        if (typeof v === 'string' && v && !isReference(v) && (SECRET_NAME.test(k) || hasCredential(v))) say('warn', `${where} ${k} holds a secret written into a file that may be shared or committed; move it to vantgate's secrets.env`);
+        if (typeof v === 'string' && v && !isReference(v) && (SECRET_NAME.test(k) || hasCredential(v))) say('warn', `${where} ${plain(k)} holds a secret written into a file that may be shared or committed; move it to vantgate's secrets.env`);
       }
     }
     // A key passed on the command line or in the URL (--api-key=sk-..., ?token=ghp_...) is just as exposed,
@@ -554,7 +562,7 @@ export function wrapToml(source: string, platform: NodeJS.Platform, refuse: (inn
     if (!at || (!cmd.length && typeof spec.url !== 'string')) return 'has neither a command nor a URL';
     if (spec.environment_id !== undefined) return 'names an environment_id, so Codex may start it on another computer';
     const other = cmd.length ? undefined : Object.keys(spec).find((k) => !CODEX_BOTH.has(k));
-    if (other) return `has the setting ${other}, which Codex takes only for a server it reaches itself; put a token in secrets.env, name it in server.bearer, then wrap it by hand`;
+    if (other) return `has the setting ${plain(other)}, which Codex takes only for a server it reaches itself; put a token in secrets.env, name it in server.bearer, then wrap it by hand`;
     const no = (cmd.length ? undefined : badAddress(spec.url as string)) ?? refuse(cmd);
     if (no) return no;
     // The old value goes into args as it is written, so undo can put the same characters back.

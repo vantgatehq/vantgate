@@ -1,6 +1,7 @@
 // What Vantgate did lately, from the audit log: what it stopped, why, and what to do when that was wrong.
 // Everything in the log that a server or client chose (tool names) is shown as inert text.
 
+import { plain } from './names.ts';
 import { UI_TEXT } from './uitext.ts';
 
 type Entry = Record<string, unknown>;
@@ -105,12 +106,6 @@ export const TITLES = [...new Set(KINDS.map((k) => k[2]))];
 // Signs of an attack come first, however rare.
 const SEVERE = /hidden instructions|Malicious|own files|look like an attack|looks like malware|Sending data out|copy another/;
 
-/** A name chosen by a server or client, safe to print: no control or invisible characters, at most 60 long. */
-export const plain = (s: string) => {
-  const t = s.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
-  return t.length > 60 ? `${t.slice(0, 59)}…` : t;
-};
-
 export function summarize(auditText: string, since: number): Activity {
   const out: Activity = { calls: 0, flagged: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, masked: 0, hidden: 0, groups: [], allowed: [], days: [] };
   const hidden = new Set<unknown>();
@@ -134,7 +129,8 @@ export function summarize(auditText: string, since: number): Activity {
     g.count++;
     if (e.ts > g.last) g.last = e.ts;
     const name = e.tool ?? e.package;
-    if (typeof name === 'string') g.names.set(plain(name), (g.names.get(plain(name)) ?? 0) + 1);
+    // Tool names have no spaces (MCP), so one that has them is kept from an AI.
+    if (typeof name === 'string') g.names.set(plain(name, 60, 0), (g.names.get(plain(name, 60, 0)) ?? 0) + 1);
     if (typeof e.program === 'string' && e.program) g.programs.add(plain(e.program.replace(/\b(npm|PyPI|image):/g, '')));
     into.set(key, g);
   };

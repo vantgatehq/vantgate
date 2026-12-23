@@ -6,7 +6,7 @@
 
 ### New
 
-- `vantgate mcp` starts Vantgate as an MCP server of its own, with three read-only tools: `check_configs` (what `vantgate audit --user` finds), `recent_activity` (what was stopped or asked about, and why) and `setup_plan` (what `vantgate setup` would change). It changes nothing, and it does not put your other servers behind Vantgate: `vantgate setup --write` does.
+- `vantgate mcp` starts Vantgate as an MCP server of its own, with three read-only tools: `check_configs` (what `vantgate audit --user` finds), `recent_activity` (what was stopped or asked about, and why) and `setup_plan` (what `vantgate setup` would change). Names in its answers that read like an order to an AI are left out, and so are keys. It changes nothing, and it does not put your other servers behind Vantgate: `vantgate setup --write` does.
 - `vantgate setup` puts the servers of Codex (`~/.codex/config.toml`) behind Vantgate too, and `--undo` gives back the file byte for byte: comments, order and spacing stay. Servers that send a token or headers of their own are left as they are and named.
 - `vantgate activity` has a line for each day: calls, questions, how many you said yes to, and what was blocked, with the most that can have been false alarms, and lists what you said yes to. The questions and refusals of the Claude Code plugin's hook are now in the audit log (the reason, never the command).
 
@@ -28,6 +28,7 @@
 - **Settings page.** Switching something with the keyboard keeps the focus on that switch. Screen readers get a short name for each switch and the headings of the tool table, borders of fields have enough contrast, and nothing is wider than a 320 pixel screen.
 - Chinese text uses Chinese punctuation, and the lists of tool names in translated views have no English words in them.
 - README: `npm audit signatures` ends with an error for a global install, so the way to check a release now starts with an install in an empty folder.
+- `vantgate audit`, `vantgate doctor` and a start showed the token of a server fetched from an address such as `git+https://user:token@host/...`; now only the host is shown. A line break or invisible character in the name of a server, package or file is written out, so it cannot pass for a line of Vantgate.
 - `vantgate setup --undo` turned a server whose own argument is `--url` into a remote server when the kept copy of the config was gone.
 - `vantgate learn` left out a tool you had been asked about and allowed, so it was blocked once learning mode ended.
 - `vantgate activity` left out calls you allowed when asked and counted a call with a warning twice.

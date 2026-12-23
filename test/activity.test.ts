@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { activityText, plain, summarize } from '../src/activity.ts';
+import { activityText, summarize } from '../src/activity.ts';
+import { plain } from '../src/names.ts';
 import { resolveSetup } from '../src/setup.ts';
 import { startUi } from '../src/ui.ts';
 
@@ -38,7 +39,7 @@ test('activity: counts, reasons and what to do, attacks first', () => {
   assert.equal(a.masked, 3);
   assert.equal(a.flagged, 1);
   assert.equal(a.hidden, 1);
-  assert.deepEqual(a.groups.map((g) => [g.stopped, g.count, g.names[0]?.name.slice(0, 9)]), [[true, 1, 'fetch'], [true, 2, 'send'], [true, 1, 'read_file'], [true, 1, 'send'], [true, 1, 'a\\u{1b}[2'], [false, 1, undefined]]);
+  assert.deepEqual(a.groups.map((g) => [g.stopped, g.count, g.names[0]?.name.slice(0, 9)]), [[true, 1, 'fetch'], [true, 2, 'send'], [true, 1, 'read_file'], [true, 1, 'send'], [true, 1, '“a\\u{1b}['], [false, 1, undefined]]);
   const text = activityText(a, 7);
   assert.match(text, /fetch on srv\n/);
   assert.match(text, /hidden instructions: 1 of 8 tool calls \(12\.5%\)/);

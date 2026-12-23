@@ -8,6 +8,7 @@ import { isMap, parseDocument } from 'yaml';
 import { behindVantgate, byHand, guide, isToml, readConfig, serversIn, unwrapConfig, unwrapToml, userFiles, wrapConfig, wrapToml } from './configs.ts';
 import { setLearning } from './learn.ts';
 import { withFolderLock } from './lock.ts';
+import { plain } from './names.ts';
 import { parsePolicy } from './policy.ts';
 import { locationProblems, makeStateDir, type Setup } from './setup.ts';
 import { parseToml } from './toml.ts';
@@ -147,7 +148,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       const before = readFileSync(file, 'utf8');
       let found: string[] | undefined;
       try {
-        found = serversIn(parseToml(before)).filter(({ spec }) => (behindVantgate(spec) !== undefined) === undo).map(({ name }) => name);
+        found = serversIn(parseToml(before)).filter(({ spec }) => (behindVantgate(spec) !== undefined) === undo).map(({ name }) => plain(name));
       } catch {
         // said below
       }
@@ -166,8 +167,8 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       const proxied = Object.values(networkEnv(env)).some((names) => names.length);
       const tomlReason = (inner: string[]) => (inner.length ? reason(inner) : proxied ? `is a remote server, and Codex does not hand vantgate the proxy settings of this computer; see ${guide('codex-and-grok')}` : undefined);
       const r = toml ? (undo ? unwrapToml(before) : wrapToml(before, platform, tomlReason, env.VANTGATE_HOME || env.XDG_STATE_HOME ? ['--dir', s.dir] : [])) : undo ? unwrapConfig(before, file, platform, keptCopies(file)) : wrapConfig(before, platform, reason);
-      for (const n of r.wrapped) lines.push(`  ${n}: ${write ? '' : 'would '}${undo ? (write ? 'taken out of vantgate' : 'be taken out of vantgate') : write ? 'put behind vantgate' : 'be put behind vantgate'}`);
-      for (const k of r.skipped) lines.push(`  ${k.name}: left as it is, ${k.reason}`);
+      for (const n of r.wrapped) lines.push(`  ${plain(n)}: ${write ? '' : 'would '}${undo ? (write ? 'taken out of vantgate' : 'be taken out of vantgate') : write ? 'put behind vantgate' : 'be put behind vantgate'}`);
+      for (const k of r.skipped) lines.push(`  ${plain(k.name)}: left as it is, ${k.reason}`);
       if (!r.wrapped.length && !r.skipped.length) lines.push(undo ? '  nothing behind vantgate' : '  nothing to do');
       if (r.wrapped.length) jobs.push({ file, before, after: r.text });
       servers += serversIn(readConfig(file, before)).length;

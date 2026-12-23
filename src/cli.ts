@@ -387,6 +387,7 @@ if (sub === 'init') {
 } else if (sub === 'audit') {
   const { toBadge, toSarif } = await import('./sarif.ts');
   const { auditSkills } = await import('./skills.ts');
+  const { plain, plainPath } = await import('./names.ts');
   const root = resolve(args.positionals[0] ?? process.cwd());
   const { files, findings } = audit(root, args.values.user ? { home: homeDir(), platform: process.platform, env: process.env } : undefined);
   const configs = files.length;
@@ -409,9 +410,9 @@ if (sub === 'init') {
   const MARK = { fail: '[FAIL]', warn: '[warn]', info: '[info]' } as const;
   if (!configs) process.stdout.write(`no MCP client config files found in ${root}${args.values.user ? ' or in your user folder' : ' (add --user to also check your own client configs)'}\n`);
   for (const file of files) {
-    process.stdout.write(`${file.startsWith(root) ? relative(root, file) : file}\n`);
+    process.stdout.write(`${plainPath(file.startsWith(root) ? relative(root, file) : file)}\n`);
     if (!findings.some((x) => x.file === file)) process.stdout.write('  [info] no MCP servers defined\n');
-    for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${printable(f.server)}": `}${f.line ? `line ${f.line}: ` : ''}${f.text}\n`);
+    for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${plain(f.server)}": `}${f.line ? `line ${f.line}: ` : ''}${f.text}\n`);
   }
   if (checked) process.stdout.write(`${checked} skill, agent and rule file(s) checked, ${skills.reduce((n, s) => n + new Set(s.findings.map((f) => f.file)).size, 0)} with findings\n`);
   process.exitCode = findings.some((f) => f.level !== 'info') ? 1 : 0;

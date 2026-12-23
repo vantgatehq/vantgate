@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { LineReader } from './lines.ts';
+import { forAi } from './names.ts';
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const none = { type: 'object', properties: {}, additionalProperties: false };
@@ -45,7 +46,8 @@ function command(name: unknown, args: unknown): string[] | string {
 
 /** Answers MCP requests on stdin until it closes and the last answer is written. `cli` is this program's own file; `options` go to every command (--dir, --policy). */
 export async function serveSelf(cli: string, options: string[], version: string): Promise<void> {
-  const running = new Set<Promise<void>>();
+  // One command at a time, however many calls come at once.
+  let last = Promise.resolve();
   const send = (id: unknown, body: object) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...body }) + '\n');
   const error = (id: unknown, code: number, message: string) => send(id, { error: { code, message } });
   const run = (args: string[]) =>
@@ -53,7 +55,8 @@ export async function serveSelf(cli: string, options: string[], version: string)
       execFile(process.execPath, [cli, ...args, ...options], { timeout: 60_000, maxBuffer: 4e6, windowsHide: true, encoding: 'utf8' }, (e, stdout, stderr) => {
         // Exit code 1 with a text is an answer: audit ends so when it found something.
         const text = stdout.trim();
-        done(text && (!e || e.code === 1) ? { text, isError: false } : { text: stderr.trim().slice(0, 2000) || 'the command gave no answer', isError: true });
+        // Of an error only the first line: a YAML error goes on with the lines of the file it is about.
+        done(text && (!e || e.code === 1) ? { text: forAi(text), isError: false } : { text: forAi(stderr.trim().split('\n')[0]!.slice(0, 500) || 'the command gave no answer'), isError: true });
       });
     });
   const input = new LineReader(process.stdin, 1e6, () => {});
@@ -77,13 +80,9 @@ export async function serveSelf(cli: string, options: string[], version: string)
     if (m.method !== 'tools/call') return error(m.id, -32601, 'method not found');
     const args = command(m.params?.name, m.params?.arguments ?? {});
     if (typeof args === 'string') return error(m.id, -32602, args);
-    const call = run(args).then(({ text, isError }) => {
-      send(m.id, { result: { content: [{ type: 'text', text }], isError } });
-      running.delete(call);
-    });
-    running.add(call);
+    last = last.then(() => run(args)).then(({ text, isError }) => void send(m.id, { result: { content: [{ type: 'text', text }], isError } }));
   });
   await once(input, 'close');
-  await Promise.all(running);
+  await last;
   await new Promise<void>((done) => process.stdout.write('', () => done()));
 }

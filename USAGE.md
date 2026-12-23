@@ -317,7 +317,7 @@ vantgate explain read_file '{"path":"/home/me/.env"}'
 { "mcpServers": { "vantgate": { "command": "npx", "args": ["-y", "vantgate", "mcp"] } } }
 ```
 
-`vantgate mcp` is a small MCP server with three tools that only read: `check_configs` checks your MCP servers, skills and rule files as `vantgate audit --user` does, `recent_activity` tells what was stopped or asked about and why, and `setup_plan` shows what `vantgate setup` would change. Your AI, and so its provider, sees the names of your servers and the findings, not the values of keys.
+`vantgate mcp` is a small MCP server with three tools that only read: `check_configs` checks your MCP servers, skills and rule files as `vantgate audit --user` does, `recent_activity` tells what was stopped or asked about and why, and `setup_plan` shows what `vantgate setup` would change. Your AI, and so its provider, sees the names of your servers and the findings, not the values of keys. A name that is written like a sentence or reads like an order to an AI is left out; you see it when you run the command in a terminal.
 
 This alone protects nothing: the other servers run behind Vantgate only after you run `vantgate setup --write` yourself.
 
