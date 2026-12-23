@@ -16,6 +16,7 @@
 - A command of more than 10,000 characters is checked like a short one. Up to 0.1.15 a long comment, a heredoc or many blanks around `cat ~/.ssh/id_rsa` were enough to pass without a question, and so was a path made long with `./` or `a/../`. There is no limit any more.
 - What stands between the parts of a risky command no longer matters: `curl <a long header> -d @/etc/passwd ...`, `git push <options> --all <address>`, `base64 -d <<< <a long text> | sh`, `tar <many options> ~/.ssh`. The same holds for what is asked about after a flagged text. A line end after a backslash and empty quotes inside a name (`.e""nv`) are read as the shell reads them, also inside double quotes.
 - A file address is read as a URL parser reads it: `file:///home/u/%2eenv?%` and one with a line end inside a name are asked about.
+- A command whose name is hidden is also asked about when another shell gets it (`sh -c "r\m -rf x"`, `ssh host "{rm,x} -rf"`, `cmd /c`) and after `do`, `then`, `else` and `sudo`; so is a `find` whose option comes out of a variable (`find ~ -name id_rsa $V cat {} \;`).
 - Sets in a wildcard are read as the shell reads them (`cat .[[:alpha:]]nv`), and a wildcard written to be slow is answered at once: `cat gcloud/[a-z_]*[a-z_]*...` with 14 such parts held every call up for 10 seconds, with more of them for minutes.
 
 ## 0.1.15 (beta, 2026-12-23)
