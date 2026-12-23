@@ -319,7 +319,8 @@ export const keyOf = (w: Wanted) => `${w.ecosystem}:${w.ecosystem === 'PyPI' ? w
  */
 export interface Asked {
   asked(what: string[]): void;
-  ran(): unknown;
+  /** Whether there was a question about this call. */
+  ran(): boolean;
   allowed(): Set<string>;
 }
 
@@ -339,7 +340,11 @@ export function openAsked(dir: string, input: unknown): Asked | undefined {
   };
   return {
     asked: (what) => add({ what }),
-    ran: () => fromDisk(file).includes(JSON.stringify(call)) && add({ ran: true }),
+    ran() {
+      const was = fromDisk(file).includes(JSON.stringify(call));
+      if (was) add({ ran: true });
+      return was;
+    },
     allowed() {
       const lines = fromDisk(file).split('\n').flatMap((l) => {
         try {

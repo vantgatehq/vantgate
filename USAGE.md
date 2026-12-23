@@ -238,7 +238,11 @@ This checks a remote MCP server from outside, as a client would meet it, and pri
 vantgate activity              # the last 7 days (--days <n>)
 ```
 
-lists what Vantgate stopped or warned about, from the audit log: signs of an attack first, then calls your policy did not allow, each with the tools it was about and what to do if it was wrong. `vantgate ui` shows the same at the top of its page. Nothing leaves your computer.
+lists what Vantgate stopped or warned about, from the audit log: signs of an attack first, then calls your policy did not allow, each with the tools it was about and what to do if it was wrong. `vantgate ui` shows the same lists at the top of its page. Nothing leaves your computer.
+
+It also has a line for each day: calls, questions, how many you said yes to, how many got a no or no answer, and what was blocked. To measure false alarms, work as usual for a week and run it once. A question you said yes to was perhaps not needed, and a block was perhaps wrong; Vantgate cannot know, so it counts all of them and shows the most the false alarm rate can be. Below the table is each reason with its tools, so you can leave out those that were right.
+
+The calls include the shell commands the hook of the Claude Code plugin looked at: those that may install something, and all of them after a flagged text. The log has the reason for a question, never the command.
 
 ## A report for audits
 

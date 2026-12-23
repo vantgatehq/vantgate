@@ -49,6 +49,7 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
     if (typeof e.ts !== 'string' || Date.parse(e.ts) < since) continue;
     if (e.event === 'tools' && Array.isArray(e.names)) for (const n of e.names) if (typeof n === 'string') offered.add(n);
     if (e.event === 'list' && typeof e.tool === 'string') offered.add(e.tool);
+    if (e.via === 'hook') continue; // the client's own shell, not a tool of a server
     // A call the user said yes to is mostly logged as that answer alone.
     const said = e.event === 'confirm' && e.decision === 'allow';
     if ((e.event === 'call' || e.event === 'result' || said) && typeof e.tool === 'string') {

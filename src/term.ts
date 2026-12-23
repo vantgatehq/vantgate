@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { styleText } from 'node:util';
-import { type Activity, nameList } from './activity.ts';
+import { type Activity, dayTable, nameList } from './activity.ts';
 import { actText } from './acttext.ts';
 import { matchLang, UI_TEXT } from './uitext.ts';
 
@@ -87,11 +87,14 @@ export function activityView(a: Activity, days: number, lang: string): string {
   if (allowed + denied + notPossible) lines.push(hang('', t('a.asked', a.asked), 0, 'dim'));
   if (a.flagged && a.calls) lines.push(hang('', t('a.flagged', { n: a.flagged, calls: a.calls, share: ((100 * a.flagged) / a.calls).toFixed(1) }), 0, 'dim'));
   if (a.hidden) lines.push(hang('', t('a.hidden', { n: a.hidden }), 0, 'dim'));
-  for (const stopped of [true, false]) {
-    const some = a.groups.filter((g) => g.stopped === stopped);
-    if (some.length) lines.push('', paint('bold', t(stopped ? 'a.h.stopped' : 'a.h.warned')));
+  if (a.days.length) {
+    const { table, share } = dayTable(a, { ...UI_TEXT.en, ...UI_TEXT[lang] }, columns);
+    lines.push('', paint('bold', table[0]!), ...table.slice(1), ...(share ? [hang('', share, 0, 'dim')] : []));
+  }
+  for (const [title, some, format] of [['a.h.stopped', a.groups.filter((g) => g.stopped), 'red'], ['a.h.warned', a.groups.filter((g) => !g.stopped), 'yellow'], ['a.h.allowed', a.allowed, 'yellow']] as const) {
+    if (some.length) lines.push('', paint('bold', t(title)));
     for (const g of some) {
-      lines.push(hang(`${paint(stopped ? 'red' : 'yellow', String(g.count).padStart(5))}  `, actText(lang, g.what), 7));
+      lines.push(hang(`${paint(format, String(g.count).padStart(5))}  `, actText(lang, g.what), 7));
       // Tool, package and server names are a server's or client's words: summarize made them printable.
       const about = [nameList(g.names), ...(g.programs.length ? [`[${g.programs.join(', ')}]`] : [])].filter(Boolean).join('  ');
       if (about) lines.push(hang('       ', about, 7, 'cyan'));

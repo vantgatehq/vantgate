@@ -1,6 +1,8 @@
 // What Vantgate did lately, from the audit log: what it stopped, why, and what to do when that was wrong.
 // Everything in the log that a server or client chose (tool names) is shown as inert text.
 
+import { UI_TEXT } from './uitext.ts';
+
 type Entry = Record<string, unknown>;
 
 export interface Group {
@@ -18,8 +20,18 @@ export interface Group {
   programs: string[];
 }
 
+export interface Day {
+  /** Local date, 2026-12-23. */
+  day: string;
+  calls: number;
+  asked: number;
+  yes: number;
+  /** Calls and answers Vantgate stopped by itself: not the user's no, and not `vantgate stop`. */
+  blocked: number;
+}
+
 export interface Activity {
-  /** Tool calls the clients made. */
+  /** Tool calls the clients made, and shell commands the hook of the plugin looked at. */
   calls: number;
   /** Answers of tool calls that detection held back or warned about. */
   flagged: number;
@@ -30,6 +42,10 @@ export interface Activity {
   /** Tools left out of the list the AI sees, because the policy blocks them. */
   hidden: number;
   groups: Group[];
+  /** What the user said yes to, by the reason for the question. */
+  allowed: Group[];
+  /** The days with something in the log, the oldest first. */
+  days: Day[];
 }
 
 const NOT_YOU = 'Nothing to do unless something you need is missing.';
@@ -47,7 +63,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['call', /could not be looked up/, 'Installs that could not be checked', 'The package registry did not answer. Check the network, or set server.packageCheck: false in the policy if this computer never reaches it.'],
   ['call', /starts with "-"/, 'Arguments that a command line would take as an option', 'If the tool needs it, set options: true for that argument in the policy.'],
   ['call', /key or password|keys (or passwords )?are( usually)? kept|hides what|run by itself|key read from|read from a file where/, 'Calls that carry a key, open a key file or hide what they run', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
-  ['call', /tool can change things|needs the user's yes/, 'Calls of tools that can change things, without a way to ask you', 'Add the tool to the policy with action: allow if it may always run.'],
+  ['call', /tool can change things|needs the user's yes/, 'Calls of tools that can change things', 'Add the tool to the policy with action: allow if it may always run.'],
   ['call', /argument "/, 'Arguments outside what your policy allows', 'If the call was fine, widen under, hosts or pattern for that argument.'],
   ['call', /times in the last minute/, 'Too many calls in one minute', 'A loop, usually. Raise perMinute for the tool if the pace was right.'],
   ['call', /definition changed|copies a tool|appeared after/, 'Tools held back because they are new or changed', 'Review them with vantgate pins, then accept the ones you trust.'],
@@ -55,6 +71,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['call', /settings are not the ones/, 'Calls held because the settings had changed', 'If you changed them, say yes when asked; where nobody can be asked, start the server with --unattended. If not, put the policy back and look at what the AI ran.'],
   ['call', /not approved/, 'Calls you were asked about and did not allow', 'If you saw no question, your client answered no by itself: it cannot show one when it runs without a window.'],
   ['call', /./, 'Calls to tools that were held back', 'vantgate pins shows tools that are new or changed.'],
+  ['confirm', /^$/, 'Tools your policy asks you about', 'Meant to be. If you always say yes to one, take confirm off that tool in the policy or with vantgate ui.'],
   ['stopped', /.?/, 'Everything, because you used vantgate stop', 'Turn it back on with vantgate resume.'],
   ['result', /classifier-no-answer/, 'Answers the classifier did not judge in time', 'Check that the program under classifier in the policy still runs.'],
   ['result', /.?/, 'Answers with hidden instructions for the AI', `${FALSE_ALARM}. If it keeps happening with one tool, write onInjection: warn under that tool in the policy: its answers then pass and are only logged`],
@@ -94,10 +111,32 @@ export const plain = (s: string) => {
 };
 
 export function summarize(auditText: string, since: number): Activity {
-  const out: Activity = { calls: 0, flagged: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, masked: 0, hidden: 0, groups: [] };
+  const out: Activity = { calls: 0, flagged: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, masked: 0, hidden: 0, groups: [], allowed: [], days: [] };
   const hidden = new Set<unknown>();
-  const asks = new Map<string, string>();
-  const groups = new Map<string, Omit<Group, 'names' | 'programs'> & { names: Map<string, number>; programs: Set<string> }>();
+  const asks = new Map<string, { reason: string; day: Day }>();
+  const days = new Map<string, Day>();
+  const dayOf = (at: number) => {
+    const day = new Date(at - new Date(at).getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    return days.get(day) ?? days.set(day, { day, calls: 0, asked: 0, yes: 0, blocked: 0 }).get(day)!;
+  };
+  let hookAsks = 0;
+  const saidYes = new Map<string, number>();
+  type Counting = Map<string, Omit<Group, 'names' | 'programs'> & { names: Map<string, number>; programs: Set<string> }>;
+  const groups: Counting = new Map();
+  const allowed: Counting = new Map();
+  const put = (into: Counting, e: Entry & { ts: string }, event: unknown, why: string, stopped: boolean) => {
+    const kind = KINDS.find(([of, words]) => of === event && words.test(why));
+    if (!kind) return;
+    const [, , what, advice] = kind;
+    const key = `${stopped} ${what}`;
+    const g = into.get(key) ?? { what, advice, stopped, count: 0, last: e.ts, names: new Map<string, number>(), programs: new Set<string>() };
+    g.count++;
+    if (e.ts > g.last) g.last = e.ts;
+    const name = e.tool ?? e.package;
+    if (typeof name === 'string') g.names.set(plain(name), (g.names.get(plain(name)) ?? 0) + 1);
+    if (typeof e.program === 'string' && e.program) g.programs.add(plain(e.program.replace(/\b(npm|PyPI|image):/g, '')));
+    into.set(key, g);
+  };
   for (const line of auditText.split('\n')) {
     let e: Entry;
     try {
@@ -106,17 +145,32 @@ export function summarize(auditText: string, since: number): Activity {
       continue;
     }
     if (typeof e !== 'object' || e === null || typeof e.ts !== 'string' || !(Date.parse(e.ts) >= since)) continue;
-    if (e.event === 'call') out.calls++;
+    const at = Date.parse(e.ts);
+    const today = dayOf(at);
+    const about = `${e.program} ${e.tool}`;
+    // One call can have two lines: a warning before its own, and with protocol 2026-07-28 the user's yes just before it.
+    const second = e.event === 'call' && (e.decision === 'warn' || at - (saidYes.get(about) ?? -Infinity) < 1000);
+    if (e.event === 'call' && e.decision !== 'warn') saidYes.delete(about);
+    if ((e.event === 'call' && !second) || (e.event === 'confirm' && e.decision !== 'ask')) out.calls++, today.calls++;
+    if (e.decision === 'block' && (e.event === 'call' || e.event === 'result' || (e.event === 'confirm' && e.reason))) today.blocked++;
     if (e.event === 'result' && typeof e.tool === 'string') out.flagged++;
     if (e.event === 'redact' && typeof e.count === 'number') out.masked += e.count;
     let { event, reason } = e;
     if (e.event === 'confirm') {
-      if (e.decision === 'allow') out.asked.allowed++;
+      const ask = asks.get(about);
+      if (e.decision === 'allow') {
+        out.asked.allowed++;
+        (ask?.day ?? today).yes++;
+        if (e.via !== 'hook') saidYes.set(about, at);
+        put(allowed, e as Entry & { ts: string }, ask?.reason ? 'call' : 'confirm', ask?.reason ?? '', false);
+      }
       else if (e.decision === 'block') out.asked[/cannot ask/.test(String(e.reason)) ? 'notPossible' : 'denied']++;
       // A no has no reason of its own: it is listed under why the question was asked.
-      if (e.decision === 'ask') asks.set(`${e.program} ${e.tool}`, String(e.reason ?? ''));
-      else if (e.decision === 'block' && !e.reason) [event, reason] = ['call', `${asks.get(`${e.program} ${e.tool}`) ?? ''} not approved`];
-      else if (e.decision === 'block' && /settings are not the ones/.test(String(e.reason))) event = 'call';
+      if (e.decision === 'ask') asks.set(about, { reason: String(e.reason ?? ''), day: today }), today.asked++;
+      else if (e.decision === 'block' && !e.reason) [event, reason] = ['call', `${ask?.reason ?? ''} not approved`];
+      // A hook is not told of a no, only that a command ran.
+      if (e.via === 'hook') hookAsks += e.decision === 'ask' ? 1 : -1;
+      if (e.decision === 'block' && /settings are not the ones/.test(String(e.reason))) event = 'call';
     }
     if (e.event === 'list' && /denied by the policy/.test(String(e.reason))) {
       hidden.add(e.tool);
@@ -125,22 +179,16 @@ export function summarize(auditText: string, since: number): Activity {
     const stopped = e.decision === 'block' || event === 'timeout' || event === 'drop';
     if (!stopped && e.decision !== 'warn') continue;
     const why = `${reason ?? ''} ${Array.isArray(e.rules) ? e.rules.join(' ') : ''}`;
-    const kind = KINDS.find(([of, words]) => of === event && words.test(why));
-    if (!kind) continue;
-    const [, , what, advice] = kind;
-    const key = `${stopped} ${what}`;
-    const g = groups.get(key) ?? { what, advice, stopped, count: 0, last: e.ts, names: new Map<string, number>(), programs: new Set<string>() };
-    g.count++;
-    if (e.ts > g.last) g.last = e.ts;
-    const name = e.tool ?? e.package;
-    if (typeof name === 'string') g.names.set(plain(name), (g.names.get(plain(name)) ?? 0) + 1);
-    if (typeof e.program === 'string' && e.program) g.programs.add(plain(e.program.replace(/\b(npm|PyPI|image):/g, '')));
-    groups.set(key, g);
+    put(groups, e as Entry & { ts: string }, event, why, stopped);
   }
   out.hidden = hidden.size;
-  out.groups = [...groups.values()]
+  out.asked.denied += Math.max(0, hookAsks);
+  out.days = [...days.values()].filter((d) => d.calls || d.asked || d.blocked).sort((a, b) => (a.day < b.day ? -1 : 1));
+  const sorted = (of: Counting) => [...of.values()]
     .map((g) => ({ ...g, programs: [...g.programs], names: [...g.names].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count) }))
     .sort((a, b) => Number(b.stopped) - Number(a.stopped) || Number(SEVERE.test(b.what)) - Number(SEVERE.test(a.what)) || b.count - a.count);
+  out.groups = sorted(groups);
+  out.allowed = sorted(allowed);
   return out;
 }
 
@@ -150,6 +198,15 @@ export const nameList = (names: Group['names']) => {
   return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
 };
 
+/** The days as a table, and the most that can have been false alarms: every block and every question that got a yes. */
+export function dayTable(a: Activity, words: Record<string, string>, width = (s: string) => s.length): { table: string[]; share: string } {
+  const rows = [words['a.days']!.split('|'), ...a.days.map((d) => [d.day, ...[d.calls, d.asked, d.yes, Math.max(0, d.asked - d.yes), d.blocked].map(String)])];
+  const wide = rows[0]!.map((_, i) => Math.max(...rows.map((r) => width(r[i]!))));
+  const n = a.days.reduce((s, d) => s + d.blocked + d.yes, 0);
+  const share = words['a.share']!.replace('{n}', String(n)).replace('{calls}', String(a.calls)).replace('{share}', ((100 * n) / a.calls).toFixed(1));
+  return { table: rows.map((r) => r.map((c, i) => (i ? ' '.repeat(wide[i]! - width(c)) + c : c + ' '.repeat(wide[i]! - width(c)))).join('  ')), share: a.calls ? share : '' };
+}
+
 export function activityText(a: Activity, days: number): string {
   const { allowed, denied, notPossible } = a.asked;
   const lines = [`Last ${days} day${days === 1 ? '' : 's'}: ${a.calls} tool calls, ${a.masked} secrets or personal details masked.`];
@@ -157,9 +214,12 @@ export function activityText(a: Activity, days: number): string {
   // The share of answers detection stopped: when those answers were harmless, this is the false alarm rate.
   if (a.flagged && a.calls) lines.push(`Answers held back or warned about for hidden instructions: ${a.flagged} of ${a.calls} tool calls (${((100 * a.flagged) / a.calls).toFixed(1)}%).`);
   if (a.hidden) lines.push(`Tools your policy hides from the AI: ${a.hidden}.`);
-  for (const stopped of [true, false]) {
-    const some = a.groups.filter((g) => g.stopped === stopped);
-    if (some.length) lines.push('', stopped ? 'Stopped' : 'Only warned about');
+  if (a.days.length) {
+    const { table, share } = dayTable(a, UI_TEXT.en!);
+    lines.push('', ...table, ...(share ? [share] : []));
+  }
+  for (const [title, some] of [['Stopped', a.groups.filter((g) => g.stopped)], ['Only warned about', a.groups.filter((g) => !g.stopped)], ['Asked about, and you said yes', a.allowed]] as const) {
+    if (some.length) lines.push('', title);
     for (const g of some) {
       lines.push(`  ${String(g.count).padStart(4)}  ${g.what}${g.names.length ? `: ${nameList(g.names)}` : ''}${g.programs.length ? ` on ${g.programs.join(', ')}` : ''}`, `        last ${g.last.slice(0, 16).replace('T', ' ')} UTC. ${g.advice}`);
     }

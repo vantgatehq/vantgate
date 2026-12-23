@@ -38,6 +38,8 @@ test('terminal: wrapping counts wide characters, doctor lines are aligned and co
   assert.match(ko, /최근 7일\n2 도구 호출 {3}1 막음/);
   assert.match(ko, /정책에 없는 도구\n {7}delete\\u\{202e\}note\n {7}필요한 도구라면/);
   assert.match(activityView(summarize(log, now - 1000), 7, 'en').replace(/\x1b\[[0-9;]*m/g, ''), /Tools that are not in your policy/);
+  const [head, row] = ko.split('\n').slice(ko.split('\n').findIndex((l) => l.startsWith('날짜')));
+  assert.equal(columns(head!), columns(row!), 'the table lines up with wide letters');
   assert.match(explainView({ verdict: 'BLOCKED', why: 'this tool is denied by the policy.' }, 'run_query', '/p/policy.yaml').replace(/\x1b\[[0-9;]*m/g, ''), /^BLOCKED {2}run_query\n {2}why {5}this tool is denied by the policy\.\n {2}policy {2}\/p\/policy\.yaml\n/);
 });
 

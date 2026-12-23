@@ -6,11 +6,13 @@
 
 - `vantgate mcp` starts Vantgate as an MCP server of its own, with three read-only tools: `check_configs` (what `vantgate audit --user` finds), `recent_activity` (what was stopped or asked about, and why) and `setup_plan` (what `vantgate setup` would change). It changes nothing, and it does not put your other servers behind Vantgate: `vantgate setup --write` does.
 - `vantgate setup` puts the servers of Codex (`~/.codex/config.toml`) behind Vantgate too, and `--undo` gives back the file byte for byte: comments, order and spacing stay. Servers that send a token or headers of their own are left as they are and named.
+- `vantgate activity` has a line for each day: calls, questions, how many you said yes to, and what was blocked, with the most that can have been false alarms, and lists what you said yes to. The questions and refusals of the Claude Code plugin's hook are now in the audit log (the reason, never the command).
 
 ### Fixed
 
 - `vantgate setup --undo` turned a server whose own argument is `--url` into a remote server when the kept copy of the config was gone.
 - `vantgate learn` left out a tool you had been asked about and allowed, so it was blocked once learning mode ended.
+- `vantgate activity` left out calls you allowed when asked and counted a call with a warning twice.
 - A command of more than 10,000 characters is checked like a short one. Up to 0.1.15 a long comment, a heredoc or many blanks around `cat ~/.ssh/id_rsa` were enough to pass without a question, and so was a path made long with `./` or `a/../`. There is no limit any more.
 - What stands between the parts of a risky command no longer matters: `curl <a long header> -d @/etc/passwd ...`, `git push <options> --all <address>`, `base64 -d <<< <a long text> | sh`, `tar <many options> ~/.ssh`. The same holds for what is asked about after a flagged text. A line end after a backslash and empty quotes inside a name (`.e""nv`) are read as the shell reads them, also inside double quotes.
 - A file address is read as a URL parser reads it: `file:///home/u/%2eenv?%` and one with a line end inside a name are asked about.

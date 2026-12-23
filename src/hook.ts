@@ -67,6 +67,18 @@ export function typed(input: { prompt?: unknown; transcript_path?: unknown; cwd?
   return prompt;
 }
 
+/** What the audit log says of an answer of this hook: why, never the command or a name out of it. */
+export function logged(out: object) {
+  const { permissionDecision: decision, permissionDecisionReason: text } = (out as ReturnType<typeof answer>).hookSpecificOutput;
+  const [, reason] = ([
+    [/does not exist in its registry/, 'installs a package that its registry does not know'],
+    [/first published less than 30 days ago/, 'installs a package first published less than 30 days ago'],
+    [/could not check this command/, 'installs a package that could not be looked up'],
+    [/signs of hidden instructions/, 'may send something out or show a key after the AI read untrusted content'],
+  ] as const).find(([words]) => words.test(text)) ?? [, 'installs with code of the project itself'];
+  return decision === 'ask' ? { event: 'confirm', decision, reason } : { event: 'call', decision: 'block', reason };
+}
+
 const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir === undefined ? 0 : warnedSince(dir));
 
 /** The answer to one call as Claude Code sends it, within `ms`. A long one is checked in a thread, which can be stopped in the middle of a search. */

@@ -19,6 +19,7 @@ const RISKS: [string, RegExp][] = [
 /** The group titles of activity.ts in Korean; test/evidence.test.ts fails when one is missing. */
 export const TITLES_KO: Record<string, string> = {
   'Calls held because the settings had changed': '설정이 바뀌어 멈춘 호출',
+  'Tools your policy asks you about': '정책에서 물어보게 한 도구',
   'Calls you were asked about and did not allow': '물어봤지만 허용하지 않은 호출',
   'Tools that are not in your policy': '정책에 없는 도구',
   'Tools your policy blocks': '정책이 막은 도구',
@@ -30,7 +31,7 @@ export const TITLES_KO: Record<string, string> = {
   'Installs that could not be checked': '확인하지 못한 패키지 설치',
   'Arguments that a command line would take as an option': '명령줄이 옵션으로 받아들일 인수',
   'Calls that carry a key, open a key file or hide what they run': '키가 실렸거나, 키 파일을 열거나, 실행 내용을 숨긴 호출',
-  'Calls of tools that can change things, without a way to ask you': '무언가를 바꿀 수 있는 도구 호출 (사용자에게 물을 방법이 없었음)',
+  'Calls of tools that can change things': '무언가를 바꿀 수 있는 도구 호출',
   'Arguments outside what your policy allows': '정책이 허용한 범위를 벗어난 인수',
   'Too many calls in one minute': '1분 안에 너무 많은 호출',
   'Tools held back because they are new or changed': '새로 생겼거나 바뀌어서 보류된 도구',

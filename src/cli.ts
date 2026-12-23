@@ -133,15 +133,23 @@ if (sub === 'hook') {
   for await (const c of process.stdin) if ((size += c.length) <= 32e6) parts.push(c);
   const text = Buffer.concat(parts).toString();
   const dir = defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env });
-  const { hookAnswer, typed } = await import('./hook.ts');
+  const { hookAnswer, logged, typed } = await import('./hook.ts');
   let prompt = false;
   let ran = false;
+  let input: any;
+  // For `vantgate activity`. A log that cannot be written changes nothing about the answer.
+  const log = (entry: Record<string, unknown>) => {
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      openAudit(join(dir, 'audit.jsonl'))({ tool: input.tool_name, ...entry, via: 'hook' });
+    } catch {}
+  };
   try {
-    const input = JSON.parse(text);
+    input = JSON.parse(text);
     if (input?.hook_event_name === 'UserPromptSubmit') prompt = true;
     ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
     // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
-    if (ran && input.is_interrupt !== true) openAsked(dir, input)?.ran();
+    if (ran && input.is_interrupt !== true) log({ event: openAsked(dir, input)?.ran() ? 'confirm' : 'call', decision: 'allow' });
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
     const own = prompt ? typed(input) : undefined;
     if (own) openAddressMemory(dir, 0).trust?.(own);
@@ -151,6 +159,12 @@ if (sub === 'hook') {
   const out = !prompt && !ran ? await hookAnswer(text, undefined, dir) : undefined;
   // Half an answer would let the call go on, so exit only when all of it is written.
   await new Promise<void>((done) => process.stdout.write(out ? JSON.stringify(out) + '\n' : '', () => done()));
+  if (out && input) {
+    const entry = logged(out);
+    // Also what was asked for want of an answer in time, so that the user's yes to it is known.
+    if (entry.decision === 'ask') openAsked(dir, input)?.asked([]);
+    log(entry);
+  }
   process.exit(0);
 }
 if (sub === 'probe') {
