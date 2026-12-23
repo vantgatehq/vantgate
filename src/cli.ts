@@ -2,7 +2,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 // Loaded at the start: what the proxy needs. A module that one command needs is loaded by that command, so a server starts sooner.
@@ -26,7 +25,7 @@ import { createGate, NoRecordError, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { netFetch } from './netproxy.ts';
 import { checkedStart, checkPackages } from './packages.ts';
-import { defaultStateDir, protectPaths } from './paths.ts';
+import { defaultStateDir, homeDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
 import { openAnswers, openAsked, packageFacts } from './listed.ts';
@@ -133,7 +132,7 @@ if (sub === 'hook') {
   // What is longer than any command is cut off, so it cannot be read and the user is asked.
   for await (const c of process.stdin) if ((size += c.length) <= 32e6) parts.push(c);
   const text = Buffer.concat(parts).toString();
-  const dir = defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env });
+  const dir = defaultStateDir({ cwd: process.cwd(), home: homeDir(), platform: process.platform, env: process.env });
   const { hookAnswer, logged, typed } = await import('./hook.ts');
   let prompt = false;
   let ran = false;
@@ -310,7 +309,7 @@ if (sub === 'init') {
   let code = await doctor(setup, out);
   if (!setup.command && !setup.url) {
     // Without a server it goes on to every server that setup put behind vantgate.
-    const { behind, outside } = clientServers(homedir(), process.platform, process.env);
+    const { behind, outside } = clientServers(homeDir(), process.platform, process.env);
     if (!behind.length) out('[info] no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to check one server');
     for (const w of behind) {
       out('');
@@ -389,10 +388,10 @@ if (sub === 'init') {
   const { toBadge, toSarif } = await import('./sarif.ts');
   const { auditSkills } = await import('./skills.ts');
   const root = resolve(args.positionals[0] ?? process.cwd());
-  const { files, findings } = audit(root, args.values.user ? { home: homedir(), platform: process.platform, env: process.env } : undefined);
+  const { files, findings } = audit(root, args.values.user ? { home: homeDir(), platform: process.platform, env: process.env } : undefined);
   const configs = files.length;
   // The files an AI client takes instructions from: skills, agents, commands, rules.
-  const roots = args.values.user && resolve(homedir()) !== root ? [root, homedir()] : [root];
+  const roots = args.values.user && resolve(homeDir()) !== root ? [root, homeDir()] : [root];
   const skills = roots.map(auditSkills);
   for (const s of skills) {
     findings.push(...s.findings);

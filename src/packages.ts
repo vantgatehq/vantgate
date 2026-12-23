@@ -8,12 +8,12 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { type RunnerPackage, runnerPackages } from './configs.ts';
 import { readLimited } from './http.ts';
 import { netFetch } from './netproxy.ts';
-import { absoluteOr } from './paths.ts';
+import { absoluteOr, homeDir } from './paths.ts';
 
 export interface PackageVerdict {
   /** name@version, as looked up. */
@@ -66,7 +66,7 @@ async function release(doFetch: typeof fetch, { ecosystem, name, version: wanted
 
 /** npm's cache folder, whose _npx folder holds what npx installed. shortcut: one moved in .npmrc is not found. */
 export function npmCache(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
-  return env.npm_config_cache || env.NPM_CONFIG_CACHE || (platform === 'win32' ? join(absoluteOr(env.LOCALAPPDATA, homedir(), platform), 'npm-cache') : join(absoluteOr(env.HOME, homedir(), platform), '.npm'));
+  return env.npm_config_cache || env.NPM_CONFIG_CACHE || (platform === 'win32' ? join(absoluteOr(env.LOCALAPPDATA, homeDir(), platform), 'npm-cache') : join(absoluteOr(env.HOME, homeDir(), platform), '.npm'));
 }
 
 /** The packages in a lock file, from the public registry only: other names stay on this computer. */

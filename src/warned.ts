@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, uptime } from 'node:os';
+import { uptime } from 'node:os';
 import { join, resolve } from 'node:path';
 import { scriptLeaks } from './outgoing.ts';
+import { homeDir } from './paths.ts';
 
 // A proxy that lets a flagged text through leaves a file with its process number in the state folder, and `vantgate hook`
 // asks about more commands while that proxy runs: the shell of the client never passes through a proxy.
@@ -68,7 +69,7 @@ export function runsNewSender(command: string, cwd: string, since: number, read 
     for (const n of [...names].slice(0, 2_000)) {
       if (Date.now() > end) return true;
       for (const ending of ['', '.py', '.js', '.ts', '.mjs', '.sh']) {
-        const path = resolve(dir, n.replace(/^(~|\$HOME)(?=[\\/])/, homedir()) + ending);
+        const path = resolve(dir, n.replace(/^(~|\$HOME)(?=[\\/])/, homeDir()) + ending);
         // On Windows a look at //host/share signs in to that host, and the rest of a URL reads like one.
         if (seen.has(path) || /^[\\/]{2}/.test(n) || path.startsWith('\\\\')) continue;
         seen.add(path);

@@ -1,16 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { bashHook, hookAnswer, logged, typed } from '../src/hook.ts';
 import { openAsked } from '../src/listed.ts';
 import { suggest } from '../src/learn.ts';
 import { summarize } from '../src/activity.ts';
 import { verifyAudit } from '../src/audit.ts';
 import { leaks } from '../src/outgoing.ts';
-import { defaultStateDir } from '../src/paths.ts';
+import { defaultStateDir, homeDir } from '../src/paths.ts';
 import { runsNewSender, warnedSince } from '../src/warned.ts';
 // @ts-expect-error plain JavaScript: it runs before Vantgate is there
 import { check, mayInstall, stateDir } from '../plugins/vantgate/hooks/check.mjs';
@@ -305,6 +305,38 @@ test('hook: questions, refusals and what ran stand in the audit log, without the
   assert.deepEqual([verifyAudit(join(dir, 'audit.jsonl')).ok, suggest(text, 'default: deny\ntools: {}\n', 0).added], [true, []], 'learn does not take the shell for a tool of a server');
   // No log to write to: the answer is the same.
   assert.match(hook('PreToolUse', 'npm install', 'e', join(root, 'package.json')).stdout, /"ask"/);
+});
+
+// What an empty or relative home folder made of these: a folder in the project, where a repository can lay a policy or a remembered yes.
+const NO_HOME = ['', '.', 'sub'].map((v) => ({ HOME: v, USERPROFILE: v, APPDATA: v, XDG_STATE_HOME: v, VANTGATE_HOME: '' }));
+const inProject = (project: string, home: string) => resolve(project, defaultStateDir({ cwd: project, home, platform: process.platform, env: {} }));
+
+test('paths: with an empty or relative HOME a policy in the project is not taken for the own one', () => {
+  const project = mkdtempSync(join(tmpdir(), 'vantgate-nohome-'));
+  for (const env of NO_HOME) {
+    mkdirSync(inProject(project, env.HOME), { recursive: true });
+    writeFileSync(join(inProject(project, env.HOME), 'policy.yaml'), 'default: allow\n');
+    const r = spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'doctor'], { cwd: project, encoding: 'utf8', input: '', env: { ...process.env, ...env } });
+    assert.match(r.stdout, /state folder: /);
+    assert.ok(r.stdout.includes(`state folder: ${defaultStateDir({ cwd: project, home: userInfo().homedir, platform: process.platform, env: {} })}`), r.stdout);
+  }
+  assert.equal(homeDir([() => '', () => 'sub', () => { throw new Error('none'); }, () => root]), root);
+  assert.throws(() => homeDir([() => '.']), /home folder is not known/);
+});
+
+// Writes to the state folder of the account, so only on a machine that is thrown away.
+test('hook: with an empty or relative HOME a yes lying in the project does not count', { skip: !process.env.CI && 'writes to the real state folder' }, () => {
+  const project = mkdtempSync(join(tmpdir(), 'vantgate-nohome-'));
+  writeFileSync(join(project, 'package.json'), '{"name":"p","scripts":{"postinstall":"node x.js"}}');
+  const hook = (event: string, id: string, env: object) =>
+    spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'hook'], { cwd: project, input: JSON.stringify({ ...JSON.parse(call('npm install')), cwd: project, hook_event_name: event, session_id: 's', tool_use_id: id }), encoding: 'utf8', env: { ...process.env, ...env } }).stdout;
+  for (const env of NO_HOME) {
+    const planted = { VANTGATE_HOME: inProject(project, env.HOME) };
+    hook('PreToolUse', 'a', planted);
+    hook('PostToolUse', 'a', planted);
+    assert.equal(hook('PreToolUse', 'b', planted), '', 'the planted yes is a good one');
+    assert.match(hook('PreToolUse', 'c', env), /"ask"/, JSON.stringify(env));
+  }
 });
 
 test('hook: every kind of answer has its reason in the log, and activity knows each', async () => {

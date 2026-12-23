@@ -1,7 +1,7 @@
 // Links to a GitHub issue form with some fields already filled in: `vantgate feedback`, and the one shown when vantgate itself fails.
 // Nothing is sent: the user reads the form in their browser and decides what to submit.
-import { homedir } from 'node:os';
 import { anonymize, asError, fingerprint, osName, scrubMessage, scrubStack, type BugRow } from './bugs.ts';
+import { homeDir } from './paths.ts';
 import { maskPersonal, PERSONAL_KINDS } from './privacy.ts';
 
 const FORM = 'https://github.com/vantgatehq/vantgate/issues/new';
@@ -17,7 +17,7 @@ export const feedbackUrl = (version: string, kind: 'feedback' | 'bug' | 'false-p
  * An error message for a public page. The local record may keep a short word it does not know; here only plain English
  * words stay, so a key in a format nobody listed, a host name or a file name goes too. The stack says where the error is.
  */
-export function publicMessage(message: string, secrets: readonly string[] = [], home = homedir()): string {
+export function publicMessage(message: string, secrets: readonly string[] = [], home = homeDir()): string {
   for (const s of secrets) if (s) message = message.split(s).join(' ... ');
   // Cut, the text may end inside quotes: closing them all makes scrubMessage drop that part.
   if (message.length > 20_000) message = message.slice(0, 20_000) + '"\'`';

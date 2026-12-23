@@ -3,8 +3,8 @@
 // loaders do and ordinary servers do not. The fake MCP servers on GitHub (MIOU, November 2026) worked this way.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { homeDir } from './paths.ts';
 
 const INTERPRETER = /^(pythonw?[\d.]*|py|node|deno|bun|tsx|ts-node|nodemon|uvicorn|fastmcp|mcp|uv|poetry|hatch)(\.exe)?$/i;
 const SHELL = /^((ba|z|da|k)?sh|cmd|powershell|pwsh)(\.exe)?$/i;
@@ -115,7 +115,7 @@ export function localCode(cmd: string[], cwd: string, depth = 0): LocalCode | un
       break;
     }
   // A script lying in the home folder does not make everything there its project.
-  const shallow = folder === homedir() || dirname(folder) === folder;
+  const shallow = folder === homeDir() || dirname(folder) === folder;
   const found: LocalCode = { folder, signs: [], partial: false };
   let files = 0;
   let bytes = 0;

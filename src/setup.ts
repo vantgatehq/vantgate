@@ -1,11 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, win32 } from 'node:path';
 import { openAudit } from './audit.ts';
 import { runnerPackages } from './configs.ts';
-import { defaultStateDir, isInside, type PathEnv } from './paths.ts';
+import { defaultStateDir, homeDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
 import { hasCredential } from './privacy.ts';
 import { type Launch, sandboxed } from './sandbox.ts';
@@ -60,7 +59,7 @@ function programOf(url: string | undefined, cmd: string[]): string {
 }
 
 export function resolveSetup(options: { policy?: string; dir?: string; url?: string }, positionals: string[]): Setup {
-  const penv: PathEnv = { cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env };
+  const penv: PathEnv = { cwd: process.cwd(), home: homeDir(), platform: process.platform, env: process.env };
   const dir = resolve(options.dir ?? defaultStateDir(penv));
   const server = options.url ?? positionals.join(' ');
   const [command, ...commandArgs] = positionals;
@@ -223,7 +222,7 @@ export function foreignState(dir: string, uid = process.getuid?.()): string | un
   // Windows folders inherit the access rules of the profile. root may use a folder of the user it works for (sudo, a container volume).
   if (!uid || !existsSync(dir)) return;
   // Both sides resolved: on macOS a home or temp folder can be reached through a link (/var is /private/var).
-  const names = isInside(realPath(homedir()), realPath(dir), process.platform) ? [] : readdirSync(dir).map((n) => join(dir, n));
+  const names = isInside(realPath(homeDir()), realPath(dir), process.platform) ? [] : readdirSync(dir).map((n) => join(dir, n));
   for (const f of [dir, ...names]) {
     const owner = (f === dir ? statSync(f) : lstatSync(f, { throwIfNoEntry: false }))?.uid;
     if (owner !== undefined && owner !== uid && owner !== 0) return `${f} belongs to another account of this computer (uid ${owner}), which could change what vantgate allows; delete it or use another state folder (--dir)`;
@@ -235,7 +234,7 @@ export function closedMode(dir: string, uid = process.getuid?.()): { now: number
   if (uid === undefined || !existsSync(dir)) return;
   const now = statSync(dir).mode & 0o7777;
   // Others may need to read a home folder, or a system folder root was pointed at; nobody else needs to write there.
-  const shared = isInside(realPath(homedir()), realPath(dir), process.platform) || (uid === 0 && !existsSync(join(dir, 'policy.yaml')));
+  const shared = isInside(realPath(homeDir()), realPath(dir), process.platform) || (uid === 0 && !existsSync(join(dir, 'policy.yaml')));
   return { now, want: now & 0o1000 ? now : now & (shared ? ~0o022 : ~0o077) };
 }
 

@@ -1,4 +1,5 @@
-import { posix, win32 } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { isAbsolute, posix, win32 } from 'node:path';
 
 /**
  * vantgate's own files (policy, pins, audit log) must not be reachable through the tools it
@@ -93,6 +94,18 @@ export function* stringsIn(v: unknown): Generator<string> {
       yield k;
       yield* stringsIn(x);
     }
+}
+
+/** The user's home folder. HOME may be empty or relative, which means a place under the current folder, often the project: then the one of the account counts. */
+export function homeDir(ways: (() => string)[] = [homedir, () => userInfo().homedir]): string {
+  for (const way of ways)
+    try {
+      const home = way();
+      if (isAbsolute(home)) return home;
+    } catch {
+      // not known this way
+    }
+  throw new Error(`the home folder is not known: set ${process.platform === 'win32' ? 'USERPROFILE' : 'HOME'} to its full path`);
 }
 
 /** A folder from the environment. An empty or relative value would mean a place under the current folder, often the project: then `other` counts. */

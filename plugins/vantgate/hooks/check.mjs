@@ -4,8 +4,8 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join, posix, win32 } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { dirname, isAbsolute, join, posix, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const VERSION = '0.1.16';
@@ -21,8 +21,16 @@ export const mayInstall = (command) => {
 // An empty or relative value would mean a place under the current folder, often the project.
 const absoluteOr = (value, other, platform) => (value && (platform === 'win32' ? win32 : posix).isAbsolute(value) ? value : other);
 
+// HOME may be empty or relative: then the home folder of the account counts, as in src/paths.ts.
+const homeDir = () => {
+  try {
+    if (isAbsolute(homedir())) return homedir();
+  } catch {}
+  return userInfo().homedir;
+};
+
 /** Vantgate's state folder; the same as defaultStateDir in src/paths.ts. */
-export const stateDir = (env = process.env, platform = process.platform, home = homedir()) =>
+export const stateDir = (env = process.env, platform = process.platform, home = homeDir()) =>
   env.VANTGATE_HOME ||
   (platform === 'win32' ? join(absoluteOr(env.APPDATA, join(home, 'AppData', 'Roaming'), platform), 'vantgate')
   : platform === 'darwin' ? join(home, 'Library', 'Application Support', 'vantgate')
@@ -62,7 +70,7 @@ export async function check(text, { command = 'npx', args = ['-y', '--prefix', '
     const timer = setTimeout(() => {
       try {
         // cmd.exe is the child there; stopping only that leaves npx and node running. taskkill by its full path, so that a program of that name on PATH is not used.
-        if (win) spawnSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        if (win) spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
         else process.kill(-child.pid, 'SIGKILL');
       } catch {}
       end(`no answer within ${limit / 1000} seconds`);

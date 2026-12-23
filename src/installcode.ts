@@ -5,11 +5,11 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { installsIn, type Install, type InstallCode } from './invented.ts';
 import { pythonCode } from './installpython.ts';
 import { allNames, fileAt, fromDisk, MANIFESTS, npmParts, upward, yamlTop } from './listed.ts';
+import { homeDir } from './paths.ts';
 import { LIMIT_MS, within } from './within.ts';
 
 const SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare', 'dependencies', 'pnpm:devPreinstall'];
@@ -49,7 +49,7 @@ function settings(text: string): [string, string][] {
 }
 
 function found({ tool, quiet, names, args, asModule }: Install, base: string): InstallCode | undefined {
-  const home = homedir();
+  const home = homeDir();
   const what = new Set<string>();
   let root = '';
   const say = (path: string, text: string) => what.add(line(`${relative(root, path) || basename(path)}: ${text}`));
@@ -155,7 +155,7 @@ export function installCode(args: unknown, cwd: string | undefined): InstallCode
 function codeOf(args: unknown, cwd: string | undefined): InstallCode | undefined {
   if (cwd === undefined) return undefined;
   const { installs, dir } = installsIn(args);
-  const all = installs.flatMap((i) => found(i, resolve(cwd, ...[dir, ...i.dir].map((x) => x.replace(/^~(?=$|[\\/])/, () => homedir())))) ?? []);
+  const all = installs.flatMap((i) => found(i, resolve(cwd, ...[dir, ...i.dir].map((x) => x.replace(/^~(?=$|[\\/])/, () => homeDir())))) ?? []);
   // Names that a settings file of the project kept from being looked up in the public registry. Whatever makes that check go silent must ask.
   const silent = new Set<string>();
   allNames(args, cwd, process.env, ({ path, url }) => {

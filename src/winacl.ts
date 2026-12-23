@@ -3,9 +3,9 @@
 
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isInside } from './paths.ts';
+import { homeDir, isInside } from './paths.ts';
 
 export type Run = (file: string, args: string[]) => string | undefined;
 const system: Run = (file, args) => {
@@ -15,7 +15,7 @@ const system: Run = (file, args) => {
 const system32 = (name: string) => join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
 
 /** In a folder of the user's profile, which Windows keeps closed unless the user opens it. */
-export const inProfile = (dir: string, env = process.env, home = homedir()) => [home, env.APPDATA, env.LOCALAPPDATA].some((p) => p && isInside(dir, p, 'win32'));
+export const inProfile = (dir: string, env = process.env, home = homeDir()) => [home, env.APPDATA, env.LOCALAPPDATA].some((p) => p && isInside(dir, p, 'win32'));
 
 /** What every account may do, from a folder's rules in Windows' own notation (SDDL). */
 export function openTo(sddl: string): 'change' | 'read' | undefined {

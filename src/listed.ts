@@ -3,11 +3,11 @@
 // left out: a registry has already answered for them.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
 import { installsIn, lookUp, type Fact, type InstallCode, type Wanted } from './invented.ts';
 import { netFetch } from './netproxy.ts';
+import { homeDir } from './paths.ts';
 import { LIMIT_MS, within } from './within.ts';
 
 /** Names looked up for one call. shortcut: a longer list without a lock file is checked up to here. */
@@ -50,7 +50,7 @@ export interface OwnRegistry { path?: string; url: string }
 
 /** Which settings make this name come from a registry of the project or the user? What the public one says does not count then. */
 function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read, env: NodeJS.ProcessEnv): (name: string) => OwnRegistry[] {
-  const home = homedir();
+  const home = homeDir();
   const mine = new Set(upward(home)); // a file in the home folder or above it is the user's own, also when the project is in there
   const of = (names: string[]) => dirs.flatMap((d) => names.map((f) => ({ path: mine.has(d) ? undefined : join(d, f), text: read(join(d, f)) })));
   const users = (files: (string | undefined)[]) => files.flatMap((f) => (f ? [{ path: undefined, text: read(f) }] : []));
@@ -244,7 +244,7 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
   const { names, lists, written, dir: at } = installsIn(args);
   // shortcut: without a folder (a remote or container server) the files are somewhere else and are not read.
   if (cwd === undefined) return names;
-  const here = (...p: string[]) => resolve(cwd, ...[at, ...p].map((x) => x.replace(/^~(?=$|[\\/])/, () => homedir())));
+  const here = (...p: string[]) => resolve(cwd, ...[at, ...p].map((x) => x.replace(/^~(?=$|[\\/])/, () => homeDir())));
   // A file the same command writes first (cat > requirements.txt <<EOF) is not on the disk yet.
   const texts = new Map<string, string>();
   for (const w of written) {
