@@ -37,24 +37,42 @@ export const fileAt = (path: string) => {
   }
 };
 
-/** Does this project or user install from a registry of their own? What the public one says does not count then. */
-function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read, env: NodeJS.ProcessEnv): (name: string) => boolean {
+/** Where Python packages come from that are on PyPI, or are those of PyTorch, which are there too. */
+export const PUBLIC_PYTHON = /^https:\/\/(pypi\.org|files\.pythonhosted\.org|download(-r2)?\.pytorch\.org)(\/|$)/;
+/** The first address in a text that is not a public one; '' when none is written there, undefined when all are public. */
+const elsewhereIn = (text: string, known: RegExp): string | undefined => {
+  const all = text.match(/(?:[a-z][a-z+]*:\/\/|\.{0,2}\/)[^\s"',\]]+/gi) ?? [];
+  return all.length ? all.find((u) => !known.test(u)) : '';
+};
+/** A settings file that names a registry of its own, with its address; `path` undefined: the user's own setting, not one of the project. */
+export interface OwnRegistry { path?: string; url: string }
+
+/** Which settings make this name come from a registry of the project or the user? What the public one says does not count then. */
+function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read, env: NodeJS.ProcessEnv): (name: string) => OwnRegistry[] {
   const home = homedir();
+  const mine = new Set(upward(home)); // a file in the home folder or above it is the user's own, also when the project is in there
+  const of = (names: string[]) => dirs.flatMap((d) => names.map((f) => ({ path: mine.has(d) ? undefined : join(d, f), text: read(join(d, f)) })));
+  const users = (files: (string | undefined)[]) => files.flatMap((f) => (f ? [{ path: undefined, text: read(f) }] : []));
+  const own = (files: { path?: string; text: string }[], look: (text: string) => string | undefined): OwnRegistry[] => files.flatMap(({ path, text }) => {
+    const url = text ? look(text) : undefined;
+    return url === undefined ? [] : [{ path, url }];
+  });
   if (ecosystem === 'crates.io') {
-    const files = [...dirs.map((d) => join(d, '.cargo')), env.CARGO_HOME ?? join(home, '.cargo')].flatMap((d) => [join(d, 'config.toml'), join(d, 'config')]);
-    const own = Boolean(env.CARGO_REGISTRY_DEFAULT) || files.some((f) => /^[^\S\n]*(replace-with|default|registry\.default)\s*=/m.test(read(f).replace(/^[^\S\n]*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')));
-    return () => own;
+    const files = [...of([join('.cargo', 'config.toml'), join('.cargo', 'config')]), ...users(['config.toml', 'config'].map((f) => join(env.CARGO_HOME ?? join(home, '.cargo'), f)))];
+    const all = own(files, (t) => (/^[^\S\n]*(replace-with|default|registry\.default)\s*=/m.test(t.replace(/^[^\S\n]*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')) ? (elsewhereIn(t, /^$/) ?? '') : undefined));
+    return () => (env.CARGO_REGISTRY_DEFAULT ? [...all, { url: '' }] : all);
   }
   if (ecosystem === 'PyPI') {
-    const files = [env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA ?? home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml'), ...dirs.map((d) => join(d, 'uv.toml'))];
-    const own = Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k]) || files.some((f) => f && /^[^\S\n]*((extra-)?index-url\s*=|\[\[index\]\])/m.test(read(f)));
-    return () => own;
+    const files = [...users([env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA ?? home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml')]), ...of(['uv.toml'])];
+    const all = own(files, (t) => (/^[^\S\n]*((extra-)?index-url\s*=|\[\[index\]\])/m.test(t) ? elsewhereIn(t, PUBLIC_PYTHON) : undefined));
+    return () => (Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k]) ? [...all, { url: '' }] : all);
   }
   // npm also takes its settings from the environment (npm_config_@scope:registry) and from a file named there.
   const fromEnv = Object.keys(env).flatMap((k) => (/^npm_config_(@[^:]+:)?registry$/i.test(k) && env[k] ? [`${k.slice(11)}=${env[k]}`] : []));
-  const rc = [...[...dirs, home].flatMap((d) => ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml'].map((f) => read(join(d, f)))), ...[env.npm_config_userconfig, env.NPM_CONFIG_USERCONFIG, env.npm_config_globalconfig].map((f) => (f ? read(f) : '')), ...fromEnv].join('\n');
-  const own = [...[...rc.matchAll(/^[^\S\n]*(?:registry|npmRegistryServer)(?:\s*[=:]| )\s*(.+)$/gm)].map((m) => m[1])].some((u) => u && !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u));
-  return (name) => own || (name.startsWith('@') && (rc.includes(`${name.split('/')[0]}:registry`) || /npmScopes:|\[install\.scopes\]/.test(rc)));
+  const names = ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml'];
+  const files = [...of(names), ...users([...names.map((f) => join(home, f)), env.npm_config_userconfig, env.NPM_CONFIG_USERCONFIG, env.npm_config_globalconfig]), { path: undefined, text: fromEnv.join('\n') }];
+  const all = own(files, (t) => [...t.matchAll(/^[^\S\n]*(?:registry|npmRegistryServer)(?:\s*[=:]| )\s*(.+)$/gm)].map((m) => m[1]!).find((u) => !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u)));
+  return (name) => [...all, ...(name.startsWith('@') ? own(files, (t) => (t.includes(`${name.split('/')[0]}:registry`) || /npmScopes:|\[install\.scopes\]/.test(t) ? '' : undefined)) : [])];
 }
 
 /** package.json: what comes from the registry by name, not from a folder, git or the workspace. */
@@ -80,7 +98,7 @@ function fromRequirements(path: string, read: Read, depth = 0): string[] | undef
   if (depth > 4 || !isRequirements(path)) return [];
   const names: string[] = [];
   for (const line of read(path).replace(/\\\r?\n/g, ' ').split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, '').trim())) {
-    if (/^(-i|--(extra-)?index-url|--find-links|-f|--no-index)\b/.test(line)) return undefined;
+    if (/^(-i|--(ext|ind)[\w-]*|--pypi-url|--fi[\w-]*|-f|--no-i[\w-]*)/.test(line) && elsewhereIn(line, PUBLIC_PYTHON) !== undefined) return undefined;
     const other = /^(?:-r|--requirement)[\s=]*(.+)$/.exec(line)?.[1];
     if (other) {
       const more = fromRequirements(resolve(dirname(path), other), read, depth + 1);
@@ -93,7 +111,7 @@ function fromRequirements(path: string, read: Read, depth = 0): string[] | undef
 
 // shortcut: reads the usual layout of pyproject.toml, line by line, not all of TOML; a file written otherwise gives fewer names.
 function fromPyproject(text: string): string[] | undefined {
-  if (/^[^\S\n]*\[\[tool\.(uv\.index|poetry\.source|pdm\.source)\]\]/m.test(text)) return undefined;
+  for (const m of text.matchAll(/^[^\S\n]*\[\[tool\.(?:uv\.index|poetry\.source|pdm\.source)\]\][^[]*/gm)) if (elsewhereIn(m[0], PUBLIC_PYTHON) !== undefined) return undefined;
   const names: string[] = [];
   const elsewhere = new Set<string>();
   let table = '';
@@ -143,18 +161,10 @@ export function yamlTop(text: string): Map<string, string> | undefined {
 
 export const MANIFESTS = ['package.json', 'package.json5', 'package.yaml'];
 
-/**
- * The folder of the whole project first, then this one and with workspaces those of all its parts, which are installed together.
- * `odd`: patterns of parts that were not followed. A pattern that is not simple stands for all below its first folders.
- */
-export function npmParts(dir: string, read: Read): { folders: string[]; odd: string[] } {
-  const members = (d: string) => {
-    const list = yamlTop(read(join(d, 'pnpm-workspace.yaml')))?.get('packages') ?? '';
-    return [...fromPackageJson(read(join(d, 'package.json'))).workspaces, ...(list.replace(/(^|\s)#.*$/gm, '').match(/"[^"\n]*"|'[^'\n]*'|[^\s,[\]"'][^\s,\]]*/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ''))].filter((w) => w !== '-');
-  };
-  const root = upward(dir).find((d) => members(d).length) ?? dir;
+/** The folders below `root` that a list of patterns names. `odd`: patterns that were not followed. One that is not simple stands for all below its first folders. */
+export function partsOf(root: string, patterns: string[], manifests: string[]): { folders: string[]; odd: string[] } {
   const odd: string[] = [];
-  const folders = new Set([root, dir]);
+  const folders = new Set<string>();
   let left = 20_000; // folders looked into: more than any project here has, and still within a second
   const below = (d: string, deep: boolean, pattern: string): void => {
     let entries;
@@ -167,11 +177,11 @@ export function npmParts(dir: string, read: Read): { folders: string[]; odd: str
       if (e.name === 'node_modules' || e.name === '.git' || !(e.isDirectory() || e.isSymbolicLink())) continue;
       if (left-- <= 0) return void (odd.includes(pattern) || odd.push(pattern));
       const at = join(d, e.name);
-      if (MANIFESTS.some((f) => fileAt(join(at, f)))) folders.add(at);
+      if (manifests.some((f) => fileAt(join(at, f)))) folders.add(at);
       if (deep && e.isDirectory()) below(at, deep, pattern);
     }
   };
-  for (const w of members(root)) {
+  for (const w of patterns) {
     if (w.startsWith('!')) continue;
     const plain = w.replace(/^(\.\/)+|\/+$/g, '');
     if (/^([\\/~]|[a-z]:)|(^|[\\/])\.\.([\\/]|$)|\\/i.test(plain)) odd.push(w);
@@ -185,6 +195,20 @@ export function npmParts(dir: string, read: Read): { folders: string[]; odd: str
   return { folders: [...folders], odd };
 }
 
+/**
+ * The folder of the whole project first, then this one and with workspaces those of all its parts, which are installed together.
+ * `odd`: see partsOf.
+ */
+export function npmParts(dir: string, read: Read): { folders: string[]; odd: string[] } {
+  const members = (d: string) => {
+    const list = yamlTop(read(join(d, 'pnpm-workspace.yaml')))?.get('packages') ?? '';
+    return [...fromPackageJson(read(join(d, 'package.json'))).workspaces, ...(list.replace(/(^|\s)#.*$/gm, '').match(/"[^"\n]*"|'[^'\n]*'|[^\s,[\]"'][^\s,\]]*/g) ?? []).map((w) => w.replace(/^["']|["']$/g, ''))].filter((w) => w !== '-');
+  };
+  const root = upward(dir).find((d) => members(d).length) ?? dir;
+  const { folders, odd } = partsOf(root, members(root), MANIFESTS);
+  return { folders: [...new Set([root, dir, ...folders])], odd };
+}
+
 function npmNames(dir: string, read: Read): string[] {
   const parts = npmParts(dir, read).folders.map((d) => fromPackageJson(read(join(d, 'package.json'))));
   const own = new Set(parts.map((p) => p.name));
@@ -194,8 +218,8 @@ function npmNames(dir: string, read: Read): string[] {
 /** The names in a lock file. */
 const lockedIn = (lock: string) => new Set((lock.match(/(?:@[\w.-]+\/|(?<![\w.-]))[\w.-]+(?=["'@:\s])/g) ?? []).map((n) => n.toLowerCase()));
 
-/** Everything a call would install: names in the command itself, and names in the files it installs from. */
-export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.ProcessEnv = process.env): Wanted[] {
+/** Everything a call would install: names in the command itself, and names in the files it installs from. `left` hears which files kept a name from being looked up. */
+export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.ProcessEnv = process.env, left?: (by: OwnRegistry) => void): Wanted[] {
   const { names, lists, written, dir: at } = installsIn(args);
   // shortcut: without a folder (a remote or container server) the files are somewhere else and are not read.
   if (cwd === undefined) return names;
@@ -210,7 +234,11 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
   const out = new Map<string, Wanted>();
   const add = (ecosystem: Wanted['ecosystem'], found: string[], dirs: string[]) => {
     const own = ownRegistry(ecosystem, dirs, read, env);
-    for (const name of found) if (!own(name)) out.set(`${ecosystem}:${name.toLowerCase()}`, { ecosystem, name });
+    for (const name of found) {
+      const by = own(name);
+      if (!by.length) out.set(`${ecosystem}:${name.toLowerCase()}`, { ecosystem, name });
+      else if (left) by.forEach(left);
+    }
   };
   // Those the command names are read against the settings of the folder it is in by then.
   const folders = new Map<string, Wanted[]>();
@@ -224,8 +252,9 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
     const path = here(...dir, file);
     const dirs = upward(dirname(path));
     const kind = basename(path);
-    const found = (kind === 'package.json' ? npmNames(dirname(path), read) : kind === 'pyproject.toml' ? fromPyproject(read(path)) : fromRequirements(path, read)) ?? [];
-    if (!found.length) continue;
+    const found = (kind === 'package.json' ? npmNames(dirname(path), read) : kind === 'pyproject.toml' ? fromPyproject(read(path)) : fromRequirements(path, read));
+    if (!found) left?.({ path, url: '' });
+    if (!found?.length) continue;
     const lock = kind === 'package.json' || kind === 'pyproject.toml' ? dirs.flatMap((d) => LOCKS[ecosystem].map((f) => join(d, f)).filter((f) => existsSync(f)).map(read)).join('\n') : '';
     const locked = lockedIn(lock);
     add(ecosystem, found.filter((n) => !locked.has(n.toLowerCase()) && !(ecosystem === 'PyPI' && locked.has(n.toLowerCase().replace(/[-_.]+/g, '-')))), dirs);

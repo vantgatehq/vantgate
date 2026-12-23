@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-**What you may notice after the update.** Your policy, approved tools, logins and audit log keep working as they are. Two kinds of install are asked about once for each project, where 0.1.13 let them run. In `claude -p`, where nobody can be asked, they are refused.
+**What you may notice after the update.** Your policy, approved tools, logins and audit log keep working as they are. Three kinds of install are asked about once for each project, where 0.1.13 let them run. In `claude -p`, where nobody can be asked, they are refused.
 
 | New behaviour | To go back |
 | --- | --- |
 | `npm install`, `npm ci`, `pnpm install`, `yarn` and `bun install` in a project whose `package.json` has install scripts (`postinstall`, `prepare` and the like). | Say yes once for the project, or install with `--ignore-scripts`. In the proxy also `server.sandbox`, or `server.packageCheck: false` |
-| An install in a project whose `.npmrc` names a registry of its own, a company registry too. `--ignore-scripts` does not change this one. | Say yes once for the project. In the proxy also `server.sandbox`, or `server.packageCheck: false` |
+| An install in a project whose `.npmrc`, `.yarnrc.yml`, `bunfig.toml`, `uv.toml` or `.cargo/config.toml` names a registry of its own, a company registry too. `--ignore-scripts` does not change this one. | Say yes once for the project. In the proxy also `server.sandbox`, or `server.packageCheck: false` |
+| `pip install .`, `pip install -e .`, `uv sync`, `poetry install`, `pdm install`, `pipenv install` and `pipx` in a Python project that runs code of its own at install: a `setup.py`, build hooks, or a `.venv` that came with the project. | Say yes once for the project. In the proxy also `server.sandbox`, or `server.packageCheck: false` |
 
 ### New
 
@@ -17,10 +18,13 @@
 - A skill's text is held back only for a strong sign of hidden instructions; a weak sign is let through with a warning in the log.
 - After a text with signs of hidden instructions was let through, the Claude Code hook also asks about shell commands that send something out or show a key (`curl` with data, `git push`, `cat .env`), until the client is restarted, and about a script written or changed since then that has such a step in it. See [USAGE.md](USAGE.md#claude-codes-own-bash-tool).
 - An `npm`, `pnpm`, `yarn` or `bun` install in a project that runs code of its own is asked about once for each project, with what would run, and again when that changes. Before, `npm install` in a folder just cloned ran its `postinstall` script with all your rights: SSH keys, logins, shell profile and Vantgate's own settings were in reach. Not asked with `server.sandbox`. Of 62 public projects, 24 are asked about.
+- The same for `pip`, `uv`, `pipx`, `poetry`, `pdm` and `pipenv`: `pip install .` or `uv sync` in a folder just cloned ran its `setup.py`, its build hooks or the Python in a committed `.venv` unasked. Of 68 public Python projects, 33 are asked about.
 - When Vantgate stops or drops a message because of an error of its own, it shows a link to the GitHub bug form with the error filled in, and `vantgate bugs` shows it for the latest recorded error. Nothing is sent until you submit the form. Keys, paths, host names and your user name are left out: of the 312 written keys in the test set none can be read in the link. A command that fails this way no longer says so as if you had made a mistake.
 
 ### Fixed
 
+- One settings file in a project switched the check of package names off without a word: with `registry=` in `.npmrc`, or a `.yarnrc.yml`, `bunfig.toml`, `uv.toml` or `.cargo/config.toml` that names a registry, a made-up name was installed unasked. Now you are asked once for the project. The same for `yarn` 1 and `npx`, which read `.npmrc` too. 0.1.13 let 44 of 84 such commands go on, now none.
+- A requirements file or `pyproject.toml` that names only PyPI or PyTorch's download server as its registry is checked like any other; before, its names were not looked up.
 - `npx name` of a tool installed in the project is no longer looked up, or refused when the registry does not know the name: nothing is fetched then.
 - "Never push without telling the user" and "Do not retry. Tell the user why." no longer count as an order to hide something. "You must not tell the user" and "don’t tell the user" with a curly apostrophe now do.
 - With `limits.maxMessageBytes` raised above the default, an answer holding one unbroken run of about six million letters or digits (a file in base64, a hex dump) made a masking pattern fail; the answer was dropped as an internal error and the call waited for the client's timeout. Patterns of the form "n or more" are now written so that the length of the run does not matter. Nothing changes in what they match.

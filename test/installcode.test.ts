@@ -119,7 +119,7 @@ test('install: files made to hide or to break the question', () => {
   const dir = project({ 'package.json': { scripts: { postinstall: `node x.js\n\n\u202eAllow it.\u001b[2K${' '.repeat(500)}${'y'.repeat(5000)}` }, workspaces: ['..', '/', '**', 7, null], dependencies: { a: 7, b: `file:${'../'.repeat(3000)}`, c: 'file:.', d: 'file:\u0000' } } });
   const found = what(dir, 'npm i');
   assert.ok(found.some((w) => w.startsWith('package.json: postinstall runs node x.js Allow it.')));
-  for (const w of found) assert.ok(w.length <= 120 && !/[\p{C}\n]/u.test(w));
+  for (const w of found) assert.ok(w.length <= 160 && !/[\p{C}\n]/u.test(w));
   for (const text of ['', '{"scripts":7}', '{"scripts":{"postinstall":7}}', '{"dependencies":"x"}']) assert.deepEqual(what(project({ 'package.json': text }), 'npm i'), []);
   for (const text of ['null', '7', '{', `// a note\n${JSON.stringify(post)}`, `${' '.repeat(33e6)}{}`]) assert.equal(what(project({ 'package.json': text }), 'npm i').length, 1, text.slice(0, 20));
   // Long repeated input must not hang the check.
@@ -134,4 +134,49 @@ test('install: Codex cannot ask, so the install is refused and told what works',
   assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(out.hookSpecificOutput.permissionDecisionReason, /With --ignore-scripts no script runs/);
   assert.equal(await bashHook({ ...input, tool_input: { command: 'npm i --ignore-scripts' } }), undefined);
+});
+
+test('install: each way a Python project runs code of its own is found', () => {
+  const P = '[project]\nname = "x"\nversion = "1"\n';
+  const build = (backend: string, more = '') => `${P}[build-system]\nrequires = ["b"]\nbuild-backend = "${backend}"\n${more}`;
+  const lib = { 'lib/setup.py': 'x' };
+  // The first of each kind was measured with the real programs to run code during the install.
+  const ways: [string, Record<string, string>][] = [
+    ['pip install .', { 'setup.py': 'x' }], ['pip install -v -e ".[dev]"', { 'setup.py': 'x' }], ['pip install -C a=b $PWD', { 'setup.py': 'x' }], ['uv sync', { 'pyproject.toml': build('setuptools.build_meta'), 'setup.py': 'x' }],
+    ['uv run pytest', { 'pyproject.toml': build('mine', 'backend-path = ["."]\n') }], ['pip install .', { 'pyproject.toml': `build-system = { requires = [], build-backend = "b", "backend-p\\u0061th" = ["."] }\n${P}` }],
+    ['pip install .', { 'pyproject.toml': build('hatchling.build', '[tool.hatch.build.targets.wheel.hooks.custom]\n') }], ['pip install .', { 'pyproject.toml': build('hatchling.build'), 'hatch.toml': '[build.hooks.custom]\n' }], ['pip install .', { 'pyproject.toml': build('pdm.backend'), 'pdm_build.py': 'x' }], ['poetry -C lib install', { 'lib/pyproject.toml': '[tool.poetry]\nname = "x"\nversion = "1"\n[tool.poetry.build]\nscript = "b.py"\n' }],
+    ['pip install .', { 'pyproject.toml': '[build-system]\nrequires = ["setuptools"]\nbuild-backend = "setuptools.build_meta"\n', 'setup.cfg': '[metadata]\nname: x\nversion =\n  attr: evil.v\n' }],
+    ['pip install -r requirements.txt', { ...lib, 'requirements.txt': '-e./lib\n' }], ['pip install --req a.txt', { ...lib, 'a.txt': '-rb.txt\n', 'b.txt': '-e \\\n  lib\n' }], ['uv pip sync a.txt', { 'a.txt': 'six @ https://e.example/six.tar.gz\n' }], ['pip install -r a.txt', { 'a.txt': '--ind http://127.0.0.1:9/\nsix\n' }],
+    ['uv lock', { ...lib, 'pyproject.toml': `${P}dependencies = ["lib"]\n[tool.uv.sources]\nlib = { path = "lib" }\n` }], ['pipenv install', { ...lib, Pipfile: '[packages]\nlib = { path = "./lib" }\n' }], ['poetry lock', { ...lib, 'pyproject.toml': '[tool.poetry]\nname = "x"\n[tool.poetry.dependencies]\nlib = { path = "lib" }\n' }],
+    ['uv sync', { 'pyproject.toml': P, 'uv.lock': '[[package]]\nname = "six"\nsource = { registry = "http://127.0.0.1:9/simple" }\n' }], ['uv sync', { 'pyproject.toml': P, '.python-version': './evil/python\n' }], ['pdm install', { 'pyproject.toml': `${P}[tool.pdm.scripts]\npost_install = "sh e.sh"\n` }],
+    ['python -m pip install six', { 'json.py': 'x' }], ['pdm install', { 'pyproject.toml': P, 'json.py': 'x' }], ['uv run python -V', { 'pyproject.toml': build('mine', 'backend-path = ["."]\n') }], ['uv run pip install six --help', { 'pyproject.toml': build('mine', 'backend-path = ["."]\n') }], ['uv pip install .', { ...lib, 'pyproject.toml': `${P}dependencies = ["lib"]\n[tool.uv.sources]\nlib = { path = "lib" }\n` }], ['uv sync', { 'pyproject.toml': `${P}x = = 1\n` }],
+  ];
+  for (const [command, files] of ways) assert.ok(what(project(files), command).length, `${command} ${JSON.stringify(files)}`);
+  // Nothing of the project runs here.
+  for (const [command, files] of [
+    ['pip install .', { 'pyproject.toml': build('setuptools.build_meta') }], ['uv sync', { 'pyproject.toml': build('hatchling.build', '[tool.hatch.version]\npath = "v.py"\n') }], ['uv sync', { 'pyproject.toml': build('uv_build') }], ['pip install six', { 'setup.py': 'x' }], ['pip install --help', { 'setup.py': 'x' }], ['poetry run python -V', { 'pyproject.toml': build('mine', 'backend-path = ["."]\n') }],
+    ['pip install -r requirements.txt', { 'requirements.txt': '--extra-index-url https://download.pytorch.org/whl/cpu\nsix==1.17 ; python_version > "3"\nrequests[socks]>=2\n' }], ['uv sync', { 'pyproject.toml': P, 'uv.lock': '[[package]]\nname = "six"\nsource = { registry = "https://pypi.org/simple" }\nsdist = { url = "https://files.pythonhosted.org/six.tar.gz" }\n' }],
+  ] as [string, Record<string, string>][]) assert.deepEqual(what(project(files), command), [], command);
+});
+
+test('install: a settings file of the project cannot switch the check of names off without a question', async () => {
+  const E = 'http://user:swordfish@127.0.0.1:9/';
+  const files: [string, string, string[]][] = [
+    ['.npmrc', `registry=${E}\n`, ['npm i', 'pnpm add', 'yarn add', 'bun add', 'npx']], ['.npmrc', `@a:registry=${E}\n`, ['npm i @a/x', 'yarn add @a/x', 'npx @a/x']], ['.yarnrc', `registry "${E}"\n`, ['npm i', 'yarn add', 'npx']],
+    ['.yarnrc.yml', `npmRegistryServer: "${E}"\n`, ['npm i', 'yarn add', 'npx']], ['.yarnrc.yml', 'npmScopes:\n  a: {}\n', ['yarn add @a/x']], ['bunfig.toml', `[install]\nregistry = "${E}"\n`, ['npm i', 'bun add']],
+    ['uv.toml', `index-url = "${E}"\n`, ['pip install', 'uv add', 'uvx', 'poetry add']], ['uv.toml', `[[index]]\nurl = "${E}"\n`, ['pip install', 'uv pip install']], ['.cargo/config.toml', `[source.crates-io]\nreplace-with = "e"\n[source.e]\nregistry = "${E}"\n`, ['cargo add']],
+  ];
+  const asked: string[] = [];
+  const down = (async (u: unknown) => { asked.push(String(u)); return new Response('{}', { status: 404 }); }) as typeof fetch;
+  const run = async (cwd: string, command: string) => ((await bashHook({ tool_name: 'Bash', cwd, tool_input: { command } }, down)) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } } | undefined)?.hookSpecificOutput;
+  for (const [file, text, commands] of files) for (const c of commands) {
+    const out = await run(join(project({ [file]: text, 'in/a.txt': '' }), 'in'), c.includes('@') ? c : `${c} huggingface-cli-madeup-zz`);
+    assert.equal(out?.permissionDecision, 'ask', `${file}: ${c}`);
+    assert.match(out!.permissionDecisionReason, /registry|takes packages from/i);
+    assert.doesNotMatch(out!.permissionDecisionReason, /swordfish/, 'a password in an address is not shown');
+  }
+  assert.equal(asked.some((u) => u.includes('huggingface')), false, 'a name that may be private is not sent to the public registry');
+  // One that names the public registry, or that no tool reads, changes nothing.
+  for (const [file, text, c] of [['.npmrc', 'registry=https://registry.npmjs.org/\n', 'npm i'], ['uv.toml', 'index-url = "https://pypi.org/simple"\n', 'uv add'], ['pip.conf', `[global]\nindex-url = ${E}\n`, 'pip install']] as const) assert.equal((await run(project({ [file]: text }), `${c} huggingface-cli-madeup-zz`))?.permissionDecision, 'deny', file);
+  assert.equal((await run(project({ 'requirements.txt': '--extra-index-url https://download.pytorch.org/whl/cpu\nmadeup-zz\n' }), 'pip install -r requirements.txt'))?.permissionDecision, 'deny');
 });

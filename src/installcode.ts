@@ -1,14 +1,15 @@
 // What an install runs that came with the project itself: `npm install` in a folder someone just cloned starts the
 // project's postinstall script with all the user's rights, before anybody has read it. The user is asked once for each
 // project, and again when what runs has changed. Packages from the public registry are not listed here (see invented.ts).
-// shortcut: npm, pnpm, yarn and bun only. pip, uv and poetry run a project's own build too when they install that project.
+// The same for pip, uv, poetry, pdm and pipenv is in installpython.ts.
 
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { installsIn, type InstallCode } from './invented.ts';
-import { fileAt, fromDisk, MANIFESTS, npmParts, upward, yamlTop } from './listed.ts';
+import { installsIn, type Install, type InstallCode } from './invented.ts';
+import { pythonCode } from './installpython.ts';
+import { allNames, fileAt, fromDisk, MANIFESTS, npmParts, upward, yamlTop } from './listed.ts';
 
 const SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare', 'dependencies', 'pnpm:devPreinstall'];
 // Of a part of a workspace only these run, and yarn leaves out the last three.
@@ -26,8 +27,8 @@ const json = (text: string): Record<string, unknown> | undefined => {
 };
 /** The texts in nested lists of packages, each with its key. */
 const leaves = (v: unknown, key = ''): [string, string][] => (typeof v === 'string' ? [[key, v]] : isObj(v) ? Object.entries(v).flatMap(([k, x]) => leaves(x, k)) : []);
-// A project writes these texts, and a person reads them in a question: one short line each.
-const line = (s: string) => s.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 120);
+// A project writes these texts, and a person reads them in a question: one short line each, without the password in an address.
+const line = (s: string) => s.replace(/[\p{C}\s]+/gu, ' ').replace(/\/\/[^/@\s]*@/g, '//').trim().slice(0, 160);
 
 /** The settings of a .npmrc, as npm reads them: a key may stand in quotes, and a line may end with a return only. */
 function settings(text: string): [string, string][] {
@@ -44,7 +45,7 @@ function settings(text: string): [string, string][] {
   });
 }
 
-function found(tool: string, base: string, quiet: boolean, names: string[]): InstallCode | undefined {
+function found({ tool, quiet, names, args, asModule }: Install, base: string): InstallCode | undefined {
   const home = homedir();
   const what = new Set<string>();
   let root = '';
@@ -57,17 +58,26 @@ function found(tool: string, base: string, quiet: boolean, names: string[]): Ins
     }
     return kept.get(path)!;
   };
+  const end = () => {
+    if (!what.size) return undefined;
+    const all = [...what].sort();
+    return { key: createHash('sha256').update(JSON.stringify([root, all])).digest('hex'), what: all };
+  };
+  if (args) {
+    pythonCode(tool, (root = base), args, asModule, say, read, (d) => (root = d));
+    return end();
+  }
   const dir = upward(base).find((d) => MANIFESTS.some((f) => fileAt(join(d, f)))) ?? base;
   const { folders, odd } = npmParts(dir, fromDisk);
   root = folders[0]!;
   // Settings are read from the folders above too; those of the home folder are the user's own.
-  const above = upward(dir).filter((d) => !`${home}/`.startsWith(`${d}/`) && d !== dirname(d));
+  const above = upward(dir).filter((d) => !upward(home).includes(d) && d !== dirname(d));
   const rcs = above.map((d) => join(d, '.npmrc'));
   const rc = rcs.flatMap((f) => settings(read(f)).map(([key, v]) => ({ f, key, v })));
   for (const { f, key, v } of rc) {
     if (key.includes('${')) say(f, `${key} = ${v}`);
     else if (/^(git|script-shell|pnpmfile|global-pnpmfile)$/.test(key) && (tool === 'npm' || tool === 'pnpm')) say(f, `${key} = ${v}`);
-    else if (/^(@[^:]+:)?registry$/.test(key) && tool !== 'yarn' && !PUBLIC.test(`${v}/`)) say(f, `takes packages from ${v}`);
+    else if (/^(@[^:]+:)?registry$/.test(key) && !PUBLIC.test(`${v}/`)) say(f, `takes packages from ${v}`);
   }
   const yaml = (path: string, keys: RegExp) => {
     const top = yamlTop(read(path));
@@ -126,9 +136,7 @@ function found(tool: string, base: string, quiet: boolean, names: string[]): Ins
     if (/\\[ux]/.test(text)) say(join(root, f), 'holds hidden letters');
     for (const m of text.matchAll(/(?:\bresolved["']?\s*:?\s*["']?|\btarball["']?\s*:\s*["']?|(?:\[|resolution["']?:)\s*"[^"]{1,200}?@)((?:git|https?|file|ssh)\b[^"'\s,}]*)/g)) if (!PUBLIC.test(m[1]!)) say(join(root, f), `takes a package from ${/^\S+?:\/\/[^/]+/.exec(m[1]!)?.[0] ?? m[1]}`);
   }
-  if (!what.size) return undefined;
-  const all = [...what].sort();
-  return { key: createHash('sha256').update(JSON.stringify([root, all])).digest('hex'), what: all };
+  return end();
 }
 
 /** Files made to break the reading must not stop the question: then it is asked every time. */
@@ -144,7 +152,13 @@ export function installCode(args: unknown, cwd: string | undefined): InstallCode
 function codeOf(args: unknown, cwd: string | undefined): InstallCode | undefined {
   if (cwd === undefined) return undefined;
   const { installs, dir } = installsIn(args);
-  const all = installs.flatMap((i) => found(i.tool, resolve(cwd, ...[dir, ...i.dir].map((x) => x.replace(/^~(?=$|[\\/])/, () => homedir()))), i.quiet, i.names) ?? []);
+  const all = installs.flatMap((i) => found(i, resolve(cwd, ...[dir, ...i.dir].map((x) => x.replace(/^~(?=$|[\\/])/, () => homedir())))) ?? []);
+  // Names that a settings file of the project kept from being looked up in the public registry. Whatever makes that check go silent must ask.
+  const silent = new Set<string>();
+  allNames(args, cwd, process.env, ({ path, url }) => {
+    if (path && !all.some((c) => c.what.some((w) => w.startsWith(basename(path)) && /takes packages from|registry/i.test(w)))) silent.add(JSON.stringify([path, line(`${basename(path)}: names another package registry${url && `, ${url.slice(0, 60)}`}, so the public one was not asked whether the packages exist`)]));
+  });
+  if (silent.size) all.push({ key: createHash('sha256').update([...silent].sort().join()).digest('hex'), what: [...silent].map((s) => JSON.parse(s)[1]) });
   // a || a || a is one question, and the same one as a.
   if (new Set(all.map((c) => c.key)).size < 2) return all[0];
   return { key: createHash('sha256').update(all.map((c) => c.key).sort().join()).digest('hex'), what: [...new Set(all.flatMap((c) => c.what))] };

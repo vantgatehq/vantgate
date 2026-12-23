@@ -45,7 +45,7 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   asked?.asked([...wanted.flatMap((w, k) => (facts[k] === 'ok' ? [] : [`${facts[k]} ${keyOf(w)}`])), ...(newCode ? [`code ${newCode.key}`] : [])]);
   if (i.turn_id === undefined) return answer('ask', why.join(' '));
   // Codex, whose hook input has a turn_id, runs the command when a hook answers "ask" (seen in 0.179.0), so there it is refused.
-  return answer('deny', `${why.join(' ')} The user can run the command in their own terminal.${newCode ? ' With --ignore-scripts no script runs.' : ''}`);
+  return answer('deny', `${why.join(' ')} The user can run the command in their own terminal.${newCode?.what.some((w) => /package\.json: \S+ runs /.test(w)) ? ' With --ignore-scripts no script runs.' : ''}`);
 }
 
 const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir === undefined ? 0 : warnedSince(dir));

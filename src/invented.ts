@@ -49,37 +49,56 @@ interface List {
 const PROJECT: Record<string, RegExp> = { npm: /^(i|in|ins(t(al{0,2})?)?|isnt(al{0,2})?|install-?t(est?)?|add?|it|u([pd]\w*)?)$/i, pnpm: /^(i|it|install(-test)?|update|up|upgrade)$/, yarn: /^(install|up|upgrade)$/, bun: /^(i|install|update)$/, uv: /^(sync|lock|run)$/, poetry: /^(install|sync|lock|update)$/, pdm: /^(install|sync|lock|update)$/ };
 
 /** An install in a project: it may run what the project's own files say (see installcode.ts). */
-interface Install {
+export interface Install {
   tool: string;
   dir: string[];
   /** The command itself turns scripts off. */
   quiet: boolean;
   /** npm runs the project's own scripts only when it is given no package to add or remove. */
   names: string[];
+  /** For the Python tools: the words after the tool. */
+  args?: string[];
+  /** Called as python -m pip. */
+  asModule: boolean;
 }
 const NPM_ALONE = /^(i|in|ins\w*|isnt\w*|add?|un\w*|r|rm|remove)$/i;
 const NO_VALUE = /^(-[DSEPOBf]+|--(save(-\w+)?|no-[\w-]+|force|legacy-peer-deps|ignore-scripts))$/;
 /** Commands that put a project's packages in place, or change them, with the scripts that go with it. */
-const INSTALLS: Record<string, RegExp> = { npm: /^(i|in|ins(t(al{0,2})?)?|isnt(al{0,2})?|install-?t(est?)?|add?|it|u([pd]\w*)?|c(i|it|lean-install(-test)?)|ic|i(ns|sn)tall?-clean|sit|install-ci-test|un(install|link)?|r(m|b|emove|ebuild)?|dedupe|ddp|ln|link)$/i, pnpm: /^(i|it|ci|install(-test)?|add|update|up|upgrade|un(install)?|rm|remove|rb|rebuild|dedupe|deploy|link|ln)$/, yarn: /^(install|add|up|upgrade|remove|dedupe|rebuild|link|focus)$/, bun: /^(i|a|ci|install|add|update|rm|remove|link)$/ };
+const INSTALLS: Record<string, RegExp> = { npm: /^(i|in|ins(t(al{0,2})?)?|isnt(al{0,2})?|install-?t(est?)?|add?|it|u([pd]\w*)?|c(i|it|lean-install(-test)?)|ic|i(ns|sn)tall?-clean|sit|install-ci-test|un(install|link)?|r(m|b|emove|ebuild)?|dedupe|ddp|ln|link)$/i, pnpm: /^(i|it|ci|install(-test)?|add|update|up|upgrade|un(install)?|rm|remove|rb|rebuild|dedupe|deploy|link|ln)$/, yarn: /^(install|add|up|upgrade|remove|dedupe|rebuild|link|focus)$/, bun: /^(i|a|ci|install|add|update|rm|remove|link)$/, pip: /^(install|wheel|download|lock)$/, uv: /^(sync|run|add|remove|lock|build|export|tree|version|install|compile|wheel)$/, uvx: /./, pipx: /^(install|run|inject|upgrade)$/, poetry: /^(install|add|remove|update|lock|sync|build)$/, pdm: /^(install|add|remove|sync|update|lock|build)$/, pipenv: /^(install|uninstall|sync|update|upgrade|lock)$/ };
 
-function installIn(command: string, dir: string[]): Install[] {
+const PYTHON = /^(pip|uv|uvx|pipx|poetry|pdm|pipenv)$/;
+
+function installsOf(command: string, dir: string[]): Install[] {
   const words = wordsOf(command, false);
+  // uv run python x.py, uv run pip install y: uv puts the project in place first, whatever it then runs.
+  const outer = wordsOf(command, false, true);
+  const run = outer[0] === 'uv' ? outer.indexOf('run') : -1;
+  if (run < 0) return installIn(command, dir, words);
+  // The words after the program that is run are not for uv.
+  const end = outer.findIndex((w, i) => i > run && !w.startsWith('-') && (i === run + 1 || !outer[i - 1]!.startsWith('-')));
+  return [...installIn(command, dir, end < 0 ? outer : outer.slice(0, end)), ...(words[0] === 'uv' ? [] : installIn(command, dir, words))];
+}
+
+function installIn(command: string, dir: string[], words: string[]): Install[] {
   const tool = words[0] ?? '';
-  if (!Object.hasOwn(INSTALLS, tool) || words.some((w) => /^(-g|--global|--help|-h|--version|-v|--package-lock-only|--dry-run)$/.test(w))) return [];
+  if (!Object.hasOwn(INSTALLS, tool) || words.some((w) => (PYTHON.test(tool) ? /^(--help|-h|--version|-V)$/ : /^(-g|--global|--help|-h|--version|-v|--package-lock-only|--dry-run)$/).test(w))) return []; // -v is `verbose` for the Python tools
   const { to, plain } = into(words);
   // yarn workspace web add x
   if (plain.length ? !plain.slice(0, 3).some((w, i) => INSTALLS[tool]!.test(w) && plain.slice(0, i).every((b, j) => BETWEEN.test(b) || plain[j - 1] === 'workspace')) : tool !== 'yarn') return [];
+  if (PYTHON.test(tool)) return [{ tool, dir: to ? [...dir, to] : dir, quiet: false, names: [], args: words.slice(1), asModule: /\bpython[\w.]*(\.exe)?["']?\s(?:.*\s)?-[a-zA-Z]*m\s*["']?pip\b/i.test(command) && !/\s-[a-zA-Z]*[IP]/.test(command.split(/-[a-zA-Z]*m\s*["']?pip\b/)[0]!) }];
   const quiet = /\s--ignore-scripts(?!=false)(?=[\s=]|$)|\bnpm_config_ignore_scripts=["']?(true|1)|\s--mode[= ]skip-build\b/i.test(command) && !/--no-ignore-scripts/.test(command);
   // Anything the shell still has to fill in may turn out empty, and the word after an option may belong to it: neither counts as a package.
   const at = words.indexOf(plain[0] ?? '');
   const names = tool === 'npm' && NPM_ALONE.test(plain[0] ?? '') ? words.slice(at + 1).filter((w, i) => /^[@\w.~/][\w@.~^/:+-]*$/.test(w) && (!words[at + i]!.startsWith('-') || NO_VALUE.test(words[at + i]!)) && !/[<>#]/.test(words.slice(0, at + i + 1).join(''))) : [];
-  return [{ tool, dir: to ? [...dir, to] : dir, quiet, names }];
+  return [{ tool, dir: to ? [...dir, to] : dir, quiet, names, asModule: false }];
 }
 
 /** Where the tool is told to work (npm --prefix web, yarn --cwd web, uv --directory api), and its words without options. */
 function into(words: string[]): { to: string; plain: string[] } {
-  const at = words.findIndex((w) => /^(-C|--(prefix|dir|cwd|directory|project))(=|$)/.test(w));
-  const to = at < 0 || words[0] === 'pip' ? '' : words[at]!.includes('=') ? words[at]!.slice(words[at]!.indexOf('=') + 1) : (words[at + 1] ?? '');
+  const tool = words[0] ?? '';
+  // -C is a setting of the build for pip and uv.
+  const at = words.findIndex((w, i) => (tool === 'pdm' ? /^(-p|--project)(=|$)/.test(w) : tool === 'poetry' ? /^(-C|-P|--directory|--project)(=|$)/.test(w) : /^uvx?$/.test(tool) ? /^--(directory|project)(=|$)/.test(w) : i > 0 && /^(-C|--(prefix|dir|cwd|directory|project))(=|$)/.test(w)));
+  const to = at < 0 || tool === 'pip' ? '' : words[at]!.includes('=') ? words[at]!.slice(words[at]!.indexOf('=') + 1) : (words[at + 1] ?? '');
   return { to, plain: words.slice(1).filter((w, i, all) => !w.startsWith('-') && !(at >= 0 && !words[at]!.includes('=') && all[i - 1] === words[at])) };
 }
 
@@ -106,13 +125,13 @@ function listsIn(command: string, dir: string[]): List[] {
 }
 
 /** The words of a simple command from its package tool on, that tool under its usual name. */
-function wordsOf(command: string, inContainer = true): string[] {
+function wordsOf(command: string, inContainer = true, outer = false): string[] {
   const words = (command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/["']/g, '').slice(0, 1000)); // no package is named with more
   let at = words.findIndex((w) => w && !/^(-|[A-Za-z_]\w*=)/.test(w)); // past A=1
   const first = toolOf(words[at]);
   if (TEXT.test(first) || (!inContainer && words.some((w) => ELSEWHERE.test(w)))) return [];
   // poetry run pip install y, uv run python -m pip install y
-  const run = THROUGH.test(first) ? words.indexOf('run') : -1;
+  const run = THROUGH.test(first) && !outer ? words.indexOf('run') : -1;
   const inner = run < 0 ? -1 : words.findIndex((w, i) => i > run && TOOL.test(toolOf(w)));
   at = inner > 0 ? inner : TOOL.test(first) ? at : words.findIndex((w) => TOOL.test(toolOf(w)));
   if (at < 0) return [];
@@ -202,7 +221,7 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
     for (const part of plain.match(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g) ?? []) {
       const to = /^(?:cd|pushd)\s+["']?([^"']+)["']?$/.exec(part.trim())?.[1];
       if (to && dir.length < 20) dir = [...dir, to];
-      installs.push(...installIn(part, dir));
+      installs.push(...installsOf(part, dir));
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;
       lists.push(...listsIn(part, dir));
