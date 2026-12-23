@@ -43,7 +43,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test --test-timeout=300000 \"test/*.test.ts\"",
+    "test": "node --import ./test/temp.ts --test --test-timeout=300000 \"test/*.test.ts\"",
     "test:dist": "npm run build && node test/dist-smoke.ts",
     "demo": "node demo/run.ts",
     "demo:setup": "node demo/setup.ts",
