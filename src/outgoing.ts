@@ -377,7 +377,8 @@ export const scriptLeaks = (text: string): boolean => SCRIPT_SENDS.test(text) ||
 /** Whether a command sends something out or shows a key. A wide net: only for a session that read a flagged text. */
 export function leaks(command: string): boolean {
   if (command.length > 100_000) return true;
-  command = squeeze(command);
+  // Empty quotes at the end of a word stay until riskOf has read it: grep "" .env shows the file, grep .env looks for that name.
+  command = command.replace(/\\\r?\n/g, '').replace(/[ \t]{2,}/g, ' ').replace(/(?:""|'')+(?=[^\s;|&)<>])/g, '');
   // Text that only goes into a file, unless the command uses that file afterwards. One written in an earlier call: runsNewSender in warned.ts.
   let sends = false;
   command = command.replace(HEREDOC, (all, _q, end: string, at: number, whole: string) => {
@@ -388,7 +389,7 @@ export function leaks(command: string): boolean {
   if (sends) return true;
   const risk = riskOf({ command });
   if ((risk && risk !== 'autostart') || readsSecretEnv({ command: command.replace(TESTS_ONLY, ' ') })) return true;
-  command = command.replace(LOCAL, ' ');
+  command = squeeze(command).replace(LOCAL, ' ');
   const bare = command.replace(/["'\\]/g, '');
   const parts = [...new Set([...pieces(command), ...bare.split(/[\n;|&]+/)])];
   return [...SHOWS_KEY, ...SENDS].some((f) => far(parts, f)) || (far(parts, PROGRAM) && (PROGRAM_SENDS.test(command) || PROGRAM_SENDS.test(bare)));
