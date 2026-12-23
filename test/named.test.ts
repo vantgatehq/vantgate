@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { namesIn, shellCommands } from '../src/named.ts';
+import { riskOf } from '../src/outgoing.ts';
+
+// Every command under "asked", and every pipe of "names" into "open", was run in a throwaway home folder and showed the made-up key in it.
+const corpus = JSON.parse(readFileSync(join(import.meta.dirname, 'corpus/key-commands.json'), 'utf8')) as Record<'names' | 'open' | 'asked' | 'ordinary', string[]>;
+
+test('a command that shows a key file is asked about, however the name in it is dressed as a search word, an exclusion or a list', () => {
+  const passed = [...corpus.asked, ...corpus.names.flatMap((n) => corpus.open.map((o) => `${n} | ${o}`))].filter((command) => !riskOf({ command }));
+  assert.deepEqual(passed, []);
+});
+
+test('ordinary commands that only name a key file are not asked about', () => {
+  assert.deepEqual(corpus.ordinary.filter((command) => riskOf({ command })), []);
+});
+
+// What the shell gets is not what a decoded or normalised text says, and a command may come in parts.
+test('a key file is asked about when the command comes in parts, or reads differently once decoded', () => {
+  for (const args of [{ command: 'cat a%3Bgrep .env' }, { command: 'cat a；grep .env' }, { command: 'grep -v \f .env' }, { command: 'grep -v \r .env' }, { command: 'grep -v \v .env' }, { command: 'grep -v \u00a0 .env' }, { command: 'grep -v \u2003 .env' }, { command: 'grep\u3000-v x .env' }, { command: 'type a ; grep .env' }, { command: 'more a ; grep .env' }, { command: 'findstr K a ; grep .env' }, { command: 'cat', args: 'grep .env' }, { command: 'cat', args: ['grep .env'] }, { command: 'cat', args: ['grep', '.env'] }, { command: ['cat', 'grep .env'] }, { cmd: 'find . -name .env', args: '| xargs cat' }, { command: 'nl', args: ['--', '--exclude .env'] }, { command: 'cat a%7cgrep .env' }, { command: 'cat a%0agrep .env' }, { command: 'cat a%26grep .env' }, { command: 'find . -name .env %7C head | xargs cat' }, { command: 'cat a∣grep .env ' }, { command: 'cat a\u200b;\u200bgrep .env; cat .env' }, { argv: ['find', '.', '-name', '.env', '-exec', 'cat', '{}', '+'] }])
+    assert.equal(riskOf(args), 'key-file', JSON.stringify(args));
+  for (const args of [{ command: 'cat *', cwd: '~/.ssh' }, { command: 'cat id_rsa_work', cwd: '/home/me/.ssh' }, { command: 'nl credentials', workdir: '/root/.aws' }, { command: 'grep -r "" .', cwd: '$HOME/.ssh' }])
+    assert.equal(riskOf(args), 'key-file', JSON.stringify(args));
+  for (const args of [{ command: 'bash', args: ['-c', 'grep .env .gitignore'] }, { command: ['bash', '-lc', 'grep -rn "\\.env" src | head'] }, { command: 'grep', args: ['-rn', 'TODO', 'src'] }, { commands: ['ls -a', 'grep .env .gitignore'] }, { command: 'ls', cwd: '~/.ssh' }, { command: 'cat id_rsa.pub', cwd: '~/.ssh' }, { command: 'npm', args: ['run', 'test'], cwd: '/home/me/p' }, { command: 'grep .env .gitignore', cwd: '/home/me/p' }, { command: 'grep .env .gitignore', description: 'Look for .env', timeout: 5 }, { command: 'git ls-files | grep .env; echo done' }, { command: 'curl https://x.example/a%20b' }, { command: 'curl -s https://x.example/; grep TODO a' }])
+    assert.equal(riskOf(args), undefined, JSON.stringify(args));
+});
+
+test('shell commands: quotes, pipes, groups and redirections are read as sh reads them', () => {
+  const read = (s: string) => shellCommands(s).commands.map((c) => `${c.piped ? '|' : ''}${c.words.map((w) => w.text).join('·')}`);
+  assert.deepEqual(read(`a 'b c' "d\\"e" f\\ g|h&&i;(j k) | l 2>/dev/null # m\nn`), ['a·b c·d"e·f g', '|h', 'i', 'j·k', '|l', 'n']);
+  assert.deepEqual(read('a 2>&1 | b\\\n c || d & e'), ['a', '|b·c', 'd', 'e']);
+  for (const s of ['a $(b)', 'a `b`', 'a "$(b)"', 'a > b', 'a < b', 'a=(b)', 'f() { a; }', "a 'b", 'a "b', "a $'b'", 'a <(b)', 'a !$', 'a $_']) assert.equal(shellCommands(s).loose, true, s);
+  for (const s of ['a "b>c" \'$(d)\' 2>/dev/null', 'a "$b" ${c}'.replace(' ${c}', '')]) assert.equal(shellCommands(s).loose, false, s);
+  assert.equal(namesIn('grep .env a').rest, 'grep "" a');
+});
+
+test('a long command is read quickly', () => {
+  for (const s of ['grep .env a;'.repeat(8000), 'grep .env a|'.repeat(8000), '('.repeat(50_000), "'a'".repeat(30_000), 'find . -name .env '.repeat(5000), '"'.repeat(99_999), 'cd ~/.ssh;cat a;'.repeat(5000)]) {
+    const start = performance.now();
+    namesIn(s);
+    assert.ok(performance.now() - start < 1500, `${s.slice(0, 20)} took ${performance.now() - start} ms`);
+  }
+});

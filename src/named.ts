@@ -1,0 +1,248 @@
+// Which words of a shell command only name a key file, and which commands go on to open what they find.
+// A name that nothing opens is not asked about: what grep looks for, what --exclude leaves out, what `find -name` looks for while its list is only read.
+// The other way round from the rest of the checks: a name is let off only where every part of the command that could use it is understood. Whatever
+// is not (a program not listed here, an option not listed, a loop, $( ), a file written) leaves the name in, and the user is asked.
+
+interface Word {
+  /** Without quotes and backslashes. */
+  text: string;
+  start: number;
+  end: number;
+  /** Has something outside quotes that the shell turns into other words: a wildcard; or braces, a variable, ~. */
+  glob: boolean;
+  open: boolean;
+}
+interface Command {
+  words: Word[];
+  /** Reads what the command before it writes. */
+  piped: boolean;
+  /** Commands with the same number are one pipeline. */
+  line: number;
+  /** The ( ) it stands in. */
+  group: number[];
+}
+interface Shell {
+  commands: Command[];
+  /** Something may take a name further that cannot be followed: $( ), a file written or read, a function, an array. */
+  loose: boolean;
+}
+
+/** The simple commands of a command line, as sh reads it. */
+export function shellCommands(s: string): Shell {
+  const commands: Command[] = [];
+  let loose = false;
+  let line = 0;
+  let groups = 0;
+  let group: number[] = [];
+  let now: Command = { words: [], piped: false, line, group };
+  let word: Word | undefined;
+  const endWord = (at: number) => {
+    if (word) now.words.push({ ...word, end: at });
+    word = undefined;
+  };
+  const endCommand = (at: number, piped: boolean) => {
+    endWord(at);
+    if (now.words.length) commands.push(now);
+    if (!piped) line++;
+    now = { words: [], piped, line, group };
+  };
+  for (let i = 0; i < s.length; ) {
+    const c = s[i]!;
+    const quiet = /^(?:\d?|&)>{1,2}[ \t]{0,5}(?:\/dev\/null(?![\w./-])|&\d)/.exec(word ? (c === '>' ? s.slice(i, i + 24) : '') : s.slice(i, i + 24));
+    if (quiet) endWord(i), (i += quiet[0].length);
+    else if (c === ' ' || c === '\t') endWord(i++); // no other blank splits words: `grep -v \f .env` looks for \f in .env
+    else if (c === '\\' && /^\\\r?\n/.test(s.slice(i, i + 3))) i += s[i + 1] === '\r' ? 3 : 2;
+    else if (c === '#' && !word) while (i < s.length && s[i] !== '\n') i++;
+    else if (c === '|' && s[i + 1] !== '|') endCommand(i, true), (i += s[i + 1] === '&' ? 2 : 1);
+    else if (c === '\n' || c === ';' || c === '&' || c === '|') endCommand(i, false), (i += s[i + 1] === c ? 2 : 1);
+    else if (c === '(') {
+      if (word || now.words.length) loose = true; // f() { }, a=(…)
+      if (group.length === 100) return { commands, loose: true };
+      group = [...group, ++groups];
+      endCommand(i++, now.piped);
+    } else if (c === ')') {
+      endCommand(i, false);
+      group = group.slice(0, -1);
+      now = { ...now, group };
+      i++;
+    } else if (c === '<' || c === '>') (loose = true), endWord(i++);
+    else {
+      word ??= { text: '', start: i, end: i, glob: false, open: false };
+      if (c === "'") {
+        const end = s.indexOf("'", i + 1);
+        if (end < 0) return { commands, loose: true };
+        word.text += s.slice(i + 1, end);
+        i = end + 1;
+      } else if (c === '"') {
+        for (i++; i < s.length && s[i] !== '"'; i++) {
+          if (s[i] === '`' || (s[i] === '$' && s[i + 1] === '(')) loose = true;
+          if (s[i] === '$') word.open = true;
+          if (s[i] === '\\' && /["\\$`]/.test(s[i + 1] ?? '')) i++;
+          word.text += s[i] ?? '';
+        }
+        if (i++ >= s.length) return { commands, loose: true };
+      } else if (c === '\\') (word.text += s[i + 1] ?? ''), (i += 2);
+      else {
+        if (c === '`' || (c === '$' && /['"(_{]/.test(s[i + 1] ?? '')) || (c === '!' && /[$!:*^\d-]/.test(s[i + 1] ?? ''))) loose = true;
+        if (/[*?[]/.test(c)) word.glob = true;
+        if (/[{$~]/.test(c)) word.open = true;
+        word.text += c;
+        i++;
+      }
+    }
+  }
+  endCommand(s.length, false);
+  return { commands, loose };
+}
+
+// What may stand in front of the program.
+const BEFORE = /^(sudo|time|nice|command|exec|if|then|else|elif|do|!|\{|(LC_\w+|LANG)=[\w.@-]*)$/;
+const STARTER = /^(npx|bunx|uvx|pnpm|yarn|bun|uv|poetry|python3?|dlx|run|-m|-y|--yes)$/;
+function program(c: Command): { name: string; args: Word[] } {
+  let i = 0;
+  while (i < c.words.length - 1 && BEFORE.test(c.words[i]!.text)) i++;
+  const w = c.words[i]!;
+  return { name: w.open || w.glob ? '' : w.text.replace(/^(\/usr)?(\/local)?\/bin\//, ''), args: c.words.slice(i + 1) };
+}
+const GREP = /^[ef]?grep$/;
+
+const GREP_FLAGS = /^--(recursive|dereference-recursive|line-number|ignore-case|no-ignore-case|invert-match|files-with-matches|files-without-match|count|word-regexp|line-regexp|only-matching|no-messages|quiet|silent|no-filename|with-filename|extended-regexp|fixed-strings|perl-regexp|basic-regexp|text|null|colou?r(=\w+)?|line-buffered)$/;
+const GREP_VALUE = /^--(regexp|file|include|exclude|exclude-dir|exclude-from|max-count|after-context|before-context|context|label|binary-files|devices|directories)(?:=|$)/;
+/** The arguments of grep as it reads them, or undefined with an option not known here. */
+function grepArgs(args: Word[]): { patterns: Word[]; leftOut: Word[]; files: Word[]; lists: boolean; deep: boolean } | undefined {
+  const out = { patterns: [] as Word[], leftOut: [] as Word[], files: [] as Word[], lists: false, deep: false };
+  const plain: Word[] = [];
+  let given = false;
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i]!;
+    const t = w.text;
+    const value = (of: string, alone: boolean) => {
+      const v = alone ? args[++i] : w;
+      if (!v) return;
+      if (of === 'e' || of === 'regexp') (given = true), out.patterns.push(v);
+      else if (of === 'f' || of === 'file') (given = true), (out.lists = true), out.files.push(v);
+      else if (of === 'exclude' || of === 'exclude-dir') out.leftOut.push(v);
+      else if ((of === 'd' || of === 'directories') && /re/.test(v.text)) out.deep = true;
+    };
+    if (t === '--') {
+      plain.push(...args.slice(i + 1));
+      break;
+    }
+    const long = GREP_VALUE.exec(t);
+    if (long) value(long[1]!, !long[0].endsWith('='));
+    else if (t.startsWith('--')) {
+      if (!GREP_FLAGS.test(t)) return undefined;
+      if (/recursive/.test(t)) out.deep = true;
+    } else if (/^-./.test(t)) {
+      const m = /^-([rRnilLcwvaqhHoEFPsxzUZGbyIT\d]*)(?:([efmABCdD])(.*))?$/s.exec(t);
+      if (!m) return undefined;
+      if (/r/i.test(m[1]!)) out.deep = true;
+      if (m[2]) value(m[2], !m[3]);
+    } else plain.push(w);
+  }
+  if (!given && plain.length) out.patterns.push(plain.shift()!);
+  out.files.push(...plain);
+  return out;
+}
+
+// Programs that know --exclude or --ignore-pattern, and what may stand before one of these without taking it as its own value.
+const LEAVES_OUT = /^(git|[gb]?s?d?tar|rsync|rclone|diff|du|zip|aws|gsutil|gcloud|restic|borg|duplicity|eslint|stylelint|prettier|standard|ruff|black|isort|flake8|mypy|pylint|bandit|codespell|semgrep|cloc|fd|ag|ack|vsce|jscpd|pytest)$/;
+const NO_VALUE = /^(?:[^-].*|--[\w-]+=.*|-[rRvqa]+|--(?:recursive|delete|dry-?run|archive|verbose|quiet|progress|no-[\w-]+|compress|gzip|stats|create|extract|update|checksum|partial|human-readable|fix|hidden|brief|summarize|staged|cached|others|cache|exclude-standard))$/s;
+const NO_VALUE_OF: Record<string, RegExp> = { tar: /^-[czxjJvptuPh]+$/, rsync: /^-[avzrcxtpqhnPlogDuW]+$/ };
+const LEFT_OUT = /^--(?:exclude(?:-dir)?|ignore-pattern)(=|$)/;
+function leftOut(name: string, args: Word[]): Word[] {
+  const out: Word[] = [];
+  for (let i = 0; i < args.length && args[i]!.text !== '--'; i++) {
+    const m = LEFT_OUT.exec(args[i]!.text);
+    if (!m) continue;
+    if (m[1]) out.push(args[i]!);
+    // tar czf --exclude .env: the f takes "--exclude" as the archive's name, and .env goes into it.
+    else if ((!i || ((NO_VALUE.test(args[i - 1]!.text) || NO_VALUE_OF[name]?.test(args[i - 1]!.text)) && !(name.endsWith('tar') && i === 1 && !args[0]!.text.startsWith('-')))) && args[i + 1]) out.push(args[++i]!);
+  }
+  return out;
+}
+
+const OPENS = /^-(exec|execdir|ok|okdir|delete|fprint\w*|fls|files0-from)$/;
+const TAKES_FURTHER = /^(.*\/)?(xargs|parallel|while|until|for|select|(ba|z|k|da|fi|c|tc)?sh|eval|source|\.|read|mapfile|readarray|coproc|trap|alias|function|busybox|entr)$/;
+/** Whether a command that reads a list of names only shows some of it: it does not open them, nor write them to a file. */
+function onlyShows(c: Command): boolean {
+  const { name, args } = program(c);
+  const t = args.map((a) => a.text);
+  if (GREP.test(name)) return grepArgs(args)?.lists === false;
+  if (/^(cat|head|tail|nl|tac|rev|tr|cut|column|fold)$/.test(name)) return true;
+  if (/^(less|more)$/.test(name)) return !t.some((a) => /^(-\w*[oOk]|--)/.test(a));
+  if (/^(sort|wc)$/.test(name)) return !t.some((a) => /^(-\w*[oT]|--(f|o|c|t))/.test(a));
+  if (name === 'uniq') return t.filter((a) => !/^-./.test(a)).length < 2;
+  if (name === 'sed') return t.every((a) => /^(-[nEru]+|-e|[\d,$]*[pdq]|s([/|#,@:])(?:(?!\2)[^\\\n;]|\\[^\n])*\2(?:(?!\2)[^\\\n;]|\\[^\n])*\2[gpI\d]*)$/.test(a));
+  if (/^[gmn]?awk$/.test(name)) return !t.some((a) => /system|getline|ARG|[|>@]|^-(?!F|v)/.test(a));
+  return false;
+}
+
+const FOLDER = /(^|[\\/])\.(ssh|gnupg|aws)[\\/]*$/;
+const READERS = /^(cat|tac|nl|head|tail|less|more|bat|base64|base32|xxd|od|hexdump|strings|sort|uniq|rev|paste|diff|cut|awk|gawk|sed|cp|scp|rsync|curl|tar|zip|openssl|gpg|dd|tee|for|perl|python3?|node|ruby)$/;
+
+/**
+ * `rest`: the command without the names that nothing in it opens. `folder`: it opens what is in a key folder without naming a file of it
+ * (grep -r "" ~/.aws, find ~/.ssh -type f | xargs cat, cd ~/.ssh && cat *). `picked`: the patterns with which a find picks files that are opened.
+ * `inFolder`: what a command names after a cd into a key folder, with the folder in front.
+ */
+export function namesIn(s: string): { rest: string; folder: boolean; picked: { path: boolean; glob: string }[]; inFolder: string[] } {
+  const { commands, loose } = shellCommands(s);
+  // With POSIXLY_CORRECT, grep takes what follows its files for files too. For cmd.exe ";" is no more than a space: type a ; grep .env
+  const other = s.includes('POSIXLY_CORRECT') || (s.includes(';') && commands.some((c) => /^(type|more|copy|xcopy|robocopy|findstr|certutil|cmd|curl)(\.exe)?$/i.test(c.words[0]!.text)));
+  const further = loose || commands.some((c) => c.words.some((w, i) => TAKES_FURTHER.test(w.text) && c.words.slice(0, i).every((b) => BEFORE.test(b.text) || /^(env|nohup|\w+=.*)$/.test(b.text))));
+  // In one word with its option (--exclude={.env,dist}) a value stays with it, unless the shell runs something in it.
+  const safe = (w: Word) => (w.text.startsWith('--') ? !/[$`]/.test(s.slice(w.start, w.end)) : !w.glob && !w.open);
+  // Of commands in ( ) or { } any later pipe may be the one that gets their output.
+  const nested = commands.some((c) => c.group.length || c.words[0]!.text === '{');
+  const out: { word: Word; as: string }[] = [];
+  const picked: { path: boolean; glob: string }[] = [];
+  const inFolder: string[] = [];
+  let folder = false;
+  let cwd: { name: string; group: number[] } | undefined;
+  const lastUse = new Map<number, number>(); // of a pipeline, the last command that does more than show what it reads
+  for (const [n, c] of commands.entries()) if (c.piped && !onlyShows(c)) lastUse.set(nested ? 0 : c.line, n);
+  for (const [n, c] of commands.entries()) {
+    const { name, args } = program(c);
+    const goesOn = further || (lastUse.get(nested ? 0 : c.line) ?? -1) > n;
+    if (cwd && !cwd.group.every((g) => c.group.includes(g))) cwd = undefined;
+    if (GREP.test(name) || (name === 'git' && args[0]?.text === 'grep')) {
+      const g = grepArgs(name === 'git' ? args.slice(1) : args);
+      if (g) {
+        // A wildcard or braces outside quotes may become several words: the pattern and a file.
+        if (!goesOn) for (const w of g.patterns) if (!w.glob && !w.open) out.push({ word: w, as: '""' });
+        for (const w of g.leftOut) if (safe(w)) out.push({ word: w, as: '' });
+        if (g.deep && (g.files.some((f) => FOLDER.test(f.text)) || (cwd && (!g.files.length || g.files.some((f) => /^\.?[\\/]?$/.test(f.text)))))) folder = true;
+        if (cwd) inFolder.push(...g.files.map((f) => `${cwd!.name}/${f.text.replace(/^\.\//, '')}`));
+      } else if (args.some((w) => FOLDER.test(w.text)) && args.some((w) => /^-(-\w*rec|\w*[rR])/.test(w.text))) folder = true;
+    } else if (name === 'find') {
+      const opens = args.some((a) => OPENS.test(a.text)) || goesOn;
+      const start = args.findIndex((a) => !/^-([HLP]+|O\d)$/.test(a.text));
+      const from = args.findIndex((a, i) => i >= start && /^[-(!]/.test(a.text));
+      const roots = args.slice(Math.max(0, start), from < 0 ? args.length : from);
+      if (opens && (roots.some((r) => FOLDER.test(r.text)) || (cwd && roots.every((r) => !/^[\\/~$]/.test(r.text))))) folder = true;
+      for (let i = 0; i + 1 < args.length; i++) {
+        const m = /^-i?(?:(name)|path|wholename|regex)$/.exec(args[i]!.text);
+        if (!m) continue;
+        const w = args[++i]!;
+        if (opens) picked.push({ path: !m[1], glob: w.text });
+        else if (m[1] && !w.open) out.push({ word: w, as: '""' });
+      }
+    } else if (name === 'cd' || name === 'pushd') {
+      const to = args.find((a) => !a.text.startsWith('-'))?.text ?? '~';
+      const key = FOLDER.exec(to);
+      if (key) cwd = { name: `~/.${key[2]}`, group: c.group };
+      else if (!/^\.?[\\/]?$/.test(to)) cwd = undefined;
+    } else {
+      if (LEAVES_OUT.test(name) || (STARTER.test(name) && LEAVES_OUT.test(args.find((a) => !STARTER.test(a.text))?.text ?? '')))
+        for (const w of leftOut(name, args)) if (safe(w)) out.push({ word: w, as: '' });
+      if (name === 'rg' && (args.some((a) => FOLDER.test(a.text)) || (cwd && args.filter((a) => !a.text.startsWith('-')).length < 2))) folder = true;
+      if (cwd && READERS.test(name)) inFolder.push(...args.filter((a) => !/^([-/~$]|\w+:\/\/)/.test(a.text)).map((a) => `${cwd!.name}/${a.text.replace(/^\.\//, '')}`));
+    }
+  }
+  if (other) return { rest: s, folder, picked, inFolder };
+  let rest = '';
+  let at = 0;
+  for (const { word, as } of out.sort((a, b) => a.word.start - b.word.start)) (rest += s.slice(at, word.start) + as), (at = word.end);
+  return { rest: rest + s.slice(at), folder, picked, inFolder };
+}

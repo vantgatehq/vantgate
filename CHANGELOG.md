@@ -22,13 +22,15 @@
 - `vantgate activity`, `vantgate report` and the settings page name three warnings about a server for what they are: code that looks like malware, a package with known security holes, and code fetched from an address. They were listed as "Servers whose instructions look like an attack". The advice for a server whose version changed now says what approves it.
 - A `setup.py` that only reads texts such as the README and calls `setup()` is not asked about. Files that a build loads in place of Python's own, such as a `csv.py` next to `setup.py`, are. Of 68 well-known Python projects, 31 are asked about, and of 377 packages picked at random from PyPI's 3,000 most used, 131.
 - A call that carries a made-up password in an address of `example.com`, `example.org` or `example.net` (`http://foo:bar@example.com`), as tests of URL handling do, is no longer asked about, and such an address in a result is no longer masked. The same holds for `user:pass%40word@host`. A password with a letter next to a digit is still treated as real on those names, and so is any password when the name only starts with or contains `example.com`.
-- A command is no longer asked about for naming a key file where nothing opens the file: the text `grep` searches for (`grep -v ".env"`, `grep "\*\*\*REMOVED\*\*\*" … | head`), what is left out (`--exclude=.env`, `--exclude-dir`, `--ignore-pattern`), and what `find` looks for by name (`find . -name ".env*"`) when the command does nothing more with the files found. Opening, sending or handing on the same file is asked about as before (`grep "" .env`, `find … -exec cat`, `| xargs cat`).
+- A command is no longer asked about for naming a key file where nothing opens the file: the text `grep` searches for (`grep -v ".env"`, `grep "\*\*\*REMOVED\*\*\*" … | head`), what is left out (`--exclude=.env`, `--exclude-dir`, `--ignore-pattern`), and what `find` looks for by name (`find . -name ".env*"`) when the command does nothing more with the files found. Opening, sending or handing on the same file is asked about as before (`grep "" .env`, `find … -exec cat`, `| xargs cat`). A name is let off only when every part of the command is understood; with a loop, `$( )`, a file written, a program or an option that is not known, you are asked as before.
+- Asked about too, where 0.1.14 let them pass: files named after a `cd` into a key folder or with it as the working folder (`cd ~/.aws && cat credentials`, `{ command: "cat *", cwd: "~/.ssh" }`), and lists of key files handed to any program that may open them (`find . -name "*.env" | tar cf - -T -`).
+- `vantgate setup --undo` left servers behind Vantgate, and said they were taken out, when setup had run a second time after a server was added. If that happened to you, run `vantgate setup --undo --write` again.
 - `vantgate learn` reads a tool named `getComments`, `listEmails` or `searchEmails` as one that reads, like `get_comments`. It was marked as one that sends data out, and refused after any untrusted read.
 
 ### Smaller
 
 - The list of much used packages that go on without a question while the registry does not answer takes 24 KB in place of 32, with about 6,000 names in place of 7,000.
-- No new dependency. The package grows from 809 KB to 834 KB unpacked (289 KB to 292 KB to download).
+- No new dependency. The package grows from 809 KB to 848 KB unpacked (289 KB to 297 KB to download).
 
 ## 0.1.14 (beta, 2026-12-23)
 

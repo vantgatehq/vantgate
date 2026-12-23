@@ -438,7 +438,10 @@ export function unwrapConfig(text: string, file: string, platform: NodeJS.Platfo
     try {
       const was = parseConfig(o);
       const then = serversIn(parseConfig(wrapConfig(o, platform).text).data);
-      for (const [n, { name, spec }] of serversIn(was.data).entries()) before.push({ name, was: o.slice(was.nodes.get(spec)!.start, was.nodes.get(spec)!.end), wrapped: then[n]!.spec });
+      for (const [n, { name, spec }] of serversIn(was.data).entries()) {
+        // A copy kept by a second setup has the servers of the first one behind vantgate already: that is not their old text.
+        if (!behindVantgate(spec)) before.push({ name, was: o.slice(was.nodes.get(spec)!.start, was.nodes.get(spec)!.end), wrapped: then[n]!.spec });
+      }
     } catch {
       // not readable: the server is put back from its command line
     }

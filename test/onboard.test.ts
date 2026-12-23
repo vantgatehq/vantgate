@@ -84,6 +84,20 @@ test('setup: wraps every client config, the wrapped server really works, and und
   assert.equal(readFileSync(a.windsurf, 'utf8'), windsurf);
 });
 
+test('setup: undo after a server was added and setup ran again takes out the servers of both runs', () => {
+  const a = account();
+  const first = '{ "mcpServers": { "one": { "command": "x", "args": ["1"] }, "web": { "type": "http", "url": "https://a.example/mcp" } /* here */ } }';
+  const both = first.replace(' /* here */', ', "two": { "command": "y" } /* here */');
+  writeFileSync(a.claude, first);
+  assert.equal(a.run('setup', '--write').code, 0);
+  writeFileSync(a.claude, readFileSync(a.claude, 'utf8').replace(' /* here */', ', "two": { "command": "y" } /* here */'));
+  assert.match(a.run('setup', '--write').out, /two: put behind vantgate/);
+  const undo = a.run('setup', '--undo', '--write');
+  assert.match(undo.out, /one: taken out of vantgate/);
+  assert.equal(readFileSync(a.claude, 'utf8'), both);
+  assert.match(a.run('setup', '--undo').out, /nothing behind vantgate/);
+});
+
 test('setup: a config it cannot or may not change stays as it is, is named, and the others are still done', () => {
   const a = account();
   const good = '{ "mcpServers": { "g": { "command": "x" } } }';

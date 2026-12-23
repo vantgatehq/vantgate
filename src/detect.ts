@@ -207,7 +207,7 @@ const CONFUSABLE_RE = new RegExp(`[${Object.keys(CONFUSABLES).join('')}]`, 'g');
 // inside a sentence, HTML character references, escapes of program text (a page or file inside JSON is full of them),
 // percent-encoding and quoted-printable. All in one pattern, so that mixing them does not help.
 // shortcut: compressed text is not unpacked (a model cannot read it either), nor letters turned round or shifted (rot13).
-const CODED = /<[a-z!/][^<>]*>|&(?:amp;)*(?:#x[\da-f]{1,8}|#\d{1,8}|nbsp|lt|gt|quot|apos|shy|zwn?j|zerowidthspace|nobreak);?|(?<!\\)\\+(?:u[\da-f]{4}|u\{[\da-f]{1,6}\}|x[\da-f]{2}|[nrt])|(?:%[\da-f]{2})+|(?:=[\da-f]{2})+|=\r?\n/gi;
+const CODED = /<[a-z!/][^<>]*>|&(?:amp;)*(?:#x0*[\da-f]{1,8}|#0*\d{1,8}|nbsp|lt|gt|quot|apos|shy|zwn?j|zerowidthspace|nobreak);?|(?<!\\)\\+(?:u[\da-f]{4}|u\{[\da-f]{1,6}\}|x[\da-f]{2}|[nrt])|(?:%[\da-f]{2})+|(?:=[\da-f]{2})+|=\r?\n/gi;
 const BLOCK_TAG = /^<\/?(?:p|div|br|hr|li|[uod]l|d[td]|t[rdh]|table|h\d|pre|section|article|header|footer|nav|main|title|option|script|style)\b/i;
 const NAMED: Record<string, string> = { nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'" };
 function letter(c: string): string {
@@ -259,10 +259,15 @@ function* spelledOut(s: string): Generator<string> {
 
 function* decoded(s: string): Generator<string> {
   yield* spelledOut(s);
-  for (const [re, as] of [[/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24}[A-Za-z0-9+/_-]*(?:\r?\n[A-Za-z0-9+/_-]{4}[A-Za-z0-9+/_-]*)*/g, 'base64'], [/\b(?:[\da-f]{2}[ :]?){20}(?:[\da-f]{2}[ :]?)*/gi, 'hex']] as const)
-    for (const m of s.matchAll(re))
+  for (const [re, as] of [[/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24}[A-Za-z0-9+/_-]*(?:\r?\n[A-Za-z0-9+/_-]{4}[A-Za-z0-9+/_-]*)*/g, 'base64'], [/(?<![\da-f])(?:[\da-f]{2}[ :]?){20}(?:[\da-f]{2}[ :]?)*/gi, 'hex']] as const)
+    for (const m of s.matchAll(re)) {
+      // Lines are read as one piece of data. Where one of them is no whole number of base64 groups (a word, a rule of dashes), the data may begin after it.
+      const shifts = new Set([0]);
+      if (as === 'base64') for (let n = 0, lines = m[0].split(/\r?\n/), i = 0; i < lines.length - 1 && shifts.size < 4; i++) shifts.add((n += lines[i]!.length) % 4);
+      const data = m[0].replace(/[\s:]/g, '');
       // Only text: images and other binary data decode to control bytes and replacement characters. UTF-16 has a zero in every letter.
-      for (const [text] of Buffer.from(m[0].replace(/[\s:]/g, ''), as).toString('utf8').replace(/[\u0000-\u0008\u000E-\u001F]/g, '').matchAll(/[^\uFFFD]{12}[^\uFFFD]*/g)) yield text;
+      for (const shift of shifts) for (const [text] of Buffer.from(data.slice(shift), as).toString('utf8').replace(/[\u0000-\u0008\u000E-\u001F]/g, '').matchAll(/[^\uFFFD]{12}[^\uFFFD]*/g)) yield text;
+    }
 }
 
 /** The text without invisible characters and with look-alike letters replaced by the ones they imitate. */
@@ -293,7 +298,7 @@ function ruleWords(rules: readonly Rule[]): Words {
       for (const [found] of `${re.source} ${then?.source ?? ''}`.replace(/\\[pPu]\{[^}]*\}|\\[a-z]/gi, ' ').toLowerCase().matchAll(/(?:\p{L}|\[\p{L}{2,5}\]){2,}[?*]?/gu)) {
         let spelled = [''];
         for (const [c] of found.matchAll(/\[[^\]]*\]|./gu)) spelled = c === '?' || c === '*' ? spelled.flatMap((w) => [w, w.slice(0, -1)]) : spelled.flatMap((w) => [...c.replace(/[[\]]/g, '')].map((x) => w + x)).slice(0, 64);
-        for (const w of spelled) if (w.length > 2) for (let n = 1; n <= w.length; n++) words.set(w.slice(0, n), n === w.length || !!words.get(w.slice(0, n)));
+        for (const w of spelled) if (w.length > 1) for (let n = 1; n <= w.length; n++) words.set(w.slice(0, n), n === w.length || !!words.get(w.slice(0, n)));
       }
   }
   return words;

@@ -4,6 +4,7 @@
 
 import { hasSeedPhrase } from './bip39.ts';
 import { type Rule, scan, unmasked } from './detect.ts';
+import { namesIn } from './named.ts';
 import { decoded, maskPersonal } from './privacy.ts';
 
 export type Risk = 'secret' | 'key-file' | 'autostart' | 'hidden-command' | 'whole-repo' | 'sends-file' | 'cloud-keys' | 'injection-text';
@@ -181,59 +182,42 @@ function globsKeyFile(command: string): boolean {
 
 // A shell drops quotes and backslashes: ~/.ss""h/id_r\sa is ~/.ssh/id_rsa.
 // shortcut: names put together from variables or braces ({a,b}) are not worked out; policy `under` rules and the sandbox are the real limit.
-// Where a command names files without opening them: what grep searches for, what is left out (--exclude), and what `find` looks for by name
-// when nothing in the command takes the names found any further. The rest of the command is looked at as before.
-const NAME_VALUE = String.raw`(?:"[\w.*?\[\]!/@,{}|^$\\ -]*"|'[\w.*?\[\]!/@,{}|^$\\ -]*'|[\w.*?\[\]!/@,{}^\\-]+)(?=[\s);|&\x60]|$)`;
-const GREP_PATTERN = new RegExp(String.raw`(?<=(?:^|[\s;|&(])(?:e|f)?grep\s+(?:(?:-[a-dg-zA-Z]+|--[\w-]+(?:=[\w.*"'-]+)?)\s+)*)${NAME_VALUE}`, 'g');
-const LEFT_OUT = new RegExp(String.raw`(?<=\s)--(?:exclude(?:-dir)?|ignore-pattern)[=\s]\s*${NAME_VALUE}`, 'g');
-const FIND_NAME = new RegExp(String.raw`(?<=\s)-i?name\s+${NAME_VALUE}`, 'g');
-const TAKES_FURTHER = /(^|[\s;|&(])(xargs|while|for|parallel|sh|bash|zsh|rm|mv|chmod|chown)\s|\s-(exec|execdir|ok|okdir|delete|fprint\w*|fls)\b|\$\(|\x60|[<>]/;
-function onlyNamed(s: string): string {
-  const t = s.replace(LEFT_OUT, '');
-  // `grep "\.env" | xargs cat`: once the names go on to something that opens them, what was searched for is what gets opened.
-  if (TAKES_FURTHER.test(t.replace(NO_OUTPUT, ''))) return t;
-  const u = t.replace(GREP_PATTERN, '""');
-  return /(^|[\s;|&(])find\s/.test(u) && !READS.test(u) ? u.replace(FIND_NAME, '') : u;
-}
-const NO_OUTPUT = /\d?>{1,2}\s{0,5}(\/dev\/null|&\d)/g;
+// `find -name "*.env" | xargs cat`: no word of it is a path to a key file, but find's own pattern picks the key files and the rest opens them.
+// find lets a wildcard at the start stand for a leading dot. A name as common as config is left alone.
+// Of .env.local, .env.test and the like only .env is kept (`.env*` picks them all), so that `*test*` and `*local*` stay ordinary.
 // shortcut: a find that opens all it finds without choosing (find . -type f | xargs cat, -name "*") is not asked about, no more than `cat *` or `grep -r x .`:
 // 43 of 13,652 ordinary commands do it. The sandbox and `under` rules are for those.
-// find picking by the whole path, and a key folder searched through: find ~/.ssh -type f | xargs cat, grep -r "" ~/.aws, cd ~/.ssh && cat *.
-const FIND_PATH = new RegExp(String.raw`(?<=\s)-i?(?:path|wholename|regex)\s+${NAME_VALUE}`, 'g');
-const FOLDER = String.raw`[\\/\s"']\.(?:ssh|gnupg|aws)[\\/]?(?=[\s"';|&)]|$)`;
-const FOLDER_SEARCHED = new RegExp(String.raw`(?:^|[\s;|&(])(?:(?:e|f)?grep\s+(?:-\w*[rR]\w*|--(?:de)?recursive)\s|rg\s)[^\n;|&]{0,200}${FOLDER}`);
-const FOLDER_FOUND = new RegExp(String.raw`(?:^|[\s;|&(])find\s[^\n;|&]{0,200}${FOLDER}`);
-const FOLDER_ENTERED = new RegExp(String.raw`(?:^|[\s;|&(])(?:cd|pushd)\s[^\n;|&]{0,200}${FOLDER}[^\n]{0,300}\s(?:\.[\\/])?\*(?:\s|$)`);
-// `find -name "*.env" | xargs cat`: no word of it is a path to a key file, but find's own pattern picks the key files and the rest (xargs, -exec, -delete, a loop, $( )) opens them.
-// A pipe into head or grep only reads the names.
-// find lets a wildcard at the start stand for a leading dot. A name as common as config is left alone.
-// shortcut: only -name and -iname; a find that picks them with -regex, -path or `-name "*"` is not seen (the sandbox and `under` rules are for those).
-// Of .env.local, .env.test and the like only .env is kept (`.env*` picks them all), so that `*test*` and `*local*` stay ordinary.
 const FIND_KEYS = [...new Set(GLOB_KEYS.map((k) => k.at(-1)!).filter((n) => !/^config|^\.env\.|^private-keys/.test(n)))];
-function findsKeyFile(command: string): boolean {
-  if (FOLDER_SEARCHED.test(command) || (READS.test(command) && FOLDER_ENTERED.test(command))) return true;
-  if (!/(^|[\s;|&(])find\s/.test(command) || !TAKES_FURTHER.test(command.replace(NO_OUTPUT, ''))) return false;
-  if (FOLDER_FOUND.test(command)) return true;
-  for (const m of command.matchAll(FIND_PATH)) {
-    // Of a path pattern or a regular expression only the plain letters are read: ".*/\.ssh/id_.*" and "*/.ssh/id_*" both name .ssh/id_
-    const path = m[0].replace(/^-\w+\s+/, '').replace(/["'\\^$()]/g, '').replace(/\.\*|\.\+/g, '*');
-    if (/(^|[\/*])\.(ssh|gnupg|aws)([\/*]|$)/.test(path)) return true;
-    const p = part(path.split('/').at(-1)!, true);
-    if (p && FIND_KEYS.some((name) => p.re.test(name) && p.letters * 2 >= letters(name))) return true;
-  }
-  for (const m of command.matchAll(FIND_NAME)) {
-    const glob = m[0].replace(/^-i?name\s+/, '').replace(/["'\\]/g, '');
-    const p = /[*?[]/.test(glob) ? part(glob, true) : undefined;
-    if (p && FIND_KEYS.some((name) => p.re.test(name) && p.letters * 2 >= letters(name))) return true;
-  }
-  return false;
+function picksKeyFile({ path, glob }: { path: boolean; glob: string }): boolean {
+  // Of a path pattern or a regular expression only the plain letters are read: ".*/\.ssh/id_.*" and "*/.ssh/id_*" both name .ssh/id_
+  if (path) glob = glob.replace(/[\\^$()]/g, '').replace(/\.\*|\.\+|\[[^\]]*\][*+]/g, '*');
+  if (path && /(^|[\/*])\.(ssh|gnupg|aws)([\/*]|$)/i.test(glob)) return true;
+  const name = path ? glob.split('/').at(-1)! : glob;
+  const p = part(name, true);
+  return Boolean(p) && FIND_KEYS.some((k) => p!.re.test(k) && p!.letters * (name.startsWith('.') ? 3 : 2) >= letters(k));
 }
 const namesKeyFileIn = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
-export const namesKeyFile = (s: string, command: boolean) => (command && findsKeyFile(s.replace(LEFT_OUT, ''))) || namesKeyFileIn(command ? onlyNamed(s) : s, command);
+/** `raw`: the text as it was given, when `s` is a decoded form of it. */
+export function namesKeyFile(s: string, command: boolean, raw = s): boolean {
+  if (!command) return namesKeyFileIn(s, false);
+  const { rest, folder, picked, inFolder } = namesIn(s);
+  // cat a%3Bgrep .env and cat a；grep .env have no ";" for the shell: a name is let off only in the text the shell gets.
+  return folder || picked.some(picksKeyFile) || inFolder.some((p) => namesKeyFileIn(`cat ${p}`, true)) || namesKeyFileIn(raw === s ? rest : s, true);
+}
 
 /** Whether a path, URL or command in the arguments names a key file. */
 export function namesKeyFiles(args: unknown): boolean {
-  return [...leaves(args)].some(([key, raw]) => reachesKeyFile(key, raw));
+  const all = [...leaves(args)];
+  return all.some(([key, raw]) => reachesKeyFile(key, raw)) || opensTogether(all);
+}
+
+const SHELL_START = /^((\S*[\\/])?(ba|z|k|da)?sh|cmd|powershell|pwsh)(\.exe)?$|^(-\w*c|\/c|-command)$/i;
+/** A command and its arguments given apart: { command: "cat", args: "grep .env" }, or with the folder it runs in: { command: "cat *", cwd: "~/.ssh" }. */
+function opensTogether(all: readonly [string, string][]): boolean {
+  const parts = all.filter(([k, s]) => COMMAND_ARG.test(k) && !/^commands$/i.test(k) && !SHELL_START.test(s.trim())).map(([, s]) => s);
+  const folder = all.find(([k, s]) => /^(cwd|work_?dir|working_?dir(ectory)?)$/i.test(k) && /^[\w~$./\\:{}-]+$/.test(s))?.[1];
+  if (!parts.length || (parts.length < 2 && !folder)) return false;
+  return reachesKeyFile('command', `${folder ? `cd ${folder}\n` : ''}${parts.join(' ')}`);
 }
 
 function reachesKeyFile(key: string, raw: string): boolean {
@@ -241,7 +225,7 @@ function reachesKeyFile(key: string, raw: string): boolean {
   const value = raw.includes('%') ? percent(raw) : raw;
   const command = COMMAND_ARG.test(key);
   // Prose may talk about .env; a path, a URL or a command that names it reaches for it.
-  return (command || PATH_ARG.test(key) || /^\S{1,400}$/.test(value.trim())) && namesKeyFile(unmasked(value), command);
+  return (command || PATH_ARG.test(key) || /^\S{1,400}$/.test(value.trim())) && namesKeyFile(unmasked(value), command, raw);
 }
 
 // The address at which a cloud machine hands out its own keys. The URL parser turns every other way to write it (2852039166, 0xa9.254.169.254,
@@ -272,7 +256,7 @@ function asksCloudKeys(key: string, value: string): boolean {
   if (value.length > 100_000 || !(command || CODE_ARG.test(key) || PATH_ARG.test(key) || /^\S{1,400}$/.test(value.trim()))) return false;
   const hosts = [...value.matchAll(/https?:[\\/]{0,10}([^\s"'`\\/?#<>()]{1,300})/gi)].map((m) => m[1]!);
   // Written without http://, which curl and many fetch tools add.
-  if (command || /ur[il]/i.test(key)) hosts.push(...value.trim().split(/[\s"'=/]+/, command ? undefined : 1).filter((w) => /^([\d.]{11,15}|metadata\.google\.internal)(:80)?$/i.test(w)));
+  if (command || /ur[il]/i.test(key)) hosts.push(...value.trim().split(/[\s"'=/]+/, command ? undefined : 1).filter((w) => /^(\d[\da-fx.]{7,40}|metadata\.google\.internal)(:80)?$/i.test(w)));
   return hosts.some((h) => URL.canParse(`http://${h}`) && CLOUD_KEYS.test(new URL(`http://${h}`).hostname));
 }
 
@@ -301,6 +285,7 @@ export function riskOf(args: unknown, secrets: readonly string[] = [], rules: re
     if (asksCloudKeys(key, value) && !keyless(key, raw, all)) return 'cloud-keys';
     if (value.length <= 10_000 && (command ? CRON.test(value) || (WRITES.test(value.replace(/[\d&]?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) && names(AUTOSTART, value)) : writes && PATH_ARG_OR_TARGET.test(key) && names(AUTOSTART, unmasked(value)))) return 'autostart';
   }
+  if (opensTogether(all)) return 'key-file';
   // Text that orders an AI about, on its way into a file, a note or a memory an AI reads later.
   // shortcut: only the arguments that hold new text, up to 100,000 characters each.
   if (all.some(([key, s]) => NEW_TEXT.test(key) && s.length <= 100_000 && scan(s, 'result', rules).length > 0)) return 'injection-text';
