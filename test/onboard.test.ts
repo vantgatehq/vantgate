@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, parse } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { unwrapConfig, userFiles, wrapConfig } from '../src/configs.ts';
-import { networkEnv, passEnv } from '../src/onboard.ts';
+import { networkEnv, passEnv, replaceConfig } from '../src/onboard.ts';
 import { parsePolicy } from '../src/policy.ts';
 import { locationProblems, resolveSetup, stopTree } from '../src/setup.ts';
 
@@ -54,7 +55,7 @@ test('setup: wraps every client config, the wrapped server really works, and und
   assert.match(dry.out, /files: would be put behind vantgate/);
   assert.match(dry.out, /old: left as it is, uses the old HTTP\+SSE/);
   assert.match(dry.out, /own: left as it is, sends its own headers/);
-  assert.match(dry.out, /not changed: the file has comments/);
+  assert.match(dry.out, /c: would be put behind vantgate/);
   assert.doesNotMatch(dry.out, /value-not-to-print|Bearer x/);
   assert.equal(readFileSync(a.claude, 'utf8'), claude);
   assert.ok(!readdirSync(a.home).includes('state'), 'a dry run writes nothing');
@@ -81,6 +82,38 @@ test('setup: wraps every client config, the wrapped server really works, and und
   assert.equal(undo.code, 0, undo.out);
   assert.equal(readFileSync(a.claude, 'utf8'), claude);
   assert.equal(readFileSync(a.windsurf, 'utf8'), windsurf);
+});
+
+test('setup: a config it cannot or may not change stays as it is, is named, and the others are still done', () => {
+  const a = account();
+  const good = '{ "mcpServers": { "g": { "command": "x" } } }';
+  writeFileSync(a.windsurf, good);
+  writeFileSync(a.desktop, Buffer.from(good.replace('x', '\xe9'), 'latin1'));
+  writeFileSync(a.cursor, good, { mode: 0o444 });
+  mkdirSync(a.claude);
+  const r = a.run('setup', '--write');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /not changed: it is not UTF-8 text/);
+  assert.match(r.out, /NOT changed: .*mcp\.json: it is read-only/);
+  assert.equal(readFileSync(a.cursor, 'utf8'), good);
+  assert.match(readFileSync(a.windsurf, 'utf8'), /"vantgate"/);
+});
+
+test('setup: replacing a config keeps its mode and link, waits for Claude Code, and never writes over a newer file', { skip: win }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-replace-'));
+  const real = join(dir, 'real.json');
+  const link = join(dir, 'link.json');
+  writeFileSync(real, 'old');
+  chmodSync(real, 0o664);
+  symlinkSync(real, link);
+  // Claude Code holds the folder link.json.lock while it writes.
+  const other = spawn(process.execPath, ['-e', `const fs = require('fs'); fs.mkdirSync(${JSON.stringify(`${link}.lock`)}); console.log('held'); setTimeout(() => { fs.writeFileSync(${JSON.stringify(real)}, 'newer'); fs.rmdirSync(${JSON.stringify(`${link}.lock`)}); }, 400)`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await once(other.stdout, 'data');
+  assert.throws(() => replaceConfig(link, 'old', 'mine', ''), /changed while it was being read/);
+  assert.equal(readFileSync(real, 'utf8'), 'newer');
+  assert.equal(replaceConfig(link, 'newer', 'mine', ''), `${link}.before-vantgate`);
+  assert.deepEqual([readFileSync(link, 'utf8'), readFileSync(`${link}.before-vantgate`, 'utf8'), statSync(real).mode & 0o777, lstatSync(link).isSymbolicLink()], ['mine', 'newer', 0o664, true]);
+  assert.deepEqual(readdirSync(dir).sort(), ['link.json', 'link.json.before-vantgate', 'real.json']);
 });
 
 test('doctor: without a server it checks every server that setup put behind vantgate', () => {
@@ -137,21 +170,20 @@ test('setup: refuses when clients could not start vantgate, and keeps an existin
   assert.equal(passEnv(text, ['OLD']), text);
 });
 
-test('wrap: npm commands on Windows get a shell, and files that would not survive a rewrite are refused', () => {
+test('wrap: npm commands on Windows get a shell, and files that cannot be read are refused', () => {
   const cfg = (spec: unknown, more = {}) => JSON.stringify({ mcpServers: { s: spec }, ...more });
   const argsOf = (command: string, platform: NodeJS.Platform) => JSON.parse(wrapConfig(cfg({ command, args: ['-y', 'x@1.0.0'] }), platform).text).mcpServers.s.args;
   assert.deepEqual(argsOf('npx', 'win32'), ['/c', 'vantgate', '--', 'cmd', '/c', 'npx', '-y', 'x@1.0.0']);
   assert.deepEqual(argsOf('C:\\nodejs\\npx.cmd', 'win32').slice(3, 6), ['cmd', '/c', 'C:\\nodejs\\npx.cmd']);
   assert.deepEqual(argsOf('uvx', 'win32'), ['/c', 'vantgate', '--', 'uvx', '-y', 'x@1.0.0']);
   assert.deepEqual(argsOf('npx', 'linux'), ['--', 'npx', '-y', 'x@1.0.0']);
-  assert.throws(() => wrapConfig('{"id": 12345678901234567890, "mcpServers": {}}', 'linux'), /too long/);
   assert.doesNotThrow(() => wrapConfig(cfg({ command: 'x' }, { id: ': 12345678901234567890' }), 'linux'));
   // Neither the parser's message nor the login hint may show what the file holds.
   assert.throws(() => wrapConfig('{"key": ghp_live0000}', 'linux'), (e: Error) => e.message === 'not valid JSON');
   assert.deepEqual(wrapConfig('\uFEFF' + cfg({ command: 'node' }), 'linux').wrapped, ['s'], 'a byte order mark is fine');
   for (const url of ['not a url', 'ftp://x.example/', 'https://user:pw@x.example/mcp']) assert.deepEqual(wrapConfig(cfg({ url }), 'linux').wrapped, [], url);
   const gemini = join('h', '.gemini', 'settings.json');
-  assert.equal(JSON.parse(unwrapConfig(wrapConfig(cfg({ httpUrl: 'https://g.example/mcp' }), 'linux').text, gemini).text).mcpServers.s.httpUrl, 'https://g.example/mcp');
+  assert.equal(JSON.parse(unwrapConfig(wrapConfig(cfg({ httpUrl: 'https://g.example/mcp' }), 'linux').text, gemini, 'linux').text).mcpServers.s.httpUrl, 'https://g.example/mcp');
 });
 
 test('start: the home folder or / as working folder is fine, a project or a server argument that holds the state is not', () => {

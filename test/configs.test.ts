@@ -49,7 +49,6 @@ test('audit: flags servers that are not behind vantgate and the risky ways a con
 test('audit: reads VS Code (servers, comments, trailing commas) and ~/.claude.json (per-project servers)', () => {
   const vscode = '{\n  // my servers\n  "servers": { "gh": { "type": "stdio", "command": "npx", "args": ["-y", "x@1.0.0"], }, },\n  "inputs": [],\n}';
   assert.deepEqual(serversIn(parseConfig(vscode).data).map((s) => s.name), ['gh']);
-  assert.equal(parseConfig(vscode).hadComments, true);
   const claude = { projects: { '/home/me/p': { mcpServers: { db: { command: 'uvx', args: ['db-mcp'] } } } }, mcpServers: { top: { command: 'x' } } };
   assert.deepEqual(serversIn(claude).map((s) => s.name).sort(), ['db', 'top']);
   assert.ok(behindVantgate({ command: 'node', args: ['C:\\npm\\node_modules\\vantgate\\dist\\cli.js', '--url', 'https://a.example/mcp'] })?.url);
@@ -68,7 +67,6 @@ test('wrap: every server goes behind vantgate, nothing else changes, and running
   assert.deepEqual(wrapConfig(r.text, 'linux').wrapped, []);
   const headers = JSON.stringify({ mcpServers: { h: { url: 'https://a.example/mcp', headers: { Authorization: 'Bearer x' } } } });
   assert.match(wrapConfig(headers, 'linux').skipped[0]!.reason, /server.bearer/);
-  assert.throws(() => wrapConfig('{ /* c */ "mcpServers": {} }', 'linux'), /comments/);
 });
 
 test('cli: audit exits 1 on findings, wrap is a dry run until --write and keeps a backup', () => {

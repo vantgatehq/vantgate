@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 
 // Lock files for what several proxies change together. The file names the program that holds it, so the lock of one
@@ -53,5 +53,34 @@ export function clear(lock: string, staleMs: number, always = false) {
     rmSync(lock, { force: true });
   } catch {
     // another process is removing it too
+  }
+}
+
+/**
+ * Runs `fn` while holding the folder `<file>.lock`. That is the lock Claude Code takes for its own config (seen with
+ * 2.1.356), so neither program writes over what the other has just written. A folder untouched for 10 seconds was left behind.
+ */
+export function withFolderLock<T>(file: string, fn: () => T): T {
+  const lock = `${file}.lock`;
+  for (const start = performance.now(); ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      const waited = performance.now() - start;
+      if (waited > 20_000) throw new Error('another program holds it; close it and run this again');
+      if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 10_000 || waited > 15_000)
+        try {
+          rmdirSync(lock);
+        } catch {
+          // gone already
+        }
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmdirSync(lock);
   }
 }

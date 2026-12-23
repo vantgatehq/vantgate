@@ -5,7 +5,9 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { checkServerUrl } from './http.ts';
+import { applyEdits, type Edit, type JsonNode, parseText, prepend, setMembers } from './jsontext.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { hasCredential } from './privacy.ts';
 import { parseToml } from './toml.ts';
@@ -59,35 +61,16 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
 export const isToml = (file: string) => /\.toml$/i.test(file);
 const readConfig = (file: string, text: string): unknown => (isToml(file) ? parseToml(text) : parseConfig(text).data);
 
-/** JSON with comments and trailing commas (VS Code's format) made plain. */
-export function parseConfig(source: string): { data: unknown; hadComments: boolean } {
-  const text = source.replace(/^\uFEFF/, ''); // Windows editors may start the file with a byte order mark
-  try {
-    return { data: JSON.parse(text), hadComments: false };
-  } catch {
-    let out = '';
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i]!;
-      if (c === '"') {
-        const end = /^"(?:[^"\\]|\\.)*"/.exec(text.slice(i));
-        if (!end) throw new Error('unterminated string');
-        out += end[0];
-        i += end[0].length - 1;
-      } else if (c === '/' && text[i + 1] === '/') {
-        while (i < text.length && text[i] !== '\n') i++;
-        out += '\n';
-      } else if (c === '/' && text[i + 1] === '*') {
-        const end = text.indexOf('*/', i + 2);
-        if (end < 0) throw new Error('unterminated comment');
-        i = end + 1;
-      } else out += c;
-    }
-    try {
-      return { data: JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')), hadComments: true };
-    } catch {
-      throw new Error('not valid JSON'); // the parser's own message quotes the file, which may hold secrets
-    }
-  }
+/** A config file, and where each object of it stands in the text. */
+export function parseConfig(source: string): { data: unknown; nodes: Map<unknown, JsonNode> } {
+  const nodes = new Map<unknown, JsonNode>();
+  const walk = (n: JsonNode) => {
+    if (n.members) nodes.set(n.value, n);
+    for (const m of n.members ?? []) walk(m.node);
+  };
+  const root = parseText(source);
+  walk(root);
+  return { data: root.value, nodes };
 }
 
 type Json = Record<string, unknown>;
@@ -158,17 +141,6 @@ export function clientServers(home: string, platform: NodeJS.Platform, env: Node
 
 // npm installs these on Windows as .cmd files, which only start through a shell.
 const BATCH = /(^|[\\/])(npx|npm|pnpm|pnpx|yarn|corepack)(\.cmd)?$|\.(cmd|bat)$/i;
-
-/** Numbers JSON.parse would round: these files also hold the client's own data, which must come back unchanged. */
-function rewritable(text: string) {
-  if (/[:[,]\s*-?(\d{16,}|[\d.]+e\+?\d{3,})/i.test(text.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) throw new Error('the file holds a number too long to rewrite safely; change its servers by hand');
-}
-
-/** JSON with the indentation and final newline the file had. */
-function formatLike(text: string, data: unknown): string {
-  const indent = /^\s*\{\r?\n([ \t]+)/.exec(text)?.[1];
-  return JSON.stringify(data, null, indent ?? 2) + (indent === undefined || /\n$/.test(text) ? '\n' : '');
-}
 
 const EXACT = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 // docker/podman run options that take the next word as their value.
@@ -402,12 +374,11 @@ export function audit(root: string, user?: { home: string; platform: NodeJS.Plat
 
 /**
  * Puts every server in a config behind vantgate. Returns the new text, the servers changed and
- * those left alone. Comments cannot survive a JSON rewrite, so a file that has them is refused.
+ * those left alone. Nothing else in the text changes: comments, order and spacing stay.
  */
 export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
-  const { data, hadComments } = parseConfig(text);
-  if (hadComments) throw new Error('the file has comments, which a rewrite would lose; wrap its servers by hand');
-  rewritable(text);
+  const { data, nodes } = parseConfig(text);
+  const edits: Edit[] = [];
   const wrapped: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
   // npm puts vantgate on PATH as a .cmd file on Windows, which only starts through a shell.
@@ -435,36 +406,59 @@ export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inn
         skipped.push({ name, reason: 'sends its own headers; put the token in secrets.env, name it in server.bearer, then wrap it by hand' });
         continue;
       }
-      for (const k of ['url', 'httpUrl', 'serverUrl', 'headers']) delete spec[k];
-      if ('type' in spec) spec.type = 'stdio';
-      Object.assign(spec, launcher(['--url', url]));
+      const { command, args } = launcher(['--url', url]);
+      edits.push(...setMembers(text, nodes.get(spec)!, { url: undefined, httpUrl: undefined, serverUrl: undefined, headers: undefined, ...('type' in spec && { type: '"stdio"' }), command: JSON.stringify(command), args: JSON.stringify(args) }));
     } else if (cmd.length) {
-      Object.assign(spec, launcher(['--', ...(platform === 'win32' && BATCH.test(cmd[0]!) ? ['cmd', '/c'] : []), ...cmd]));
+      const { command, args } = launcher(['--', ...(platform === 'win32' && BATCH.test(cmd[0]!) ? ['cmd', '/c'] : []), cmd[0]!]);
+      const node = nodes.get(spec)!;
+      const list = node.members!.findLast((m) => m.key === 'args')?.node;
+      edits.push(...setMembers(text, node, { command: JSON.stringify(command), ...(!list?.items && { args: JSON.stringify(args) }) }));
+      if (list?.items) edits.push(prepend(text, list, args));
     } else {
       skipped.push({ name, reason: 'has neither a command nor a URL' });
       continue;
     }
     wrapped.push(name);
   }
-  return { text: formatLike(text, data), wrapped, skipped };
+  return { text: applyEdits(text, edits), wrapped, skipped };
 }
 
-/** Takes every server out from behind vantgate again. `file` tells which name the client uses for a server's URL. */
-export function unwrapConfig(text: string, file: string): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
-  const { data, hadComments } = parseConfig(text);
-  if (hadComments) throw new Error('the file has comments, which a rewrite would lose; change its servers by hand');
-  rewritable(text);
+/**
+ * Takes every server out from behind vantgate again. A server that is still as wrapConfig made it from one of the
+ * `old` files (the kept copies, newest first) gets its old text back; for others `file` tells which name the client
+ * uses for a server's URL.
+ */
+export function unwrapConfig(text: string, file: string, platform: NodeJS.Platform, old: string[] = []): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
+  const { data, nodes } = parseConfig(text);
+  const before: { name: string; was: string; wrapped: Json }[] = [];
+  for (const o of old) {
+    try {
+      const was = parseConfig(o);
+      const then = serversIn(parseConfig(wrapConfig(o, platform).text).data);
+      for (const [n, { name, spec }] of serversIn(was.data).entries()) before.push({ name, was: o.slice(was.nodes.get(spec)!.start, was.nodes.get(spec)!.end), wrapped: then[n]!.spec });
+    } catch {
+      // not readable: the server is put back from its command line
+    }
+  }
+  const edits: Edit[] = [];
   const wrapped: string[] = [];
   for (const { name, spec } of serversIn(data)) {
     const v = behindVantgate(spec);
     if (!v || (!v.url && !v.inner.length)) continue;
-    if (v.url) {
-      delete spec.command;
-      delete spec.args;
-      if ('type' in spec) spec.type = 'http';
-      spec[/[\\/]\.gemini[\\/]/.test(file) ? 'httpUrl' : /[\\/]windsurf[\\/]/.test(file) ? 'serverUrl' : 'url'] = v.url;
-    } else Object.assign(spec, { command: v.inner[0], args: v.inner.slice(1) });
+    const node = nodes.get(spec)!;
+    const known = before.find((b) => b.name === name && isDeepStrictEqual(b.wrapped, spec));
+    if (known) edits.push({ start: node.start, end: node.end, text: known.was });
+    else if (v.url) {
+      const key = /[\\/]\.gemini[\\/]/.test(file) ? 'httpUrl' : /[\\/]windsurf[\\/]/.test(file) ? 'serverUrl' : 'url';
+      edits.push(...setMembers(text, node, { command: undefined, args: undefined, ...('type' in spec && { type: '"http"' }), [key]: JSON.stringify(v.url) }));
+    } else {
+      // The server's own words are the last ones in args; the first of them is its command.
+      const args = node.members!.findLast((m) => m.key === 'args')!.node;
+      const rest = args.items!.slice(args.items!.length - v.inner.length + 1);
+      edits.push(...setMembers(text, node, { command: JSON.stringify(v.inner[0]) }));
+      edits.push(v.inner.length > 1 ? { start: args.items![0]!.start, end: rest[0]!.start, text: '' } : { start: args.start, end: args.end, text: '[]' });
+    }
     wrapped.push(name);
   }
-  return { text: formatLike(text, data), wrapped, skipped: [] };
+  return { text: applyEdits(text, edits), wrapped, skipped: [] };
 }

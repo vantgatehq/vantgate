@@ -2,11 +2,12 @@
 // with a policy that starts in learning mode, so nothing the user relies on stops working on the first day.
 // `--undo` takes vantgate out again. Without --write it only says what it would do.
 
-import { copyFileSync, constants, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { chmodSync, chownSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, type Stats, writeFileSync } from 'node:fs';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { isMap, parseDocument } from 'yaml';
 import { behindVantgate, isToml, parseConfig, serversIn, unwrapConfig, userFiles, wrapConfig } from './configs.ts';
 import { setLearning } from './learn.ts';
+import { withFolderLock } from './lock.ts';
 import { parsePolicy } from './policy.ts';
 import { locationProblems, makeStateDir, type Setup } from './setup.ts';
 import { parseToml } from './toml.ts';
@@ -48,17 +49,83 @@ export function networkEnv(env: NodeJS.ProcessEnv): { pass: string[]; held: stri
   return { pass: set.filter((n) => !held.includes(n)), held };
 }
 
-/** Writes through a symbolic link, keeps the file's mode, and never leaves half a file behind. */
-function replaceFile(file: string, text: string, mode?: number) {
-  const target = existsSync(file) ? realpathSync(file) : file;
-  const tmp = `${target}.${process.pid}.tmp`;
-  writeFileSync(tmp, text, { mode: mode ?? statSync(target).mode });
-  renameSync(tmp, target);
+/** The text of a file, or an error when writing it back would change bytes (UTF-16, or an old code page). */
+export function readText(file: string): string {
+  const raw = readFileSync(file);
+  const text = raw.toString('utf8');
+  if (!Buffer.from(text).equals(raw)) throw new Error('it is not UTF-8 text; save it as UTF-8 in your editor first');
+  return text;
+}
+
+/** Writes a file as a whole: whoever is stopped in between leaves the old one or the new one. */
+function put(file: string, text: string, mode: number, like?: Stats, last = () => {}, tmp = `${file}.vantgate-tmp`) {
+  rmSync(tmp, { force: true }); // from a run that was stopped
+  try {
+    const fd = openSync(tmp, 'wx', 0o600);
+    try {
+      writeFileSync(fd, text);
+      fsyncSync(fd); // or a power cut could leave the new name with nothing in it
+    } finally {
+      closeSync(fd);
+    }
+    chmodSync(tmp, mode & 0o777);
+    // Run with sudo, the file still has to belong to its user.
+    if (like && process.getuid && (like.uid !== process.getuid() || like.gid !== process.getgid!())) chownSync(tmp, like.uid, like.gid);
+    for (let left = 10; ; left--) {
+      last();
+      try {
+        renameSync(tmp, file);
+        return;
+      } catch (e) {
+        // Windows, while another program reads the file.
+        if (process.platform !== 'win32' || !left) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      }
+    }
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+/**
+ * Replaces a client's config, through a symbolic link too, and returns the name of the copy of the old one.
+ * Throws, with the file as it was, when it is read-only or no longer holds `before`.
+ */
+export function replaceConfig(file: string, before: string, after: string, suffix: string): string {
+  const target = realpathSync(file);
+  // Beside the link, not beside what it points to: that is where Claude Code makes it.
+  return withFolderLock(file, () => {
+    const st = statSync(target);
+    if (!(st.mode & 0o200)) throw new Error('it is read-only');
+    const check = () => {
+      if (readText(target) !== before) throw new Error('it changed while it was being read; close the client and run this again');
+    };
+    check();
+    let backup = `${file}.before-vantgate${suffix}`;
+    if (existsSync(backup) && readFileSync(backup, 'utf8') !== before) backup += `-${Date.now()}`;
+    if (!existsSync(backup)) put(backup, before, st.mode, st, undefined, `${file}.vantgate-tmp`);
+    // shortcut: a client that takes no lock and writes in the moment between this check and the rename loses that write.
+    put(target, after, st.mode, st, check);
+    return backup;
+  });
+}
+
+/** The copies kept of a config before servers were put behind vantgate, newest first. */
+function keptCopies(file: string): string[] {
+  const base = `${basename(file)}.before-vantgate`;
+  return readdirSync(dirname(file))
+    .filter((n) => n.startsWith(base) && !n.startsWith(`${base}-undo`))
+    .map((n) => join(dirname(file), n))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
+    .map((f) => readFileSync(f, 'utf8'));
 }
 
 export interface OnboardResult {
   lines: string[];
   changed: boolean;
+  /** Configs that should have been changed and were not. */
+  failed: number;
   /** For the audit log. */
   event?: Record<string, unknown>;
 }
@@ -75,8 +142,8 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
   let servers = 0;
   for (const file of userFiles(home, platform, env)) {
     if (!existsSync(file)) continue;
-    const before = readFileSync(file, 'utf8');
     if (isToml(file)) {
+      const before = readFileSync(file, 'utf8');
       // Codex and Grok: said, not changed, because rewriting TOML would lose the user's comments.
       let found: string[] | undefined;
       try {
@@ -91,9 +158,10 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
     }
     lines.push(file);
     try {
+      const before = readText(file);
       // A server that may read the state folder could switch vantgate off, so vantgate would refuse to start in front of it.
       const reason = (inner: string[]) => (locationProblems({ ...s, penv: { ...s.penv, cwd: home }, commandArgs: inner.slice(1) }).length ? `is given a folder that holds vantgate's own settings (${s.dir}); give it a narrower folder first` : undefined);
-      const r = undo ? unwrapConfig(before, file) : wrapConfig(before, platform, reason);
+      const r = undo ? unwrapConfig(before, file, platform, keptCopies(file)) : wrapConfig(before, platform, reason);
       for (const n of r.wrapped) lines.push(`  ${n}: ${write ? '' : 'would '}${undo ? (write ? 'taken out of vantgate' : 'be taken out of vantgate') : write ? 'put behind vantgate' : 'be put behind vantgate'}`);
       for (const k of r.skipped) lines.push(`  ${k.name}: left as it is, ${k.reason}`);
       if (!r.wrapped.length && !r.skipped.length) lines.push(undo ? '  nothing behind vantgate' : '  nothing to do');
@@ -111,7 +179,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       servers++; // unread, so do not say there are none
     }
   }
-  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, Cline, Codex and Grok)'], changed: false };
+  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, Cline, Codex and Grok)'], changed: false, failed: 0 };
 
   // The policy goes first: a client that starts vantgate without one gets no server at all.
   let policy: string | undefined;
@@ -131,23 +199,20 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
   }
   if (!write) {
     lines.push(jobs.length || policy !== undefined ? `Nothing was changed. ${missing ? 'Install it first (npm install -g vantgate), close' : 'Close'} your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : servers || undo ? 'Nothing to change.' : 'These files have no MCP servers yet. Add one in your client (for Claude Code: claude mcp add <name> -- <server command>), then run vantgate setup again.');
-    return { lines, changed: false };
+    return { lines, changed: false, failed: 0 };
   }
   makeStateDir(s.dir);
-  if (policy !== undefined) replaceFile(s.policyFile, policy, 0o600);
+  if (policy !== undefined) put(existsSync(s.policyFile) ? realpathSync(s.policyFile) : s.policyFile, policy, 0o600);
+  let done = 0;
   for (const { file, before, after } of jobs) {
-    // Clients rewrite these files themselves (Claude Code does so all the time).
-    if (readFileSync(file, 'utf8') !== before) {
-      lines.push(`${file} changed while it was being read; close the client and run this again`);
-      continue;
+    try {
+      lines.push(`old file kept: ${replaceConfig(file, before, after, undo ? '-undo' : '')}`);
+      done++;
+    } catch (e) {
+      lines.push(`NOT changed: ${file}: ${(e as Error).message}`);
     }
-    let backup = `${file}.before-vantgate${undo ? '-undo' : ''}`;
-    if (existsSync(backup)) backup += `-${Date.now()}`;
-    copyFileSync(file, backup, constants.COPYFILE_EXCL);
-    replaceFile(file, after);
-    lines.push(`old file kept: ${backup}`);
   }
-  if (jobs.length) {
+  if (done) {
     lines.push('Restart your MCP clients.');
     if (!undo) {
       for (const url of new Set(logins)) lines.push(`If ${new URL(url).host} needs a login: vantgate login --url ${new URL(url).search ? '<its address>' : url}`); // a query may hold a key
@@ -155,5 +220,5 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       lines.push(`After a few days of normal use: vantgate learn, then vantgate learn --write. To go back: vantgate setup --undo --write`);
     }
   }
-  return { lines, changed: jobs.length > 0 || policy !== undefined, event: { event: 'policy-change', via: 'setup', undo: undo || undefined, files: jobs.length, env: [...envNames].sort() } };
+  return { lines, changed: done > 0 || policy !== undefined, failed: jobs.length - done, event: { event: 'policy-change', via: 'setup', undo: undo || undefined, files: done, env: [...envNames].sort() } };
 }

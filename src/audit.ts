@@ -27,9 +27,11 @@ function withLock<T>(lock: string, fn: () => T): T {
   for (const start = performance.now(); !take(lock); pause(5)) {
     const now = performance.now();
     if (now - start > 2 * STALE_LOCK_MS) throw new Error('the audit log is held by another program');
-    const made = statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    const st = statSync(lock, { throwIfNoEntry: false });
+    const made = st?.mtimeMs ?? 0;
     if (made !== seen) [seen, since] = [made, now];
-    clear(lock, STALE_LOCK_MS, now - since > STALE_LOCK_MS);
+    // Without a name it was cut off while it was made, or a version before 0.1.13 holds it, for milliseconds.
+    clear(lock, STALE_LOCK_MS, now - since > (st?.size === 0 ? 2000 : STALE_LOCK_MS));
   }
   try {
     return fn();

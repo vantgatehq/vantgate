@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { constants, copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -212,6 +212,7 @@ if (sub === 'init') {
     const r = onboard(setup, { write: Boolean(args.values.write), undo: Boolean(args.values.undo), days });
     if (r.changed) openAudit(setup.auditFile)(r.event!);
     process.stdout.write(r.lines.join('\n') + '\n');
+    if (r.failed) process.exitCode = 1;
   } catch (e) {
     console.error(`vantgate: ${(e as Error).message}`);
     process.exitCode = 1;
@@ -367,9 +368,12 @@ if (sub === 'init') {
   const file = args.positionals[0];
   if (!file) fail('wrap needs the config file to change, such as .mcp.json');
   if (isToml(file)) fail('vantgate does not change TOML files; see "Codex and Grok" in USAGE.md to put a server behind it by hand');
+  const { readText, replaceConfig } = await import('./onboard.ts');
+  let before: string;
   let result: ReturnType<typeof wrapConfig>;
   try {
-    result = wrapConfig(readFileSync(file, 'utf8'), process.platform);
+    before = readText(file);
+    result = wrapConfig(before, process.platform);
   } catch (e) {
     fail(`${file}: ${(e as Error).message}`);
   }
@@ -379,14 +383,12 @@ if (sub === 'init') {
     process.stdout.write(result.text);
     process.stderr.write(`would wrap: ${result.wrapped.join(', ')}. Nothing was changed; add --write to save it (the old file is kept as a backup).\n`);
   } else {
-    let backup = `${file}.before-vantgate`;
+    let backup: string;
     try {
-      copyFileSync(file, backup, constants.COPYFILE_EXCL);
-    } catch {
-      backup = `${file}.before-vantgate-${Date.now()}`;
-      copyFileSync(file, backup, constants.COPYFILE_EXCL);
+      backup = replaceConfig(file, before, result.text, '');
+    } catch (e) {
+      fail(`${file} was not changed: ${(e as Error).message}`);
     }
-    writeFileSync(file, result.text);
     process.stderr.write(`wrapped: ${result.wrapped.join(', ')}. The old file is in ${backup}.\nNext: create a policy with "vantgate init" if you have none, and check each server with "vantgate doctor -- <its command>".\n`);
   }
 } else if (sub === 'pack') {
