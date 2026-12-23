@@ -16,17 +16,21 @@ test('hook: Claude Code Bash calls that install made-up or new packages', async 
   assert.doesNotMatch(deny.hookSpecificOutput.permissionDecisionReason, /requests/);
   assert.equal(((await run('npm i brand-new-thing')) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'ask');
   assert.equal(((await run('npm i @acme/private')) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'ask');
+  const codex = (await bashHook({ turn_id: 't', tool_name: 'Bash', tool_input: { command: 'npm i @acme/private' } }, registry)) as { hookSpecificOutput: { permissionDecision: string } };
+  assert.equal(codex.hookSpecificOutput.permissionDecision, 'deny', 'Codex takes "ask" for a yes');
   assert.equal(await run('npm install express && npm test'), undefined);
   assert.equal(await run('ls -la'), undefined);
   // The plugin's own skills run vantgate; a registry that calls it brand new does not make the hook ask about itself.
   const young = (async () => Response.json({ time: { created: new Date().toISOString() } })) as typeof fetch;
   assert.equal(await bashHook({ tool_name: 'Bash', tool_input: { command: 'npx -y vantgate@0.1.12 doctor && npm install -g vantgate@0.1.12' } }, young), undefined);
   assert.equal(((await bashHook({ tool_name: 'Bash', tool_input: { command: 'npm i vantgate vantgate-pro' } }, young)) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason.includes('vantgate-pro (npm)'), true);
+  assert.ok(await run('cd app; pip install huggingface-cli', 'PowerShell'), 'the shell of Claude Code on Windows');
   assert.equal(await run('pip install huggingface-cli', 'Write'), undefined);
   assert.equal(await bashHook(null), undefined);
 });
 
-test('hook: the plugin runs the same version as the package', () => {
+test('hook: the plugin runs the same version as the package, for both shells', () => {
+  assert.match(readFileSync(join(root, 'plugins/vantgate/hooks/hooks.json'), 'utf8'), /"matcher": "Bash\|PowerShell"/);
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   const plugin = JSON.parse(readFileSync(join(root, 'plugins/vantgate/.claude-plugin/plugin.json'), 'utf8'));
   const hooks = JSON.parse(readFileSync(join(root, 'plugins/vantgate/hooks/hooks.json'), 'utf8'));

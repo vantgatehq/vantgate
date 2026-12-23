@@ -10,7 +10,7 @@ import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { loaderSigns, localCode } from './localcode.ts';
-import { audit, clientServers, fetchedCode, unpinnedPackage, wrapConfig } from './configs.ts';
+import { audit, clientServers, fetchedCode, isToml, unpinnedPackage, wrapConfig } from './configs.ts';
 import { startClassifier } from './classifier.ts';
 import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
@@ -55,7 +55,7 @@ experimental (these may change before 1.0):
   vantgate bugs [--dir <state dir>]
   vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
   vantgate bugs send [--dir <state dir>]
-  vantgate hook   (a Claude Code PreToolUse hook for its Bash tool: refuses installs of package names that do not exist)
+  vantgate hook   (a PreToolUse hook for the shell of Claude Code and Codex: refuses installs of package names that do not exist)
   vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown)
   vantgate report [--days <n>] [--lang ko] [--dir <state dir>]   (the audit log as evidence in Markdown, by OWASP Agentic Top 10 risk; 30 days unless given; --lang ko writes it in Korean)
   vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
@@ -364,6 +364,7 @@ if (sub === 'init') {
 } else if (sub === 'wrap') {
   const file = args.positionals[0];
   if (!file) fail('wrap needs the config file to change, such as .mcp.json');
+  if (isToml(file)) fail('vantgate does not change TOML files; see "Codex and Grok" in USAGE.md to put a server behind it by hand');
   let result: ReturnType<typeof wrapConfig>;
   try {
     result = wrapConfig(readFileSync(file, 'utf8'), process.platform);

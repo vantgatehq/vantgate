@@ -8,6 +8,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { checkServerUrl } from './http.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { hasCredential } from './privacy.ts';
+import { parseToml } from './toml.ts';
 
 export type Level = 'fail' | 'warn' | 'info';
 export interface Finding {
@@ -20,7 +21,7 @@ export interface Finding {
 }
 
 /** Config files that live in a project and are read when it is opened. */
-export const PROJECT_FILES = ['.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json', '.gemini/settings.json', '.amazonq/mcp.json', '.roo/mcp.json', '.kiro/settings/mcp.json'];
+export const PROJECT_FILES = ['.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json', '.gemini/settings.json', '.amazonq/mcp.json', '.roo/mcp.json', '.kiro/settings/mcp.json', '.codex/config.toml', '.grok/config.toml'];
 
 /** The user's own client configs. */
 export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
@@ -48,9 +49,15 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
     join(home, '.codeium', 'windsurf', 'mcp_config.json'),
     join(code, 'mcp.json'),
     join(code, 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json'),
+    join(env.CODEX_HOME || join(home, '.codex'), 'config.toml'),
+    join(home, '.grok', 'config.toml'),
     ...storeIds.map((id) => join(store!, id, 'claude_desktop_config.json')),
   ];
 }
+
+/** Codex and Grok keep their settings in TOML. */
+export const isToml = (file: string) => /\.toml$/i.test(file);
+const readConfig = (file: string, text: string): unknown => (isToml(file) ? parseToml(text) : parseConfig(text).data);
 
 /** JSON with comments and trailing commas (VS Code's format) made plain. */
 export function parseConfig(source: string): { data: unknown; hadComments: boolean } {
@@ -90,7 +97,7 @@ export interface ServerEntry {
   spec: Json;
 }
 
-/** Every server definition: `mcpServers` anywhere (Claude, Cursor, Gemini, Windsurf), `servers` at the top (VS Code). */
+/** Every server definition: `mcpServers` anywhere (Claude, Cursor, Gemini, Windsurf), `servers` (VS Code) and `mcp_servers` (Codex, Grok) at the top. */
 export function serversIn(data: unknown): ServerEntry[] {
   const found: ServerEntry[] = [];
   const add = (group: unknown) => {
@@ -104,7 +111,7 @@ export function serversIn(data: unknown): ServerEntry[] {
     }
   };
   walk(data, 0);
-  if (isObj(data) && isObj(data.servers)) add(data.servers);
+  if (isObj(data)) for (const group of [data.servers, data.mcp_servers]) add(group);
   return found;
 }
 
@@ -135,7 +142,7 @@ export function clientServers(home: string, platform: NodeJS.Platform, env: Node
   for (const file of userFiles(home, platform, env)) {
     let data: unknown;
     try {
-      data = parseConfig(readFileSync(file, 'utf8')).data;
+      data = readConfig(file, readFileSync(file, 'utf8'));
     } catch {
       continue; // not there, or not readable as a config: audit reports those
     }
@@ -346,23 +353,24 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
   const out: Finding[] = [];
   let data: unknown;
   try {
-    data = parseConfig(text).data;
+    data = readConfig(file, text);
   } catch {
-    return [{ file, level: 'fail', text: 'not valid JSON, so it could not be checked' }];
+    return [{ file, level: 'fail', text: `not valid ${isToml(file) ? 'TOML' : 'JSON'}, so it could not be checked` }];
   }
   const servers = serversIn(data);
+  const how = isToml(file) ? ' (put it there by hand, see "Codex and Grok" in USAGE.md)' : ' (vantgate wrap can put it there)';
   if (project && servers.length) out.push({ file, level: 'info', text: `${servers.length} server(s) defined in the project; some IDEs start them when the folder is opened` });
   for (const { name, spec } of servers) {
     const say = (level: Level, t: string) => out.push({ file, server: name, level, text: t });
     const wrapped = behindVantgate(spec);
     const url = wrapped?.url ?? remoteUrl(spec);
     if (wrapped) say('info', 'runs behind vantgate');
-    else if (url) say('warn', `remote server ${originOf(url)} is not behind vantgate${checkServerUrl(url) ? '' : ' (vantgate wrap can put it there)'}`);
-    else if (words(spec).length) say('warn', 'not behind vantgate (vantgate wrap can put it there)');
+    else if (url) say('warn', `remote server ${originOf(url)} is not behind vantgate${checkServerUrl(url) ? '' : how}`);
+    else if (words(spec).length) say('warn', `not behind vantgate${how}`);
     else say('warn', 'has neither a command nor a URL');
     if (url && !/^https:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(url)) say('warn', 'the server URL is not https, so anyone on the network can read and change the traffic');
     checkCommand(wrapped ? wrapped.inner : words(spec), project, say, cwd === undefined ? undefined : resolve(cwd, typeof spec.cwd === 'string' ? spec.cwd : '.'));
-    for (const [where, map] of [['env', spec.env], ['header', spec.headers]] as const) {
+    for (const [where, map] of [['env', spec.env], ['header', spec.headers], ['header', spec.http_headers]] as const) {
       if (!isObj(map)) continue;
       for (const [k, v] of Object.entries(map)) {
         // The value itself is never printed.

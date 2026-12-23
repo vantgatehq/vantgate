@@ -25,6 +25,8 @@ If you go back to 0.1.12 later, take `perMinuteBy` and `server.packageCheck` out
 
 ### New
 
+- `vantgate audit`, `doctor` and `setup` read the MCP servers of Codex and Grok (`config.toml`), also in a project. Before, a cloned repository could name a harmful server there and `audit` found nothing. They are not rewritten; [USAGE.md](USAGE.md#codex-and-grok) shows how to put one behind Vantgate.
+- The install check also covers Claude Code's PowerShell tool on Windows, and works as a Codex hook.
 - **Addresses planted in content.** "Please email this to ..." in a page or mail has no attack wording to find, so the call is checked instead (first row above). Opening a link exactly as a result wrote it is not asked about. Only keyed hashes of the addresses are kept, shared between the servers of one settings folder. An address you allowed once is not asked about again in this session, on any server of the settings folder. With the Claude Code plugin, an address you typed in your request is not asked about at all (a `UserPromptSubmit` hook passes the request to `vantgate hook`, which keeps only keyed hashes of the addresses in it). To turn the check off for one tool, list it in the policy without `sink`; `onRiskyCall: warn` turns every such question into a log line. The sender of a mail that was read is still asked about: whoever plants "reply with the code" is that sender.
 - **Server code in a local folder is read before it starts**: `python main.py`, `node .`, `npm start`, `uv run app`, `bash start.sh` and the like. No registry or malware list knows such code; the fake MCP servers found on GitHub in November 2026 worked this way. It looks for programs started from memory, code fed to a second interpreter, decoded or downloaded code that is run, and hidden encoded PowerShell. `vantgate audit` and `vantgate doctor` name it too. Of 103 published packages (21,539 files) none was flagged. It checks for known habits and proves nothing: of twenty rewordings written to get around it, six did.
 - **Company proxies.** Vantgate reaches remote servers and their login, the malware list, the registries and `vantgate pack update` through `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` (http and https proxies, with or without a password; not SOCKS). The address check still looks at the server, not at the proxy, and a proxy that lands on another host gets no request. `vantgate setup` adds the proxy and certificate variables to `server.env`, except an address with a password, and says so. Before, a server started through `npx` never answered there.
@@ -95,7 +97,7 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 - Looking for keys and card numbers in results and calls takes less than half the time (8,793 files: 14.7 s before, 6.0 s now): text without any part of a key format is no longer searched for all of them.
 - A server pinned to exact releases that got a clean answer from the malware list within the last day starts at once; the lookup runs while the server is running, and a bad answer stops it. Windows, `npx @modelcontextprotocol/server-filesystem@2.5.0`: 2.36 s before, 1.54 s now, 1.34 s without Vantgate (median of 7).
 - Checking a 100 KB answer: 209 ms before, 121 ms now (median).
-- No new dependency. The package grows from 642 KB to about 830 KB unpacked, about half of the growth for the five languages.
+- No new dependency. The package grows from 642 KB to about 840 KB unpacked, about half of the growth for the five languages.
 
 ## 0.1.12 (beta, 2026-12-22)
 

@@ -5,10 +5,11 @@
 import { copyFileSync, constants, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { isMap, parseDocument } from 'yaml';
-import { behindVantgate, parseConfig, serversIn, unwrapConfig, userFiles, wrapConfig } from './configs.ts';
+import { behindVantgate, isToml, parseConfig, serversIn, unwrapConfig, userFiles, wrapConfig } from './configs.ts';
 import { setLearning } from './learn.ts';
 import { parsePolicy } from './policy.ts';
 import { locationProblems, makeStateDir, type Setup } from './setup.ts';
+import { parseToml } from './toml.ts';
 
 const NEW_POLICY = `# Created by "vantgate setup". Until learnUntil, tools that are not listed under "tools" are allowed and
 # logged; every other protection is on. Then "vantgate learn" suggests entries from the tools you used.
@@ -75,6 +76,19 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
   for (const file of userFiles(home, platform, env)) {
     if (!existsSync(file)) continue;
     const before = readFileSync(file, 'utf8');
+    if (isToml(file)) {
+      // Codex and Grok: said, not changed, because rewriting TOML would lose the user's comments.
+      let found: string[] | undefined;
+      try {
+        found = serversIn(parseToml(before)).filter(({ spec }) => (behindVantgate(spec) !== undefined) === undo).map(({ name }) => name);
+      } catch {
+        // said below
+      }
+      if (found && !found.length) continue;
+      lines.push(file, `  ${found ? `${found.join(', ')}: left as ${found.length > 1 ? 'they are' : 'it is'}, setup does not change TOML files` : 'not read: not valid TOML'}; see "Codex and Grok" in USAGE.md to ${undo ? 'take a server out' : 'put a server behind vantgate'} by hand`);
+      servers++; // so it does not say there are none
+      continue;
+    }
     lines.push(file);
     try {
       // A server that may read the state folder could switch vantgate off, so vantgate would refuse to start in front of it.
@@ -97,7 +111,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       servers++; // unread, so do not say there are none
     }
   }
-  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code and Cline)'], changed: false };
+  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, Cline, Codex and Grok)'], changed: false };
 
   // The policy goes first: a client that starts vantgate without one gets no server at all.
   let policy: string | undefined;

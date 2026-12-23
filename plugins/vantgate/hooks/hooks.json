@@ -7,7 +7,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [{ "type": "command", "command": "npx -y vantgate@0.1.12 hook", "timeout": 60 }]
       }
     ]

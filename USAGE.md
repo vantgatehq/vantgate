@@ -166,9 +166,21 @@ This is for one file, such as a project's; `vantgate setup` does your own client
 
 Files with comments (VS Code allows them) are refused, because a rewrite would lose the comments. A remote server that sends its own headers is left as it is: move its token to `secrets.env` and `server.bearer` first.
 
+### Codex and Grok
+
+Codex and the `grok` terminal app keep their servers in a TOML file (`~/.codex/config.toml`, `~/.grok/config.toml`, and `.codex/` or `.grok/` in a project). `setup`, `doctor` and `audit` read it and name the servers that are not behind Vantgate, but do not change it. Put `vantgate` in front by hand:
+
+```toml
+[mcp_servers.files]
+command = "vantgate"                                 # on Windows: command = "cmd", args = ["/c", "vantgate", "--", ...]
+args = ["--", "npx", "-y", "some-server@1.2.3"]      # a remote server: args = ["--url", "https://example.com/mcp"]
+```
+
+Variables under `env` also have to be named in `server.env` of the policy. `codex exec` cannot ask you anything, so calls that need your yes are refused there. The Grok Build desktop app (Cursor's new name) still uses `~/.cursor/mcp.json`, which `setup` does change.
+
 ## Claude Code's own Bash tool
 
-Claude Code's Bash tool does not go through an MCP server, so the proxy never sees it. The Claude Code plugin adds a hook that checks its install commands the same way: a package name the registry does not know is refused, a very new or scoped one is asked about. It runs `npx -y vantgate@<version> hook` before each Bash call that the AI makes (from 0.1.9):
+Claude Code's Bash tool (PowerShell on Windows) does not go through an MCP server, so the proxy never sees it. The Claude Code plugin adds a hook that checks its install commands the same way: a package name the registry does not know is refused, a very new or scoped one is asked about. It runs `npx -y vantgate@<version> hook` before each Bash call that the AI makes (from 0.1.9):
 
 ```
 /plugin install vantgate --marketplace vantgatehq/vantgate
@@ -180,6 +192,19 @@ After the next release the same plugin also sets Vantgate up from inside Claude 
 - `/vantgate:doctor` runs `vantgate doctor` and `vantgate activity` and sums them up.
 
 Restart Claude Code after setup. MCP servers that come with another plugin are not in your config files, so setup does not reach them. The hook does not ask about `vantgate` itself.
+
+Codex runs the same hook. It cannot ask there, so it refuses what it would ask about. Add this to `~/.codex/config.toml`, then trust it when Codex asks:
+
+```toml
+[[hooks.PreToolUse]]
+matcher = "Bash"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "vantgate hook"
+timeout = 60
+```
+
+Skills and events that MCP servers offer (Claude Code 2.1.331 and later) do not pass Vantgate: the server's tools work, its skills do not show up.
 
 ## Claude Desktop extension
 
