@@ -34,7 +34,7 @@ test('a state folder that other accounts can open is closed before it is used', 
     assert.doesNotMatch(run('doctor', '--dir', dir).out, /chmod 700/);
     run('resume', '--dir', dir);
   }
-  assert.equal(mode(join(dir, 'audit.jsonl')) & 0o077, 0);
+  for (const f of ['audit.jsonl', 'audit.jsonl.head']) assert.equal(mode(join(dir, f)) & 0o077, 0, f);
 });
 
 test('a home folder used as the state folder stays readable, and nobody else can write in it', { skip }, () => {

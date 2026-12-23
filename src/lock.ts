@@ -18,7 +18,7 @@ export const isMine = (lock: string) => owner(lock) === me;
 /** Takes the lock, or returns false when another program has it. */
 export function take(lock: string): boolean {
   try {
-    writeFileSync(lock, me, { flag: 'wx' });
+    writeFileSync(lock, me, { flag: 'wx', mode: 0o600 });
     return true;
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code!;

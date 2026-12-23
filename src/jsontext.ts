@@ -53,8 +53,18 @@ export function parseText(text: string): JsonNode {
     }
     i++;
   };
+  let depth = 0;
   const value = (): JsonNode => {
     const start = i;
+    // No config is this deep, and how deep the stack goes differs between computers.
+    if (++depth > 200) throw bad();
+    try {
+      return inner(start);
+    } finally {
+      depth--;
+    }
+  };
+  const inner = (start: number): JsonNode => {
     if (text[i] === '{') {
       const members: Member[] = [];
       const out = {};
@@ -86,7 +96,7 @@ export function parseText(text: string): JsonNode {
     if (i !== text.length) throw bad();
     return node;
   } catch {
-    throw bad(); // also a number JSON.parse refuses, and nesting too deep for the stack
+    throw bad(); // also a number JSON.parse refuses
   }
 }
 

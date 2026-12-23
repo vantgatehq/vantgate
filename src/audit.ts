@@ -89,11 +89,11 @@ function readHead(file: string): Head | undefined {
 function writeHead(file: string, h: Head) {
   const text = JSON.stringify(h) + '\n';
   const tmp = `${file}.head.tmp`;
-  writeFileSync(tmp, text);
+  writeFileSync(tmp, text, { mode: 0o600 });
   try {
     renameSync(tmp, `${file}.head`);
   } catch {
-    writeFileSync(`${file}.head`, text); // Windows, while something reads it
+    writeFileSync(`${file}.head`, text, { mode: 0o600 }); // Windows, while something reads it
   }
 }
 
@@ -185,7 +185,7 @@ export function openAudit(file: string, maxBytes = MAX_BYTES): (entry: Record<st
       // A program that slept for long (a closed laptop) may have lost the lock, and another has written since.
       if (!isMine(lock)) throw new Error('the audit log was written by another program meanwhile');
       try {
-        appendFileSync(file, text);
+        appendFileSync(file, text, { mode: 0o600 });
         writeHead(file, { lines: count, last: prev });
       } catch (e) {
         // A full disk takes a part of the line: all of it or nothing.

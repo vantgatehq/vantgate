@@ -5,6 +5,9 @@ import { applyEdits, parseText, setMembers } from '../src/jsontext.ts';
 
 test('config text: read like JSON.parse, plus comments and trailing commas', () => {
   for (const t of ['{}', '[]', ' {"a":[1,-0,1.5e3,"\\u00e9\\n",true,null,{"b":{}}],"a":2} ', '"x"', '{"__proto__":{"a":1},"2":0,"1":0}', '[[[[]]]]', '"\\ud800"']) assert.deepEqual(parseText(t).value, JSON.parse(t), t);
+  // The same on every computer, not where its stack happens to end.
+  assert.equal(parseText('['.repeat(200) + ']'.repeat(200)).start, 0);
+  assert.throws(() => parseText('['.repeat(201) + ']'.repeat(201)), /not valid JSON/);
   assert.deepEqual(parseText('\uFEFF// a\n{ /* b */ "x, }": "// no", "y": [1, /* ] */ 2,], }\n// end').value, { 'x, }': '// no', y: [1, 2] });
   for (const t of ['', '{', '{"a"}', '{"a":}', '[1 2]', '[,]', '{"a":1,,}', "{'a':1}", '{a:1}', '01', '1.', '"a\nb"', '"\\x"', '[1] x', '/* open', 'nul', '['.repeat(1e5)]) assert.throws(() => parseText(t), /^Error: not valid JSON$/, t.slice(0, 20));
   // Never slower than the file is long: a client's own file holds megabytes.
