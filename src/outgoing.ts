@@ -189,9 +189,21 @@ const LEFT_OUT = new RegExp(String.raw`(?<=\s)--(?:exclude(?:-dir)?|ignore-patte
 const FIND_NAME = new RegExp(String.raw`(?<=\s)-i?name\s+${NAME_VALUE}`, 'g');
 const TAKES_FURTHER = /(^|[\s;|&(])(xargs|while|for|parallel|sh|bash|zsh|rm|mv|chmod|chown)\s|\s-(exec|execdir|ok|okdir|delete|fprint\w*|fls)\b|\$\(|\x60|[<>]/;
 function onlyNamed(s: string): string {
-  const t = s.replace(GREP_PATTERN, '""').replace(LEFT_OUT, '');
-  return /(^|[\s;|&(])find\s/.test(t) && !READS.test(t) && !TAKES_FURTHER.test(t.replace(/\d?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) ? t.replace(FIND_NAME, '') : t;
+  const t = s.replace(LEFT_OUT, '');
+  // `grep "\.env" | xargs cat`: once the names go on to something that opens them, what was searched for is what gets opened.
+  if (TAKES_FURTHER.test(t.replace(NO_OUTPUT, ''))) return t;
+  const u = t.replace(GREP_PATTERN, '""');
+  return /(^|[\s;|&(])find\s/.test(u) && !READS.test(u) ? u.replace(FIND_NAME, '') : u;
 }
+const NO_OUTPUT = /\d?>{1,2}\s{0,5}(\/dev\/null|&\d)/g;
+// shortcut: a find that opens all it finds without choosing (find . -type f | xargs cat, -name "*") is not asked about, no more than `cat *` or `grep -r x .`:
+// 43 of 13,652 ordinary commands do it. The sandbox and `under` rules are for those.
+// find picking by the whole path, and a key folder searched through: find ~/.ssh -type f | xargs cat, grep -r "" ~/.aws, cd ~/.ssh && cat *.
+const FIND_PATH = new RegExp(String.raw`(?<=\s)-i?(?:path|wholename|regex)\s+${NAME_VALUE}`, 'g');
+const FOLDER = String.raw`[\\/\s"']\.(?:ssh|gnupg|aws)[\\/]?(?=[\s"';|&)]|$)`;
+const FOLDER_SEARCHED = new RegExp(String.raw`(?:^|[\s;|&(])(?:(?:e|f)?grep\s+(?:-\w*[rR]\w*|--(?:de)?recursive)\s|rg\s)[^\n;|&]{0,200}${FOLDER}`);
+const FOLDER_FOUND = new RegExp(String.raw`(?:^|[\s;|&(])find\s[^\n;|&]{0,200}${FOLDER}`);
+const FOLDER_ENTERED = new RegExp(String.raw`(?:^|[\s;|&(])(?:cd|pushd)\s[^\n;|&]{0,200}${FOLDER}[^\n]{0,300}\s(?:\.[\\/])?\*(?:\s|$)`);
 // `find -name "*.env" | xargs cat`: no word of it is a path to a key file, but find's own pattern picks the key files and the rest (xargs, -exec, -delete, a loop, $( )) opens them.
 // A pipe into head or grep only reads the names.
 // find lets a wildcard at the start stand for a leading dot. A name as common as config is left alone.
@@ -199,7 +211,16 @@ function onlyNamed(s: string): string {
 // Of .env.local, .env.test and the like only .env is kept (`.env*` picks them all), so that `*test*` and `*local*` stay ordinary.
 const FIND_KEYS = [...new Set(GLOB_KEYS.map((k) => k.at(-1)!).filter((n) => !/^config|^\.env\.|^private-keys/.test(n)))];
 function findsKeyFile(command: string): boolean {
-  if (!/(^|[\s;|&(])find\s/.test(command) || !TAKES_FURTHER.test(command.replace(/\d?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, ''))) return false;
+  if (FOLDER_SEARCHED.test(command) || (READS.test(command) && FOLDER_ENTERED.test(command))) return true;
+  if (!/(^|[\s;|&(])find\s/.test(command) || !TAKES_FURTHER.test(command.replace(NO_OUTPUT, ''))) return false;
+  if (FOLDER_FOUND.test(command)) return true;
+  for (const m of command.matchAll(FIND_PATH)) {
+    // Of a path pattern or a regular expression only the plain letters are read: ".*/\.ssh/id_.*" and "*/.ssh/id_*" both name .ssh/id_
+    const path = m[0].replace(/^-\w+\s+/, '').replace(/["'\\^$()]/g, '').replace(/\.\*|\.\+/g, '*');
+    if (/(^|[\/*])\.(ssh|gnupg|aws)([\/*]|$)/.test(path)) return true;
+    const p = part(path.split('/').at(-1)!, true);
+    if (p && FIND_KEYS.some((name) => p.re.test(name) && p.letters * 2 >= letters(name))) return true;
+  }
   for (const m of command.matchAll(FIND_NAME)) {
     const glob = m[0].replace(/^-i?name\s+/, '').replace(/["'\\]/g, '');
     const p = /[*?[]/.test(glob) ? part(glob, true) : undefined;
@@ -207,8 +228,8 @@ function findsKeyFile(command: string): boolean {
   }
   return false;
 }
-const namesKeyFileIn = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (findsKeyFile(s) || KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
-export const namesKeyFile = (s: string, command: boolean) => namesKeyFileIn(command ? onlyNamed(s) : s, command);
+const namesKeyFileIn = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
+export const namesKeyFile = (s: string, command: boolean) => (command && findsKeyFile(s.replace(LEFT_OUT, ''))) || namesKeyFileIn(command ? onlyNamed(s) : s, command);
 
 /** Whether a path, URL or command in the arguments names a key file. */
 export function namesKeyFiles(args: unknown): boolean {
