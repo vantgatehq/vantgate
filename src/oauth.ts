@@ -42,7 +42,7 @@ const scopeNames = (list: string[]) => [...new Set(list.filter((x) => /^[\x21\x2
 /** The scopes a WWW-Authenticate header names. */
 export const challengedScopes = (challenge: string) => scopeNames(/\bscope\s*=\s*"([^"]*)"/i.exec(challenge)?.[1]?.split(' ') ?? []);
 
-const isLocal = (u: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) || u.hostname.endsWith('.localhost');
+const isLocal = (u: URL) => ['localhost', '[::1]'].includes(u.hostname) || /^127\./.test(u.hostname) || u.hostname.endsWith('.localhost');
 
 /** An address the server or its login server gave us: https only, and never this machine unless the MCP server itself is local. */
 function remoteUrl(value: unknown, what: string, serverUrl: string): string {

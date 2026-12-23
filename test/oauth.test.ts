@@ -151,6 +151,7 @@ test('login: a remote server cannot point the login at this machine or a private
     return new Response('', { status: 401 });
   }) as typeof fetch;
   await assert.rejects(discover('https://mcp.example/mcp', at({ token_endpoint: 'https://localhost:8443/t' })), /this machine/);
+  for (const same of ['127.0.0.2', '127.1', '2130706434']) await assert.rejects(discover('https://mcp.example/mcp', at({ token_endpoint: `https://${same}:8443/t` })), /this machine/, same);
   await assert.rejects(discover('https://mcp.example/mcp', at({}, 'http://127.0.0.1:9000')), /https/);
   assert.equal((await discover('https://mcp.example/mcp', at({}))).issuer, 'https://auth.example');
   // An address written as an IP never goes through DNS, so the connection itself must check it.
