@@ -6,7 +6,8 @@ import { brotliCompressSync } from 'node:zlib';
 import { lookUp } from '../src/invented.ts';
 
 const get = async (url) => {
-  const r = await fetch(url, { headers: { 'user-agent': 'vantgate' } });
+  let r;
+  for (let wait = 5; (r = await fetch(url, { headers: { 'user-agent': 'vantgate' } })).status === 429 && wait < 100; wait *= 2) await new Promise((next) => setTimeout(next, wait * 1000));
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.text();
 };
@@ -33,7 +34,7 @@ async function mostNamed(next, depsOf, steps = 2) {
 }
 const NPM = 'https://registry.npmjs.org/';
 const popular = new Set(); // where the count starts: what npm's own search says is popular
-await each(4, 'react vue angular svelte node typescript babel webpack vite rollup eslint prettier test jest cli http server css util types aws graphql database markdown date stream parser'.split(' '), async (word) => {
+await each(1, 'react vue angular svelte node typescript babel webpack vite rollup eslint prettier test jest cli http server css util types aws graphql database markdown date stream parser'.split(' '), async (word) => {
   for (const o of JSON.parse(await get(`${NPM}-/v1/search?text=${word}&size=250&popularity=1.0&quality=0.0&maintenance=0.0`)).objects) popular.add(o.package.name);
 });
 const npmDeps = async (name) => {
@@ -51,10 +52,11 @@ const crateDeps = async (name) => (await crate(name)).at(-1).deps.filter((d) => 
 const crateFact = async (name) => (Date.now() - Date.parse((await crate(name))[0].pubtime) > 30 * 864e5 ? 'ok' : 'new');
 // A release whose licence was read on its Zenodo page; name the same one in presets/known-packages.md.
 const PYPI_LIST = '2026.10.1';
+// What a shorter list costs: 1,000 names of PyPI in place of 2,500 save 6 KB, and 68 public Python projects ask 55 times more when the registry is away.
 const lists = {
   npm: (await mostNamed(popular, npmDeps)).slice(0, 3000),
-  PyPI: JSON.parse(await get(`https://raw.githubusercontent.com/hugovk/top-pypi-packages/${PYPI_LIST}/top-pypi-packages.min.json`)).rows.slice(0, 3000).map((r) => r.project),
-  'crates.io': (await mostNamed(new Set(RUST), crateDeps, 5)).slice(0, 1000),
+  PyPI: JSON.parse(await get(`https://raw.githubusercontent.com/hugovk/top-pypi-packages/${PYPI_LIST}/top-pypi-packages.min.json`)).rows.slice(0, 2500).map((r) => r.project),
+  'crates.io': [...new Set([...RUST, ...(await mostNamed(new Set(RUST), crateDeps, 5))])].slice(0, 500),
 };
 for (const ecosystem of Object.keys(lists)) {
   const todo = lists[ecosystem];
@@ -66,7 +68,13 @@ for (const ecosystem of Object.keys(lists)) {
   });
   lists[ecosystem] = good;
 }
-const text = Object.entries(lists).map(([ecosystem, names]) => `${ecosystem} ${names.map((n) => n.toLowerCase()).sort().join(' ')}`).join('\n');
+// Sorted, each name without what it shares with the one before it; the character in front counts that, '0' for nothing (src/listed.ts reads it).
+const short = (names) => names.map((n) => n.toLowerCase()).sort().map((n, i, all) => {
+  let same = 0;
+  while (same < 60 && i && same < n.length && n[same] === all[i - 1][same]) same++;
+  return String.fromCharCode(48 + same) + n.slice(same);
+});
+const text = Object.entries(lists).map(([ecosystem, names]) => [ecosystem, ...short(names)].join('\n')).join('\n\n');
 const packed = brotliCompressSync(text);
 writeFileSync(new URL('../presets/known-packages.br', import.meta.url), packed);
 console.error(`${Object.values(lists).map((l) => l.length).join(' + ')} names, ${packed.length} bytes`);

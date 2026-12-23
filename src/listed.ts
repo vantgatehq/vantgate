@@ -268,9 +268,13 @@ function isPopular(key: string): boolean {
   if (!popular) {
     popular = new Set();
     try {
-      for (const line of brotliDecompressSync(readFileSync(join(import.meta.dirname, '..', 'presets', 'known-packages.br'))).toString().split('\n')) {
-        const [ecosystem, ...names] = line.split(' ');
-        for (const name of names) popular.add(keyOf({ ecosystem: ecosystem as Wanted['ecosystem'], name }));
+      for (const part of brotliDecompressSync(readFileSync(join(import.meta.dirname, '..', 'presets', 'known-packages.br'))).toString().split('\n\n')) {
+        const [ecosystem, ...lines] = part.split('\n');
+        let name = '';
+        for (const line of lines) {
+          name = name.slice(0, line.charCodeAt(0) - 48) + line.slice(1); // the first character says how much of the name before it stays
+          popular.add(keyOf({ ecosystem: ecosystem as Wanted['ecosystem'], name }));
+        }
       }
     } catch {
       // without the list more is asked
