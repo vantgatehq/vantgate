@@ -17,7 +17,11 @@ type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 type Id = string | number | bigint;
 /** `failed`: the answer came but could not be read or checked; tick() says so to the client. */
-type Pending = { method: string; tool?: string; at: number; failed?: true };
+type Pending = { method: string; tool?: string; at: number; failed?: string };
+const UNCHECKED = 'the message could not be checked';
+/** Thrown by `audit` when a line that lets something through cannot be written: without its record it does not go through. */
+export class NoRecordError extends Error {}
+const whyFailed = (e: unknown) => (e instanceof NoRecordError ? e.message : UNCHECKED);
 /** No real id is long, and the server's are kept until they are answered. */
 const isId = (v: unknown): v is Id => (typeof v === 'string' && v.length <= 1024) || (typeof v === 'number' && Number.isInteger(v)) || typeof v === 'bigint';
 
@@ -313,7 +317,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         if (!isId(id)) return drop(reason);
         if (from === 'client' && method !== undefined) unread = { toClient: error(id, -32600, `Invalid request: ${reason}`) };
         const asked = from === 'server' && method === undefined && fromClientPending.get(id);
-        if (asked) asked.failed = true;
+        if (asked) asked.failed = UNCHECKED;
         return drop(reason);
       }
     }
@@ -338,7 +342,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       out = fromClientChecked(line);
     } catch (e) {
       const { id, method } = Object(parseExact(line)) as Json;
-      if (isId(id) && typeof method === 'string' && !fromClientPending.has(id)) fromClientPending.set(id, { method, at: now(), failed: true });
+      if (isId(id) && typeof method === 'string' && !fromClientPending.has(id)) fromClientPending.set(id, { method, at: now(), failed: whyFailed(e) });
       throw e;
     }
     if (out.toServer === undefined) return out;
@@ -640,7 +644,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     } catch (e) {
       // The caller drops the message; the request it answered is not left without an answer.
       const waiting = answering as [Id, Pending] | undefined; // set inside the call, which the compiler does not see
-      if (waiting) fromClientPending.set(...waiting);
+      if (waiting) fromClientPending.set(waiting[0], { ...waiting[1], failed: whyFailed(e) });
       throw e;
     }
   }
@@ -690,7 +694,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       return {};
     }
     fromClientPending.delete(id as Id);
-    answering = [id as Id, { ...request, failed: true }];
+    answering = [id as Id, { ...request, failed: UNCHECKED }];
     // An answer that was on its way when the user stopped everything.
     if (!WHILE_STOPPED.has(request.method) && isStopped()) {
       audit({ event: 'stopped', method: request.method, tool: request.tool, decision: 'block' });
@@ -831,7 +835,11 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     const held = asking.get(id);
     if (!held) return {};
     asking.delete(id);
-    audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
+    try {
+      audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
+    } catch (e) {
+      return { toClient: blocked(held.rid, whyFailed(e)) };
+    }
     if (!yes) return { toClient: blocked(held.rid, shown.has(held.fp) ? NOT_THEIRS : NOT_APPROVED) };
     if (isStopped()) return { toClient: blocked(held.rid, STOPPED) };
     accepted.add(held.fp);
@@ -854,7 +862,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (!request.failed && (LONG_LIVED.has(request.method) || now() - request.at < limit)) continue;
       fromClientPending.delete(id);
       if (!request.failed) audit({ event: 'timeout', method: request.method, tool: request.tool });
-      const reason = request.failed ? 'the message could not be checked' : `no answer within ${policy.limits.callTimeoutSeconds} seconds`;
+      const reason = request.failed ?? `no answer within ${policy.limits.callTimeoutSeconds} seconds`;
       out.push({
         toClient: request.method === 'tools/call' ? blocked(id, reason) : error(id, -32001, `${request.failed ? 'Blocked' : 'Request timed out'}: ${reason}`),
         toServer: send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'timeout' } }),

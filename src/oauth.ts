@@ -4,13 +4,13 @@
 // was fetched from, and the token is stored for one server URL and one login server and sent nowhere else.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { hostname } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openInBrowser } from './approve.ts';
 import { readLimited } from './http.ts';
 import { forgetKey, isSealedText, type Keystore, keystoreWorks, seal, systemKeystore, unseal } from './keystore.ts';
+import { clear, release, take } from './lock.ts';
 import { OTHER_USER, sameUser } from './peer.ts';
 
 type Json = Record<string, unknown>;
@@ -340,41 +340,14 @@ function saveLogin(file: string, l: Login, store: Keystore, plainOk = false): bo
  */
 async function locked<T>(file: string, work: () => T | Promise<T>, waitMs = 90_000): Promise<T> {
   const lock = `${file}.lock`;
-  const mine = `${hostname()} ${process.pid}`;
-  const owner = () => {
-    try {
-      return readFileSync(lock, 'utf8');
-    } catch {
-      return '';
-    }
-  };
-  const left = (who: string) => {
-    if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 60_000) return true;
-    const [host, pid] = who.split(' ');
-    if (host !== hostname() || !Number(pid)) return false; // in a container that shares this folder its number means nothing here
-    try {
-      return process.kill(Number(pid), 0), false;
-    } catch (e) {
-      return (e as NodeJS.ErrnoException).code === 'ESRCH'; // stopped in the middle
-    }
-  };
-  for (const began = Date.now(); ; ) {
-    try {
-      writeFileSync(lock, mine, { flag: 'wx' });
-      break;
-    } catch (e) {
-      if (!['EEXIST', 'EPERM'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
-      const who = owner();
-      // shortcut: two programs that find the same dead lock in the same instant may both go on; use an OS lock if that is ever seen.
-      if (left(who) && owner() === who) rmSync(lock, { force: true });
-      else if (Date.now() - began > waitMs) throw new Error('another vantgate program is changing the stored login; try again');
-      else await sleep(200);
-    }
+  for (const began = performance.now(); !take(lock); await sleep(200)) {
+    clear(lock, 60_000);
+    if (performance.now() - began > waitMs) throw new Error('another vantgate program is changing the stored login; try again');
   }
   try {
     return await work();
   } finally {
-    if (owner() === mine) rmSync(lock, { force: true });
+    release(lock);
   }
 }
 

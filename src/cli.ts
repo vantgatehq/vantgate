@@ -20,7 +20,7 @@ import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
 import type { Approvals } from './approve.ts';
 import { warmUp } from './detect.ts';
-import { createGate, type Out } from './gate.ts';
+import { createGate, NoRecordError, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { netFetch } from './netproxy.ts';
 import { checkedStart, checkPackages } from './packages.ts';
@@ -327,8 +327,10 @@ if (sub === 'init') {
   process.stdout.write(
     check.ok
       ? `ok: ${setup.auditFile} has ${check.lines} lines and the hash chain is intact${check.missing ? ` (the ${check.missing} oldest file(s) were moved or deleted)` : ''}\n`
-      : `BROKEN: ${check.file ?? setup.auditFile} line ${check.brokenAt}: ${check.reason}\n`,
+      : `BROKEN: ${check.file ?? setup.auditFile}${check.brokenAt ? ` line ${check.brokenAt}` : ''}: ${check.reason}\n`,
   );
+  if (check.unfinished) process.stdout.write(`note: the last ${check.unfinished} bytes of the file are not part of the log: a line that was not written to its end\n`);
+  if (check.clockBack) process.stdout.write(`note: the clock of this computer was set back ${check.clockBack.times} time(s), first from ${check.clockBack.before} to ${check.clockBack.ts}; the order of the lines is right, their times may not be\n`);
   process.exitCode = check.ok ? 0 : 1;
 } else if (sub === 'audit') {
   const { toBadge, toSarif } = await import('./sarif.ts');
@@ -565,7 +567,18 @@ async function runProxy() {
     makeStateDir(setup.dir);
     const log = openAudit(setup.auditFile);
     // Several servers share one log: every entry says which one it is about.
-    audit = (entry) => log({ program: setup.program, ...entry });
+    let missed = 0;
+    audit = (entry) => {
+      try {
+        log({ program: setup.program, ...entry, ...(missed && { notRecorded: missed }) });
+        missed = 0;
+      } catch (e) {
+        const why = `the audit log cannot be written (${scrubMessage((e as Error).message)})`;
+        if (!missed++) console.error(`vantgate: ${why}; tool calls are refused until it can`);
+        // What is refused stays refused without its line, and is counted. Nothing else goes on unrecorded.
+        if (entry.decision !== 'block' && !['drop', 'timeout'].includes(entry.event as string) && entry.repeated === undefined) throw new NoRecordError(why);
+      }
+    };
     const own = [setup.dir, setup.policyFile];
     // Untrusted content read through one server also blocks the sink tools of the other servers
     // vantgate guards with the same state folder.
@@ -791,7 +804,7 @@ async function runProxy() {
       write(out);
     } catch (e) {
       audit({ event: 'drop', from, reason: `internal error: ${scrubMessage((e as Error).message)}` });
-      recordBug(e, `gate.from${from === 'client' ? 'Client' : 'Server'}`);
+      if (!(e instanceof NoRecordError)) recordBug(e, `gate.from${from === 'client' ? 'Client' : 'Server'}`);
     }
   };
 

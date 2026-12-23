@@ -393,7 +393,7 @@ MCP servers and hooks, and so Vantgate itself, run outside that sandbox and keep
 - `address-prints.txt`: keyed hashes of the e-mail addresses, links and bank accounts that stood in tool results, made with the same `private-key.json`, so a sending tool that sends to one is asked about. The addresses themselves are not kept. `address-trusted.txt` holds the same kind of hashes for addresses you allowed or, with the Claude Code plugin, typed in a request.
 - `key-prints.txt`, only after a tool read a file where keys are kept: keyed hashes of its secret values, made with the same `private-key.json`, so a later call that carries one is recognized.
 - `used-*.yaml`: a copy of the policy last used, to show what changed in it.
-- `audit.jsonl.head`: the hash of the last line and the line count, so truncation is detected too.
+- `audit.jsonl.head`: the hash of the last line and the line count, so truncation is detected too. If the log does not end where this file says, the next write records that as `log-changed` and `verify-log` reports it from then on. To start a new log on purpose, move `audit.jsonl`, its numbered older files and `audit.jsonl.head` away together.
 - `pins-*.json`: hashes of the approved tool definitions and of the server's name and version, and of tools held back because they changed or were added. `vantgate pins -- <server command>` lists the held-back tools; after reading a tool in the server, `vantgate pins --accept <tool> -- <server command>` approves exactly the definition that was held back. For a tool that changed, the list shows the description before and now and the parameter names that were added or removed; a change to anything else in the definition is named but not shown. A server whose name or version changed is approved by deleting its pins file.
 - If another server in the same state folder already offers a tool with the same name, the audit log and `vantgate doctor` warn about it (tool shadowing: calls meant for one server may reach the other). The name alone is only a warning. A new tool whose description also repeats the other server's is held back until you approve it with `vantgate pins --accept`; the same package started twice, or in another version, is not.
 
@@ -412,6 +412,6 @@ vantgate verify-log --against receipt.json     # was anything up to that moment 
 
 The receipt holds the time, the number of lines, a hash and a signature, nothing from the log itself. The signing key (`log-key.json`) is encrypted by the system where it can be. What was written after the latest receipt is not covered.
 
-The audit log is always on. To send it to a log system, `vantgate export-log` prints it as OpenTelemetry logs in the OTLP/JSON encoding, one record per line, which an OpenTelemetry Collector accepts at `/v1/logs`.
+The audit log is always on. When it cannot be written, because the disk is full for example, tool calls are refused until it can. To send it to a log system, `vantgate export-log` prints it as OpenTelemetry logs in the OTLP/JSON encoding, one record per line, which an OpenTelemetry Collector accepts at `/v1/logs`.
 
 Vantgate won't start if the policy file or the state folder is inside the project folder (where Vantgate was started) or inside a folder named in the server command, because the server could then edit them and switch the checks off.

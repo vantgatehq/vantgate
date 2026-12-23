@@ -23,7 +23,12 @@ export function toOtlp(auditText: string, version: string) {
     .split('\n')
     .filter((l) => l.trim())
     .map((line) => {
-      const e = JSON.parse(line) as Record<string, unknown>;
+      let e: Record<string, unknown>;
+      try {
+        e = Object(JSON.parse(line)) as Record<string, unknown>;
+      } catch {
+        e = { event: 'unreadable', decision: 'warn' }; // a damaged line; `vantgate verify-log` says where
+      }
       const ms = Date.parse(String(e.ts));
       const [severityNumber, severityText] = severity(e);
       return {

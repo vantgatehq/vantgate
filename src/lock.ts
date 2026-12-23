@@ -1,0 +1,57 @@
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
+
+// Lock files for what several proxies change together. The file names the program that holds it, so the lock of one
+// that was stopped in the middle is seen at once.
+const me = `${hostname()} ${process.pid}`;
+
+function owner(lock: string): string {
+  try {
+    return readFileSync(lock, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export const isMine = (lock: string) => owner(lock) === me;
+
+/** Takes the lock, or returns false when another program has it. */
+export function take(lock: string): boolean {
+  try {
+    writeFileSync(lock, me, { flag: 'wx' });
+    return true;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code!;
+    // Windows answers EPERM while another process is still deleting the lock file.
+    if (['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(code)) return false;
+    // On a full disk the file is made but stays empty.
+    if (code === 'ENOSPC') rmSync(lock, { force: true });
+    throw e;
+  }
+}
+
+export function release(lock: string) {
+  if (isMine(lock)) rmSync(lock, { force: true });
+}
+
+/** Removes the lock when its holder is gone, or has had it for longer than `staleMs`. */
+export function clear(lock: string, staleMs: number, always = false) {
+  const who = owner(lock);
+  const [host, pid] = who.split(' ');
+  let gone = always || Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > staleMs;
+  // In a container that shares this folder the number means nothing here.
+  if (!gone && host === hostname() && Number(pid)) {
+    try {
+      process.kill(Number(pid), 0);
+    } catch (e) {
+      gone = (e as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+  }
+  // shortcut: two programs that find the same dead lock in the same instant may both go on; use an OS lock if that is ever seen.
+  if (!gone || owner(lock) !== who) return;
+  try {
+    rmSync(lock, { force: true });
+  } catch {
+    // another process is removing it too
+  }
+}

@@ -24,7 +24,7 @@ Otherwise the proxy ends with the exit code of the server.
 
 ### Audit log events
 
-`audit.jsonl` has one JSON object per line. Every line has `ts` (UTC time), `event` and `prev` (the hash of the line before). Lines written by the proxy also have `program` (the server they are about). `decision` is `allow`, `warn`, `ask` or `block`. A field that does not apply is left out.
+`audit.jsonl` has one JSON object per line. Every line has `ts` (UTC time), `event` and `prev` (the hash of the line before). Lines written by the proxy also have `program` (the server they are about). `decision` is `allow`, `warn`, `ask` or `block`. A field that does not apply is left out. `notRecorded` counts the lines that could not be written before this one, and `halfLineRemoved` the bytes of an unfinished line taken out before it.
 
 | Event | When | Fields |
 | --- | --- | --- |
@@ -51,6 +51,8 @@ Otherwise the proxy ends with the exit code of the server.
 | `policy-change` | Vantgate changed the policy or the pins for you | `via`, and what changed |
 | `pack` | A rule pack was installed | `version`, `key` |
 | `crash` | An error inside Vantgate | `where`, `reason` |
+| `log-changed` | The log did not end where the last write left it; `verify-log` reports it from then on | `reason` |
+| `unreadable` | Only in `export-log`: a damaged line stands here | |
 
 ## What may change in any version
 

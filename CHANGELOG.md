@@ -17,6 +17,7 @@
 | A server package found to be malicious can also be stopped a moment after it started (see Faster). | none; a package without an exact version is still checked first |
 | The check of one message from a server stops after 5 seconds; what could not be checked is handled like a suspected injection. Ordinary text of 4 MB takes about two seconds. | `onInjection: warn` under the tool |
 | Linux and macOS: vantgate does not start when the state folder, or a file in it, belongs to another account. | delete that file, or name another folder with `--dir` |
+| `vantgate verify-log` says BROKEN for a log whose end did not fit its head file before the update (lines cut off, or the head file deleted). 0.1.12 said "ok" again after the next write. | none; set the old log aside to start a new one |
 | `vantgate audit --sarif`, and so the GitHub Action, fails on server code in the repository that looks like a malware loader. | none |
 | After the policy or the approved tools changed, by you or by a program, the first tool call asks whether you did it, once per change. That includes a change made just before the update; 0.1.12 kept no copy, so the question cannot show the lines then, and a comment counts as well. The same after `vantgate resume`, for servers that were running. | none; `--unattended` before the `--` in the client's config only logs it, for places where nobody can be asked: calls are refused there otherwise |
 | Linux and macOS: a state folder (`--dir`) that several accounts share is closed to all but its owner, and vantgate does not start for the others (exit code 2). | none; give each account its own folder |
@@ -95,6 +96,10 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 - `vantgate logout` or a new `vantgate login` while a proxy renews its token is no longer undone by that renewal. A proxy that was stopped in the middle of a renewal no longer blocks the others for a minute.
 - A login token that lives a minute or less is no longer renewed on every call, a login the server ended is not asked for again on every call, and a renewed token that cannot be stored is still used. When the login server is out of order the error says so, and does not ask for a new login.
 - The login, approval and settings pages no longer stop Vantgate when a request names a path such as `//`.
+- Audit log: lines cut off the end, an emptied or deleted log and a deleted head file stay visible. The next write made `verify-log` say "ok" again. Now that write records it as `log-changed`.
+- Audit log: a power cut, a stopped program or a full disk no longer breaks the log for good, and no line that was reported as written is lost. `export-log` no longer stops at a damaged line.
+- When the audit log cannot be written (a full disk), a tool call is refused with that reason, and calls go on as soon as there is room. Vantgate stopped, and the AI app lost all tools of that server.
+- A clock that is set back while a write waits for another proxy no longer holds up every call, and `verify-log` says when the clock went back.
 - What a server asks the model or the user (`server.requests`) goes through the injection check, and members of a message that the checks do not read are not passed on.
 
 ### Faster

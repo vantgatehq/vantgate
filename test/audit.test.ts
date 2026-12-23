@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { test } from 'node:test';
+import { openAudit, readAudit, verifyAudit } from '../src/audit.ts';
+import { toOtlp } from '../src/otlp.ts';
+
+const make = (n = 6) => {
+  const file = join(mkdtempSync(join(tmpdir(), 'vantgate-audit-')), 'audit.jsonl');
+  const write = openAudit(file);
+  for (let i = 0; i < n; i++) write({ event: 'call', tool: `t${i}` });
+  return { file, write, lines: () => readFileSync(file, 'utf8').split('\n').filter(Boolean) };
+};
+
+test('audit: what was done to the end of the log stays visible after the next write', () => {
+  const attacks: Record<string, (a: ReturnType<typeof make>) => void> = {
+    'last line cut off': (a) => writeFileSync(a.file, a.lines().slice(0, -1).join('\n') + '\n'),
+    'last line changed': (a) => writeFileSync(a.file, readFileSync(a.file, 'utf8').replace('t5', 'xx')),
+    'cut in the middle of a line': (a) => writeFileSync(a.file, readFileSync(a.file, 'utf8').slice(0, -40)),
+    'log emptied': (a) => writeFileSync(a.file, ''),
+    'log deleted': (a) => rmSync(a.file),
+    'cut off, and the head file deleted': (a) => (writeFileSync(a.file, a.lines().slice(0, 3).join('\n') + '\n'), rmSync(`${a.file}.head`)),
+    'cut off, and the head file emptied': (a) => (writeFileSync(a.file, a.lines().slice(0, 3).join('\n') + '\n'), writeFileSync(`${a.file}.head`, '')),
+  };
+  for (const [name, attack] of Object.entries(attacks)) {
+    const a = make();
+    attack(a);
+    assert.equal(verifyAudit(a.file).ok, false, name);
+    a.write({ event: 'call' });
+    a.write({ event: 'call' });
+    const after = verifyAudit(a.file);
+    assert.equal(after.ok, false, `${name}, after two more lines`);
+    assert.match(after.reason!, /the log was changed/, name);
+  }
+});
+
+test('audit: a program stopped in the middle of a write is not taken for a change', () => {
+  const a = make();
+  const head = readFileSync(`${a.file}.head`);
+  a.write({ event: 'call', tool: 'last' });
+  writeFileSync(`${a.file}.head`, head); // stopped after the line, before the head
+  assert.equal(verifyAudit(a.file).ok, true);
+  a.write({ event: 'call' });
+  assert.equal(verifyAudit(a.file).ok, true);
+
+  appendFileSync(a.file, '{"ts":"2026-01-01T00:00:00.000Z","eve'); // a power cut in the middle of the line
+  assert.deepEqual([verifyAudit(a.file).ok, verifyAudit(a.file).lines, verifyAudit(a.file).unfinished], [true, 8, 37]);
+  assert.match(JSON.stringify(toOtlp(readAudit(a.file), '1')), /unreadable/);
+  a.write({ event: 'call', tool: 'next' });
+  assert.deepEqual([verifyAudit(a.file).ok, verifyAudit(a.file).lines, verifyAudit(a.file).unfinished], [true, 9, undefined]);
+  assert.equal(JSON.parse(a.lines().at(-1)!).halfLineRemoved, 37);
+});
+
+test('audit: a lock left behind is taken over, also when the clock is set back meanwhile', () => {
+  const a = make(1);
+  writeFileSync(`${a.file}.lock`, `${hostname()} ${spawnSync(process.execPath, ['-e', '']).pid}`);
+  const start = performance.now();
+  const real = Date.now;
+  Date.now = () => real() - (performance.now() - start > 5 ? 3_600_000 : 0);
+  try {
+    a.write({ event: 'call' });
+  } finally {
+    Date.now = real;
+  }
+  assert.ok(performance.now() - start < 4000);
+  assert.equal(existsSync(`${a.file}.lock`), false);
+  assert.equal(verifyAudit(a.file).lines, 2);
+});
+
+test('audit: a clock set back is said', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-05-02T00:00:00Z') });
+  const a = make(2);
+  t.mock.timers.setTime(Date.parse('2026-05-01T00:00:00Z'));
+  a.write({ event: 'call' });
+  const check = verifyAudit(a.file);
+  assert.deepEqual([check.ok, check.clockBack], [true, { ts: '2026-05-01T00:00:00.000Z', before: '2026-05-02T00:00:00.000Z', times: 1 }]);
+});
+
+test('audit: several programs write one log and are killed at any moment', { timeout: 60_000 }, async () => {
+  const { file } = make(1);
+  const code = `const { openAudit } = await import(${JSON.stringify(new URL('../src/audit.ts', import.meta.url).href)}); const w = openAudit(${JSON.stringify(file)}, 20_000); for (let i = 0; ; i++) { w({ event: 'call', tool: process.pid + '-' + i }); await new Promise((r) => process.stdout.write(process.pid + '-' + i + '\\n', r)); }`;
+  const acked: string[] = [];
+  const start = () => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+    createInterface({ input: p.stdout }).on('line', (l) => acked.push(l));
+    return p;
+  };
+  const running = [start(), start(), start()];
+  for (let i = 0; i < 9; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    const old = running[i % 3]!;
+    old.kill('SIGKILL');
+    await once(old, 'close');
+    if (i < 6) running[i % 3] = start();
+  }
+  const check = verifyAudit(file);
+  assert.equal(check.ok, true, check.reason);
+  const written = new Set(readAudit(file).split('\n').filter(Boolean).map((l) => JSON.parse(l).tool));
+  assert.ok(acked.length > 0);
+  assert.deepEqual(acked.filter((t) => !written.has(t)), []);
+});
+
+test('audit: when the log cannot be written a call is refused, and goes on when it can', { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-audit-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\nserver: { packageCheck: false }\n');
+  const root = join(import.meta.dirname, '..');
+  const p = spawn(process.execPath, [join(root, 'src/cli.ts'), '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  let err = '';
+  p.stderr.on('data', (d) => (err += d));
+  const call = async (id: number) => {
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hi' } } }) + '\n');
+    return JSON.parse((await lines.next()).value).result.content[0].text;
+  };
+  assert.equal(await call(1), 'hi');
+  // A folder in the place of the head's new file: the line can be written, the head cannot.
+  mkdirSync(join(dir, 'audit.jsonl.head.tmp'));
+  assert.match(await call(2), /Blocked: the audit log cannot be written/);
+  assert.match(await call(3), /Blocked: the audit log cannot be written/);
+  rmSync(join(dir, 'audit.jsonl.head.tmp'), { recursive: true });
+  assert.equal(await call(4), 'hi');
+  p.stdin.end();
+  await once(p, 'close');
+  assert.equal(err.match(/cannot be written/g)?.length, 1);
+  const file = join(dir, 'audit.jsonl');
+  assert.equal(verifyAudit(file).ok, true);
+  const calls = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.event === 'call');
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].notRecorded >= 2);
+});

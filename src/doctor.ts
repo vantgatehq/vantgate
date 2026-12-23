@@ -110,7 +110,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   if (existsSync(s.stopFile)) say('warn', 'everything is stopped (vantgate stop): every tool call is blocked until you run vantgate resume');
   const log = verifyAudit(s.auditFile);
   if (!existsSync(s.auditFile)) say('info', 'no audit log yet');
-  else say(log.ok ? 'ok' : 'fail', log.ok ? `audit log: ${log.lines} lines, hash chain intact` : `audit log broken at line ${log.brokenAt}: ${log.reason}`);
+  else say(log.ok ? 'ok' : 'fail', log.ok ? `audit log: ${log.lines} lines, hash chain intact` : `audit log broken${log.brokenAt ? ` at line ${log.brokenAt}` : ''}: ${log.reason}`);
 
   quiet = false;
   if (s.url) {
