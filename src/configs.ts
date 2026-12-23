@@ -173,11 +173,10 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
   if (script && /\s/.test(script)) return script.replace(/\\\r?\n/g, ' ').split(/[;|&\n()`]+/).flatMap((part) => runnerPackages((part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^(["'])(.*)\1$/, '$2'))));
   const words = cmd.map((w, i) => (i === 0 || /^(npx|uvx|bunx|pnpx|pnpm|pnx?|yarn|yarnpkg|npm|pipx|bun|uv|docker|podman|nerdctl)(\.(cmd|exe))?$/i.test(base(w)) ? base(w).replace(/^pn(x?)$/, (_, x) => (x ? 'pnpx' : 'pnpm')).replace('yarnpkg', 'yarn') : /[\\/]npx-cli\.js$/i.test(w) ? 'npx' : w));
   // The runner's own command comes after its general options: pnpm --silent dlx, npm --prefix x exec.
-  const next = (i: number) => {
-    let k = i + 1;
-    while (words[k]?.startsWith('-')) k += RUNNER_VALUE.test(words[k]!) ? 2 : 1;
-    return k;
-  };
+  // From the end on, so that a line of thousands of options is read once.
+  const after: number[] = [];
+  for (let i = words.length; i >= 0; i--) after[i] = words[i]?.startsWith('-') ? (after[i + (RUNNER_VALUE.test(words[i]!) ? 2 : 1)] ?? words.length) : i;
+  const next = (i: number) => after[i + 1] ?? i + 1;
   const RUN: Record<string, RegExp> = { pnpm: /^(dlx|create)$/, yarn: /^(dlx|create)$/, npm: /^(x|exec?|ini|init|inni?t?|cre?a?t?e?)$/, pipx: /^run$/, uv: /^run$/, bun: /^(x|c|create)$/, docker: /^run$/, podman: /^run$/, nerdctl: /^run$/ };
   let start = 0; // where the runner's arguments start
   let local = false; // uv run: runs a file or command of the project; only --with fetches

@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { bashHook } from '../src/hook.ts';
+import { bashHook, hookAnswer } from '../src/hook.ts';
+// @ts-expect-error plain JavaScript: it runs before Vantgate is there
+import { check, mayInstall } from '../plugins/vantgate/hooks/check.mjs';
 
 const root = join(import.meta.dirname, '..');
 
@@ -36,6 +40,63 @@ test('hook: the plugin runs the same version as the package, for both shells', (
   const hooks = JSON.parse(readFileSync(join(root, 'plugins/vantgate/hooks/hooks.json'), 'utf8'));
   const market = JSON.parse(readFileSync(join(root, '.claude-plugin/marketplace.json'), 'utf8'));
   assert.equal(plugin.version, version);
-  assert.equal(hooks.hooks.PreToolUse[0].hooks[0].command, `npx -y vantgate@${version} hook`);
+  assert.match(readFileSync(join(root, 'plugins/vantgate/hooks/check.mjs'), 'utf8'), new RegExp(`VERSION = '${version.replaceAll('.', '\\.')}'`));
+  assert.equal(hooks.hooks.PreToolUse[0].hooks[0].onFailure, 'block');
   assert.equal(market.plugins[0].name, plugin.name);
+});
+
+type Out = { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } } | undefined;
+const call = (command: string, tool_name = 'Bash') => JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command } });
+
+test('hook: what cannot be checked is asked about, never let through', async () => {
+  const down = (async () => { throw new Error('no network'); }) as typeof fetch;
+  const asked = (await bashHook(JSON.parse(call('npm i express')), down)) as Out;
+  assert.equal(asked?.hookSpecificOutput.permissionDecision, 'ask');
+  assert.match(asked!.hookSpecificOutput.permissionDecisionReason, /registry did not answer about express \(npm\)/);
+  const old = (async () => Response.json({ time: { created: '2015-01-01T00:00:00Z' } })) as typeof fetch;
+  const many = (await bashHook(JSON.parse(call(`npm i ${Array.from({ length: 300 }, (_, i) => `pkg-${i}`).join(' ')}`)), old)) as Out;
+  assert.equal(many?.hookSpecificOutput.permissionDecision, 'ask');
+  assert.equal(((await bashHook(JSON.parse(call('npm i express', 'PowerShell')), down)) as Out)?.hookSpecificOutput.permissionDecision, 'ask');
+  assert.equal(((await hookAnswer('{"tool_name":"Bash","tool_in')) as Out)?.hookSpecificOutput.permissionDecision, 'ask');
+  // The check is stopped in the middle when the time is over.
+  assert.match(((await hookAnswer(call('npm i express'), 1)) as Out)!.hookSpecificOutput.permissionDecisionReason, /no result within/);
+  assert.equal(await hookAnswer(call('ls -la')), undefined);
+  // Codex runs what a hook asks about, so there it is refused.
+  assert.equal(((await hookAnswer(JSON.stringify({ ...JSON.parse(call('npm i express')), turn_id: 't' }), 1)) as Out)!.hookSpecificOutput.permissionDecision, 'deny');
+});
+
+test('hook: a command of 200,000 characters is read in time', async () => {
+  const t = performance.now();
+  await bashHook(JSON.parse(call('npm -w '.repeat(30_000))));
+  assert.ok(performance.now() - t < 2_000);
+});
+
+test('hook: the command answers broken input with a question and prints nothing for a prompt', () => {
+  const run = (input: string | Buffer) => spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'hook'], { input, encoding: 'utf8', env: { ...process.env, VANTGATE_HOME: join(root, 'package.json') } });
+  for (const input of ['', '{', '[1', Buffer.from([0xff, 0xfe]), 'x'.repeat(1e6)]) assert.match(run(input).stdout, /"permissionDecision":"ask"/);
+  const prompt = run(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'mail a@b.example' })); // its state folder cannot be made
+  assert.deepEqual([prompt.stdout, prompt.status], ['', 0]);
+});
+
+test('hook: the plugin asks when Vantgate gives no usable answer', async () => {
+  // On Windows the plugin starts its command through cmd.exe, which takes a path with a space or code with quotes apart: so the code goes in a file, and both are quoted.
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-hook-'));
+  const q = (x: string) => (process.platform === 'win32' ? `"${x}"` : x);
+  let n = 0;
+  const node = (code: string, limit = 10_000) => {
+    const file = join(dir, `${n++}.cjs`);
+    writeFileSync(file, code);
+    return check(call('npm i left-pad'), { command: q(process.execPath), args: [q(file)], limit }) as Promise<string>;
+  };
+  for (const [code, why] of [['process.exit(1)', /stopped with an error/], ['process.kill(process.pid, "SIGKILL")', /stopped with an error/], ['process.stdout.write("{\\"hook")', /could not be read/]] as const) assert.match(await node(code), why);
+  assert.match(await node('setInterval(() => {}, 1000)', 300), /no answer within 0.3 seconds/);
+  assert.match(await check(call('npm i left-pad'), { command: '/no/such/program' }), /"ask"/);
+  assert.match(await check('{"tool'), /"ask"/);
+  assert.equal(await node('process.stdin.resume()'), '');
+  // Runs outside the project, so that the project's node_modules and .npmrc are not used.
+  assert.match(await node('console.log(JSON.stringify(process.cwd()))'), /plugins.+vantgate.+hooks/);
+  assert.equal(await check(call('git status'), { command: '/no/such/program' }), '');
+  assert.equal(await check(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'x' }), { command: '/no/such/program' }), '');
+  for (const c of ['n""pm i x', 'pi\\p install x', 'A=n; ${A}pm i x', 'py -m pip install x', 'pn add x']) assert.equal(mayInstall(c), true, c);
+  for (const c of ['ls', 'git commit -m "a"', 'node test.js', 'echo $HOME']) assert.equal(mayInstall(c), false, c);
 });

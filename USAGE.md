@@ -164,7 +164,7 @@ vantgate wrap .mcp.json --write    # saves it, keeping the old file as .mcp.json
 
 This is for one file, such as a project's; `vantgate setup` does your own client configs.
 
-Files with comments (VS Code allows them) are refused, because a rewrite would lose the comments. A remote server that sends its own headers is left as it is: move its token to `secrets.env` and `server.bearer` first.
+Comments (VS Code allows them) and everything outside the server entries stay as they are. A remote server that sends its own headers is left as it is: move its token to `secrets.env` and `server.bearer` first.
 
 ### Codex and Grok
 
@@ -180,7 +180,7 @@ Variables under `env` also have to be named in `server.env` of the policy. `code
 
 ## Claude Code's own Bash tool
 
-Claude Code's Bash tool (PowerShell on Windows) does not go through an MCP server, so the proxy never sees it. The Claude Code plugin adds a hook that checks its install commands the same way: a package name the registry does not know is refused, a very new or scoped one is asked about. It runs `npx -y vantgate@<version> hook` before each Bash call that the AI makes (from 0.1.9):
+Claude Code's Bash tool (PowerShell on Windows) does not go through an MCP server, so the proxy never sees it. The Claude Code plugin adds a hook that checks its install commands the same way: a package name the registry does not know is refused, a very new or scoped one is asked about. It looks at each shell command that the AI wants to run, and starts `vantgate hook` for those that may install something (from 0.1.9):
 
 ```
 /plugin install vantgate --marketplace vantgatehq/vantgate
@@ -192,6 +192,8 @@ After the next release the same plugin also sets Vantgate up from inside Claude 
 - `/vantgate:doctor` runs `vantgate doctor` and `vantgate activity` and sums them up.
 
 Restart Claude Code after setup. MCP servers that come with another plugin are not in your config files, so setup does not reach them. The hook does not ask about `vantgate` itself.
+
+After the next release a check that fails no longer lets the command run. When the registry or npm cannot be reached, the check takes longer than 45 seconds, or its input or answer cannot be read, Claude Code asks you and says why; in `claude -p`, where nobody can be asked, the command is stopped. Without a network that means a question for every command that installs something; other commands never need Vantgate. From Claude Code 2.1.295 a hook that cannot start at all (no `node`) stops every shell command: install Node or turn the plugin off. An older Claude Code lets the command run then.
 
 Codex runs the same hook. It cannot ask there, so it refuses what it would ask about. Add this to `~/.codex/config.toml`, then trust it when Codex asks:
 

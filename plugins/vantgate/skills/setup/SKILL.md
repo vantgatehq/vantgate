@@ -15,7 +15,7 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
 1. Show the plan. This changes nothing:
 
    ```
-   npx -y vantgate@0.1.12 setup
+   npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.12 setup
    ```
 
    Give the user its output as it is: which servers would be put behind Vantgate, which are left alone and why, and

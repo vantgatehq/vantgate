@@ -109,20 +109,25 @@ try {
   fail((e as Error).message, true);
 }
 if (sub === 'hook') {
-  // Claude Code PreToolUse hook (see plugins/vantgate): reads the call from stdin. Anything unexpected lets the call go on.
-  let text = '';
-  for await (const chunk of process.stdin) text += chunk;
-  const { bashHook } = await import('./hook.ts');
-  let out: object | undefined;
+  // Claude Code PreToolUse hook (see plugins/vantgate): reads the call from stdin.
+  const parts: Buffer[] = [];
+  let size = 0;
+  // What is longer than any command is cut off, so it cannot be read and the user is asked.
+  for await (const c of process.stdin) if ((size += c.length) <= 32e6) parts.push(c);
+  const text = Buffer.concat(parts).toString();
+  let prompt: unknown;
   try {
     const input = JSON.parse(text);
+    if (input?.hook_event_name === 'UserPromptSubmit') prompt = input.prompt ?? '';
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
-    if (input?.hook_event_name === 'UserPromptSubmit' && typeof input.prompt === 'string') openAddressMemory(defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env }), 0).trust?.(input.prompt);
-    out = await bashHook(input);
+    if (typeof prompt === 'string') openAddressMemory(defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env }), 0).trust?.(prompt);
   } catch {
-    out = undefined;
+    // an address not remembered is asked about; a call that cannot be read is answered below
   }
-  if (out) process.stdout.write(JSON.stringify(out) + '\n');
+  const { hookAnswer } = await import('./hook.ts');
+  const out = prompt === undefined ? await hookAnswer(text) : undefined;
+  // Half an answer would let the call go on, so exit only when all of it is written.
+  await new Promise<void>((done) => process.stdout.write(out ? JSON.stringify(out) + '\n' : '', () => done()));
   process.exit(0);
 }
 if (sub === 'probe') {
