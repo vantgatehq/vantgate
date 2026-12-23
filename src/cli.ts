@@ -378,7 +378,7 @@ if (sub === 'init') {
 } else if (sub === 'wrap') {
   const file = args.positionals[0];
   if (!file) fail('wrap needs the config file to change, such as .mcp.json');
-  if (isToml(file)) fail('vantgate does not change TOML files; see "Codex and Grok" in USAGE.md to put a server behind it by hand');
+  if (isToml(file)) fail(`vantgate does not change TOML files; see ${(await import('./configs.ts')).guide('codex-and-grok')} to put a server behind it by hand`);
   const { readText, replaceConfig } = await import('./onboard.ts');
   let before: string;
   let result: ReturnType<typeof wrapConfig>;

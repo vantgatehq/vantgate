@@ -3,7 +3,7 @@
 // the same each time: other settings at the next start. The audit log names the settings of every start, so they are
 // compared with that, and the user is asked about a difference in the first tool call (gate.ts).
 // shortcut: whoever runs as the user can also write the log, delete the whole folder, or take vantgate out of the client's
-// config. Only a sandbox around the AI's shell stops that (USAGE.md); this makes a quiet edit a visible one.
+// config. Only a sandbox around the AI's shell stops that (see the guide, USAGE.md in the repository); this makes a quiet edit a visible one.
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';

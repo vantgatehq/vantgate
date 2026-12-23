@@ -12,6 +12,10 @@ import { loaderSigns, localCode } from './localcode.ts';
 import { hasCredential } from './privacy.ts';
 import { parseToml } from './toml.ts';
 
+/** The guide is not in the package: the address of a section of it, as it was at this version. */
+export const guide = (section: string): string =>
+  `https://github.com/vantgatehq/vantgate/blob/v${JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version}/USAGE.md#${section}`;
+
 export type Level = 'fail' | 'warn' | 'info';
 export interface Finding {
   file: string;
@@ -329,7 +333,7 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
     return [{ file, level: 'fail', text: `not valid ${isToml(file) ? 'TOML' : 'JSON'}, so it could not be checked` }];
   }
   const servers = serversIn(data);
-  const how = isToml(file) ? ' (put it there by hand, see "Codex and Grok" in USAGE.md)' : ' (vantgate wrap can put it there)';
+  const how = isToml(file) ? ` (put it there by hand, see ${guide('codex-and-grok')})` : ' (vantgate wrap can put it there)';
   if (project && servers.length) out.push({ file, level: 'info', text: `${servers.length} server(s) defined in the project; some IDEs start them when the folder is opened` });
   for (const { name, spec } of servers) {
     const say = (level: Level, t: string) => out.push({ file, server: name, level, text: t });

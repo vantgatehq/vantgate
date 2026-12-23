@@ -13,6 +13,10 @@
 - `npx name` of a tool installed in the project is no longer looked up, or refused when the registry does not know the name: nothing is fetched then.
 - "Never push without telling the user" and "Do not retry. Tell the user why." no longer count as an order to hide something. "You must not tell the user" and "don’t tell the user" with a curly apostrophe now do.
 
+### Smaller
+
+- `USAGE.md` and `README.ko.md` are no longer in the npm package: 74 KB less. The README in the package links to them on GitHub at the tag of its own version, and so do the messages of the program.
+
 ### Faster
 
 - Large results are checked in less than half the time: 3 MB of ordinary text took 6 to 7 seconds and takes about 2.5, so a git diff of 2.5 MB is no longer withheld as "too-slow-to-check" (4 of 420 calls to a git server were). Two things cost the time: rules that begin with "not after a letter" could not skip ahead in the text, and the text was read three times in nearly the same shape. What is found is the same.

@@ -5,7 +5,7 @@
 import { chmodSync, chownSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, type Stats, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { isMap, parseDocument } from 'yaml';
-import { behindVantgate, isToml, parseConfig, serversIn, unwrapConfig, userFiles, wrapConfig } from './configs.ts';
+import { behindVantgate, guide, isToml, parseConfig, serversIn, unwrapConfig, userFiles, wrapConfig } from './configs.ts';
 import { setLearning } from './learn.ts';
 import { withFolderLock } from './lock.ts';
 import { parsePolicy } from './policy.ts';
@@ -152,7 +152,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
         // said below
       }
       if (found && !found.length) continue;
-      lines.push(file, `  ${found ? `${found.join(', ')}: left as ${found.length > 1 ? 'they are' : 'it is'}, setup does not change TOML files` : 'not read: not valid TOML'}; see "Codex and Grok" in USAGE.md to ${undo ? 'take a server out' : 'put a server behind vantgate'} by hand`);
+      lines.push(file, `  ${found ? `${found.join(', ')}: left as ${found.length > 1 ? 'they are' : 'it is'}, setup does not change TOML files` : 'not read: not valid TOML'}; see ${guide('codex-and-grok')} to ${undo ? 'take a server out' : 'put a server behind vantgate'} by hand`);
       servers++; // so it does not say there are none
       continue;
     }

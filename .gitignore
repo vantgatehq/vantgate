@@ -7,3 +7,4 @@ secrets.env
 *.tgz
 bugs.sqlite*
 dist-mcpb/
+.packing/
