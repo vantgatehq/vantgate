@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- The instructions a server gives your AI when it connects are approved like its tools. A text that changed after the first connection is held back, and written to the audit log, until you accept it with `vantgate pins --accept "server instructions" -- <server command>`. The tools keep working. To go back: `onToolChange: warn`.
+- A server whose name or version changed can be approved with `vantgate pins --accept "server version" -- <server command>`, which shows the version before and now. Before, its pins file had to be deleted, and that approved every tool of the new version unseen. Tools that changed with the update are now held back after it.
+- A call that opens the address where a cloud machine hands out its own keys (`http://169.254.169.254/`, `metadata.google.internal`) is asked about, in whatever form the address is written. A call that only asks which machine this is (instance id, region, zone), gets a session token or blocks the address in the firewall is not. `onRiskyCall` and `risky: true` apply to it as to the other risky calls.
+- Hidden instructions are also found when a server or a page writes them in another way: HTML references (`&#73;`), tags or comments between letters, `\u0049` and `\x49` escapes, quoted-printable, hex, base64 broken into lines, and text in a tag's attributes or a comment. Compressed text is not unpacked.
+- The secret key of temporary AWS credentials as AWS itself answers it (`"SecretAccessKey" : "..."`) and Google access tokens (`ya29.`) are masked in results, and asked about in calls.
+
+### Fixed
+
+- Text of the AI counted as text of the user. Claude Code passes on two kinds of text as if the user had typed them: the note about a finished background task, whose name the AI wrote, and a prompt that the AI scheduled. An address in those was taken for the user's own, so sending to it was not asked about. A prompt with tags, or one the AI wrote into a call before, no longer counts.
+- `find . -name "*.env" | xargs cat` is asked about: a `find` whose name pattern picks key files (`*.env`, `id_rs*`, `*credentials`), in a command that opens, sends or deletes what was found. `find` alone, and the same command for ordinary files, are not.
+- Asked about as well: a `find` that picks key files by `-path` or `-regex` and opens them, a key folder gone through (`find ~/.ssh -type f | xargs cat`, `grep -r "" ~/.aws`, `cd ~/.ssh && cat *`), and `grep '\.env' | xargs cat`, where what grep searched for is what gets opened. Listing (`ls ~/.ssh`, `find ~/.ssh`) is not.
+- A path, branch, commit or model that starts with `-` is also blocked inside another argument (`{ files: [{ path: "--output=..." }] }`) and under names such as `filePath`, `repoPath` and `commit_sha`. `options: true` lifts it, for an argument inside another one on the outer argument.
+- A server can no longer name `127.0.0.2` or another 127.x address of this machine as its login or token address; `127.0.0.1` and `localhost` were already refused.
+- `vantgate activity`, `vantgate report` and the settings page name three warnings about a server for what they are: code that looks like malware, a package with known security holes, and code fetched from an address. They were listed as "Servers whose instructions look like an attack". The advice for a server whose version changed now says what approves it.
+- A `setup.py` that only reads texts such as the README and calls `setup()` is not asked about. Files that a build loads in place of Python's own, such as a `csv.py` next to `setup.py`, are. Of 68 well-known Python projects, 31 are asked about, and of 377 packages picked at random from PyPI's 3,000 most used, 131.
+- A call that carries a made-up password in an address of `example.com`, `example.org` or `example.net` (`http://foo:bar@example.com`), as tests of URL handling do, is no longer asked about, and such an address in a result is no longer masked. The same holds for `user:pass%40word@host`. A password with a letter next to a digit is still treated as real on those names, and so is any password when the name only starts with or contains `example.com`.
+- A command is no longer asked about for naming a key file where nothing opens the file: the text `grep` searches for (`grep -v ".env"`, `grep "\*\*\*REMOVED\*\*\*" … | head`), what is left out (`--exclude=.env`, `--exclude-dir`, `--ignore-pattern`), and what `find` looks for by name (`find . -name ".env*"`) when the command does nothing more with the files found. Opening, sending or handing on the same file is asked about as before (`grep "" .env`, `find … -exec cat`, `| xargs cat`).
+- `vantgate learn` reads a tool named `getComments`, `listEmails` or `searchEmails` as one that reads, like `get_comments`. It was marked as one that sends data out, and refused after any untrusted read.
+
+### Smaller
+
+- The list of much used packages that go on without a question while the registry does not answer takes 24 KB in place of 32, with about 6,000 names in place of 7,000.
+
 ## 0.1.14 (beta, 2026-12-23)
 
 **What you may notice after the update.** Your policy, approved tools, logins and audit log keep working as they are. Three kinds of install are asked about once for each project, where 0.1.13 let them run. In `claude -p`, where nobody can be asked, they are refused.
