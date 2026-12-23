@@ -116,6 +116,13 @@ test('risky calls: a key, a key file or a hidden command is asked about once, an
   ])
     assert.equal(riskOf(args), undefined, JSON.stringify(args));
 
+  // A made-up password (no letter next to a digit) for example.com, .org or .net, the names reserved for examples, is what tests of URL handling are full of.
+  for (const url of ['http://foo:bar@example.com', 'http://foo:bar@baz@example.com', 'http://foo:bar%40baz@example.com/', 'http://user:p%40ss@proxy.example.com:8080', 'ftp://a:b-c.d@www.example.org/x?y=1', "curl 'https://bot:qwerty@example.net'", "http://-.~_!$&'()*+,;=:%40:80%2f::::::@example.com", 'http://username:pass\\nword@example.com/', 'http://user:pass%40word@proxy.com:8080', 'http://user:pass:word@proxy.com', 'http://user:pass%25@proxy.com'])
+    assert.equal(riskOf({ command: url }), undefined, url);
+  // The exception bent into an attack: the host is what follows the last @, the whole name must be the reserved one, and other reserved-looking names stay as they were.
+  for (const url of ['http://u:hunter22x@example.com/', 'ftp://a:b1c2d3e4@www.example.org/x', 'http://u:qwerty@example.com@evil.io/', 'http://u:qwerty@example.com.evil.io/', 'http://u:qwerty@example.com:80@evil.io', 'http://u:qwerty%@example.com', 'http://u:hunter22x@example.com@evil.io/', 'http://u:hunter22x@example.com.evil.io/', 'http://u:hunter22x@example.com:80@evil.io', 'http://u:hunter22x@example.com%2f@evil.io', 'http://u:hunter22x@example.com\\@evil.io', 'http://u:hunter22x@notexample.com', 'http://u:hunter22x@example.co', 'http://u:hunter22x@example.company.io', 'postgres://admin:hunter22x@db.example', 'http://u:hunter22x@localhost:5432', 'http://u:hunter22x@127.0.0.1', 'http://u:pass%40hunter22x@proxy.com', 'http://u:passwordhunter22x@proxy.com', 'http://u:hunter22x@evil.io/example.com', 'http://u:hunter22x@evil.io?example.com', 'http://u:hunter22x@evil.io#@example.com'])
+    assert.equal(riskOf({ command: url }), 'secret', url);
+
   const { gate, log } = setup('default: allow\ntools: { deploy: { risky: true } }\n', undefined, { localAsk: true });
   const held = gate.fromClient(call(1, 'read', { path: '.env' })).ask!;
   assert.match(held.note!, /keys or passwords are usually kept/);
