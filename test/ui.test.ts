@@ -92,7 +92,7 @@ test('ui: the page needs its token and its own host, and every change is audited
 test('approval page: shows the exact arguments, needs the token and the right Host, and no answer means no', async () => {
   let pageUrl = '';
   const a = createApprovals({ open: (u) => (pageUrl = u), timeoutMs: 1500 });
-  const pending = a.ask('write_file', { path: '/home/me/.bashrc', content: 'echo hi\u200b\u202e' });
+  const pending = a.ask('write_file', { path: '/home/me/.bashrc', content: 'echo hi\u200b\u202e' }, 'The server does not say that this tool only reads.');
   while (!pageUrl) await new Promise((r) => setTimeout(r, 10));
   const u = new URL(pageUrl);
   const p = new URLSearchParams(u.hash.slice(1));
@@ -115,6 +115,8 @@ test('approval page: shows the exact arguments, needs the token and the right Ho
   assert.equal((await send('/answer', { method: 'POST', token: 'x'.repeat(48), body: JSON.stringify({ id: p.get('id'), yes: true }) })).status, 403, 'wrong token');
   const shown = JSON.parse((await send(`/request?id=${p.get('id')}`, { token: p.get('t')! })).body);
   assert.equal(shown.tool, 'write_file');
+  assert.equal(shown.note, 'The server does not say that this tool only reads.');
+  assert.equal(JSON.parse((await send(`/request?lang=ko&id=${p.get('id')}`, { token: p.get('t')! })).body).note, '서버가 이 도구를 읽기 전용이라고 밝히지 않았습니다.');
   assert.match(shown.args, /\\u\{200b\}\\u\{202e\}/, 'invisible characters are spelled out');
   assert.equal((await send('/answer', { method: 'POST', token: p.get('t')!, body: JSON.stringify({ id: p.get('id'), yes: true }) })).status, 200);
   assert.equal(await pending, true);

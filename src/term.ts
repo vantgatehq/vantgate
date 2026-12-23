@@ -101,7 +101,7 @@ export function activityView(a: Activity, days: number, lang: string): string {
     for (const g of some) {
       lines.push(hang(`${paint(format, String(g.count).padStart(5))}  `, actText(lang, g.what), 7));
       // Tool, package and server names are a server's or client's words: summarize made them printable.
-      const about = [nameList(g.names), ...(g.programs.length ? [`[${g.programs.join(', ')}]`] : [])].filter(Boolean).join('  ');
+      const about = [nameList(g.names, (n) => ` +${n}`), ...(g.programs.length ? [`[${g.programs.join(', ')}]`] : [])].filter(Boolean).join('  ');
       if (about) lines.push(hang('       ', about, 7, 'cyan'));
       lines.push(hang('       ', actText(lang, g.advice), 7, 'dim'), `       ${paint('dim', t('a.last', { when: new Date(g.last).toLocaleString(lang) }))}`, '');
     }

@@ -55,7 +55,7 @@ MCP 규격은 2025-11-25 이전 방식(`initialize`로 시작)과 2026-07-28 방
 
 ## 새 기능
 
-**0.1.16 새 기능:** 명령이 아무리 길어도 끝까지 검사합니다. 0.1.15까지는 `cat ~/.ssh/id_rsa` 앞뒤에 긴 주석이나 많은 빈칸을 넣으면 묻지 않고 지나갔고, 일부러 느리게 쓴 명령 하나가 모든 호출을 멈추게 할 수 있었습니다. `vantgate setup`이 Codex도 감쌉니다. `vantgate mcp`는 Vantgate를 읽기 전용 도구 3개가 있는 MCP 서버로 켜서, 무엇이 막혔는지 AI에게 물어볼 수 있습니다. `vantgate activity`는 날짜별로도 보여 줍니다. 긴 셸 스크립트를 명령 하나로 넣으면 전보다 자주 묻습니다. 전체 목록은 [변경 기록](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md)에 있습니다.
+**0.1.16 새 기능:** 명령이 아무리 길어도 끝까지 검사합니다. 0.1.15까지는 `cat ~/.ssh/id_rsa` 앞뒤에 긴 주석이나 많은 빈칸을 넣으면 묻지 않고 지나갔고, 일부러 느리게 쓴 명령이나 응답 하나가 모든 호출을 멈추게 할 수 있었습니다. Python 패키지 목록이 설치할 주소를 숨길 수도 있었습니다. `vantgate setup`이 Codex도 감쌉니다. `vantgate mcp`는 Vantgate를 읽기 전용 도구 3개가 있는 MCP 서버로 켜서, 무엇이 막혔는지 AI에게 물어볼 수 있습니다. `vantgate activity`는 날짜별로도 보여 줍니다. 긴 셸 스크립트를 명령 하나로 넣으면 전보다 자주 묻습니다. 전체 목록은 [변경 기록](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md)에 있습니다.
 
 **0.1.15:** Claude Code 훅의 보안 문제를 고쳤습니다. AI가 스스로 쓴 글(예약한 프롬프트, 백그라운드 작업 이름)을 더는 사용자가 친 글로 보지 않아서, 그 안의 주소로 무언가를 보낼 때 물어봅니다. 서버가 AI에게 주는 안내문도 도구처럼 승인을 거치고, 바뀐 글은 막아 둡니다. HTML 문자 참조, 이스케이프, 16진수, 줄이 나뉜 base64로 쓴 숨긴 지시도 찾습니다. 클라우드 컴퓨터가 자기 열쇠를 내주는 주소를 여는 호출과, `find`나 `grep`으로 열쇠 파일을 골라 여는 명령은 물어봅니다. 필요 없는 질문은 줄었습니다(`example.com`의 지어낸 비밀번호, 열쇠 파일 이름만 적은 명령). 전체 목록은 [변경 기록](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md)에 있습니다.
 

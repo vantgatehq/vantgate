@@ -210,22 +210,22 @@ const PAGE = (nonce: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vantgate settings</title>
 <style>${UI_STYLE}
-.top{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:1rem}
 h1{display:flex;align-items:center;gap:.5rem}h1 svg{width:20px;height:20px}
 #file{margin:.25rem 0 0}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.7rem 1rem;border:1px solid var(--line);border-radius:8px;background:var(--soft);margin:1rem 0}
-.bar span{flex:1;min-width:12rem}.bar.stopped{border-color:var(--bad)}
-.rows{border:1px solid var(--line);border-radius:8px;overflow-x:auto}
+.bar button{max-width:100%}.bar span{flex:1;min-width:12rem}.bar.stopped{border-color:var(--bad)}
+.rows{border:1px solid var(--line);border-radius:8px}.wide{overflow-x:auto}
 .row{display:grid;grid-template-columns:auto 1fr auto;gap:.1rem 1rem;align-items:start;padding:.65rem 1rem;border-top:1px solid var(--line);cursor:pointer}
 .row:first-child{border-top:0}.row>div{min-width:0}.row b{font-weight:600;display:block}.row small,.legend{color:var(--dim);font-size:.9em}
-.row .mono{color:var(--dim);white-space:nowrap}
+.row .mono{color:var(--dim)}.row>.mono{white-space:nowrap}
 .row.off{background:var(--warnbg)}.pill{font:600 .75em var(--mono);color:var(--warn);border:1px solid var(--warn);border-radius:4px;padding:0 .35rem;margin-left:.5rem;text-transform:uppercase}
-.sw{appearance:none;width:34px;height:20px;border-radius:10px;background:var(--line);border:1px solid var(--dim);position:relative;margin:.15rem 0 0;cursor:pointer;flex:none}
-.sw::after{content:"";position:absolute;top:1px;left:1px;width:16px;height:16px;border-radius:50%;background:var(--bg);border:1px solid var(--dim)}
+.sw{appearance:none;width:34px;height:20px;border-radius:10px;background:var(--line);border:1px solid var(--dim);forced-color-adjust:none;position:relative;margin:.15rem 0 0;cursor:pointer;flex:none}
+.sw::after{content:"";box-sizing:border-box;position:absolute;top:1px;left:1px;width:16px;height:16px;border-radius:50%;background:var(--bg);border:1px solid var(--dim)}
 .sw:checked{background:var(--accent);border-color:var(--accent)}.sw:checked::after{left:15px;border-color:var(--bg)}
 table{width:100%;min-width:36rem;border-collapse:collapse}td.mono{white-space:nowrap}th,td{padding:.55rem .75rem;border-top:1px solid var(--line);text-align:center;vertical-align:top}
 tr:first-child th{border-top:0;background:var(--soft);font-weight:600}th:first-child,td:first-child{text-align:left}
-th .mono{display:block;font-weight:400;color:var(--dim)}td input{width:1.1rem;height:1.1rem;accent-color:var(--accent);cursor:pointer}
+th.mono{font-weight:400;white-space:nowrap}th .mono{display:block;white-space:nowrap;font-weight:400;color:var(--dim)}td input{width:1.1rem;height:1.1rem;accent-color:var(--accent);cursor:pointer}
 .legend{margin:.6rem 0 0;padding:0;list-style:none}.legend b{color:var(--text)}
 .stats{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem;margin:0 0 .6rem}.stats b{font:600 1.15em var(--mono)}
 .act{cursor:default;grid-template-columns:3.5rem 1fr auto}.act .n{font:600 1em var(--mono);text-align:right;color:var(--bad)}.act.off .n{color:var(--warn)}
@@ -234,7 +234,7 @@ th .mono{display:block;font-weight:400;color:var(--dim)}td input{width:1.1rem;he
 #status.ok{display:block;border-color:var(--accent)}#status.err{display:block;border-color:var(--bad);color:var(--bad)}
 .foot{margin:1.5rem 0 0}.foot p{margin:.25rem 0}[hidden]{display:none!important}
 @media (max-width:600px){.row{grid-template-columns:auto 1fr}.row>.mono{grid-column:2;white-space:normal}}
-</style></head><body>
+</style></head><body><main>
 <div class="top"><h1><svg viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"><path d="M10 9 24 41M54 9 40 41"/></g><circle cx="32" cy="53" r="5.5" fill="var(--accent)"/></svg><span id="title"></span></h1><select id="lang"></select></div>
 <p class="mono dim" id="file"></p>
 <div id="status" role="status"></div>
@@ -242,7 +242,7 @@ th .mono{display:block;font-weight:400;color:var(--dim)}td input{width:1.1rem;he
 <section id="activity"></section>
 <input type="search" id="filter">
 <div id="list"></div>
-<div class="foot dim"><p id="note"></p><p id="always"></p></div>
+<div class="foot dim"><p id="note"></p><p id="always"></p></div></main>
 <script nonce="${nonce}">
 ${UI_SCRIPT}
 const token = new URLSearchParams(location.hash.slice(1)).get('t');
@@ -286,6 +286,7 @@ function showActivity() {
   }
 }
 function render() {
+  const at = document.activeElement.id; // the rows are made anew: a keyboard user stays on the switch just used
   document.documentElement.lang = lang;
   document.title = t('title');
   $('title').textContent = t('title');
@@ -317,11 +318,11 @@ function render() {
     const rows = add(section, 'div', '', 'rows');
     for (const s of guards.filter((x) => x.group === group)) {
       const row = add(rows, 'label', '', 'row' + (s.on ? '' : ' off'));
-      const box = add(row, 'input', '', 'sw'); box.type = 'checkbox'; box.checked = s.on;
+      const box = add(row, 'input', '', 'sw'); box.type = 'checkbox'; box.checked = s.on; box.id = 'sw-' + s.id; box.setAttribute('aria-label', words(s, 'label')); box.setAttribute('aria-describedby', 'help-' + s.id);
       const text = add(row, 'div');
       const b = add(text, 'b', words(s, 'label'));
       if (!s.on) add(b, 'span', t('off'), 'pill');
-      add(text, 'small', words(s, 'help'));
+      add(text, 'small', words(s, 'help')).id = 'help-' + s.id;
       add(row, 'span', s.key, 'mono');
       row.dataset.find = (words(s, 'label') + ' ' + words(s, 'help') + ' ' + s.key + ' ' + s.label).toLowerCase();
       box.addEventListener('change', save(s, box));
@@ -331,26 +332,27 @@ function render() {
   if (tools.length) {
     const section = add(list, 'section');
     add(section, 'h2', t('g.tools'));
-    const table = add(add(section, 'div', '', 'rows'), 'table');
+    const table = add(add(section, 'div', '', 'rows wide'), 'table');
     const kinds = [...new Set(tools.map((s) => s.id.split(':')[0]))];
     const head = add(table, 'tr');
-    add(head, 'th', t('tool'));
-    for (const kind of kinds) { const s = tools.find((x) => x.id.startsWith(kind + ':')); add(add(head, 'th', words(s, 'label')), 'span', s.key, 'mono'); }
+    add(head, 'th', t('tool')).scope = 'col';
+    for (const kind of kinds) { const s = tools.find((x) => x.id.startsWith(kind + ':')); const th = add(head, 'th', words(s, 'label')); th.scope = 'col'; add(th, 'span', s.key, 'mono'); }
     for (const name of new Set(tools.map((s) => s.id.slice(s.id.indexOf(':') + 1)))) {
       const tr = add(table, 'tr', '', 'find');
-      add(tr, 'td', name, 'mono');
+      add(tr, 'th', name, 'mono').scope = 'row';
       tr.dataset.find = name.toLowerCase();
       for (const kind of kinds) {
         const s = tools.find((x) => x.id === kind + ':' + name);
-        const box = add(add(tr, 'td'), 'input'); box.type = 'checkbox'; box.checked = s.on; box.setAttribute('aria-label', name + ': ' + words(s, 'label'));
+        const box = add(add(tr, 'td'), 'input'); box.type = 'checkbox'; box.checked = s.on; box.id = 'sw-' + s.id; box.setAttribute('aria-label', name + ': ' + words(s, 'label'));
         box.addEventListener('change', save(s, box));
       }
     }
     const legend = add(section, 'ul', '', 'legend');
     for (const kind of kinds) { const s = tools.find((x) => x.id.startsWith(kind + ':')); const li = add(legend, 'li'); add(li, 'b', words(s, 'label')); li.append(' ' + words(s, 'help')); }
   }
-  add(list, 'p', t('noMatch'), 'dim').id = 'nomatch';
+  const none = add(list, 'p', t('noMatch'), 'dim'); none.id = 'nomatch'; none.setAttribute('role', 'status');
   filter();
+  if (at.startsWith('sw-') && $(at)) $(at).focus();
 }
 function filter() {
   const q = $('filter').value.trim().toLowerCase();
@@ -411,7 +413,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
       const lang = matchLang(asked.searchParams.get('lang') ?? undefined) ?? 'en';
       const since = Date.now() - ACTIVITY_DAYS * 864e5;
       const activity = summarize(readAudit(setup.auditFile, since), since);
-      return json(res, 200, { days: ACTIVITY_DAYS, activity: { ...activity, groups: activity.groups.map((g) => ({ ...g, what: actText(lang, g.what), advice: actText(lang, g.advice), names: undefined, list: [nameList(g.names), g.programs.length ? `on ${g.programs.join(', ')}` : ''].filter(Boolean).join(' ') })) } });
+      return json(res, 200, { days: ACTIVITY_DAYS, activity: { ...activity, groups: activity.groups.map((g) => ({ ...g, what: actText(lang, g.what), advice: actText(lang, g.advice), names: undefined, list: [nameList(g.names, (n) => ` +${n}`), g.programs.length ? `[${g.programs.join(', ')}]` : ''].filter(Boolean).join('  ') })) } });
     }
     if (!existsSync(setup.policyFile)) return json(res, 409, { error: noPolicy(setup.policyFile) });
     try {

@@ -193,10 +193,10 @@ export function summarize(auditText: string, since: number): Activity {
   return out;
 }
 
-/** "a (3), b, c and 4 more" */
-export const nameList = (names: Group['names']) => {
+/** "a (3), b, c and 4 more"; the translated views pass `more` for a form without English words. */
+export const nameList = (names: Group['names'], more = (n: number) => ` and ${n} more`) => {
   const shown = names.slice(0, 5).map((n) => (n.count > 1 ? `${n.name} (${n.count})` : n.name)).join(', ');
-  return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
+  return names.length > 5 ? `${shown}${more(names.length - 5)}` : shown;
 };
 
 /** The days as a table, and the most that can have been false alarms: every block and every question that got a yes. */

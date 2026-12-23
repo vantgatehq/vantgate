@@ -72,6 +72,7 @@ const en = {
   'ap.deny': 'Deny',
   'ap.allowed': 'Allowed. You can close this tab.',
   'ap.denied': 'Denied. You can close this tab.',
+  'ap.gone': 'This call was already answered, or it timed out and did not run. You can close this tab.',
 };
 
 const ko: Record<string, string> = {
@@ -157,6 +158,7 @@ const ko: Record<string, string> = {
   'ap.deny': '거부',
   'ap.allowed': '허용했습니다. 이 탭은 닫아도 됩니다.',
   'ap.denied': '거부했습니다. 이 탭은 닫아도 됩니다.',
+  'ap.gone': '이미 답했거나, 시간이 지나 실행되지 않은 호출입니다. 이 탭을 닫아도 됩니다.',
 };
 
 const ja: Record<string, string> = {
@@ -242,27 +244,28 @@ const ja: Record<string, string> = {
   'ap.deny': '拒否',
   'ap.allowed': '許可しました。このタブは閉じてかまいません。',
   'ap.denied': '拒否しました。このタブは閉じてかまいません。',
+  'ap.gone': 'この呼び出しは回答済みか、時間切れで実行されませんでした。このタブは閉じてかまいません。',
 };
 
 const zh: Record<string, string> = {
   title: 'Vantgate 设置',
   file: '策略文件',
-  note: '更改会保存到策略文件并记入审计日志。请重启 MCP 客户端,让正在运行的代理生效。',
-  always: '始终开启:消息大小限制、严格消息检查、路径检查、云元数据拦截和审计日志。',
+  note: '更改会保存到策略文件并记入审计日志。请重启 MCP 客户端，让正在运行的代理生效。',
+  always: '始终开启：消息大小限制、严格消息检查、路径检查、云元数据拦截和审计日志。',
   summary: '{all} 项防护中已开启 {on} 项',
-  filter: '筛选设置(按 / 键)',
+  filter: '筛选设置（按 / 键）',
   noMatch: '没有匹配的设置。',
   lang: '语言',
   stop: '全部停止',
   resume: '恢复工具调用',
-  stopNote: '在你恢复之前,一次拦截所有服务器的所有工具调用。',
-  stoppedNote: '已停止:所有工具调用都被拦截。',
-  stopDone: '已停止。无需重启,立即生效。',
+  stopNote: '在你恢复之前，一次拦截所有服务器的所有工具调用。',
+  stoppedNote: '已停止：所有工具调用都被拦截。',
+  stopDone: '已停止。无需重启，立即生效。',
   resumeDone: '工具调用已恢复。',
   saved: '已保存。重启 MCP 客户端后生效。',
-  notSaved: '未保存:{error}',
-  notDone: '未完成:{error}',
-  confirmOff: '要关闭“{label}”吗?这会降低防护。',
+  notSaved: '未保存：{error}',
+  notDone: '未完成：{error}',
+  confirmOff: '要关闭“{label}”吗？这会降低防护。',
   'g.general': '防护',
   'g.masking': '对模型隐藏的数据',
   'g.tools': '策略中的工具',
@@ -279,26 +282,26 @@ const zh: Record<string, string> = {
   'a.h.warned': '仅警告',
   'a.h.allowed': '询问后你允许的',
   'a.days': '日期|调用|询问|允许|拒绝或未回答|拦截',
-  'a.share': '误报最多为 {calls} 次调用中的 {n} 次({share}%):包括所有拦截和你允许的所有询问。请减去其中合理的部分。',
-  'a.asked': '向你询问:允许 {allowed} 次,拒绝 {denied} 次,因客户端无法询问而拦截 {notPossible} 次。',
-  'a.flagged': '因隐藏指令被扣下或警告的结果:{calls} 次工具调用中的 {n} 次({share}%)。',
-  'a.hidden': '策略对 AI 隐藏的工具:{n} 个。',
+  'a.share': '误报最多为 {calls} 次调用中的 {n} 次（{share}%）：包括所有拦截和你允许的所有询问。请减去其中合理的部分。',
+  'a.asked': '向你询问：允许 {allowed} 次，拒绝 {denied} 次，因客户端无法询问而拦截 {notPossible} 次。',
+  'a.flagged': '因隐藏指令被扣下或警告的结果：{calls} 次工具调用中的 {n} 次（{share}%）。',
+  'a.hidden': '策略对 AI 隐藏的工具：{n} 个。',
   'default-deny.label': '拦截策略未列出的工具',
-  'default-deny.help': '关闭后,模型可以调用服务器提供的任何工具,而不只是下面列出的工具。',
+  'default-deny.help': '关闭后，模型可以调用服务器提供的任何工具，而不只是下面列出的工具。',
   'injection.label': '拦截隐藏指令',
   'injection.help': '看起来像是给模型下指令的工具描述和结果会被拦截。关闭后只记入审计日志。',
   'tool-change.label': '拦截之后变更或新增的工具',
-  'tool-change.help': '首次批准后定义发生变化的工具,或新出现的工具,会被拦截。关闭后只做记录。',
+  'tool-change.help': '首次批准后定义发生变化的工具，或新出现的工具，会被拦截。关闭后只做记录。',
   'risky-call.label': '处理密钥或隐藏执行内容的调用先询问',
-  'risky-call.help': '在工具接收密钥或密码、打开存放密钥的文件(.env、.ssh、.aws 等)或执行刻意隐藏行为的命令之前,会先询问你。关闭后只做记录。',
+  'risky-call.help': '在工具接收密钥或密码、打开存放密钥的文件（.env、.ssh、.aws 等）或执行刻意隐藏行为的命令之前，会先询问你。关闭后只做记录。',
   'ask-changes.label': '可能做出更改的工具先询问',
-  'ask-changes.help': '适用于策略未列出的工具:除非服务器把工具标为只读,否则会先询问你。这个标记是服务器自己的说法。',
+  'ask-changes.help': '适用于策略未列出的工具：除非服务器把工具标为只读，否则会先询问你。这个标记是服务器自己的说法。',
   'private-network.label': '拦截私有网络上的远程服务器',
   'private-network.help': '解析到 10.x、172.16.x、192.168.x 等地址的远程服务器 URL 会被拒绝。云元数据地址无论如何都会被拦截。',
   'malware-check.label': '拒绝已知的恶意软件包',
-  'malware-check.help': '用 npx、uvx 等启动服务器之前,会在公开的恶意软件列表中查询该软件包及其依赖。只发送名称和版本。从本机文件夹运行的服务器,会读取其代码,检查是否像恶意加载程序。',
+  'malware-check.help': '用 npx、uvx 等启动服务器之前，会在公开的恶意软件列表中查询该软件包及其依赖。只发送名称和版本。从本机文件夹运行的服务器，会读取其代码，检查是否像恶意加载程序。',
   'require-pinned.label': '只启动固定了版本的服务器',
-  'require-pinned.help': '没有指定唯一确切版本的服务器软件包会被拒绝,新版本或被劫持的版本就无法混入。关闭后只警告。',
+  'require-pinned.help': '没有指定唯一确切版本的服务器软件包会被拒绝，新版本或被劫持的版本就无法混入。关闭后只警告。',
   'mask-credentials.label': '遮盖 API 密钥和令牌',
   'mask-credentials.help': 'AWS、GitHub、Slack、Stripe、OpenAI 和 Anthropic 密钥、JWT、私钥以及 URL 中的密码不会让模型看到。',
   'mask-email.label': '遮盖电子邮件地址',
@@ -310,16 +313,16 @@ const zh: Record<string, string> = {
   'mask-kr-rrn.label': '遮盖韩国居民登记号码',
   'mask-kr-rrn.help': '服务器输出中的居民登记号码不会让模型看到。',
   'tool-deny.label': '拦截',
-  'tool-deny.help': '该工具被拦截,并从模型看到的工具列表中移除。',
+  'tool-deny.help': '该工具被拦截，并从模型看到的工具列表中移除。',
   'tool-confirm.label': '先问我',
   'tool-confirm.help': '你会看到参数并逐次批准。无法询问的客户端会被拒绝。',
   'tool-private.label': '读取我的数据',
-  'tool-private.help': '当向外发送数据的工具要发送其中一部分时,会先询问你。',
+  'tool-private.help': '当向外发送数据的工具要发送其中一部分时，会先询问你。',
   'tool-source.label': '读取陌生人的内容',
-  'tool-source.help': '它运行之后,在本次会话结束前,向外发送数据的工具都会被拦截。',
+  'tool-source.help': '它运行之后，在本次会话结束前，向外发送数据的工具都会被拦截。',
   'tool-sink.label': '向外发送数据',
-  'tool-sink.help': '读取陌生人的内容后会被拦截;携带你自己的数据时会先询问。',
-  'ap.title': '允许这次工具调用吗?',
+  'tool-sink.help': '读取陌生人的内容后会被拦截；携带你自己的数据时会先询问。',
+  'ap.title': '允许这次工具调用吗？',
   'ap.lead': '某个 AI 工具想用下面的参数运行此工具。允许之前请检查每一个值。',
   'ap.tool': '工具',
   'ap.args': '参数',
@@ -327,6 +330,7 @@ const zh: Record<string, string> = {
   'ap.deny': '拒绝',
   'ap.allowed': '已允许。可以关闭此标签页。',
   'ap.denied': '已拒绝。可以关闭此标签页。',
+  'ap.gone': '该调用已经答复过，或因超时而未运行。可以关闭此标签页。',
 };
 
 const es: Record<string, string> = {
@@ -412,6 +416,7 @@ const es: Record<string, string> = {
   'ap.deny': 'Denegar',
   'ap.allowed': 'Permitida. Puedes cerrar esta pestaña.',
   'ap.denied': 'Denegada. Puedes cerrar esta pestaña.',
+  'ap.gone': 'Esta llamada ya se respondió, o se agotó el tiempo y no se ejecutó. Puedes cerrar esta pestaña.',
 };
 
 const pt: Record<string, string> = {
@@ -497,19 +502,20 @@ const pt: Record<string, string> = {
   'ap.deny': 'Negar',
   'ap.allowed': 'Permitida. Você pode fechar esta aba.',
   'ap.denied': 'Negada. Você pode fechar esta aba.',
+  'ap.gone': 'Esta chamada já foi respondida, ou o tempo acabou e ela não foi executada. Você pode fechar esta aba.',
 };
 
 export const UI_TEXT: Record<string, Record<string, string>> = { en, ko, ja, 'zh-Hans': zh, es, 'pt-BR': pt };
 
 /** The look shared by the local pages: system fonts, thin lines, light or dark by the system's setting, nothing that moves. */
 export const UI_STYLE = `
-:root{color-scheme:light dark;--bg:#fff;--soft:#f5f8f6;--line:#dbe3de;--text:#1f2a24;--dim:#56645c;--accent:#4a6b57;--warn:#8a5a00;--warnbg:#fdf6e3;--bad:#b3261e;--on:#fff;--mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Consolas,Menlo,monospace}
-@media (prefers-color-scheme:dark){:root{--bg:#141916;--soft:#1b221e;--line:#2f3a34;--text:#e8eeea;--dim:#9dada4;--accent:#9dbba8;--warn:#e5b95f;--warnbg:#2a2415;--bad:#f28b82;--on:#141916}}
+:root{color-scheme:light dark;--bg:#fff;--soft:#f5f8f6;--line:#dbe3de;--edge:#7d8b83;--text:#1f2a24;--dim:#56645c;--accent:#4a6b57;--warn:#8a5a00;--warnbg:#fdf6e3;--bad:#b3261e;--on:#fff;--mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Consolas,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#141916;--soft:#1b221e;--line:#2f3a34;--edge:#66746c;--text:#e8eeea;--dim:#9dada4;--accent:#9dbba8;--warn:#e5b95f;--warnbg:#2a2415;--bad:#f28b82;--on:#141916}}
 *{box-sizing:border-box}
 body{font:14px/1.5 system-ui,sans-serif;max-width:920px;margin:0 auto;padding:1.25rem 1rem 4rem;color:var(--text);background:var(--bg)}
 h1{font:600 1rem/1.4 var(--mono);margin:0}h2{font-size:.8rem;font-weight:600;margin:2rem 0 .5rem;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
 code,.mono{font-family:var(--mono);font-size:.92em;overflow-wrap:anywhere}.dim{color:var(--dim)}
-button,select,input[type=search]{font:inherit;min-height:2.1rem;padding:.3rem .8rem;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+button,select,input[type=search]{font:inherit;min-height:2.1rem;padding:.3rem .8rem;border-radius:6px;border:1px solid var(--edge);background:var(--bg);color:var(--text)}
 button,select{cursor:pointer}button:hover,select:hover{border-color:var(--dim)}button:disabled{opacity:.5;cursor:default}
 button.danger{border-color:var(--bad);color:var(--bad)}button.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}

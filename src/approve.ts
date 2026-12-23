@@ -11,7 +11,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { visible } from './detect.ts';
 import { OTHER_USER, sameUser } from './peer.ts';
-import { UI_SCRIPT, UI_STYLE } from './uitext.ts';
+import { noteText } from './acttext.ts';
+import { matchLang, UI_SCRIPT, UI_STYLE } from './uitext.ts';
 
 export interface Approvals {
   /** `note` is vantgate's own sentence on why it asks, never text from a server. */
@@ -28,10 +29,10 @@ body{max-width:52rem}h1{margin:0 0 .5rem}dl{display:grid;grid-template-columns:a
 #tool{font-weight:600}#note{color:var(--warn);font-weight:600}#note:empty{display:none}
 pre{font-family:var(--mono);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:1rem;margin:0;white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto}
 .buttons{display:flex;gap:.75rem;flex-wrap:wrap}.buttons button{min-height:2.75rem;padding:.4rem 1.5rem}
-</style></head><body>
+</style></head><body><main>
 <h1 id="title"></h1><p id="lead"></p><p id="note"></p>
-<dl><dt id="ltool"></dt><dd class="mono" id="tool"></dd><dt id="largs"></dt><dd><pre id="args">loading...</pre></dd></dl>
-<p class="buttons"><button id="no" class="primary"></button><button id="yes"></button></p><p id="done" role="status"></p>
+<dl><dt id="ltool"></dt><dd class="mono" id="tool"></dd><dt id="largs"></dt><dd><pre id="args" tabindex="0" aria-labelledby="largs">…</pre></dd></dl>
+<p class="buttons"><button id="no" class="primary"></button><button id="yes"></button></p><p id="done" role="status"></p></main>
 <script>
 ${UI_SCRIPT}
 lang = pickLang(navigator.languages || [navigator.language]);
@@ -39,16 +40,17 @@ document.documentElement.lang = lang;
 for (const [id, key] of [['title', 'ap.title'], ['lead', 'ap.lead'], ['ltool', 'ap.tool'], ['largs', 'ap.args'], ['yes', 'ap.allow'], ['no', 'ap.deny']]) document.getElementById(id).textContent = t(key);
 const p = new URLSearchParams(location.hash.slice(1)), token = p.get('t'), id = p.get('id');
 const call = (path, body) => fetch(path, { method: body ? 'POST' : 'GET', headers: { 'x-vantgate-token': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json());
-call('/request?id=' + encodeURIComponent(id)).then((r) => {
-  if (r.error) { document.getElementById('args').textContent = r.error; return; }
+document.title = 'Vantgate: ' + t('ap.title');
+const end = (text) => { document.getElementById('done').textContent = text; document.querySelectorAll('button').forEach((b) => (b.disabled = true)); };
+// No answer from vantgate: it ended, and the call with it.
+const gone = () => end(t('ap.gone'));
+call('/request?lang=' + lang + '&id=' + encodeURIComponent(id)).then((r) => {
+  if (r.error) return r.gone ? gone() : end(r.error);
   document.getElementById('tool').textContent = r.tool;
   document.getElementById('note').textContent = r.note ?? '';
   document.getElementById('args').textContent = r.args;
-});
-for (const yes of [true, false]) document.getElementById(yes ? 'yes' : 'no').onclick = () => call('/answer', { id, yes }).then((r) => {
-  document.getElementById('done').textContent = r.error ?? t(yes ? 'ap.allowed' : 'ap.denied');
-  document.querySelectorAll('button').forEach((b) => (b.disabled = true));
-});
+}, gone);
+for (const yes of [true, false]) document.getElementById(yes ? 'yes' : 'no').onclick = () => call('/answer', { id, yes }).then((r) => (r.gone ? gone() : end(r.error ?? t(yes ? 'ap.allowed' : 'ap.denied'))), gone);
 </script></body></html>`;
 
 /**
@@ -98,7 +100,7 @@ export function createApprovals({ open = true, timeoutMs }: { open?: boolean | (
     if (!tokenOk(req)) return json(res, 403, { error: 'missing or wrong token' });
     if (req.method === 'GET' && url.pathname === '/request') {
       const w = waiting.get(url.searchParams.get('id') ?? '');
-      return w ? json(res, 200, { tool: w.tool, args: w.args, note: w.note }) : json(res, 404, { error: 'This call was already answered or timed out.' });
+      return w ? json(res, 200, { tool: w.tool, args: w.args, note: w.note && noteText(matchLang(url.searchParams.get('lang') ?? undefined) ?? 'en', w.note) }) : json(res, 404, { gone: true, error: 'This call was already answered or timed out.' });
     }
     if (req.method === 'POST' && url.pathname === '/answer') {
       let body = '';
@@ -110,7 +112,7 @@ export function createApprovals({ open = true, timeoutMs }: { open?: boolean | (
         return json(res, 400, { error: 'bad request' });
       }
       const w = typeof a.id === 'string' ? waiting.get(a.id) : undefined;
-      if (!w) return json(res, 404, { error: 'This call was already answered or timed out.' });
+      if (!w) return json(res, 404, { gone: true, error: 'This call was already answered or timed out.' });
       w.done(a.yes === true);
       return json(res, 200, { ok: true });
     }

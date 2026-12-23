@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { KINDS, summarize } from '../src/activity.ts';
-import { ACT_TEXT, actText } from '../src/acttext.ts';
+import { ACT_TEXT, actText, NOTE_TEXT, noteText } from '../src/acttext.ts';
 import { activityView, columns, doctorView, explainView, pickLang, wrap } from '../src/term.ts';
+import { UI_TEXT } from '../src/uitext.ts';
 
 test('activity text: every title and advice has all five languages, and commands and policy keys are kept', () => {
   const sentences = [...new Set(KINDS.flatMap((k) => [k[2], k[3]]))];
@@ -19,6 +20,24 @@ test('activity text: every title and advice has all five languages, and commands
       for (const word of s.match(fixed) ?? []) assert.ok(t.includes(word), `${lang} lost "${word}" in: ${s}`);
     }
   assert.equal(actText('fr', 'Errors inside Vantgate'), 'Errors inside Vantgate');
+});
+
+test('approval notes: every fixed note of the gate is translated, and no translation is of a sentence that is gone', () => {
+  const source = ['gate', 'invented', 'used'].map((f) => readFileSync(join(import.meta.dirname, '..', 'src', `${f}.ts`), 'utf8')).join('\n');
+  const notes = [...source.matchAll(/\bnote: '([^']+)'/g)].map((m) => m[1]!);
+  assert.ok(notes.length >= 15, `found ${notes.length} notes`);
+  for (const s of notes) assert.ok(NOTE_TEXT[s], `no translation: ${s}`);
+  for (const [s, words] of Object.entries(NOTE_TEXT)) {
+    assert.ok(source.includes(s), `not in the source any more: ${s}`);
+    assert.equal(words.filter(Boolean).length, 5, s);
+  }
+  assert.equal(noteText('en', notes[0]!), notes[0]);
+  // What a policy line or a project says is shown as it is, even when it looks like a replacement pattern.
+  assert.equal(noteText('ko', 'Before that: The policy file was changed:\n+ a: $& Yes means you did this yourself.'), '먼저 확인하세요. 정책 파일이 바뀌었습니다:\n+ a: $& 허용하면 이 변경을 직접 했다는 뜻이 됩니다.');
+});
+
+test('Chinese text uses full-width punctuation beside Chinese characters', () => {
+  for (const s of [...Object.values(UI_TEXT['zh-Hans']!), ...[ACT_TEXT, NOTE_TEXT].flatMap((of) => Object.values(of).map((w) => w[2]))]) assert.doesNotMatch(s, /[\u4e00-\u9fff][,:;?!(]|[,:;?!)][\u4e00-\u9fff]/, s);
 });
 
 test('terminal: wrapping counts wide characters, doctor lines are aligned and counted, activity is translated', () => {
