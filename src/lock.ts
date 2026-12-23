@@ -47,10 +47,20 @@ export function clear(lock: string, staleMs: number, always = false) {
       gone = (e as NodeJS.ErrnoException).code === 'ESRCH';
     }
   }
-  // shortcut: two programs that find the same dead lock in the same instant may both go on; use an OS lock if that is ever seen.
-  if (!gone || owner(lock) !== who) return;
+  if (!gone) return;
+  // One at a time: of two that find the same dead lock, the slower one would remove the new lock of the faster.
+  // shortcut: a clearer stopped in here leaves its own mark, and two that remove that in the same instant may both go on.
+  const mark = `${lock}.clear`;
   try {
-    rmSync(lock, { force: true });
+    if (!take(mark)) {
+      if (Date.now() - (statSync(mark, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 2000) rmSync(mark, { force: true });
+      return;
+    }
+    try {
+      if (owner(lock) === who) rmSync(lock, { force: true });
+    } finally {
+      release(mark);
+    }
   } catch {
     // another process is removing it too
   }

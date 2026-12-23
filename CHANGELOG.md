@@ -23,6 +23,7 @@
 - `--help` after a command (`vantgate ui --help`) shows the list of commands, and a mistyped command points to it.
 - README: what to do when `npm install -g` stops with `EACCES`, a server to try Vantgate with, and the exact request that shows the first block.
 - An empty or relative `HOME` or `XDG_STATE_HOME` (`USERPROFILE` or `APPDATA` on Windows) is ignored. Before, the state folder with the policy and the log was then looked for in the current folder, where the AI may write: a policy or a remembered yes lying in a repository counted, and with such a `HOME` `doctor` said that all was well.
+- When a proxy was killed while it wrote to the audit log and two others found its lock at once, one of them could refuse a call with "the audit log cannot be written".
 - **Approval page.** The reason a call is asked about is shown in the page's language, not only in English. When the call was already answered, timed out or its server ended, the page says so and its buttons are off; before, a click did nothing.
 - **Settings page.** Switching something with the keyboard keeps the focus on that switch. Screen readers get a short name for each switch and the headings of the tool table, borders of fields have enough contrast, and nothing is wider than a 320 pixel screen.
 - Chinese text uses Chinese punctuation, and the lists of tool names in translated views have no English words in them.

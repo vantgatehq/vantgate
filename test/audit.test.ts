@@ -80,28 +80,48 @@ test('audit: a clock set back is said', (t) => {
   assert.deepEqual([check.ok, check.clockBack], [true, { ts: '2026-05-01T00:00:00.000Z', before: '2026-05-02T00:00:00.000Z', times: 1 }]);
 });
 
-test('audit: several programs write one log and are killed at any moment', { timeout: 60_000 }, async () => {
+test('audit: several programs write one log and are killed at any moment', { timeout: 60_000 }, async (t) => {
   const { file } = make(1);
-  const code = `const { openAudit } = await import(${JSON.stringify(new URL('../src/audit.ts', import.meta.url).href)}); const w = openAudit(${JSON.stringify(file)}, 20_000); for (let i = 0; ; i++) { w({ event: 'call', tool: process.pid + '-' + i }); await new Promise((r) => process.stdout.write(process.pid + '-' + i + '\\n', r)); }`;
+  const code = `const { openAudit } = await import(${JSON.stringify(new URL('../src/audit.ts', import.meta.url).href)}); const w = openAudit(${JSON.stringify(file)}, 20_000); for (let i = 0; ; i++) { let out = process.pid + '-' + i; try { w({ event: 'call', tool: out }); } catch (e) { out = 'refused ' + (e.code ?? e.message); } await new Promise((r) => process.stdout.write(out + '\\n', r)); }`;
   const acked: string[] = [];
+  const refused: string[] = []; // on Windows a virus scanner may hold a file for a moment: the call is refused then, which is right
   const start = () => {
     const p = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
-    createInterface({ input: p.stdout }).on('line', (l) => acked.push(l));
-    return p;
+    createInterface({ input: p.stdout }).on('line', (l) => (l.startsWith('refused') ? refused : acked).push(l));
+    return { p, closed: once(p, 'close') }; // from the start: one that ended by itself would be waited for without end
   };
   const running = [start(), start(), start()];
   for (let i = 0; i < 9; i++) {
     await new Promise((r) => setTimeout(r, 250));
     const old = running[i % 3]!;
-    old.kill('SIGKILL');
-    await once(old, 'close');
+    old.p.kill('SIGKILL');
+    await old.closed;
     if (i < 6) running[i % 3] = start();
   }
   const check = verifyAudit(file);
   assert.equal(check.ok, true, check.reason);
   const written = new Set(readAudit(file).split('\n').filter(Boolean).map((l) => JSON.parse(l).tool));
-  assert.ok(acked.length > 0);
+  if (refused.length) t.diagnostic(`${refused.length} refused: ${[...new Set(refused)].join(', ')}`);
+  assert.ok(acked.length > refused.length);
   assert.deepEqual(acked.filter((t) => !written.has(t)), []);
+});
+
+test('audit: of programs that find the lock of a dead one, only one goes on', { timeout: 60_000 }, async () => {
+  const lock = JSON.stringify(join(mkdtempSync(join(tmpdir(), 'vantgate-lock-')), 'x.lock'));
+  const dead = JSON.stringify(`${hostname()} ${spawnSync(process.execPath, ['-e', '']).pid}`);
+  // Each takes the lock, sees after 2 ms whether it still has it, and leaves it behind as one that was killed.
+  const code = `import { writeFileSync } from 'node:fs'; const { clear, isMine, take } = await import(${JSON.stringify(new URL('../src/lock.ts', import.meta.url).href)});
+    let held = 0, lost = 0; for (const end = Date.now() + 3000; Date.now() < end; ) { if (!take(${lock})) { clear(${lock}, 10_000); continue; } held++; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2); if (isMine(${lock})) writeFileSync(${lock}, ${dead}); else lost++; }
+    process.stdout.write(held + ' ' + lost);`;
+  const done = await Promise.all([1, 2, 3, 4].map(async () => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    await once(p, 'close');
+    return out.split(' ').map(Number) as [number, number];
+  }));
+  assert.ok(done.reduce((n, [held]) => n + held, 0) > 10, String(done));
+  assert.equal(done.reduce((n, [, lost]) => n + lost, 0), 0, String(done));
 });
 
 test('audit: when the log cannot be written a call is refused, and goes on when it can', { timeout: 30_000 }, async () => {
