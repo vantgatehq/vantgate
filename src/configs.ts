@@ -114,8 +114,9 @@ export function behindVantgate(spec: Json): { inner: string[]; url?: string } | 
   if (at < 0 || at > 4) return undefined;
   const rest = w.slice(at + 1);
   const urlAt = rest.indexOf('--url');
-  if (urlAt >= 0) return { inner: [], url: rest[urlAt + 1] };
   const dash = rest.indexOf('--');
+  // Behind `--` it is a word of the server's own.
+  if (urlAt >= 0 && (dash < 0 || urlAt < dash)) return { inner: [], url: rest[urlAt + 1] };
   return { inner: dash >= 0 ? rest.slice(dash + 1) : [] };
 }
 

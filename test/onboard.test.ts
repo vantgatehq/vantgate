@@ -300,3 +300,9 @@ test('setup: behind a company proxy the servers are told how to reach the networ
   assert.deepEqual(parsePolicy(policy).server.env, ['HTTPS_PROXY']);
   assert.doesNotMatch(policy, /proxy\.corp/, 'names only, no values');
 });
+
+test('a server whose own argument is --url is not taken for a remote one', () => {
+  // The kept copies are gone, so undo has only the command line to go by.
+  const was = '{ "mcpServers": { "a": { "command": "npx", "args": ["x", "--url", "https://a.example/mcp"] } } }';
+  assert.equal(unwrapConfig(wrapConfig(was, 'linux').text, 'mcp.json', 'linux').text, was);
+});
