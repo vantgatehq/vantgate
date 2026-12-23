@@ -173,7 +173,7 @@ const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
  * shortcut: the Windows sandbox builds its own command line and does not use this, check it before relying on both together
  */
 /** cmd.exe by its place in Windows: a name alone is looked up on PATH, and older runtimes look in the current folder first. */
-export const CMD = () => `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\cmd.exe`;
+export const CMD = () => `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\cmd.exe`;
 
 export function batchLine(command: string, args: string[], path: string, exists: (f: string) => boolean = existsSync): { command: string; args: string[]; verbatim: true } | undefined {
   const c = args.findIndex((a) => /^(\/[a-z])*\/c$/i.test(a));
@@ -284,7 +284,7 @@ export function stopTree(child: { pid?: number; kill: () => boolean }, platform:
   if (platform === 'win32' && child.pid !== undefined) {
     try {
       // taskkill is part of Windows; its full path keeps a program of the same name on PATH out.
-      if (spawnSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).status === 0) return;
+      if (spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).status === 0) return;
     } catch {
       // fall through to the plain stop
     }

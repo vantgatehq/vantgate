@@ -240,6 +240,7 @@ test('records: a key written in the server command or URL is not copied into the
 
 test('setup: the user files of VS Code and Cline are found on each system, and their format is wrapped', () => {
   const at = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) => userFiles('/h', platform, env).map((p) => p.replaceAll('\\', '/'));
+  assert.deepEqual(at('win32', { APPDATA: '', LOCALAPPDATA: 'x' }), at('win32', {}), 'an empty or relative folder is not one in the project');
   const tail = ['Code/User/mcp.json', 'Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json'];
   for (const t of tail) {
     assert.ok(at('win32', { APPDATA: '/h/AppData/Roaming' }).includes(`/h/AppData/Roaming/${t}`), t);

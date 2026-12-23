@@ -5,7 +5,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const VERSION = '0.1.16';
@@ -18,12 +18,15 @@ export const mayInstall = (command) => {
   return /np[mx]|\bpn(pm|x|px)?\b|yarn|bun|pip|uv|poetry|pdm|rye|cargo|deno|\balias\b/i.test(plain) || (/\$/.test(plain) && /=/.test(plain));
 };
 
+// An empty or relative value would mean a place under the current folder, often the project.
+const absoluteOr = (value, other, platform) => (value && (platform === 'win32' ? win32 : posix).isAbsolute(value) ? value : other);
+
 /** Vantgate's state folder; the same as defaultStateDir in src/paths.ts. */
 export const stateDir = (env = process.env, platform = process.platform, home = homedir()) =>
   env.VANTGATE_HOME ||
-  (platform === 'win32' ? join(env.APPDATA ?? join(home, 'AppData', 'Roaming'), 'vantgate')
+  (platform === 'win32' ? join(absoluteOr(env.APPDATA, join(home, 'AppData', 'Roaming'), platform), 'vantgate')
   : platform === 'darwin' ? join(home, 'Library', 'Application Support', 'vantgate')
-  : join(env.XDG_STATE_HOME ?? join(home, '.local', 'state'), 'vantgate'));
+  : join(absoluteOr(env.XDG_STATE_HOME, join(home, '.local', 'state'), platform), 'vantgate'));
 
 const warned = () => {
   try {

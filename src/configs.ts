@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { checkServerUrl } from './http.ts';
 import { applyEdits, type Edit, type JsonNode, parseText, prepend, setMembers } from './jsontext.ts';
 import { loaderSigns, localCode } from './localcode.ts';
+import { absoluteOr } from './paths.ts';
 import { hasCredential } from './privacy.ts';
 import { parseToml, type Spot, type Spots } from './toml.ts';
 
@@ -33,12 +34,12 @@ export const PROJECT_FILES = ['.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json
 export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
   const desktop =
     platform === 'win32'
-      ? join(env.APPDATA ?? join(home, 'AppData', 'Roaming'), 'Claude')
+      ? join(absoluteOr(env.APPDATA, join(home, 'AppData', 'Roaming'), platform), 'Claude')
       : platform === 'darwin'
         ? join(home, 'Library', 'Application Support', 'Claude')
         : join(home, '.config', 'Claude');
   // The Microsoft Store build of Claude Desktop keeps its files under %LOCALAPPDATA%\Claude-Data\<package id>.
-  const store = platform === 'win32' ? join(env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Claude-Data') : undefined;
+  const store = platform === 'win32' ? join(absoluteOr(env.LOCALAPPDATA, join(home, 'AppData', 'Local'), platform), 'Claude-Data') : undefined;
   let storeIds: string[] = [];
   try {
     if (store) storeIds = readdirSync(store);

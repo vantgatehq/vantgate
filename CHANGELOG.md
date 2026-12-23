@@ -22,6 +22,7 @@
 - Someone who has set nothing up yet is told what to do next: `vantgate setup` without any MCP server, and `doctor`, `learn` and a server start without a policy file (before: `ENOENT: no such file or directory`).
 - `--help` after a command (`vantgate ui --help`) shows the list of commands, and a mistyped command points to it.
 - README: what to do when `npm install -g` stops with `EACCES`, a server to try Vantgate with, and the exact request that shows the first block.
+- An empty or relative `XDG_STATE_HOME` (or `APPDATA` on Windows) is ignored. Before, the state folder with the policy and the log was then looked for in the current folder, where the AI may write: the Claude Code hook used it, and the proxy refused to start.
 - **Approval page.** The reason a call is asked about is shown in the page's language, not only in English. When the call was already answered, timed out or its server ended, the page says so and its buttons are off; before, a click did nothing.
 - **Settings page.** Switching something with the keyboard keeps the focus on that switch. Screen readers get a short name for each switch and the headings of the tool table, borders of fields have enough contrast, and nothing is wider than a 320 pixel screen.
 - Chinese text uses Chinese punctuation, and the lists of tool names in translated views have no English words in them.

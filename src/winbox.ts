@@ -96,7 +96,7 @@ export function planWindows(p: Plan): WindowsBox {
   if (!found) throw new Error(`server.sandbox: ${p.command} was not found`);
   // `cmd /c npx ...`: npx lives next to node, whose folder the container must read as well.
   const runs = /^cmd(\.exe)?$/i.test(win32.basename(found)) && /^\/c$/i.test(p.args[0] ?? '') && p.args[1] ? [p.args[1], 'node'] : [];
-  const system = p.env.SystemRoot ?? 'C:\\Windows';
+  const system = p.env.SystemRoot || 'C:\\Windows';
   const programs = [...new Set([found, ...runs.flatMap((r) => whichWindows(r, p.env.PATH ?? '', p.cwd) ?? findBatch(r, p.env.PATH ?? ''))].map((f) => dirname(f)))].filter((d) => !inside(d, system));
   const home = p.privateHome;
   const dirs = { APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'), TEMP: join(home, 'tmp') };
@@ -137,7 +137,7 @@ const findBatch = (name: string, path: string) => {
   return hit ? [hit] : [];
 };
 
-export const powershell = (env: Record<string, string>) => join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+export const powershell = (env: Record<string, string>) => join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 /** Runs in Windows PowerShell 5.1, which every Windows 10 and 11 has. Reads the box from VANTGATE_BOX. */
 export const SCRIPT = String.raw`
@@ -261,6 +261,6 @@ export function windowsLaunch(box: WindowsBox, outerEnv: Record<string, string>)
     command: powershell(outerEnv),
     args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(SCRIPT, 'utf16le').toString('base64')],
     // PowerShell itself runs outside the box and needs a temp folder for its compiler.
-    env: { ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'PSModulePath', 'PATHEXT', 'ComSpec'].flatMap((k) => (outerEnv[k] === undefined ? [] : [[k, outerEnv[k]!]]))), PATH: join(outerEnv.SystemRoot ?? 'C:\\Windows', 'System32'), VANTGATE_BOX: JSON.stringify(box) },
+    env: { ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'PSModulePath', 'PATHEXT', 'ComSpec'].flatMap((k) => (outerEnv[k] === undefined ? [] : [[k, outerEnv[k]!]]))), PATH: join(outerEnv.SystemRoot || 'C:\\Windows', 'System32'), VANTGATE_BOX: JSON.stringify(box) },
   };
 }

@@ -12,7 +12,7 @@ const system: Run = (file, args) => {
   const r = spawnSync(file, args, { encoding: 'utf8', timeout: 20_000, windowsHide: true });
   return r.status === 0 ? r.stdout : undefined;
 };
-const system32 = (name: string) => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', name);
+const system32 = (name: string) => join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
 
 /** In a folder of the user's profile, which Windows keeps closed unless the user opens it. */
 export const inProfile = (dir: string, env = process.env, home = homedir()) => [home, env.APPDATA, env.LOCALAPPDATA].some((p) => p && isInside(dir, p, 'win32'));

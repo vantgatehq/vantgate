@@ -238,8 +238,8 @@ test('hook: after a flagged text was let through, commands that send out or show
 test('hook: the plugin looks for the state folder where vantgate keeps it', () => {
   for (const platform of ['linux', 'darwin'] as const)
     // The plugin joins with the separator of the system it runs on, so on Windows this comparison is by folder names.
-    for (const env of [{}, { VANTGATE_HOME: '/v' }, { XDG_STATE_HOME: '/x' }]) assert.equal(stateDir(env, platform, '/home/u').replaceAll('\\', '/'), defaultStateDir({ cwd: '/', home: '/home/u', platform, env }));
-  if (process.platform === 'win32') for (const env of [{}, { APPDATA: 'C:\\a' }]) assert.equal(stateDir(env, 'win32', 'C:\\u'), defaultStateDir({ cwd: 'C:\\', home: 'C:\\u', platform: 'win32', env }));
+    for (const env of [{}, { VANTGATE_HOME: '/v' }, { XDG_STATE_HOME: '/x' }, { XDG_STATE_HOME: '' }, { XDG_STATE_HOME: 'x' }]) assert.equal(stateDir(env, platform, '/home/u').replaceAll('\\', '/'), defaultStateDir({ cwd: '/', home: '/home/u', platform, env }));
+  if (process.platform === 'win32') for (const env of [{}, { APPDATA: 'C:\\a' }, { APPDATA: '' }, { APPDATA: 'a' }]) assert.equal(stateDir(env, 'win32', 'C:\\u'), defaultStateDir({ cwd: 'C:\\', home: 'C:\\u', platform: 'win32', env }));
 });
 
 test('hook: what sends out or shows a key, and ordinary work', () => {

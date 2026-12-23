@@ -59,12 +59,12 @@ function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read,
     return url === undefined ? [] : [{ path, url }];
   });
   if (ecosystem === 'crates.io') {
-    const files = [...of([join('.cargo', 'config.toml'), join('.cargo', 'config')]), ...users(['config.toml', 'config'].map((f) => join(env.CARGO_HOME ?? join(home, '.cargo'), f)))];
+    const files = [...of([join('.cargo', 'config.toml'), join('.cargo', 'config')]), ...users(['config.toml', 'config'].map((f) => join(env.CARGO_HOME || join(home, '.cargo'), f)))];
     const all = own(files, (t) => (/(?<![^\n])[^\S\n]*(replace-with|default|registry\.default)\s*=/m.test(t.replace(/(?<![^\n])[^\S\n]*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')) ? (elsewhereIn(t, /^$/) ?? '') : undefined));
     return () => (env.CARGO_REGISTRY_DEFAULT ? [...all, { url: '' }] : all);
   }
   if (ecosystem === 'PyPI') {
-    const files = [...users([env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA ?? home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml')]), ...of(['uv.toml'])];
+    const files = [...users([env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA || home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml')]), ...of(['uv.toml'])];
     const all = own(files, (t) => (/(?<![^\n])[^\S\n]*((extra-)?index-url\s*=|\[\[index\]\])/m.test(t) ? elsewhereIn(t, PUBLIC_PYTHON) : undefined));
     if (Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k])) all.push({ url: '' });
     return () => all;

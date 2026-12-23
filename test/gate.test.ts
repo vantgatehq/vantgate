@@ -754,6 +754,10 @@ test('paths: the default state folder is per user, outside the project', () => {
   assert.equal(defaultStateDir(WIN), 'C:\\Users\\me\\AppData\\Roaming\\vantgate');
   assert.equal(defaultStateDir(NIX), '/home/me/.local/state/vantgate');
   assert.equal(defaultStateDir({ ...NIX, env: { VANTGATE_HOME: '/srv/mw' } }), '/srv/mw');
+  for (const bad of ['', '.', 'state', './state', '~/state']) assert.equal(defaultStateDir({ ...NIX, env: { XDG_STATE_HOME: bad } }), '/home/me/.local/state/vantgate', `XDG_STATE_HOME=${bad}`);
+  for (const bad of ['', '.', 'state', 'C:state']) assert.equal(defaultStateDir({ ...WIN, env: { APPDATA: bad } }), 'C:\\Users\\me\\AppData\\Roaming\\vantgate', `APPDATA=${bad}`);
+  assert.equal(defaultStateDir({ ...NIX, env: { VANTGATE_HOME: '', XDG_STATE_HOME: '/x' } }), '/x/vantgate');
+  assert.equal(defaultStateDir({ ...NIX, env: { VANTGATE_HOME: 'mine' } }), 'mine', 'named by the user: taken as given');
   assert.equal(isInside('C:\\DEV\\Proj\\x', 'c:\\dev\\proj', 'win32'), true, 'Windows paths ignore case');
   assert.equal(isInside('/home/me/projX', '/home/me/proj', 'linux'), false, 'a shared prefix is not containment');
 });

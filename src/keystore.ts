@@ -23,7 +23,7 @@ function run(command: string, args: string[], input: string): string {
 }
 
 const dpapi = (direction: 'Protect' | 'Unprotect', base64: string) =>
-  run(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command',
+  run(join(process.env.SystemRoot || 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command',
     `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${direction}([Convert]::FromBase64String([Console]::In.ReadLine()), $null, 'CurrentUser'))`], base64 + '\n');
 
 const windows: Keystore = {

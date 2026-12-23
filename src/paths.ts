@@ -95,10 +95,13 @@ export function* stringsIn(v: unknown): Generator<string> {
     }
 }
 
-/** Where vantgate keeps its state by default: a per-user folder, never the project. */
+/** A folder from the environment. An empty or relative value would mean a place under the current folder, often the project: then `other` counts. */
+export const absoluteOr = (value: string | undefined, other: string, platform: NodeJS.Platform) => (value && (platform === 'win32' ? win32 : posix).isAbsolute(value) ? value : other);
+
+/** Where vantgate keeps its state by default: a per-user folder, never the project. VANTGATE_HOME is taken as given: the user names the folder there. */
 export function defaultStateDir({ home, platform, env }: PathEnv): string {
   if (env.VANTGATE_HOME) return env.VANTGATE_HOME;
-  if (platform === 'win32') return win32.join(env.APPDATA ?? win32.join(home, 'AppData', 'Roaming'), 'vantgate');
+  if (platform === 'win32') return win32.join(absoluteOr(env.APPDATA, win32.join(home, 'AppData', 'Roaming'), platform), 'vantgate');
   if (platform === 'darwin') return posix.join(home, 'Library', 'Application Support', 'vantgate');
-  return posix.join(env.XDG_STATE_HOME ?? posix.join(home, '.local', 'state'), 'vantgate');
+  return posix.join(absoluteOr(env.XDG_STATE_HOME, posix.join(home, '.local', 'state'), platform), 'vantgate');
 }
