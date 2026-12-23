@@ -183,7 +183,7 @@ function globsKeyFile(command: string): boolean {
 // shortcut: names put together from variables or braces ({a,b}) are not worked out; policy `under` rules and the sandbox are the real limit.
 // Where a command names files without opening them: what grep searches for, what is left out (--exclude), and what `find` looks for by name
 // when nothing in the command takes the names found any further. The rest of the command is looked at as before.
-const NAME_VALUE = String.raw`(?:"[\w.*?\[\]!/@,{}|^$\\ -]*"|'[\w.*?\[\]!/@,{}|^$\\ -]*'|[\w.*?\[\]!/@,{}^\\-]+)(?=\s|$)`;
+const NAME_VALUE = String.raw`(?:"[\w.*?\[\]!/@,{}|^$\\ -]*"|'[\w.*?\[\]!/@,{}|^$\\ -]*'|[\w.*?\[\]!/@,{}^\\-]+)(?=[\s);|&\x60]|$)`;
 const GREP_PATTERN = new RegExp(String.raw`(?<=(?:^|[\s;|&(])(?:e|f)?grep\s+(?:(?:-[a-dg-zA-Z]+|--[\w-]+(?:=[\w.*"'-]+)?)\s+)*)${NAME_VALUE}`, 'g');
 const LEFT_OUT = new RegExp(String.raw`(?<=\s)--(?:exclude(?:-dir)?|ignore-pattern)[=\s]\s*${NAME_VALUE}`, 'g');
 const FIND_NAME = new RegExp(String.raw`(?<=\s)-i?name\s+${NAME_VALUE}`, 'g');
@@ -192,7 +192,22 @@ function onlyNamed(s: string): string {
   const t = s.replace(GREP_PATTERN, '""').replace(LEFT_OUT, '');
   return /(^|[\s;|&(])find\s/.test(t) && !READS.test(t) && !TAKES_FURTHER.test(t.replace(/\d?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) ? t.replace(FIND_NAME, '') : t;
 }
-const namesKeyFileIn = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
+// `find -name "*.env" | xargs cat`: no word of it is a path to a key file, but find's own pattern picks the key files and the rest (xargs, -exec, -delete, a loop, $( )) opens them.
+// A pipe into head or grep only reads the names.
+// find lets a wildcard at the start stand for a leading dot. A name as common as config is left alone.
+// shortcut: only -name and -iname; a find that picks them with -regex, -path or `-name "*"` is not seen (the sandbox and `under` rules are for those).
+// Of .env.local, .env.test and the like only .env is kept (`.env*` picks them all), so that `*test*` and `*local*` stay ordinary.
+const FIND_KEYS = [...new Set(GLOB_KEYS.map((k) => k.at(-1)!).filter((n) => !/^config|^\.env\.|^private-keys/.test(n)))];
+function findsKeyFile(command: string): boolean {
+  if (!/(^|[\s;|&(])find\s/.test(command) || !TAKES_FURTHER.test(command.replace(/\d?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, ''))) return false;
+  for (const m of command.matchAll(FIND_NAME)) {
+    const glob = m[0].replace(/^-i?name\s+/, '').replace(/["'\\]/g, '');
+    const p = /[*?[]/.test(glob) ? part(glob, true) : undefined;
+    if (p && FIND_KEYS.some((name) => p.re.test(name) && p.letters * 2 >= letters(name))) return true;
+  }
+  return false;
+}
+const namesKeyFileIn = (s: string, command: boolean) => names(KEY_FILE, s) || (command && (findsKeyFile(s) || KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s.replace(/["']/g, '')) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, ''))));
 export const namesKeyFile = (s: string, command: boolean) => namesKeyFileIn(command ? onlyNamed(s) : s, command);
 
 /** Whether a path, URL or command in the arguments names a key file. */
