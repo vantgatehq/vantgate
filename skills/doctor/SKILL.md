@@ -4,15 +4,21 @@ description: Check that the MCP servers behind Vantgate start and are protected,
 
 # Check Vantgate
 
-Run these and report what they say. Both only read; `doctor` starts each server once to look at its tools.
+Run these and report what they say. They only read; `doctor` starts each server once to look at its tools.
 
 ```
-npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.15 doctor
-npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.15 activity
+npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.16 doctor
+npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.16 activity
+vantgate --version
 ```
+
+The last one is the installed command, which the clients start; the plugin does not update it. If it prints something
+older than 0.1.16, say that the servers still run behind that older version, and that
+`npm install -g vantgate@0.1.16` and a restart of the clients update it. If the command is not found while servers are
+behind Vantgate, those servers cannot start: the same install fixes that.
 
 How to report:
-- First the `[fail]` lines, then the `[warn]` lines, each with the fix the line itself names. Leave the `[ok]` lines out,
+- First the `[FAIL]` lines, then the `[warn]` lines, each with the fix the line itself names. Leave the `[ok]` lines out,
   give their number.
 - A server that is "not behind vantgate" is not checked or logged. Offer `/vantgate:setup` for it; do not change any
   config file yourself.

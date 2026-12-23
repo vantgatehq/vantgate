@@ -15,7 +15,7 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
 1. Show the plan. This changes nothing:
 
    ```
-   npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.15 setup
+   npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.16 setup
    ```
 
    Give the user its output as it is: which servers would be put behind Vantgate, which are left alone and why, and
@@ -27,7 +27,7 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
 3. Install the command the clients will start, then write:
 
    ```
-   npm install -g vantgate@0.1.15
+   npm install -g vantgate@0.1.16
    vantgate setup --write
    ```
 
@@ -41,14 +41,18 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
    vantgate doctor
    ```
 
-   Report its `[warn]` and `[fail]` lines and what each asks for. Lines about servers that are "not behind vantgate"
+   Report its `[warn]` and `[FAIL]` lines and what each asks for. Lines about servers that are "not behind vantgate"
    matter most: those servers are not checked.
 
 5. Tell the user, in this order:
    - Restart Claude Code and the other clients. Until then the servers that are already running are not behind Vantgate.
    - The new policy is in learning mode for 7 days: tools are allowed and logged, every other protection is on. After a
      few days of normal use, `vantgate learn` suggests which tools to allow.
-   - To go back: `/vantgate:setup undo`, or `vantgate setup --undo --write`.
+   - To go back: `/vantgate:setup undo`, or `vantgate setup --undo --write`. Turning off or uninstalling this plugin does
+     not take the servers out, and removing the `vantgate` command before the undo leaves them unable to start.
+
+   After an undo, tell the user instead to restart the clients, and that `npm uninstall -g vantgate` and
+   `/plugin uninstall vantgate` remove the rest if they want that.
 
 Rules:
 - Never edit an MCP config file or the policy file yourself. Only `vantgate setup` changes them.
