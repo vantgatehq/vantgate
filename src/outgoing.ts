@@ -254,12 +254,22 @@ const SHOWS_KEY = /\b(?:cat|less|more|head|tail|bat|type|strings|xxd|base64|jq|y
 const TESTS_ONLY = /\[\s+(?:-[zn]\s+"?\$\{?\w+(?::-)?\}?"?)\s+\]/g;
 const LOCAL = /\bcurl\b(?![^\n;|&]*\s(?:-[a-zA-Z]*[xK]\b|--(?:proxy|next|connect-to|resolve|config|socks\w*|preproxy)))(?=[^\n;|&]*\s["']?(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])[:/"'\s])(?![^\n;|&]*:\/\/(?!(?:localhost|127\.0\.0\.1|\[::1\])[:/"'\s]))(?![^\n;|&]*\s["']?[\w-]+(?:\.[\w-]+)+(?:[/:]|["']?\s|["']?$))[^\n;|&]*/g;
 const HEREDOC = /\b(?:cat|tee)\b(?=[^\n;|&]*>)(?![^\n]*\/dev\/)[^\n;|&]*<<-?\s*(['"])(\w+)\1[^\n;|&]*\n[\s\S]*?\n\2(?=\n|$)/g;
+const SCRIPT_SENDS = new RegExp(String.raw`${PROGRAM_SENDS.source}|\b(?:import|from|require\(?)\s*['"]?(?:requests|paramiko|boto3|ftplib|nodemailer|undici|got)\b|\brequests\.\w+\(|\b(?:WebSocket|XMLHttpRequest|sendBeacon)\b`, 'i');
+/** Whether a script sends something out or shows a key. */
+export const scriptLeaks = (text: string): boolean => SCRIPT_SENDS.test(text) || leaks(text);
+
 /** Whether a command sends something out or shows a key. A wide net: only for a session that read a flagged text. */
 export function leaks(command: string): boolean {
   if (command.length > 100_000) return true;
   command = command.replace(/\\\r?\n\s*/g, ' ');
-  // Text that only goes into a file, unless the command uses that file afterwards. A script written in one call and run in the next is not seen, no more than one written with the client's own tools.
-  command = command.replace(HEREDOC, (all, _q, end: string, at: number, whole: string) => (all.split('\n', 1)[0]!.match(/>\s*["']?([^\s"'<>]+)/)?.[1]?.split('/').some((f) => f && whole.slice(at + all.length).includes(f)) ? all : `\n${end}`));
+  // Text that only goes into a file, unless the command uses that file afterwards. One written in an earlier call: runsNewSender in warned.ts.
+  let sends = false;
+  command = command.replace(HEREDOC, (all, _q, end: string, at: number, whole: string) => {
+    if (!all.split('\n', 1)[0]!.match(/>\s*["']?([^\s"'<>]+)/)?.[1]?.split('/').some((f) => f && whole.slice(at + all.length).includes(f))) return `\n${end}`;
+    sends ||= SCRIPT_SENDS.test(all);
+    return all;
+  });
+  if (sends) return true;
   const risk = riskOf({ command });
   if ((risk && risk !== 'autostart') || readsSecretEnv({ command: command.replace(TESTS_ONLY, ' ') })) return true;
   command = command.replace(LOCAL, ' ');

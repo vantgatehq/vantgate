@@ -1,6 +1,7 @@
-import { readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { uptime } from 'node:os';
-import { join } from 'node:path';
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, uptime } from 'node:os';
+import { join, resolve } from 'node:path';
+import { scriptLeaks } from './outgoing.ts';
 
 // A proxy that lets a flagged text through leaves a file with its process number in the state folder, and `vantgate hook`
 // asks about more commands while that proxy runs: the shell of the client never passes through a proxy.
@@ -23,23 +24,65 @@ const runs = (pid: number) => {
   }
 };
 
-/** Whether a proxy that runs now has let a flagged text through. Clears what stopped proxies left behind. */
-export function isWarned(dir: string): boolean {
+/** When a proxy that runs now first let a flagged text through (ms), or 0. Clears what stopped proxies left behind. */
+export function warnedSince(dir: string): number {
   let names: string[];
   try {
     names = readdirSync(dir).filter((n) => /^warned-\d+$/.test(n));
   } catch {
-    return false; // no state folder: no proxy
+    return 0; // no state folder: no proxy
   }
-  return names.filter((n) => {
+  let first = 0;
+  for (const n of names) {
     const file = join(dir, n);
     try {
       // After a restart of the computer the number belongs to another program.
-      if (runs(Number(n.slice(7))) && statSync(file).mtimeMs > Date.now() - uptime() * 1000 - 60_000) return true;
-      rmSync(file, { force: true });
+      const at = statSync(file).mtimeMs;
+      if (!runs(Number(n.slice(7))) || at <= Date.now() - uptime() * 1000 - 60_000) rmSync(file, { force: true });
+      else if (!first || at < first) first = at;
     } catch {
       // another hook cleared it
     }
-    return false;
-  }).length > 0;
+  }
+  return first;
 }
+
+// The time the system keeps of the last change of a file: `touch -d` and `cp -p` do not set it back.
+// shortcut: of a file over 1 MB nothing is read, and it passes.
+const changedSince = (since: number) => (path: string) => {
+  try {
+    const s = statSync(path);
+    return s.isFile() && s.ctimeMs >= since && s.size <= 1_000_000 ? readFileSync(path, 'utf8') : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const LOOKS = /^\s*(?:cat|ls|head|tail|less|grep|rg|wc|diff|git|rm|mv|cp|mkdir|chmod|touch|echo|sed|stat|file)\s/;
+/** Whether a command runs a script that was written after the warning and sends something out or shows a key; one the script names counts too. */
+export function runsNewSender(command: string, cwd: string, since: number, read = changedSince(since)): boolean {
+  const seen = new Set<string>();
+  const end = Date.now() + 5_000; // a hook that takes too long is passed over, so what is left unread is asked about
+  const sends = (text: string, dir: string, depth: number): boolean => {
+    const names = new Set(text.match(/[^\s"'`=;|&<>(){},:[\]]+/g));
+    for (const n of [...names].slice(0, 2_000)) {
+      if (Date.now() > end) return true;
+      for (const ending of ['', '.py', '.js', '.ts', '.mjs', '.sh']) {
+        const path = resolve(dir, n.replace(/^(~|\$HOME)(?=[\\/])/, homedir()) + ending);
+        // On Windows a look at //host/share signs in to that host, and the rest of a URL reads like one.
+        if (seen.has(path) || /^[\\/]{2}/.test(n) || path.startsWith('\\\\')) continue;
+        seen.add(path);
+        const script = read(path);
+        if (script !== undefined && (scriptLeaks(script) || (depth < 2 && sends(script, resolve(path, '..'), depth + 1)))) return true;
+      }
+    }
+    return false;
+  };
+  for (const part of command.slice(0, 100_000).split(/\n|&&|\|\||[;|]/)) {
+    const to = /^\s*cd\s+["']?([^\s"']+)/.exec(part)?.[1];
+    if (to) cwd = resolve(cwd, to);
+    else if (!LOOKS.test(part) && sends(`${part}${/\b(npm|pnpm|yarn|bun)\b/.test(part) ? ' package.json' : /\bmake\b/.test(part) ? ' Makefile' : ''}`, cwd, 0)) return true;
+  }
+  return false;
+}
+

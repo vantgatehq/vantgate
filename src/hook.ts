@@ -10,13 +10,13 @@ import { runs, type Fact, type Wanted } from './invented.ts';
 import { allNames, askRegistries, keyOf, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
 import { netFetch } from './netproxy.ts';
 import { leaks } from './outgoing.ts';
-import { isWarned } from './warned.ts';
+import { runsNewSender, warnedSince } from './warned.ts';
 
 const answer = (permissionDecision: 'deny' | 'ask', permissionDecisionReason: string) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
 const uncheckedText = (why: string) => `Vantgate could not check this command (${why}). Allow it only if you know what it installs or sends.`;
 const unchecked = (why: string) => answer('ask', uncheckedText(why));
 
-export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked, warned = false): Promise<object | undefined> {
+export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked, warned = 0): Promise<object | undefined> {
   const i = input as { cwd?: unknown; turn_id?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } } | null;
   if ((i?.tool_name !== 'Bash' && i?.tool_name !== 'PowerShell') || typeof i.tool_input?.command !== 'string') return undefined;
   // Not vantgate itself: this hook is that package already running, and its own skills (/vantgate:setup) would be asked about for its first 30 days.
@@ -39,7 +39,7 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   if (all.length > MOST) why.push(uncheckedText(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`));
   const newCode = code && !allowed?.has(`code ${code.key}`) ? code : undefined;
   if (newCode) why.push(`Vantgate: ${runs(newCode)}`);
-  if (warned && leaks(args.command)) why.push('Vantgate: an MCP server gave the AI a text with signs of hidden instructions, and this command sends something out or shows a key. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the client.');
+  if (warned && (leaks(args.command) || runsNewSender(args.command, cwd, warned))) why.push('Vantgate: an MCP server gave the AI a text with signs of hidden instructions, and this command, or a script it runs that was written since, sends something out or shows a key. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the client.');
   if (!why.length) return undefined;
   // One question about everything, so the user's yes counts for all of it.
   asked?.asked([...wanted.flatMap((w, k) => (facts[k] === 'ok' ? [] : [`${facts[k]} ${keyOf(w)}`])), ...(newCode ? [`code ${newCode.key}`] : [])]);
@@ -48,7 +48,7 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   return answer('deny', `${why.join(' ')} The user can run the command in their own terminal.${newCode ? ' With --ignore-scripts no script runs.' : ''}`);
 }
 
-const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir !== undefined && isWarned(dir));
+const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir === undefined ? 0 : warnedSince(dir));
 
 /** The answer to one call as Claude Code sends it, within `ms`. A long one is checked in a thread, which can be stopped in the middle of a search. */
 export function hookAnswer(text: string, ms = 30_000, dir?: string): Promise<object | undefined> {
