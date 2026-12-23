@@ -65,10 +65,13 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['list', /x-mcp-header|named like|skill without|without a name/, 'Tools with a broken definition', 'Tell the makers of the server.'],
   ['list', /.?/, 'Tools with hidden instructions in their description', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['server', /known malicious/, 'Malicious server packages', 'Remove the server. If it ran before, treat the keys and passwords on this computer as stolen.'],
+  ['server', /malware loader/, 'Server code that looks like malware', 'Read that code before you start the server again. If you trust it, set server.sandbox in the policy to run it shut in.'],
+  ['server', /vulnerabilities/, 'Server packages with known security holes', 'Update the server to a fixed version.'],
+  ['server', /fetches code/, 'Servers that fetch their code from an address', 'Whoever controls that address controls what runs here. Use a package with an exact version instead.'],
   ['server', /not pinned/, 'Server packages without a fixed version', 'Write an exact version, such as name@1.2.3, in the client config.'],
   ['server', /72 hours/, 'Server packages released less than 72 hours ago', 'Consider an older version for now.'],
   ['server', /not reachable/, 'Malware list not reachable', 'Checked again at the next start.'],
-  ['server', /name or version changed/, 'Servers whose name or version changed', 'If you updated it, accept with vantgate pins.'],
+  ['server', /name or version changed/, 'Servers whose name or version changed', 'If you updated it, delete its pins file (pins-*.json in the folder that holds the policy); its tools are then approved anew.'],
   ['server', /.?/, 'Servers whose instructions look like an attack', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['server-request', /.?/, 'Servers asking your client for something not allowed', NOT_YOU],
   ['request', /.?/, 'Requests Vantgate does not pass on', NOT_YOU],
@@ -82,7 +85,7 @@ export const KINDS: [string, RegExp, string, string][] = [
 export const TITLES = [...new Set(KINDS.map((k) => k[2]))];
 
 // Signs of an attack come first, however rare.
-const SEVERE = /hidden instructions|Malicious|own files|look like an attack|Sending data out|copy another/;
+const SEVERE = /hidden instructions|Malicious|own files|look like an attack|looks like malware|Sending data out|copy another/;
 
 /** A name chosen by a server or client, safe to print: no control or invisible characters, at most 60 long. */
 export const plain = (s: string) => {

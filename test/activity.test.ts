@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -47,6 +47,15 @@ test('activity: counts, reasons and what to do, attacks first', () => {
   assert.match(activityText(summarize('', 0), 1), /Last 1 day: 0 tool calls[^]*Nothing was stopped/);
   assert.equal(plain('x'.repeat(100)).length, 60);
   assert.equal(plain('파일 읽기'), '파일 읽기');
+});
+
+test('activity: every warning about a server is listed under its own title', () => {
+  const src = ['cli.ts', 'gate.ts'].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')).join('\n');
+  const reasons = [...src.matchAll(/audit\(\{ event: 'server',.*?reason: (.*?)(?:, \w+: |, rules|, signs| \}\))/g)].flatMap((m) => [...m[1]!.matchAll(/'([^']+)'/g)].map((q) => q[1]!));
+  assert.ok(new Set(reasons).size >= 8, reasons.join());
+  const title = (reason: string) => summarize(line({ event: 'server', decision: 'warn', reason }), 0).groups[0]!.what;
+  for (const r of new Set(reasons)) assert.equal(title(r) === 'Servers whose instructions look like an attack', r === 'instructions look like a prompt injection', r);
+  assert.equal(title('server code in a local folder looks like a malware loader'), 'Server code that looks like malware');
 });
 
 test('activity: the settings page shows it, only with its token', async () => {
