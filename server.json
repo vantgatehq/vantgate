@@ -1,7 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.vantgatehq/vantgate",
-  "description": "Security proxy for MCP servers. This entry checks your MCP configs and shows what was blocked.",
+  "title": "Vantgate",
+  "description": "Local MCP security proxy: filters prompt injection, masks secrets and shows what it stopped",
   "repository": {
     "url": "https://github.com/vantgatehq/vantgate",
     "source": "github"
@@ -12,13 +13,15 @@
       "registryType": "npm",
       "identifier": "vantgate",
       "version": "0.1.16",
+      "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
       },
       "packageArguments": [
         {
           "type": "positional",
-          "value": "mcp"
+          "value": "mcp",
+          "description": "Starts Vantgate as an MCP server with read-only tools."
         }
       ]
     }
