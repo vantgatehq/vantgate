@@ -539,7 +539,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     if (params.requestState === state && responses && CONFIRM_KEY in responses) {
       const answer = responses[CONFIRM_KEY];
       const yes = isObj(answer) && answer.action === 'accept' && isObj(answer.content) && answer.content.approve === true;
-      audit({ event: 'confirm', tool: name, decision: yes ? 'allow' : 'block' });
+      audit({ event: 'confirm', tool: name, decision: yes ? 'allow' : 'block', ask: state.slice(-12) });
       if (!yes) return { toClient: blocked(rid, shown.has(fp) ? NOT_THEIRS : NOT_APPROVED) };
       approved.set(fp, t + 10 * 60_000);
       accepted.add(fp);
@@ -564,19 +564,20 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       requestedSchema: { type: 'object', properties: { approve: { type: 'boolean', title: 'Allow this call' } }, required: ['approve'] },
     };
     if (modern && isObj(caps.elicitation)) {
-      audit({ event: 'confirm', tool: name, decision: 'ask', reason: why?.reason });
+      // `ask` is the same in the question and its answer, so that activity can tell two questions about one tool apart.
+      audit({ event: 'confirm', tool: name, decision: 'ask', reason: why?.reason, ask: state.slice(-12) });
       return { toClient: send({ jsonrpc: '2.0', id: rid, result: { resultType: 'input_required', inputRequests: { [CONFIRM_KEY]: { method: 'elicitation/create', params: question } }, requestState: state } }) };
     }
     if (!modern && legacyCanAsk) {
       const askId = `vantgate-confirm-${++askSeq}`;
       asking.set(askId, { rid, forward: send(msg), tool: name, fp });
-      audit({ event: 'confirm', tool: name, decision: 'ask', reason: why?.reason });
+      audit({ event: 'confirm', tool: name, decision: 'ask', reason: why?.reason, ask: askId });
       return { toClient: send({ jsonrpc: '2.0', id: askId, method: 'elicitation/create', params: question }) };
     }
     if (localAsk) {
       const askId = `${LOCAL_ASK}${++askSeq}`;
       asking.set(askId, { rid, forward: send(msg), tool: name, fp });
-      audit({ event: 'confirm', tool: name, decision: 'ask', via: 'browser', reason: why?.reason });
+      audit({ event: 'confirm', tool: name, decision: 'ask', via: 'browser', reason: why?.reason, ask: askId });
       return { ask: { id: askId, tool: name, args: params.arguments ?? {}, note } };
     }
     audit({ event: 'confirm', tool: name, decision: 'block', reason: why ? `client cannot ask the user; ${why.reason}` : 'client cannot ask the user' });
@@ -982,7 +983,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     if (!held) return {};
     asking.delete(id);
     try {
-      audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block' });
+      audit({ event: 'confirm', tool: held.tool, decision: yes ? 'allow' : 'block', ask: id });
     } catch (e) {
       return { toClient: blocked(held.rid, whyFailed(e)) };
     }

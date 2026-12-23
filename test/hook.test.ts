@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { bashHook, hookAnswer, logged, typed } from '../src/hook.ts';
@@ -293,12 +294,16 @@ test('hook: questions, refusals and what ran stand in the audit log, without the
   hook('PreToolUse', 'npm run secret-word', 'b');
   hook('PostToolUse', 'npm run secret-word', 'b');
   hook('PostToolUseFailure', 'npm test', 'c', dir, { is_interrupt: true });
+  // A hook set for every tool: only shell commands are counted, and no other name gets into the log.
+  for (const tool_name of ['Read', 'mcp__secret__x', 'x'.repeat(1e5), 7]) hook('PostToolUse', 'ls', 'd', dir, { tool_name });
   const text = readFileSync(join(dir, 'audit.jsonl'), 'utf8');
   const lines = text.trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(lines.every((l) => l.tool === 'Bash'));
   const why = 'installs with code of the project itself';
+  const ask = createHash('sha256').update('a').digest('hex').slice(0, 12);
   assert.deepEqual(lines.slice(0, 3).map(({ ts, prev, ...e }) => e), [
-    { tool: 'Bash', event: 'confirm', decision: 'ask', reason: why, via: 'hook' },
-    { tool: 'Bash', event: 'confirm', decision: 'allow', via: 'hook' },
+    { tool: 'Bash', event: 'confirm', decision: 'ask', reason: why, ask, via: 'hook' },
+    { tool: 'Bash', event: 'confirm', decision: 'allow', ask, via: 'hook' },
     { tool: 'Bash', event: 'call', decision: 'allow', via: 'hook' },
   ]);
   assert.doesNotMatch(text, /secret/);

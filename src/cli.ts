@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -141,15 +142,18 @@ if (sub === 'hook') {
   const log = (entry: Record<string, unknown>) => {
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      openAudit(join(dir, 'audit.jsonl'))({ tool: input.tool_name, ...entry, via: 'hook' });
+      // The id is the client's own text, so only a hash of it is kept.
+      const ask = entry.event === 'confirm' ? createHash('sha256').update(String(input.tool_use_id)).digest('hex').slice(0, 12) : undefined;
+      openAudit(join(dir, 'audit.jsonl'))({ tool: input.tool_name, ...entry, ask, via: 'hook' });
     } catch {}
   };
   try {
     input = JSON.parse(text);
     if (input?.hook_event_name === 'UserPromptSubmit') prompt = true;
     ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
+    const shell = /^(Bash|PowerShell)$/.test(input?.tool_name);
     // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
-    if (ran && input.is_interrupt !== true) log({ event: openAsked(dir, input)?.ran() ? 'confirm' : 'call', decision: 'allow' });
+    if (ran && shell && input.is_interrupt !== true) log({ event: openAsked(dir, input)?.ran() ? 'confirm' : 'call', decision: 'allow' });
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
     const own = prompt ? typed(input) : undefined;
     if (own) openAddressMemory(dir, 0).trust?.(own);

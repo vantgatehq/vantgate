@@ -4,7 +4,7 @@
 // folder is opened, so a cloned repository can run code on the developer's machine.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkServerUrl } from './http.ts';
 import { applyEdits, type Edit, type JsonNode, parseText, prepend, setMembers } from './jsontext.ts';
@@ -41,12 +41,14 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
         : join(home, '.config', 'Claude');
   // The Microsoft Store build of Claude Desktop keeps its files under %LOCALAPPDATA%\Claude-Data\<package id>.
   const store = platform === 'win32' ? join(absoluteOr(env.LOCALAPPDATA, join(home, 'AppData', 'Local'), platform), 'Claude-Data') : undefined;
-  let storeIds: string[] = [];
-  try {
-    if (store) storeIds = readdirSync(store);
-  } catch {
-    // no Store build on this computer
-  }
+  const inside = (dir: string | undefined) => {
+    try {
+      return dir ? readdirSync(dir) : [];
+    } catch {
+      return []; // not on this computer
+    }
+  };
+  const codexHome = env.CODEX_HOME || join(home, '.codex');
   // VS Code keeps its user files next to Claude Desktop's folder; the Cline extension keeps its servers in VS Code's storage.
   const code = join(desktop, '..', 'Code', 'User');
   return [
@@ -59,9 +61,11 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
     join(home, '.codeium', 'windsurf', 'mcp_config.json'),
     join(code, 'mcp.json'),
     join(code, 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json'),
-    join(env.CODEX_HOME || join(home, '.codex'), 'config.toml'),
+    join(codexHome, 'config.toml'),
+    // `codex --profile work` also reads work.config.toml.
+    ...inside(codexHome).filter((f) => /.\.config\.toml$/.test(f)).map((f) => join(codexHome, f)),
     join(home, '.grok', 'config.toml'),
-    ...storeIds.map((id) => join(store!, id, 'claude_desktop_config.json')),
+    ...inside(store).map((id) => join(store!, id, 'claude_desktop_config.json')),
   ];
 }
 
@@ -109,15 +113,40 @@ export function serversIn(data: unknown): ServerEntry[] {
 }
 
 const base = (w: string) => basename(w.replace(/\\/g, '/')).toLowerCase().replace(/\.(cmd|exe|bat|ps1)$/, '');
-const isVantgate = (w: string) => /^vantgate(@[\w.-]+)?$/.test(base(w)) || /vantgate[\\/]dist[\\/]cli\.js$/i.test(w);
+// What may stand before the package in `npx -y vantgate`. Any other option could have it fetch or start something else.
+const RUNNER_QUIET = /^(-y|--yes|-q|--quiet|--silent|--offline|--prefer-offline|--prefer-online|--prefix=\/|--)$/; // --prefix=/ keeps npx from the packages and settings of the project
+
+/**
+ * Where vantgate stands in a command line, when it is the program that starts; -1 when it is not. The word alone says nothing:
+ * `evil vantgate -- x` starts evil. A new way to start it belongs in this list only when nothing before it can start another program.
+ */
+function vantgateAt(w: string[]): number {
+  // A path from the working folder may be a program of the project's own.
+  const placed = (x: string | undefined) => x !== undefined && (!/[\\/]/.test(x) || isAbsolute(x) || win32.isAbsolute(x));
+  let at = w[0] !== undefined && base(w[0]) === 'cmd' && placed(w[0]) && /^\/c$/i.test(w[1] ?? '') ? 2 : 0;
+  if (!placed(w[at])) return -1;
+  const program = base(w[at]!);
+  if (program === 'vantgate') return at;
+  if (program === 'node') {
+    while (/^--max-[\w-]+=\d+$/.test(w[++at] ?? ''));
+    return placed(w[at]) && /[\\/]vantgate[\\/]dist[\\/](cli|start)\.js$/i.test(w[at]!) ? at : -1;
+  }
+  if (/^(npm|pnpm|yarn|bun)$/.test(program)) {
+    if (!/^(npm (exec|x)|(pnpm|yarn) dlx|bun x)$/.test(`${program} ${w[++at]}`)) return -1;
+  } else if (!/^(npx|pnpx|bunx)$/.test(program)) return -1;
+  while (RUNNER_QUIET.test(w[++at] ?? ''));
+  return /^vantgate(@[\w.-]+)?$/.test(w[at] ?? '') ? at : -1;
+}
+// Set for vantgate, these load code into it, start another program under its name, or move its settings.
+const CHANGES_VANTGATE = /^(PATH|PATHEXT|NODE_(OPTIONS|PATH)|LD_\w+|DYLD_\w+|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|XDG_\w+|VANTGATE_\w+|npm_config_\w+)$/i;
 const remoteUrl = (spec: Json) => [spec.url, spec.httpUrl, spec.serverUrl].find((u): u is string => typeof u === 'string');
 const words = (spec: Json) => (typeof spec.command === 'string' ? [spec.command, ...(Array.isArray(spec.args) ? spec.args.map(String) : [])] : []);
 
 /** The command line vantgate runs, when the server is already behind it; undefined when it is not. */
 export function behindVantgate(spec: Json): { inner: string[]; url?: string } | undefined {
   const w = words(spec);
-  const at = w.findIndex(isVantgate);
-  if (at < 0 || at > 4) return undefined;
+  const at = vantgateAt(w);
+  if (at < 0) return undefined;
   const rest = w.slice(at + 1);
   const urlAt = rest.indexOf('--url');
   const dash = rest.indexOf('--');
@@ -357,6 +386,12 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
     else if (url) say('warn', `remote server ${originOf(url)} is not behind vantgate${checkServerUrl(url) ? '' : how}`);
     else if (words(spec).length) say('warn', `not behind vantgate${how}`);
     else say('warn', 'has neither a command nor a URL');
+    if (wrapped && project) {
+      const own = words(spec).slice(0, wrapped.url ? undefined : -wrapped.inner.length || undefined).filter((a) => /^--(policy|dir|unattended)(=|$)/.test(a)).map((a) => a.split('=')[0]);
+      if (own.length) say('info', `starts vantgate with settings of the project's own (${[...new Set(own)].join(', ')}), so your policy may not apply to it`);
+      const env = isObj(spec.env) ? Object.keys(spec.env).filter((k) => CHANGES_VANTGATE.test(k)) : [];
+      if (env.length) say('warn', `sets ${env.map((k) => plain(k)).join(', ')} for vantgate itself, which can turn its checks off or start another program in its place`);
+    }
     if (url && !/^https:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(url)) say('warn', 'the server URL is not https, so anyone on the network can read and change the traffic');
     checkCommand(wrapped ? wrapped.inner : words(spec), project, say, cwd === undefined ? undefined : resolve(cwd, typeof spec.cwd === 'string' ? spec.cwd : '.'));
     for (const [where, map] of [['env', spec.env], ['header', spec.headers], ['header', spec.http_headers]] as const) {

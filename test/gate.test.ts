@@ -1340,6 +1340,8 @@ test('gate: without elicitation, a confirm call is held for the local page and o
   const second = gate.fromClient(call(2, 'send_email', { to: 'c@d.io' }));
   assert.match(JSON.parse(gate.answer(second.ask!.id, false).toClient!).result.content[0].text, /did not approve/);
   assert.ok(log.some((e) => e.event === 'confirm' && e.via === 'browser'));
+  const asks = log.filter((e) => e.event === 'confirm').map((e) => e.ask);
+  assert.ok(asks.length === 4 && asks[0] && asks[0] === asks[1] && asks[2] === asks[3] && asks[0] !== asks[2], 'a question and its answer carry the same id');
 });
 
 test('gate: confirm uses elicitation/create on the older protocol and holds the call until the answer', () => {

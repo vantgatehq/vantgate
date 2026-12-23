@@ -91,6 +91,16 @@ test('activity: a call stopped by a no to a question is listed under the reason 
   assert.doesNotMatch(activityText(a, 7), /Nothing was stopped/);
 });
 
+test('activity: a yes stands under the reason of its own question', () => {
+  const ts = new Date().toISOString();
+  const yes = (...log: object[]) => summarize(log.map((e) => JSON.stringify({ ts, event: 'confirm', ...e })).join('\n'), 0).allowed.map((g) => g.what);
+  const KEY = 'Calls that carry a key, open a key file or hide what they run';
+  const [key, change] = [{ decision: 'ask', reason: 'names a file where keys are kept' }, { decision: 'ask', reason: 'the tool can change things' }];
+  assert.deepEqual(yes({ program: 'p', tool: 'sh', ask: '1', ...key }, { program: 'p', tool: 'sh', ask: '2', ...change }, { program: 'p', tool: 'sh', ask: '1', decision: 'allow' }), [KEY], 'two questions open at once');
+  assert.deepEqual(yes({ program: 'p', tool: 'q sh', ...key }, { program: 'p q', tool: 'sh', ...change }, { program: 'p', tool: 'q sh', decision: 'allow' }), [KEY], 'names that run together');
+  assert.deepEqual(yes({ program: 'p', tool: 'sh', ...key }, { program: 'p', tool: 'sh', decision: 'allow' }), [KEY], 'a log from before 0.1.16');
+});
+
 test('activity: each day in local time, with what can have been a false alarm', () => {
   const at = (day: number, h: number, m = 0, s = 0) => new Date(2026, 11, day, h, m, s).toISOString();
   const p = { program: 'p', tool: 'send' };

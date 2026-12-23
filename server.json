@@ -14,6 +14,13 @@
       "identifier": "vantgate",
       "version": "0.1.16",
       "runtimeHint": "npx",
+      "runtimeArguments": [
+        {
+          "type": "positional",
+          "value": "--prefix=/",
+          "description": "npx then takes neither a package of this name nor npm settings from the project folder it is started in."
+        }
+      ],
       "transport": {
         "type": "stdio"
       },

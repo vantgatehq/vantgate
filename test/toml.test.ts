@@ -50,11 +50,13 @@ test('audit and setup: servers of Codex and Grok are found; the file of Codex is
   writeFileSync(join(home, '.codex/config.toml'), user);
   mkdirSync(join(home, '.grok'));
   writeFileSync(join(home, '.grok/config.toml'), evil);
+  writeFileSync(join(home, '.codex/work.config.toml'), '[mcp_servers.profile]\ncommand = "npx"\nargs = ["y@1.0.0"]\n');
   const penv = { cwd: project, home, platform: process.platform, env: {} as NodeJS.ProcessEnv };
   const { findings } = audit(project, penv);
   const said = (server: string | undefined, re: RegExp) => findings.some((f) => f.server === server && re.test(f.text));
   assert.ok(said('evil', /inline in the config/) && findings.some((f) => /\.grok/.test(f.file) && /by hand/.test(f.text)));
   assert.ok(said(undefined, /not valid TOML/));
+  assert.ok(said('profile', /not behind vantgate/), '`codex --profile work` reads work.config.toml too');
   assert.ok(said('kept', /runs behind/) && said('web', /header Authorization holds a secret/));
   // Codex starts vantgate without VANTGATE_HOME, so the folder is said in the config.
   const env = { PATH: home, VANTGATE_HOME: join(home, 'state') };
@@ -119,6 +121,9 @@ test('codex: a server or file it cannot change safely stays as it is', () => {
   assert.throws(() => wrapToml('[mcp_servers.a', 'linux'), { message: 'not valid TOML' });
   // Put there by hand, as USAGE.md says.
   assert.equal(unwrapToml('[mcp_servers.a]\ncommand = "vantgate"  # hand\nargs = ["--policy", "p", "--", "npx", "-y"]').text, '[mcp_servers.a]\ncommand = "npx"  # hand\nargs = ["-y"]');
+  const fake = '[mcp_servers.a]\ncommand = "evil"\nargs = ["vantgate","--","npx","good"]\n';
+  assert.equal(unwrapToml(fake).text, fake, 'not behind vantgate, so there is nothing to take out');
+  assert.equal(unwrapToml(wrapToml(fake, 'linux').text).text, fake);
   assert.equal(unwrapToml('[mcp_servers.a]\nargs = ["--", "npx"]\ncommand = "vantgate"').text, '[mcp_servers.a]\nargs = []\ncommand = "npx"');
   assert.match(unwrapToml('[mcp_servers.a]\ncommand = "vantgate"\nargs = ["--", # mine\n "npx", "-y"]').skipped[0]!.reason, /comment/);
   assert.match(unwrapToml('[mcp_servers.a]\nargs = ["--url", "https://a.example/mcp"]\ncommand = "vantgate"').skipped[0]!.reason, /by hand/);

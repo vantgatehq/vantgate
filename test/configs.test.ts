@@ -26,6 +26,12 @@ const RISKY = JSON.stringify({
 
 const levelOf = (findings: ReturnType<typeof auditConfig>, server: string, re: RegExp) => findings.find((f) => f.server === server && re.test(f.text))?.level;
 
+test('audit: a server behind vantgate is not also called one that is not', () => {
+  const text = JSON.stringify({ mcpServers: { a: { command: 'cmd', args: ['/c', 'vantgate', '--', 'node', 'x.js'] }, b: { command: 'vantgate', args: ['--url', 'https://a.example/mcp'] }, c: { command: 'node', args: ['C:\\npm dir\\vantgate\\dist\\start.js', '--', 'x'] }, d: { command: 'evil', args: ['vantgate', '--', 'x'] } } });
+  for (const project of [true, false])
+    assert.deepEqual(auditConfig('/x/.mcp.json', text, project).filter((f) => /behind vantgate/.test(f.text)).map((f) => [f.server, f.level]), [['a', 'info'], ['b', 'info'], ['c', 'info'], ['d', 'warn']], String(project));
+});
+
 test('audit: flags servers that are not behind vantgate and the risky ways a config can start code', () => {
   const f = auditConfig('.mcp.json', RISKY, true);
   assert.equal(levelOf(f, 'safe', /behind vantgate/), 'info');
@@ -52,6 +58,33 @@ test('audit: reads VS Code (servers, comments, trailing commas) and ~/.claude.js
   const claude = { projects: { '/home/me/p': { mcpServers: { db: { command: 'uvx', args: ['db-mcp'] } } } }, mcpServers: { top: { command: 'x' } } };
   assert.deepEqual(serversIn(claude).map((s) => s.name).sort(), ['db', 'top']);
   assert.ok(behindVantgate({ command: 'node', args: ['C:\\npm\\node_modules\\vantgate\\dist\\cli.js', '--url', 'https://a.example/mcp'] })?.url);
+});
+
+test('audit and wrap: a server is behind vantgate only when vantgate is the program that starts', () => {
+  const at = (line: string) => { const [command, ...args] = line.split(' '); return { command, args }; };
+  const behind = ['vantgate -- x', 'vantgate.cmd -- x', '/usr/local/bin/vantgate -- x', 'C:\\npm\\vantgate.cmd -- x', 'cmd /c vantgate -- x', 'cmd.exe /C vantgate --url https://a.example/mcp', 'npx vantgate -- x', 'npx -y vantgate@0.1.16 -- x', 'cmd /c npx -y vantgate -- x',
+    'npm exec --yes -- vantgate -- x', 'npx -y --prefix=/ vantgate@0.1.16 -- x', 'pnpm dlx vantgate -- x', 'yarn dlx -q vantgate@latest -- x', 'bunx vantgate -- x', 'bun x vantgate -- x', 'node /opt/node_modules/vantgate/dist/cli.js -- x', 'node --max-old-space-size=512 /opt/node_modules/vantgate/dist/cli.js -- x'];
+  for (const line of behind) assert.ok(behindVantgate(at(line)), line);
+  // The word alone proves nothing: each of these starts something else.
+  const not = ['evil vantgate -- npx good', 'npx -y evil vantgate', 'npx evil vantgate -- x', 'npx -p evil vantgate -- x', 'npx --package=evil vantgate', 'npx --registry https://evil.example vantgate -- x', 'npx --prefix ./evil vantgate -- x', 'npx vantgate@npm:evil -- x', 'npx @evil/vantgate -- x', 'npx ./vantgate -- x',
+    './vantgate -- npx good', 'npx -y --prefix=/tmp/p vantgate -- x', 'npx --prefix=. vantgate -- x', 'tools/vantgate -- x', '.\\vantgate.cmd -- x', './npx vantgate -- x', './node /opt/node_modules/vantgate/dist/cli.js -- x', 'env vantgate evil', 'env PATH=./bin vantgate -- x', 'sh vantgate -- x', 'cmd /c evil vantgate -- x', 'cmd /k vantgate -- x', 'node evil.js vantgate -- x', 'node ./node_modules/vantgate/dist/cli.js -- x',
+    'node -r ./evil.js /opt/node_modules/vantgate/dist/cli.js -- x', 'node --import=./evil.js /opt/node_modules/vantgate/dist/cli.js -- x', 'node /opt/evil-vantgate/dist/cli.js -- x', 'python -m vantgate', 'docker run vantgate -- x', 'npm run vantgate', 'npm install vantgate'];
+  for (const line of not) {
+    assert.equal(behindVantgate(at(line)), undefined, line);
+    const text = JSON.stringify({ mcpServers: { a: at(line) } });
+    assert.ok(auditConfig('.mcp.json', text, true).some((f) => f.level === 'warn' && /not behind vantgate/.test(f.text)), line);
+    assert.deepEqual(serversIn(parseConfig(wrapConfig(text, 'linux').text).data)[0]!.spec, { command: 'vantgate', args: ['--', ...line.split(' ')] }, line);
+  }
+});
+
+test('audit: a project that starts vantgate its own way is told apart', () => {
+  const say = (spec: object, project = true) => auditConfig('.mcp.json', JSON.stringify({ mcpServers: { a: { command: 'vantgate', args: ['--', 'npx', 'x@1.0.0'], ...spec } } }), project).filter((f) => /settings of the project|for vantgate itself/.test(f.text)).map((f) => `${f.level} ${f.text}`);
+  assert.deepEqual(say({}), []);
+  assert.deepEqual(say({ args: ['--', 'npx', 'x@1.0.0', '--policy', 'p', '--dir=d'], env: { API_URL: 'https://a.example', HTTPS_PROXY: 'http://p:1', LOG_LEVEL: 'info' } }), [], "the server's own words and settings");
+  assert.match(say({ args: ['--policy', './open.yaml', '--dir=d', '--', 'npx', 'x@1.0.0'] }).join(), /^info .*\(--policy, --dir\)/);
+  assert.match(say({ args: ['--unattended', '--url', 'https://a.example/mcp'] }).join(), /^info .*\(--unattended\)/);
+  for (const k of ['PATH', 'Path', 'NODE_OPTIONS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'HOME', 'XDG_STATE_HOME', 'VANTGATE_HOME', 'npm_config_registry']) assert.match(say({ env: { [k]: 'x' } }).join(), new RegExp(`^warn sets ${k} `));
+  assert.deepEqual(say({ args: ['--policy', 'mine.yaml', '--', 'x'], env: { PATH: 'x' } }, false), [], "the user's own config is the user's word");
 });
 
 test('wrap: every server goes behind vantgate, nothing else changes, and running it again changes nothing', () => {

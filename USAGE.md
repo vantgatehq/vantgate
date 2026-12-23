@@ -168,7 +168,7 @@ Comments (VS Code allows them) and everything outside the server entries stay as
 
 ### Codex and Grok
 
-Codex keeps its servers in a TOML file: `~/.codex/config.toml`, and `.codex/config.toml` in a project. `vantgate setup` puts them behind Vantgate and `vantgate setup --undo` takes them out again; `vantgate wrap` does the file of a project. Only `command`, `args` and `url` change. Comments, order and spacing stay, and undo gives back the file byte for byte.
+Codex keeps its servers in a TOML file: `~/.codex/config.toml`, and `.codex/config.toml` in a project. `vantgate setup` puts them behind Vantgate and `vantgate setup --undo` takes them out again; `vantgate wrap` does the file of a project. Only `command`, `args` and `url` change. Comments, order and spacing stay, and undo gives back the file byte for byte. The files of `codex --profile <name>` (`<name>.config.toml` in the same folder) are done too. Servers that come with a Codex plugin, and `/etc/codex/config.toml`, are not read: they do not go through Vantgate unless you put them behind it by hand.
 
 A server is left as it is, and named with the reason, when it has settings Codex takes only for a server it reaches itself, such as `bearer_token_env_var` or `http_headers`: put the token in `secrets.env`, name it in `server.bearer`, then change the server by hand. So is a remote server on a computer that needs a proxy, because Codex does not hand on its proxy variables. Name them in the server's entry: `env_vars = ["HTTPS_PROXY"]`.
 
@@ -314,8 +314,10 @@ vantgate explain read_file '{"path":"/home/me/.env"}'
 ## Asking your AI about Vantgate
 
 ```json
-{ "mcpServers": { "vantgate": { "command": "npx", "args": ["-y", "vantgate", "mcp"] } } }
+{ "mcpServers": { "vantgate": { "command": "vantgate", "args": ["mcp"] } } }
 ```
+
+This starts the Vantgate you installed (`npm install -g vantgate`; on Windows: `"command": "cmd", "args": ["/c", "vantgate", "mcp"]`). `npx -y --prefix=/ vantgate mcp` works without installing. Keep the `--prefix=/`: without it `npx` first takes a package of that name from the `node_modules` of the project it is started in, also when you name a version, so a project you do not trust could answer in Vantgate's place.
 
 `vantgate mcp` is a small MCP server with three tools that only read: `check_configs` checks your MCP servers, skills and rule files as `vantgate audit --user` does, `recent_activity` tells what was stopped or asked about and why, and `setup_plan` shows what `vantgate setup` would change. Your AI, and so its provider, sees the names of your servers and the findings, not the values of keys. A name that is written like a sentence or reads like an order to an AI is left out; you see it when you run the command in a terminal.
 

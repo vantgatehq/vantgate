@@ -144,7 +144,9 @@ export function summarize(auditText: string, since: number): Activity {
     if (typeof e !== 'object' || e === null || typeof e.ts !== 'string' || !(Date.parse(e.ts) >= since)) continue;
     const at = Date.parse(e.ts);
     const today = dayOf(at);
-    const about = `${e.program} ${e.tool}`;
+    const about = JSON.stringify([e.program, e.tool]);
+    // Which question of this tool: two can be open at once. Logs from before 0.1.16 do not say.
+    const which = JSON.stringify([about, e.ask]);
     // One call can have two lines: a warning before its own, and with protocol 2026-07-28 the user's yes just before it.
     const second = e.event === 'call' && (e.decision === 'warn' || at - (saidYes.get(about) ?? -Infinity) < 1000);
     if (e.event === 'call' && e.decision !== 'warn') saidYes.delete(about);
@@ -154,7 +156,7 @@ export function summarize(auditText: string, since: number): Activity {
     if (e.event === 'redact' && typeof e.count === 'number') out.masked += e.count;
     let { event, reason } = e;
     if (e.event === 'confirm') {
-      const ask = asks.get(about);
+      const ask = asks.get(which);
       if (e.decision === 'allow') {
         out.asked.allowed++;
         (ask?.day ?? today).yes++;
@@ -163,7 +165,7 @@ export function summarize(auditText: string, since: number): Activity {
       }
       else if (e.decision === 'block') out.asked[/cannot ask/.test(String(e.reason)) ? 'notPossible' : 'denied']++;
       // A no has no reason of its own: it is listed under why the question was asked.
-      if (e.decision === 'ask') asks.set(about, { reason: String(e.reason ?? ''), day: today }), today.asked++;
+      if (e.decision === 'ask') asks.set(which, { reason: String(e.reason ?? ''), day: today }), today.asked++;
       else if (e.decision === 'block' && !e.reason) [event, reason] = ['call', `${ask?.reason ?? ''} not approved`];
       // A hook is not told of a no, only that a command ran.
       if (e.via === 'hook') hookAsks += e.decision === 'ask' ? 1 : -1;

@@ -29,6 +29,10 @@
 - Chinese text uses Chinese punctuation, and the lists of tool names in translated views have no English words in them.
 - README: `npm audit signatures` ends with an error for a global install, so the way to check a release now starts with an install in an empty folder.
 - `vantgate audit`, `vantgate doctor` and a start showed the token of a server fetched from an address such as `git+https://user:token@host/...`; now only the host is shown. A line break or invisible character in the name of a server, package or file is written out, so it cannot pass for a line of Vantgate.
+- `vantgate setup`, `audit` and `doctor` take a server for protected only when Vantgate is the program that starts. Up to 0.1.15 the word `vantgate` among the first five words was enough (`evil vantgate -- npx good`, `npx -y evil vantgate`, a project's own `./vantgate`): audit said "runs behind vantgate", and setup left the server as it was without naming it.
+- `vantgate audit` says when a project starts Vantgate with its own policy, state folder or `--unattended`, and warns when it sets a variable such as `NODE_OPTIONS`, `PATH` or `VANTGATE_HOME` for it.
+- `vantgate setup`, `doctor` and `audit --user` also read the files of `codex --profile <name>`.
+- `vantgate activity` shows a yes under the reason of its own question when two questions about one tool were open at once. The hook writes only shell commands into the audit log, whatever tools it is set for.
 - `vantgate setup --undo` turned a server whose own argument is `--url` into a remote server when the kept copy of the config was gone.
 - `vantgate learn` left out a tool you had been asked about and allowed, so it was blocked once learning mode ended.
 - `vantgate activity` left out calls you allowed when asked and counted a call with a warning twice.
