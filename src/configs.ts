@@ -49,6 +49,8 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
   const code = join(desktop, '..', 'Code', 'User');
   return [
     join(home, '.claude.json'),
+    // Claude Code keeps the file here instead when this is set; the one in the home folder may belong to sessions started without it.
+    ...(env.CLAUDE_CONFIG_DIR ? [join(env.CLAUDE_CONFIG_DIR, '.claude.json')] : []),
     join(desktop, 'claude_desktop_config.json'),
     join(home, '.cursor', 'mcp.json'),
     join(home, '.gemini', 'settings.json'),

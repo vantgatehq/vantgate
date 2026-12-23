@@ -48,7 +48,11 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
    - Restart Claude Code and the other clients. Until then the servers that are already running are not behind Vantgate.
    - The new policy is in learning mode for 7 days: tools are allowed and logged, every other protection is on. After a
      few days of normal use, `vantgate learn` suggests which tools to allow.
-   - To go back: `/vantgate:setup undo`, or `vantgate setup --undo --write`.
+   - To go back: `/vantgate:setup undo`, or `vantgate setup --undo --write`. Turning off or uninstalling this plugin does
+     not take the servers out, and removing the `vantgate` command before the undo leaves them unable to start.
+
+   After an undo, tell the user instead to restart the clients, and that `npm uninstall -g vantgate` and
+   `/plugin uninstall vantgate` remove the rest if they want that.
 
 Rules:
 - Never edit an MCP config file or the policy file yourself. Only `vantgate setup` changes them.

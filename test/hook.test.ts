@@ -15,6 +15,9 @@ import { runsNewSender, warnedSince } from '../src/warned.ts';
 // @ts-expect-error plain JavaScript: it runs before Vantgate is there
 import { check, mayInstall, stateDir } from '../plugins/vantgate/hooks/check.mjs';
 
+// @ts-expect-error plain JavaScript, run by the release workflow
+import { BRANCH, movePluginBranch } from '../scripts/plugin-branch.mjs';
+
 const root = join(import.meta.dirname, '..');
 
 test('hook: Claude Code Bash calls that install made-up or new packages', async () => {
@@ -40,6 +43,46 @@ test('hook: Claude Code Bash calls that install made-up or new packages', async 
   assert.equal(await bashHook(null), undefined);
 });
 
+test('plugin branch: moves only to the version npm has, and never back', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-branch-'));
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git(dir, 'init', '-q', '--bare', 'up.git');
+  git(dir, 'init', '-q', 'work');
+  const cwd = join(dir, 'work');
+  git(cwd, 'remote', 'add', 'origin', join(dir, 'up.git'));
+  const release = (version: string) => {
+    mkdirSync(join(cwd, 'plugins/vantgate/.claude-plugin'), { recursive: true });
+    writeFileSync(join(cwd, 'plugins/vantgate/.claude-plugin/plugin.json'), JSON.stringify({ version }));
+    writeFileSync(join(cwd, 'other.txt'), version);
+    git(cwd, 'add', '.');
+    git(cwd, 'commit', '-qm', version);
+    git(cwd, 'tag', `v${version}`);
+  };
+  const on = () => JSON.parse(git(join(dir, 'up.git'), 'show', `${BRANCH}:.claude-plugin/plugin.json`)).version;
+  release('1.0.0');
+  await movePluginBranch('v1.0.0', { cwd, newest: () => '1.0.0' });
+  assert.equal(on(), '1.0.0');
+  assert.equal(git(join(dir, 'up.git'), 'ls-tree', '-r', '--name-only', BRANCH), '.claude-plugin/plugin.json');
+
+  release('1.1.0');
+  await assert.rejects(movePluginBranch('v1.1.0', { cwd, newest: () => '1.0.0', tries: 2, wait: 1 }), /not 1\.1\.0/);
+  assert.equal(on(), '1.0.0');
+  let asked = 0;
+  await movePluginBranch('v1.1.0', { cwd, newest: () => (++asked < 3 ? '1.0.0' : '1.1.0'), wait: 1 });
+  assert.equal(on(), '1.1.0');
+  assert.equal(git(join(dir, 'up.git'), 'rev-list', '--count', BRANCH), '2');
+
+  // The same release run again changes nothing, an old one is refused.
+  assert.match(await movePluginBranch('v1.1.0', { cwd, newest: () => '1.1.0' }), /already/);
+  await assert.rejects(movePluginBranch('v1.0.0', { cwd, newest: () => '1.1.0', tries: 1 }));
+  assert.equal(on(), '1.1.0');
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test('hook: the plugin runs the same version as the package, for both shells', () => {
   assert.match(readFileSync(join(root, 'plugins/vantgate/hooks/hooks.json'), 'utf8'), /"matcher": "Bash\|PowerShell"/);
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
@@ -50,6 +93,7 @@ test('hook: the plugin runs the same version as the package, for both shells', (
   assert.match(readFileSync(join(root, 'plugins/vantgate/hooks/check.mjs'), 'utf8'), new RegExp(`VERSION = '${version.replaceAll('.', '\\.')}'`));
   assert.equal(hooks.hooks.PreToolUse[0].hooks[0].onFailure, 'block');
   assert.equal(market.plugins[0].name, plugin.name);
+  assert.deepEqual(market.plugins[0].source, { source: 'github', repo: 'vantgatehq/vantgate', ref: BRANCH });
 });
 
 type Out = { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } } | undefined;

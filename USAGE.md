@@ -195,6 +195,16 @@ From 0.1.13 the same plugin also sets Vantgate up from inside Claude Code:
 - `/vantgate:setup` shows which servers `vantgate setup` would put behind Vantgate, asks you, then installs the command and writes. `/vantgate:setup undo` takes it out again. Only you can start it; Claude cannot run it on its own.
 - `/vantgate:doctor` runs `vantgate doctor` and `vantgate activity` and sums them up.
 
+To update: `/plugin marketplace update vantgate`, then `/plugin update vantgate@vantgate`, and restart Claude Code. Claude Code does this on its own only if you turn on auto-update for the marketplace `vantgate` under `/plugin` > Marketplaces. The `vantgate` command that your servers run behind is separate: `npm install -g vantgate`. `/vantgate:doctor` says when it is older than the plugin.
+
+To turn the hook and the two commands off: `/plugin disable vantgate@vantgate`. Your servers stay behind Vantgate. To remove everything, keep this order, because servers that are still behind Vantgate cannot start without the command:
+
+1. `/vantgate:setup undo` (or `vantgate setup --undo --write` in a terminal)
+2. `/plugin uninstall vantgate@vantgate` and `/plugin marketplace remove vantgate`
+3. `npm uninstall -g vantgate`
+
+Your policy, logins and audit log stay in the [state folder](#files-in-the-state-folder).
+
 Restart Claude Code after setup. MCP servers that come with another plugin are not in your config files, so setup does not reach them. The hook does not ask about `vantgate` itself.
 
 From 0.1.13 a check that fails no longer lets the command run. When the registry or npm cannot be reached, the check takes longer than 45 seconds, or its input or answer cannot be read, Claude Code asks you and says why; in `claude -p`, where nobody can be asked, the command is stopped. Without a network that means a question for commands that install something Vantgate has not looked up before and that is not among the most used packages; other commands never need Vantgate. From 0.1.14, what you allow is not asked about again in the same session, for up to a day: the plugin is told when a command ran, and remembers the package names it had asked about. A name allowed while the registry was away is still refused once the registry says that it does not exist. From Claude Code 2.1.295 a hook that cannot start at all (no `node`) stops every shell command: install Node or turn the plugin off. An older Claude Code lets the command run then.

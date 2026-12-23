@@ -246,6 +246,8 @@ test('setup: the user files of VS Code and Cline are found on each system, and t
     assert.ok(at('darwin', {}).includes(`/h/Library/Application Support/${t}`), t);
     assert.ok(at('linux', {}).includes(`/h/.config/${t}`), t);
   }
+  // Claude Code keeps its file in CLAUDE_CONFIG_DIR when that is set.
+  assert.deepEqual(at('linux', { CLAUDE_CONFIG_DIR: '/work' }).slice(0, 2), ['/h/.claude.json', '/work/.claude.json']);
   // VS Code writes "servers" with a type; Cline writes "mcpServers" with its own switches. Both keep their other fields.
   const vscode = wrapConfig(JSON.stringify({ servers: { fs: { type: 'stdio', command: 'npx', args: ['-y', 'pkg@1.0.0'] } }, inputs: [] }), 'linux');
   assert.deepEqual(JSON.parse(vscode.text), { servers: { fs: { type: 'stdio', command: 'vantgate', args: ['--', 'npx', '-y', 'pkg@1.0.0'] } }, inputs: [] });

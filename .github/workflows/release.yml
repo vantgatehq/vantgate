@@ -55,3 +55,10 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --latest --title "$GITHUB_REF_NAME" --notes-file notes.md
           fi
           gh release upload "$GITHUB_REF_NAME" presets/vantgate-pack.json --clobber
+      # Last: users of the Claude Code plugin get the new version only now that npm has it (see the script).
+      - name: Move the plugin branch to this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          node scripts/plugin-branch.mjs
