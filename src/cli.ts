@@ -298,16 +298,17 @@ if (sub === 'init') {
     for (const name of names) {
       if (!pins.accept(name)) fail(`"${name}" is not held back`);
       openAudit(setup.auditFile)({ event: 'policy-change', via: 'pins', tool: name, change: 'accepted' });
-      process.stdout.write(`accepted the current definition of ${name}; restart the client or list tools again to see it\n`);
+      process.stdout.write(`accepted the current definition of ${name}; restart the client to see it\n`);
     }
   } else {
     const held = pins.pending();
-    if (!held.size) process.stdout.write('no tools are held back\n');
+    if (!held.size) process.stdout.write('no tools or skills are held back\n');
+    const { SKILL_TEXT } = await import('./skills.ts');
     for (const [n, kind] of held) {
-      process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies a tool another server already offers' : 'added after the tool list was approved'}\n`);
+      process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies one another server already offers' : n.startsWith(SKILL_TEXT) ? 'flagged' : 'added after the list was approved'}\n`);
       for (const l of pins.changes(n)) process.stdout.write(`    ${l}\n`);
     }
-    if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>  (--accept-all approves every one listed)\n');
+    if (held.size) process.stdout.write('read the tool or skill in the server first, then approve it with: vantgate pins --accept <name> -- <server command>  (--accept-all approves every one listed)\n');
   }
 } else if (sub === 'verify-log') {
   const { fingerprint, readReceipt, receiptText, signReceipt } = await import('./receipt.ts');
@@ -599,7 +600,7 @@ async function runProxy() {
     const taintFile = join(setup.dir, 'taint.json');
     const since = Date.now() - 30 * 60 * 1000;
     const pins = openPins(setup.pinsFile, setup.server, { program: setup.program });
-    const used = { auditFile: setup.auditFile, policyFile: setup.policyFile, policy: policyText, server: setup.server, pinsId: short(basename(setup.pinsFile)), pins: pins.digest(), hadPins: pins.startSize > 0 };
+    const used = { auditFile: setup.auditFile, policyFile: setup.policyFile, policy: policyText, server: setup.server, pinsId: short(basename(setup.pinsFile)), pins: pins.digest(), hadPins: pins.startSize > 0 || pins.startSkills };
     const mine = { policy: short(policyText), policyId: short(setup.policyFile), pinsId: used.pinsId };
     let changed = changedSettings(used);
     let logged = used.pins;

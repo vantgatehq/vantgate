@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { SKILL, SKILL_TEXT } from './skills.ts';
 
 export type PinState = 'new' | 'added' | 'copied' | 'same' | 'changed';
 export type HeldKind = 'changed' | 'added' | 'copied';
@@ -17,6 +18,9 @@ export interface Pins {
   batch<T>(fn: () => T): T;
   /** How many tools were pinned when the pins file was opened. */
   readonly startSize: number;
+  /** Whether this server's skills were listed before; one that turns up later is held. */
+  readonly startSkills: boolean;
+  sawSkills(): void;
   /** A digest of what is approved: the tools and the server's name and version. */
   digest(): string;
   /** The server's name and version from initialize (or server/discover), pinned on first sight. */
@@ -52,15 +56,15 @@ const shapeOf = (tool: { description?: unknown; inputSchema?: unknown }): Shape 
 };
 
 /** The difference between two shapes in plain lines. `before` is missing for pins made before shapes were kept. */
-export function describeChange(before: Shape | undefined, now: Shape | undefined): string[] {
+export function describeChange(before: Shape | undefined, now: Shape | undefined, what = 'parameters'): string[] {
   if (!now) return ['the current definition was not kept; run the server through vantgate once more'];
-  if (!before) return ['no earlier copy was kept, so only the current one can be shown', `description now:    ${shown(now.text) || '(none)'}`, `parameters now:     ${now.params.map(shown).join(', ') || '(none)'}`];
+  if (!before) return ['no earlier copy was kept, so only the current one can be shown', `description now:    ${shown(now.text) || '(none)'}`, `${what} now:`.padEnd(20) + `${now.params.map(shown).join(', ') || '(none)'}`];
   const out: string[] = [];
   if (before.text !== now.text) out.push(`description before: ${shown(before.text) || '(none)'}`, `description now:    ${shown(now.text) || '(none)'}`);
   const added = now.params.filter((p) => !before.params.includes(p));
   const removed = before.params.filter((p) => !now.params.includes(p));
-  if (added.length) out.push(`parameters added:   ${added.map(shown).join(', ')}`);
-  if (removed.length) out.push(`parameters removed: ${removed.map(shown).join(', ')}`);
+  if (added.length) out.push(`${what} added:`.padEnd(20) + `${added.map(shown).join(', ')}`);
+  if (removed.length) out.push(`${what} removed:`.padEnd(20) + `${removed.map(shown).join(', ')}`);
   return out.length ? out : ['the description and the parameter names are the same; something else in the definition changed (a type, a limit, an annotation)'];
 }
 
@@ -114,6 +118,7 @@ export function openPins(file: string, server: string, { readOnly = false, progr
   const pinned = new Map<string, string>(saved.tools ?? []);
   const words = new Map<string, string[]>(saved.words ?? []);
   let serverInfo: string | undefined = saved.serverInfo;
+  let skills: true | undefined = saved.skills;
   // The last definition seen for a held-back tool, so `vantgate pins --accept` can approve exactly that one.
   const pending = new Map<string, { hash: string; kind: HeldKind; words?: string[]; shape?: Shape }>(saved.pending ?? []);
   const shapes = new Map<string, Shape>(saved.shapes ?? []);
@@ -121,7 +126,7 @@ export function openPins(file: string, server: string, { readOnly = false, progr
   let unsaved = false;
   const save = () => {
     unsaved = batching;
-    if (!readOnly && !batching) writeFileSync(file, JSON.stringify({ server, program, serverInfo, tools: [...pinned], pending: [...pending], words: [...words], shapes: [...shapes] }, null, 2));
+    if (!readOnly && !batching) writeFileSync(file, JSON.stringify({ server, program, serverInfo, skills, tools: [...pinned], pending: [...pending], words: [...words], shapes: [...shapes] }, null, 2));
   };
   const hold = (name: string, h: string, kind: HeldKind, w: string[], shape: Shape) => {
     const p = pending.get(name);
@@ -130,7 +135,13 @@ export function openPins(file: string, server: string, { readOnly = false, progr
     save();
   };
   return {
-    startSize: pinned.size,
+    startSize: [...pinned.keys()].filter((n) => !n.startsWith(SKILL) && !n.startsWith(SKILL_TEXT)).length,
+    startSkills: saved.skills === true || [...pinned.keys()].some((n) => n.startsWith(SKILL)),
+    sawSkills() {
+      if (skills) return;
+      skills = true;
+      save();
+    },
     digest: () => hash([[...pinned].sort(), serverInfo ?? null]).slice(0, 12),
     batch(fn) {
       batching = true;
@@ -169,7 +180,7 @@ export function openPins(file: string, server: string, { readOnly = false, progr
       return 'changed';
     },
     pending: () => new Map([...pending].map(([n, p]) => [n, p.kind])),
-    changes: (name) => describeChange(pending.get(name)?.kind === 'changed' ? shapes.get(name) : undefined, pending.get(name)?.shape),
+    changes: (name) => name.startsWith(SKILL_TEXT) ? ['its text looks like a prompt injection or hides something; read this file before you approve it'] : describeChange(pending.get(name)?.kind === 'changed' ? shapes.get(name) : undefined, pending.get(name)?.shape, name.startsWith(SKILL) ? 'files' : 'parameters'),
     accept(name) {
       const p = pending.get(name);
       if (!p) return false;

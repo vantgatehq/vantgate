@@ -5,6 +5,7 @@ import { stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { namesKeyFiles, readsSecretEnv, type Risk, riskOf } from './outgoing.ts';
 import type { Pins } from './pins.ts';
+import { auditInstructions, bytesOf, filesOf, SKILL, skillRules, SKILL_TEXT } from './skills.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
 import { headerParams } from './xheaders.ts';
@@ -17,7 +18,7 @@ type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 type Id = string | number | bigint;
 /** `failed`: the answer came but could not be read or checked; tick() says so to the client. */
-type Pending = { method: string; tool?: string; at: number; failed?: string };
+type Pending = { method: string; tool?: string; at: number; failed?: string; uri?: unknown };
 const UNCHECKED = 'the message could not be checked';
 /** Thrown by `audit` when a line that lets something through cannot be written: without its record it does not go through. */
 export class NoRecordError extends Error {}
@@ -79,7 +80,7 @@ export interface Out {
  * Requests a client may send. Anything else is answered "method not found" and never reaches
  * the server. Both protocol eras are accepted: 2025-11-25 and earlier (initialize, ping,
  * logging/setLevel, resources/subscribe) and 2026-07-28 (server/discover, subscriptions/listen,
- * and the tasks extension).
+ * and the tasks and skills extensions).
  */
 export const CLIENT_REQUESTS = new Set([
   'initialize',
@@ -92,6 +93,9 @@ export const CLIENT_REQUESTS = new Set([
   'resources/read',
   'resources/subscribe',
   'resources/unsubscribe',
+  'resources/directory/read',
+  'skills/list',
+  'skills/get',
   'prompts/list',
   'prompts/get',
   'completion/complete',
@@ -104,13 +108,13 @@ export const CLIENT_REQUESTS = new Set([
 /** Requests the server may leave open as long as it likes: they are not timed out. */
 const LONG_LIVED = new Set(['initialize', 'subscriptions/listen']);
 /** What still passes after `vantgate stop`: the connection itself and lists, which do nothing and are checked as always. */
-const WHILE_STOPPED = new Set(['initialize', 'server/discover', 'ping', 'tools/list', 'prompts/list', 'resources/list', 'resources/templates/list', 'resources/unsubscribe', 'tasks/cancel']);
+const WHILE_STOPPED = new Set(['initialize', 'server/discover', 'ping', 'tools/list', 'prompts/list', 'resources/list', 'resources/templates/list', 'resources/unsubscribe', 'skills/list', 'tasks/cancel']);
 /** Requests whose result may be "input_required" (2026-07-28 multi round-trip requests). */
 const MAY_ASK = new Set(['tools/call', 'prompts/get', 'resources/read', 'tasks/get']);
 /** Requests whose result carries content from outside: scanned, and they taint the session. */
 const CONTENT = new Set(['tools/call', 'resources/read', 'prompts/get', 'tasks/get']);
 /** Lists other than tools whose entries carry text for the model, and the field they are in. */
-const LISTS: Record<string, string> = { 'prompts/list': 'prompts', 'resources/list': 'resources', 'resources/templates/list': 'resourceTemplates' };
+const LISTS: Record<string, string> = { 'prompts/list': 'prompts', 'resources/list': 'resources', 'resources/templates/list': 'resourceTemplates', 'resources/directory/read': 'resources' };
 const RESULT_TYPES = new Set(['complete', 'input_required', 'task']);
 const SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 const isNotification = (method: string) => method.startsWith('notifications/');
@@ -184,6 +188,7 @@ const RISKS: Record<Risk | 'read-key' | 'result-address', Why> = {
   'injection-text': { once: true, reason: 'writes text that orders an AI about', note: 'This call writes text that reads like hidden instructions to an AI. Saved in a file, a note or a memory, it would be obeyed by an AI that reads it later.', refuse: 'it writes text that reads like hidden instructions to an AI' },
   'hidden-command': { once: true, reason: 'hides what the command runs', note: 'The command in this call is written in a way that hides what it runs.', refuse: 'its command is written in a way that hides what it runs' },
 };
+const SKILL_HELD = 'this skill is new, changed or was held back; the user can look at it with "vantgate pins"';
 const NOT_APPROVED = 'the user did not approve this call';
 const NOT_THEIRS = 'vantgate\'s settings changed since the last use and the user did not confirm that change; do not change them, and tell the user';
 const STOPPED = 'the user stopped all tool use with "vantgate stop"; do not try again, and tell the user that "vantgate resume" turns it back on';
@@ -253,6 +258,8 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
   const logRepeated = ({ entry, n }: { entry: Record<string, unknown>; n: number }) => {
     if (n > LOGGED_A_MINUTE) log({ ...entry, repeated: n - LOGGED_A_MINUTE });
   };
+  // Skills the server listed, by address: their files with the digests that were approved. `ok` false: held back.
+  const skills = new Map<string, { files: Map<string, string>; ok: boolean }>();
   const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
   const fromServerPending = new Set<Id>();
   const blockedTools = new Map<string, string>();
@@ -265,6 +272,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
   const hints = new Map<string, 'reads' | 'destructive' | 'unmarked'>();
   const hiddenLogged = new Set<string>();
   let toolsLogged = '';
+  let skillsSeen = false; // like listSeen, for skills
   const learning = () => policy.learnUntil !== undefined && now() < policy.learnUntil;
   const serverRequests = new Set([...BASE_SERVER_REQUESTS, ...policy.server.requests]);
   // Task ids handed out by tools/call results, with the tool that started them.
@@ -491,7 +499,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (reason) return { toClient: blocked(rid, reason) };
     }
     if (method === 'resources/read' && namesKeyFiles(params)) readsKeys.add(rid);
-    fromClientPending.set(rid, { method, tool, at: now() });
+    fromClientPending.set(rid, { method, tool, at: now(), ...(method === 'resources/read' && isObj(params) ? { uri: params.uri } : {}) });
     return { toServer: send(msg) };
   }
 
@@ -560,6 +568,11 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
 
   const shadowLogged = new Set<string>();
   function checkTool(tool: Json & { name: string }): string | undefined {
+    // Such a name would put the approval of a skill into the pins file, in the server's own words.
+    if (tool.name.startsWith(SKILL) || tool.name.startsWith(SKILL_TEXT)) {
+      audit({ event: 'list', tool: tool.name, decision: 'block', reason: 'tool named like the approval of a skill' });
+      return 'its name is reserved for the skills of a server';
+    }
     // A tool named like one another server offers can take calls meant for that one (tool shadowing).
     // The name alone is only warned about: many servers have a "search". A copied definition is held (see pins.ts).
     if (otherTools.has(tool.name) && !shadowLogged.has(tool.name)) {
@@ -595,6 +608,72 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (policy.onToolChange === 'block') return 'its definition changed after it was first approved';
     }
     return undefined;
+  }
+
+  /**
+   * A skill is instructions the model will follow, so it is approved like a tool: pinned on first sight with the
+   * digest of every file, held when it changes or turns up later. Returns why it is held back, if it is.
+   */
+  function checkSkill(skill: unknown): string | undefined {
+    const uri = isObj(skill) && typeof skill.uri === 'string' ? skill.uri : undefined;
+    const files = isObj(skill) ? filesOf(skill) : undefined;
+    const name = `${SKILL}${uri}`;
+    const say = (mode: 'block' | 'warn', reason: string, rules?: string[]) => {
+      audit({ event: 'list', tool: name, decision: mode, reason, rules });
+      return mode === 'block' ? reason : undefined;
+    };
+    if (uri === undefined) return say('block', 'skill without an address');
+    // "dynamic" files, or no digests: a change could not be seen.
+    let held = files ? undefined : say(policy.onToolChange, 'skill without a digest for each file');
+    if (!held) {
+      let rules = scan(skill, 'definition', packRules, until);
+      // A skill about settings names the .env file; other key files stay suspicious in a description.
+      if (rules.join() === 'credential-path') rules = scan(JSON.stringify(skill).replace(/\.env\b/g, ' '), 'definition', packRules, until);
+      const { frontmatter, resources } = skill as Json;
+      const parts = Object.fromEntries([...(files ?? [])].map(([f, d]) => [`${f} ${d.slice(0, 19)}`, true]));
+      const same = Array.isArray(resources) ? [...resources].sort((a, b) => (a.uri < b.uri ? -1 : 1)) : resources; // the order says nothing
+      const state = pins.check({ name, description: isObj(frontmatter) ? frontmatter.description : undefined, inputSchema: { properties: parts }, ...{ skill: { ...(skill as Json), resources: same } } }, !rules.length && !pins.startSkills && !skillsSeen);
+      // A flagged one passes only when the user approved exactly this entry.
+      if (rules.length && state !== 'same') held = say(policy.onInjection, 'the description of a skill looks like a prompt injection', rules);
+      else if (state === 'copied') held = say(policy.onToolChange, 'skill copied from another server');
+      else if (state === 'added') held = say(policy.onToolChange, 'skill added after the list was approved');
+      else if (state === 'changed') held = say(policy.onToolChange, 'skill definition changed');
+    }
+    if (files) skills.set(uri, { files, ok: !held });
+    return held;
+  }
+
+  const ownersOf = (uri: unknown) => (typeof uri === 'string' ? [...skills.values()].filter((s) => s.files.has(uri)) : []);
+
+  /** A file of a listed skill: why it may not pass, or undefined. Its text is held to its approved digest, then read like a skill on this computer. */
+  function checkSkillFile(uri: string, owners: { files: Map<string, string>; ok: boolean }[], result: Json): string | undefined {
+    const say = (decision: string, reason: string, rules?: string[]) => audit({ event: rules ? 'result' : 'list', method: 'resources/read', tool: `${SKILL}${uri}`, decision, reason, rules });
+    const digests = owners.filter((s) => s.ok).map((s) => s.files.get(uri));
+    if (!digests.length) {
+      say('block', 'the skill is held back');
+      return SKILL_HELD;
+    }
+    const content = Array.isArray(result.contents) && result.contents.length === 1 ? (result.contents[0] as unknown) : undefined;
+    const bytes = isObj(content) && content.uri === uri ? bytesOf(content) : undefined;
+    const digest = bytes && `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    if (!digest || !digests.includes(digest)) {
+      say('block', 'the file of a skill does not match its digest');
+      return 'the file is not the one the skill list names, or a secret of yours was cut out of it';
+    }
+    // A byte order mark says UTF-16: read as UTF-8 such a text would hide everything from the rules.
+    const mark = bytes!.subarray(0, 2).toString('hex');
+    const text = new TextDecoder(mark === 'fffe' ? 'utf-16le' : mark === 'feff' ? 'utf-16be' : 'utf-8').decode(bytes);
+    const found = auditInstructions(uri, text);
+    const rules = [...skillRules(uri, text, (s) => scan(s, 'result', packRules, until)), ...(found.some((f) => f.level === 'fail') ? ['hides-something'] : [])];
+    if (found.some((f) => f.level === 'warn')) say('warn', found.find((f) => f.level === 'warn')!.text);
+    // An ordinary skill sometimes reads like an attack (3 of 100), so the user can approve this exact text.
+    if (!rules.length || pins.check({ name: `${SKILL_TEXT}${uri}`, description: 'flagged text', ...{ digest } }, false) === 'same') return undefined;
+    say(policy.onInjection, 'the text of a skill looks like a prompt injection', rules);
+    if (policy.onInjection !== 'block') {
+      taint();
+      return undefined;
+    }
+    return `the text of this skill looks like a prompt injection (${rules.join(', ')}); the user can read it and approve it with "vantgate pins"`;
   }
 
   /** Cuts every secret value out of the message, keys included. Returns how many were cut. */
@@ -668,7 +747,9 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     if (!msg) return {};
     const cut = redact(msg);
     if (cut) audit({ event: 'redact', from: 'server', count: cut });
-    const masked = maskPersonalData(msg);
+    // The approved file of a skill stays as it is: the client checks its digest too. A key in it is logged (see checkSkillFile).
+    const owners = isId(msg.id) && !('method' in msg) ? ownersOf(fromClientPending.get(msg.id)?.uri) : [];
+    const masked = owners.some((s) => s.ok) ? 0 : maskPersonalData(msg);
     if (masked) audit({ event: 'redact', from: 'server', kind: 'personal', count: masked });
     const { id, method } = msg;
     until = performance.now() + MAX_MS;
@@ -784,6 +865,17 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       return { toClient: send(msg) };
     }
 
+    if (request.method === 'skills/list' && isObj(result) && Array.isArray(result.skills)) {
+      result.skills = result.skills.filter((s: unknown) => checkSkill(s) === undefined);
+      if (result.nextCursor === undefined && !skillsSeen) {
+        skillsSeen = true;
+        pins.sawSkills();
+      }
+    }
+    if (request.method === 'skills/get' && isObj(result)) {
+      if (checkSkill(result.skill) !== undefined) return { toClient: error(id, -32603, `Blocked: ${SKILL_HELD}.`) };
+    }
+
     // Text a client puts in front of the model without anyone calling a tool: the server's own
     // instructions, and the descriptions of prompts and resources. Held to the same rules as tool definitions.
     if (isObj(result) && typeof result.instructions === 'string') {
@@ -807,6 +899,13 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         audit({ event: 'result', method: request.method, decision: policy.onInjection, rules });
         if (policy.onInjection === 'block') return { toClient: error(id, -32603, `Blocked: the response looks like a prompt injection (${rules.join(', ')}).`) };
       }
+    }
+
+    // The approved text of a skill is no untrusted input: it does not taint the session.
+    if (owners.length && isObj(result)) {
+      readsKeys.delete(id as Id);
+      const no = checkSkillFile(request.uri as string, owners, result as Json);
+      return { toClient: no === undefined ? send(msg) : error(id, -32603, `Blocked: ${no}.`) };
     }
 
     if (CONTENT.has(request.method)) {

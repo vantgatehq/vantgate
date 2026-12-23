@@ -206,7 +206,7 @@ command = "vantgate hook"
 timeout = 60
 ```
 
-Skills and events that MCP servers offer (Claude Code 2.1.331 and later) do not pass Vantgate: the server's tools work, its skills do not show up.
+Skills that MCP servers offer (Claude Code 2.1.331 and later, extension `io.modelcontextprotocol/skills`) are instructions your AI follows, so they are approved like tools. The first list is accepted as it is; after that a new skill, or one whose description or any file changed, is held back until you approve it with `vantgate pins --accept skill:<address> -- <server command>`. Vantgate checks every file against the digest in that list and reads it for hidden instructions. About 3 of 100 ordinary skills use words that look like an attack, mostly skills about security or about writing prompts: read the file, then approve exactly that text with `--accept skill-text:<address>`. Example keys and other data that `redact` masks elsewhere stay in a skill's files, because the client compares the digest too; a file that holds a secret you gave the server is held back. A skill for which the server gives no digests (`"dynamic"`) is held back unless the policy says `onToolChange: warn`. What a skill tells the AI to do in plain words is not judged. Events of MCP servers do not pass.
 
 ## Claude Desktop extension
 

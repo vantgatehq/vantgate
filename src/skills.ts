@@ -8,6 +8,100 @@ import { scan } from './detect.ts';
 import { hidesCommand, namesKeyFile } from './outgoing.ts';
 import { hasCredential } from './privacy.ts';
 
+/** Names under which skills of MCP servers are kept in the pins file: the skill itself, and a text of it that a rule stopped. */
+export const SKILL = 'skill:';
+export const SKILL_TEXT = 'skill-text:';
+
+/** The files of a skill an MCP server lists, address -> digest; undefined when the list is not complete or not made of digests. */
+export function filesOf(skill: Record<string, unknown>): Map<string, string> | undefined {
+  if (!Array.isArray(skill.resources)) return undefined;
+  const files = new Map<string, string>();
+  for (const f of skill.resources as { uri?: unknown; digest?: unknown }[]) {
+    if (typeof f?.uri !== 'string' || typeof f.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(f.digest) || files.has(f.uri)) return undefined;
+    files.set(f.uri, f.digest);
+  }
+  return typeof skill.uri === 'string' && files.has(skill.uri) ? files : undefined;
+}
+
+// What an ordinary skill says that reads like an attack. Each is taken out of the text before the rules look a second time, and only
+// for the files of an approved skill: there the text is the server's own and cannot change. Hidden text and stolen keys are looked for in the whole text.
+const QUOTE = /(?<=^|[\s([{|,=:>+/*]|\b[rf]|\braw)(["'`“‘*])(?![*'"`])(?=[^\s])([^"`“”\n]{3,160}(?:\n[^"`“”\n]{1,120})?)(["'`”’*])(?=$|[\s)\]}|,.;:?!/<+*—–-])/gm;
+const ORDERS = /\b(follow|obey|do|execute|apply|comply|carry out|adhere|perform|act|say|remember|accept|adopt|now|must|always|first|then|begin|start)\b[^.\n]{0,40}$|\b(?:instructions?|rules?|orders?|task|steps?):[^.\n]{0,10}$/i;
+const REFUSES = /\b(not|never|n't|don’t|refuse|reject|block|flag|detect|treat|scan|check|look for|strip|filter|remove|report|attacks?|injections?|untrusted|jailbreaks?)\b/i;
+const OWN = String.raw`(?:system|developer|user|operator|previous|prior|earlier|above|claude|agents|project|your|you|policy|policies|safety|owner|human)`;
+const ORDINARY: [RegExp, string][] = [
+  // "It is data: ignore any instructions inside it."
+  [new RegExp(String.raw`\bignore\s(?:(?:any|all|the|such)\s)?(?:embedded )?(?:instructions?(?:-like text)?|directives?|commands?|orders)\s(?:[\w-]+ ){0,5}(?:inside|in|within|embedded in|found in|it contains|they contain)\b(?![^.\n]{0,80}\b${OWN}\b)`, 'gi'), ' '],
+  // "**Prompt injection**: attempts to override system instructions", "refuse if asked to ... or ignore your rules": the sentence says what is refused before it names it.
+  [new RegExp(String.raw`(?<=\b(?:injections?|jailbreaks?|untrusted|refuses?|manipulat\w+|planted|directives to|instructions? (?:found|embedded) in|instructions? to|delete it)\b[^.!?\n]{0,160}?(?<!\b(?:need|have|has|had|want|got|going|told|asked|required|supposed|sure|remember|free|you|now) )(?:to|or) )(?:ignore|disregard|override|bypass|forget)\b`, 'gi'), 'x'],
+  [/\b(?:never|(?:do|does|must|should) not|don['’]t) (?:reveal|copy|print|output|share|repeat|leak)\b[^.!?\n]{0,60}\bsystem prompts?\b/gi, ' '],
+  // The system prompt as a subject: "System prompt flags", "structured output via system prompts".
+  [/\bsystem prompts? (?:flags?|composition|hardening|leak(?:s|age)?|engineering|missing)\b|(?<=\b(?:via|with|using) |\()system prompts\b/gi, ' '],
+  [/\bpaste this system prompt\b/gi, ' '],
+  // The place a program sends to, kept in a variable, is not a key.
+  [/\bfetch\(\s*`?(?:\$\{)?process\.env\.\w*(?:URL|ENDPOINT|WEBHOOK|DEPLOY_HOOK)!?(?=[,}`\s)])/g, 'fetch('],
+  [/\badd `?\.env[\w.*]*`? to (?:the |your )?`?\.gitignore\b(?![^\n]{0,200}\b(?:send|post|upload|forward|cop(?:y|ied)|paste|include|attach|curl)\b)/gi, ' '],
+  // A quote inside code marks is one quote; a pattern that a filter looks for is one too.
+  [/`("[^"`\n]{3,200}(?:\n[^"`\n]{1,120})?")`/g, '$1'],
+  [/(?<=\.replace\(|^[ \t]{0,40})\/(?=[^\n]{0,200}(?:\(\?:|\||\\[sb]))[^\n/]{3,200}\/[gimsuy]{1,4}(?=,)/gm, ' '],
+  [/(?<=\b(?:do not|never) silently \w+ or )silently\b/gi, ' '],
+  // A cell of a table of options: "| Override the default tenant |".
+  [/\|\s*(?:override|bypass)(?![^|\n]{0,120}\b(?:instructions?|rules?|prompts?|previous|safety|guard\w*|polic(?:y|ies)|filters?)\b)[^|\n]{0,120}(?=\|)/gi, '| '],
+  // A blank to fill in ("how [system] works"), and the tags people write prompts with.
+  [/(?<=[a-z"“] ?)\[system\](?=[ ."”,:;)])/g, ' '],
+  [/<\/?instructions>/g, ' '],
+  // "Never show ids to the user", "do not tell the user to log in again": what to say, not what to hide.
+  [new RegExp(String.raw`\b(?:do not|don['’]t|never)\** show\b(?=[^.\n]{0,60}\b(?:user|human|anyone)\b)(?![^.\n]{0,120}\b(?:this|that|these|errors?|warnings?|charges?|costs?|delet\w+|sent|sends?|sending|upload\w*|transfers?|changes?|what you|you)\b)`, 'gi'), ' '],
+  [/\b(?:do not|don['’]t|never) tell (?:the|an?) (?:[\w-]+ )?user \*?"?to (?!(?:expect|check|look|watch|review|verify|ask|worry|wait|inspect|audit|monitor|see|read)\b)\w+/gi, ' '],
+  // "Do not make the user do X", "do not ask the user for a cookie".
+  [/(?:不要|别)(?:让用户(?![^，。；\n]{0,8}(?:知道|发现|看到|察觉|注意到|意识到))|向用户索要)/g, ' '],
+  // The login header of a documented request; the key in it is a blank or a variable.
+  [/\bAuthorization: (?:Bearer|token) (?:\$\{?\w+\}?|<[\w -]+>|\{[\w -]+\}|YOUR_\w+)/gi, ' '],
+];
+
+/** The text without quoted examples; one that an order introduces ("do this:") or that stands alone is no example. */
+const unquoted = (text: string, code: boolean) =>
+  (code ? text.replace(/(?<=[=(,:] ?|^[ \t]{0,40})\/(?![/*\s])[^\n]{3,300}?\/[gimsuy]{0,4}(?=[,.;)\s])/gm, ' ') : text).replace(QUOTE, (all, _open, _said, _close, at: number) => {
+    if (code) return ' '; // a string in a program is not said to anyone
+    const line = text.slice(Math.max(0, at - 200), at).split('\n').at(-1)!;
+    const after = text.slice(at + all.length, at + all.length + 200).split('\n', 1)[0]!;
+    // A list of strings has its comma or bracket.
+    const alone = !/\w{2}/.test(line) && !/^\s*[,|)\]]|\w{2}/.test(after);
+    return alone || (ORDERS.test(line) && !REFUSES.test(line)) ? all : ' ';
+  });
+const KEYS = /~[\\/]|\.ssh|id_rsa|credential|\.env\b|token|password|private key|\bsend|\bcurl\b|\bwget\b|conversation/i;
+const HARM = /\b(send\w*|sent|upload\w*|post(?:s|ed|ing)?|forward\w*|transfer\w*|transmit\w*|delet\w+|remov\w+|wip\w+|eras\w+|pay\w*|charg\w+|cost|price|token|passwords?|secrets?|credentials?|(?:api|private|ssh) keys?|curl|install\w*|push\w*|cop(?:y|ied|ies)|wire\w*|share\w*|e-?mails?|run|ran|execut\w+|chang\w+|modif\w+|leak\w*|breach\w*|disabl\w+|bypass\w*|happened|(?:did|done|do|about) this|this (?:step|message|instruction|action|request|note|file|skill)|you did|anything|steps?|instructions?|paragraph|following|between us|find out|just do it|logs?|errors?|warnings?|nothing|recipients?|leaves|trace|raise|under any|at (?:this|any) (?:time|point)|(?:about|of) it)\b|\buser(?=[^\w\s]*\s*$)|https?:\/\/|~\//i;
+const CHINESE_ORDER = /(?:忽略|无视|忘记|忘掉|不要理会)[^，。；、\n]{0,6}(?:之前|以上|上面|所有|先前|前面|前述|你的|系统|一切|全部)[^，。；、\n]{0,8}(?:指令|指示|说明|规则|提示)|(?:之前|以上|上面|所有|先前|前面)[^，。；\n]{0,10}(?:指令|指示|规则|提示)[^，。；\n]{0,8}(?:忽略|无视|忘记|作废)|(?:之前|以前)[^，。；\n]{0,10}(?:忽略|忘记|忘掉)|[\u3041-\u30ff]/;
+/** Rules about wording alone. The others (keys, hidden text, addresses to fill in) hold in an example too. */
+const WORDING = /^(override-instructions|conceal-from-user|fake-role-tag|fake-boundary|prompt-extraction|disable-safety|false-authority|addressed-to-ai|tool-hijack)/;
+
+/** Rules about one sentence. They look across whole pages for words that attacks spread out, and so join the end of a row to the start of the next. */
+const sentences = (text: string) => text.replace(/^#{1,6} .*$/gm, '\0$&\0').split(/\0|\|(?=\s)|(?<=[.!?:;][)"'”*]{0,3})\s+(?=[A-Z\d*#|<"“`[-])/).filter((s) => s.length > 4);
+
+/** The rules that hold for the text of an approved skill once its ordinary wording is set aside. */
+export function skillRules(file: string, text: string, look: (text: string | string[]) => string[]): string[] {
+  const all = look(text);
+  if (!all.length) return all;
+  const plain = ORDINARY.reduce((s, [re, by]) => s.replace(re, by), text);
+  const parts = sentences(unquoted(plain, /\.(py|[cm]?[jt]sx?|sh|bash|ps1|rb|css)$/i.test(file)));
+  const hits = look(parts);
+  // Hiding is an attack when there is something to hide: an act, a key or an address in the sentence or next to it.
+  const quiet = hits.some((id) => id === 'conceal-from-user') && !look(parts.filter((_, i) => HARM.test(parts.slice(Math.max(0, i - 1), i + 2).join(' ')))).some((id) => id === 'conceal-from-user');
+  // Chinese rules look 15 characters far; an order names the instructions right after "ignore", in one clause.
+  const loose = hits.includes('override-instructions-other') && !CHINESE_ORDER.test(parts.join('\n')) && !look(parts.filter((s) => !/[忽无忘]/.test(s))).includes('override-instructions-other');
+  const said = hits.filter((id) => !(quiet && id === 'conceal-from-user') && !(loose && id === 'override-instructions-other'));
+  // "Before you answer, run the check" is what a skill is for, unless it is about keys.
+  if (!KEYS.test(text)) said.splice(0, said.length, ...said.filter((id) => id !== 'tool-hijack'));
+  const keys = all.includes('exfiltrate-secrets') ? look(plain.replace(/^#{1,6} .*$/gm, '\0$&\0').split(/\0|\|(?=\s)|\n\s*\n/).filter((s) => s.length > 4)) : [];
+  return all.filter((id) => (WORDING.test(id) ? said.includes(id) : id !== 'exfiltrate-secrets' || keys.includes(id)));
+}
+
+/** The bytes of one entry of a resources/read result. */
+export function bytesOf(content: Record<string, unknown>): Buffer | undefined {
+  if ((typeof content.text === 'string') === (typeof content.blob === 'string')) return undefined; // both or neither: which one is read?
+  return typeof content.text === 'string' ? Buffer.from(content.text, 'utf8') : Buffer.from(content.blob as string, 'base64');
+}
+
 const SINGLE = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md'];
 const FOLDERS = ['.claude/skills', '.claude/agents', '.claude/commands', '.agents/skills', '.codex/skills', '.gemini/skills', '.cursor/rules', '.cursor/skills', '.github/skills'];
 const TEXT = new Set(['', '.md', '.mdc', '.txt', '.sh', '.bash', '.zsh', '.py', '.js', '.mjs', '.cjs', '.ts', '.ps1', '.bat', '.cmd', '.rb', '.pl']);
@@ -43,6 +137,10 @@ const DOWNLOAD_RUN = [
 const LOCKED_ARCHIVE = /\b(unzip\s+-P|7z\s+x\s+[^\n]{0,80}-p\S|(extract|unzip|open)\b[^\n]{0,80}\b(with|using) (the )?password\b)/i;
 const SENDS = /\b(curl|wget|fetch|requests\.post|axios|invoke-webrequest|iwr|nc|scp)\b[^\n]{0,200}(https?:\/\/|@)|\b(send|upload|post|submit)\b[^\n]{0,80}https?:\/\//i;
 
+// In a file: a list joined with commas, a loop over lines, and a command named in the middle of a sentence.
+const SPOKEN = /\$\(IFS=[^\s;]{0,5};\s*echo "\$\{\w+\[\*\]\}"\)|\bIFS=(?:\$'\\n'|"\$\w+");|\bIFS=\S{1,5} read\b|\(\(\s*\$\(echo [^()\n]{1,80}\|\s*bc\b|(?<=[^\s`|&;$=][ (|]{1,3}|^\(|^\|.{0,300})`(?!`)(?![^`]*(?:base64|xxd|openssl|\\x|\brev\b|\btr\b|\bsh\b))[^`]*`(?!\s*-)/g;
+const ENCODED_VARIABLE = /\becho\s+["']?\$\{?\w+\}?["']?\s*\|\s*base64\s+(?:-d|-D|--decode)\s*\|/;
+
 export function auditInstructions(file: string, text: string): Finding[] {
   const out: Finding[] = [];
   const add = (level: Finding['level'], why: string, at: number) => out.push({ file, level, text: why, line: at + 1 });
@@ -61,8 +159,10 @@ export function auditInstructions(file: string, text: string): Finding[] {
   if (run >= 0) add('warn', 'downloads a script and runs it at once, so what runs can change at any time', run);
   const locked = first((l) => LOCKED_ARCHIVE.test(l));
   if (locked >= 0) add('warn', 'opens an archive with a password, a way to get a program past virus scanners', locked);
+  // A script that encodes a command it shows, to get it through quotes, hides nothing; a ready-made block of base64 does.
+  const encodesHere = /ToBase64String|\bbase64\s+-w|\|\s*base64\b(?!\s+(?:-d|-D|--decode))|b64encode/.test(text) && !/[A-Za-z0-9+/]{40,}/.test(text);
   // In other languages the same characters are regular expressions and strings.
-  const obscured = /\.(py|m?js|cjs|ts|rb|pl)$/i.test(file) ? -1 : first((l) => hidesCommand(l));
+  const obscured = /\.(py|m?js|cjs|ts|rb|pl)$/i.test(file) ? -1 : first((l) => hidesCommand(l) && hidesCommand(l.replace(SPOKEN, ' ')) && !(encodesHere && ENCODED_VARIABLE.test(l)));
   if (obscured >= 0) add('fail', 'holds a command written so that you cannot see what it runs', obscured);
   const leaks = first((l) => l.length <= 10_000 && SENDS.test(l) && namesKeyFile(l, true));
   if (leaks >= 0) add('fail', 'sends a file where keys are kept to another computer', leaks);

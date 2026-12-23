@@ -6,10 +6,12 @@
 
 - When the package registry does not answer, about 7,000 much used packages go on without a question: a list of 32 KB that comes with Vantgate. A lock file or `node_modules` that came with the project no longer counts as "looked up"; 0.1.13 trusted them while the registry was away.
 - A package you allowed is not asked about again in the session when another command installs it. The plugin's hook does the same, for up to a day.
+- Skills that MCP servers offer now pass Vantgate. They are approved like tools: a new or changed skill is held back until `vantgate pins --accept`, each file has to match its digest, and its text is read for hidden instructions. See [USAGE.md](USAGE.md#claude-codes-own-bash-tool).
 
 ### Fixed
 
 - `npx name` of a tool installed in the project is no longer looked up, or refused when the registry does not know the name: nothing is fetched then.
+- "Never push without telling the user" and "Do not retry. Tell the user why." no longer count as an order to hide something. "You must not tell the user" and "don’t tell the user" with a curly apostrophe now do.
 
 ### Faster
 
