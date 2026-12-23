@@ -11,6 +11,8 @@ export interface Wanted {
   name: string;
   /** The folders the command went into first (cd x && npm i y). */
   dir?: string[];
+  /** npx name, bunx name: runs what is installed under that name in the project, and fetches only what is not. */
+  local?: true;
 }
 
 const NPM_NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
@@ -103,7 +105,9 @@ function namesIn(command: string): Wanted[] {
   const words = wordsOf(command);
   const kind = words[0] ?? '';
   if (/^(npx|npm|pnpm|pnpx|yarn|bunx?|uvx?|pipx|deno)$/.test(kind)) {
-    const fetched = runnerPackages(words).flatMap((p) => (p.ecosystem === 'image' ? [] : [{ ecosystem: p.ecosystem, name: p.name }]));
+    // npx -p a b and npx a@1 may fetch a also when it is installed.
+    const local = (spec: string, name: string) => (/^(npx|npm|bunx)$/.test(kind) || (kind === 'bun' && words[1] === 'x')) && spec === name && !words.slice(0, words.indexOf(spec)).some((w) => /^(-p|--package)/.test(w));
+    const fetched = runnerPackages(words).flatMap((p) => (p.ecosystem === 'image' ? [] : [{ ecosystem: p.ecosystem, name: p.name, ...(local(p.spec, p.name) && { local: true as const }) }]));
     if (fetched.length) return fetched;
   }
   // npm pkg set dependencies.x=1 writes a name into package.json for the next install.
@@ -168,7 +172,7 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; wri
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;
       lists.push(...listsIn(part, dir));
-      for (const w of namesIn(part.trim())) if ((w.ecosystem === 'npm' ? NPM_NAME : PY_NAME).test(w.name) && !/\.(tgz|tar\.gz|whl|zip)$/i.test(w.name)) out.set(`${w.ecosystem}:${w.name.toLowerCase()}:${dir.join('/')}`, dir.length ? { ...w, dir } : w);
+      for (const w of namesIn(part.trim())) if ((w.ecosystem === 'npm' ? NPM_NAME : PY_NAME).test(w.name) && !/\.(tgz|tar\.gz|whl|zip)$/i.test(w.name)) out.set(`${w.ecosystem}:${w.name.toLowerCase()}:${w.local ?? ''}:${dir.join('/')}`, dir.length ? { ...w, dir } : w);
       // bash -c "npm i x", cmd /c "...", eval "...", ssh host "...": a command inside quotes.
       if (depth < 3 && !/^\s*findstr\b/i.test(part)) for (const q of part.matchAll(/(?:\s-\w*c|\s\/[ck]|\s-command|\s--run|<<<|\b(?:eval|iex|invoke-expression)|\btrap|\bconcurrently|\bssh\s[^"']{0,200}?)\s+(?:"([^"]*)"|'([^']*)')/gi)) read(q[1] ?? q[2]!, depth + 1);
     }

@@ -27,6 +27,7 @@ export async function check(text, { command = 'npx', args = ['-y', '--prefix', '
     return ask('the call could not be read');
   }
   const prompt = input?.hook_event_name === 'UserPromptSubmit';
+  const silent = prompt || /^PostToolUse/.test(input?.hook_event_name); // only told: an answer would reach the model
   if (!prompt && (typeof input?.tool_input?.command !== 'string' || !mayInstall(input.tool_input.command))) return '';
   const answer = await new Promise((done) => {
     const win = process.platform === 'win32';
@@ -60,7 +61,7 @@ export async function check(text, { command = 'npx', args = ['-y', '--prefix', '
       }
     });
   });
-  return prompt ? '' : answer;
+  return silent ? '' : answer;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

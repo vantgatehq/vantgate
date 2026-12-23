@@ -109,7 +109,7 @@ try {
   fail((e as Error).message, true);
 }
 if (sub === 'hook') {
-  // Claude Code PreToolUse hook (see plugins/vantgate): reads the call from stdin.
+  // Claude Code hook (see plugins/vantgate): reads the call from stdin.
   const parts: Buffer[] = [];
   let size = 0;
   // What is longer than any command is cut off, so it cannot be read and the user is asked.
@@ -117,16 +117,20 @@ if (sub === 'hook') {
   const text = Buffer.concat(parts).toString();
   const dir = defaultStateDir({ cwd: process.cwd(), home: homedir(), platform: process.platform, env: process.env });
   let prompt: unknown;
+  let ran = false;
   try {
     const input = JSON.parse(text);
     if (input?.hook_event_name === 'UserPromptSubmit') prompt = input.prompt ?? '';
+    ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
+    // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
+    if (ran && input.is_interrupt !== true) (await import('./listed.ts')).openAsked(dir, input)?.ran();
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
     if (typeof prompt === 'string') openAddressMemory(dir, 0).trust?.(prompt);
   } catch {
     // an address not remembered is asked about; a call that cannot be read is answered below
   }
   const { hookAnswer } = await import('./hook.ts');
-  const out = prompt === undefined ? await hookAnswer(text, undefined, dir) : undefined;
+  const out = prompt === undefined && !ran ? await hookAnswer(text, undefined, dir) : undefined;
   // Half an answer would let the call go on, so exit only when all of it is written.
   await new Promise<void>((done) => process.stdout.write(out ? JSON.stringify(out) + '\n' : '', () => done()));
   process.exit(0);

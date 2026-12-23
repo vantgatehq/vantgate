@@ -2,9 +2,10 @@
 // file, `uv sync` pyproject.toml. An AI tool that made a name up often writes it there first. Names in a lock file are
 // left out: a registry has already answered for them.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { brotliDecompressSync } from 'node:zlib';
 import { installsIn, lookUp, type Fact, type Wanted } from './invented.ts';
 import { netFetch } from './netproxy.ts';
 
@@ -25,6 +26,14 @@ const fromDisk: Read = (path) => {
     return !/^[\\/]{2}/.test(path) && statSync(path).isFile() && statSync(path).size < 32e6 ? readFileSync(path, 'utf8').replace(/^\uFEFF/, '') : '';
   } catch {
     return '';
+  }
+};
+
+const fileAt = (path: string) => {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
   }
 };
 
@@ -161,6 +170,7 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
   const folders = new Map<string, Wanted[]>();
   for (const n of names) {
     const where = here(...(n.dir ?? []));
+    if (n.local && upward(where).some((d) => fileAt(join(d, 'node_modules', '.bin', n.name)))) continue;
     folders.set(where, [...(folders.get(where) ?? []), n]);
   }
   for (const [where, group] of folders) for (const ecosystem of ['npm', 'PyPI', 'crates.io'] as const) add(ecosystem, group.filter((n) => n.ecosystem === ecosystem).map((n) => n.name), upward(where));
@@ -177,6 +187,23 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
   return [...out.values()];
 }
 
+/** The most used packages of each registry, checked when Vantgate was released (scripts/known-packages.mjs). */
+let popular: Set<string> | undefined;
+function isPopular(key: string): boolean {
+  if (!popular) {
+    popular = new Set();
+    try {
+      for (const line of brotliDecompressSync(readFileSync(join(import.meta.dirname, '..', 'presets', 'known-packages.br'))).toString().split('\n')) {
+        const [ecosystem, ...names] = line.split(' ');
+        for (const name of names) popular.add(keyOf({ ecosystem: ecosystem as Wanted['ecosystem'], name }));
+      }
+    } catch {
+      // without the list more is asked
+    }
+  }
+  return popular.has(key);
+}
+
 /** The packages a registry has once said are there and older than 30 days: what counts when it cannot be asked. */
 export interface Answers {
   has(key: string): boolean;
@@ -188,7 +215,7 @@ export function openAnswers(dir: string): Answers {
   let known: Set<string> | undefined;
   const read = () => (known ??= new Set(fromDisk(file).split('\n')));
   return {
-    has: (key) => read().has(key),
+    has: (key) => read().has(key) || isPopular(key),
     add(keys) {
       const fresh = keys.filter((k) => !read().has(k));
       for (const k of fresh) known!.add(k);
@@ -204,17 +231,53 @@ export function openAnswers(dir: string): Answers {
   };
 }
 
-const keyOf = (w: Wanted) => `${w.ecosystem}:${w.name.toLowerCase()}`;
+export const keyOf = (w: Wanted) => `${w.ecosystem}:${w.ecosystem === 'PyPI' ? w.name.toLowerCase().replace(/[-_.]+/g, '-') : w.name.toLowerCase()}`;
 
-/** Is the package named in a lock file of this project, or installed in it? Then a registry has answered for it before. */
-function atHand(w: Wanted, dir: string): boolean {
-  const name = w.name.toLowerCase();
-  return upward(dir).some((d) => (w.ecosystem === 'npm' && [w.name, join('.bin', w.name)].some((p) => existsSync(join(d, 'node_modules', p))))
-    || LOCKS[w.ecosystem].some((f) => lockedIn(fromDisk(join(d, f))).has(w.ecosystem === 'PyPI' ? name.replace(/[-_.]+/g, '-') : name)));
+/**
+ * What the user allowed in one session of Claude Code. A hook is not told the user's answer, only that a call ran
+ * (PostToolUse). So what a question was about is written down under the id of the call, and counts once that call ran.
+ * What the command names or its files list is not read again then: an install may have changed those.
+ */
+export interface Asked {
+  asked(what: string[]): void;
+  ran(): unknown;
+  allowed(): Set<string>;
+}
+
+export function openAsked(dir: string, input: unknown): Asked | undefined {
+  const { session_id: session, tool_use_id: call } = (input ?? {}) as Record<string, unknown>;
+  if (typeof session !== 'string' || typeof call !== 'string') return undefined;
+  const file = join(dir, 'asked-packages.jsonl');
+  // One line at a time, at the end: several hooks run at once.
+  const add = (line: object) => {
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (existsSync(file) && statSync(file).size > 1e6) writeFileSync(file, ''); // at worst something is asked again
+      appendFileSync(file, `${JSON.stringify({ at: Date.now(), session, call, ...line })}\n`, { mode: 0o600 });
+    } catch {
+      // not remembered, so asked again
+    }
+  };
+  return {
+    asked: (what) => add({ what }),
+    ran: () => fromDisk(file).includes(JSON.stringify(call)) && add({ ran: true }),
+    allowed() {
+      const lines = fromDisk(file).split('\n').flatMap((l) => {
+        try {
+          const j = JSON.parse(l) as { at: number; session: string; call: string; what?: string[]; ran?: true };
+          return j.session === session && Date.now() - j.at < 864e5 ? [j] : [];
+        } catch {
+          return [];
+        }
+      });
+      const ran = new Set(lines.filter((j) => j.ran).map((j) => j.call));
+      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []) : [])));
+    },
+  };
 }
 
 /** What the registries say of these packages. When one does not answer, what is known from before counts. */
-export async function askRegistries(wanted: Wanted[], { args, cwd, answers, doFetch = netFetch }: { args?: unknown; cwd?: string; answers?: Answers; doFetch?: typeof fetch }): Promise<Fact[]> {
+export async function askRegistries(wanted: Wanted[], { answers, doFetch = netFetch }: { answers?: Answers; doFetch?: typeof fetch } = {}): Promise<Fact[]> {
   const facts: Fact[] = wanted.map(() => 'unknown');
   let answered = false;
   // A few at a time, so that the long answers of a long list do not make each other late. Where nothing answers, the rest are not tried;
@@ -232,9 +295,8 @@ export async function askRegistries(wanted: Wanted[], { args, cwd, answers, doFe
     }));
   }
   answers?.add(wanted.filter((_, i) => facts[i] === 'ok').map(keyOf));
-  if (!facts.includes('unknown')) return facts;
-  const dir = cwd === undefined ? undefined : resolve(cwd, installsIn(args).dir.replace(/^~(?=$|[\\/])/, () => homedir()));
-  return facts.map((f, i) => (f === 'unknown' && (answers?.has(keyOf(wanted[i]!)) || (dir !== undefined && atHand(wanted[i]!, dir))) ? 'ok' : f));
+  // Not what a lock file or node_modules says: those may have come with the project.
+  return facts.map((f, i) => (f === 'unknown' && answers?.has(keyOf(wanted[i]!)) ? 'ok' : f));
 }
 
 /** The answers so far, for the gate; `prepare` looks up what a call would install before the gate sees it. */
@@ -245,12 +307,14 @@ export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, ans
     get: (w: Wanted): Fact | undefined => known.get(keyOf(w)),
     /** What the call just prepared installs from files; the gate itself reads none. */
     listed: (args: unknown): Wanted[] => listed.get(JSON.stringify(args)) ?? [],
+    /** The user allowed a call that installs these: other calls of this session with them are not asked about. */
+    allow: (names: Wanted[]): void => names.forEach((w) => known.set(keyOf(w), 'ok')),
     async prepare(args: unknown): Promise<void> {
       const all = allNames(args, cwd);
       listed.clear();
       if (all.length) listed.set(JSON.stringify(args), all);
       const todo = all.filter((w) => (known.get(keyOf(w)) ?? 'unknown') === 'unknown').slice(0, MOST);
-      const facts = await askRegistries(todo, { args, cwd, answers, doFetch });
+      const facts = await askRegistries(todo, { answers, doFetch });
       todo.forEach((w, i) => known.set(keyOf(w), facts[i]!));
     },
   };

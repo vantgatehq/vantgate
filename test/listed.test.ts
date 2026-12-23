@@ -138,8 +138,14 @@ test('listed packages: without the registry, what is known from before goes on',
       await facts.prepare({ command });
       return facts.listed({ command }).map((w) => facts.get(w)).join();
     };
-    for (const c of ['npm i seen', 'npm i Seen', 'npm i in-lock', 'npm i here', 'npx tool', 'pip install My_Lib']) assert.equal(await fact(c), 'ok', c);
-    for (const c of ['npm i never', 'pip install seen', 'cargo add here', 'npm i in-loc']) assert.equal(await fact(c), 'unknown', c);
+    for (const c of ['npm i seen', 'npm i Seen']) assert.equal(await fact(c), 'ok', c);
+    // The most used packages are known from the start; a name that only looks like one is not.
+    for (const c of ['npm i express @types/node', 'pip install Typing_Extensions requests', 'cargo add serde']) assert.match(await fact(c), /^ok(,ok)?$/, c);
+    for (const c of ['npm i expresss', 'npm i requests-toolbelt', 'pip install express']) assert.equal(await fact(c), 'unknown', c);
+    // What a lock file or node_modules says may have come with the project.
+    for (const c of ['npm i never', 'pip install seen', 'npm i in-lock', 'npm i here', 'pip install My_Lib', 'npm i tool', 'npx tool; npm i tool', 'npx tool@2', 'npx -p tool tool', 'npx -p here tool', 'pnpm dlx tool', 'npx here', 'cd /nowhere-else && npx tool']) assert.equal(await fact(c), 'unknown', c);
+    // Installed under that name, it runs without a registry, also from a folder further down.
+    for (const c of ['npx tool', 'npx tool -p tsconfig.json', 'npm exec tool', 'bunx tool', 'bun x tool', 'cd corp && npx tool']) assert.equal(await fact(c), '', c);
     asked = 0;
     await facts.prepare({ command: `npm i ${Array.from({ length: 150 }, (_, i) => `p${i}`).join(' ')}` });
     assert.ok(asked <= 10, 'a registry that is away is not asked 150 times');

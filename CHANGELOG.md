@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### New
+
+- When the package registry does not answer, about 7,000 much used packages go on without a question: a list of 32 KB that comes with Vantgate. A lock file or `node_modules` that came with the project no longer counts as "looked up"; 0.1.13 trusted them while the registry was away.
+- A package you allowed is not asked about again in the session when another command installs it. The plugin's hook does the same, for up to a day.
+
+### Fixed
+
+- `npx name` of a tool installed in the project is no longer looked up, or refused when the registry does not know the name: nothing is fetched then.
+
 ### Faster
 
 - Large results are checked in less than half the time: 3 MB of ordinary text took 6 to 7 seconds and takes about 2.5, so a git diff of 2.5 MB is no longer withheld as "too-slow-to-check" (4 of 420 calls to a git server were). Two things cost the time: rules that begin with "not after a letter" could not skip ahead in the text, and the text was read three times in nearly the same shape. What is found is the same.

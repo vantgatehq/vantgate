@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { bashHook, hookAnswer } from '../src/hook.ts';
+import { openAsked } from '../src/listed.ts';
 // @ts-expect-error plain JavaScript: it runs before Vantgate is there
 import { check, mayInstall } from '../plugins/vantgate/hooks/check.mjs';
 
@@ -99,4 +100,40 @@ test('hook: the plugin asks when Vantgate gives no usable answer', async () => {
   assert.equal(await check(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'x' }), { command: '/no/such/program' }), '');
   for (const c of ['n""pm i x', 'pi\\p install x', 'A=n; ${A}pm i x', 'py -m pip install x', 'pn add x']) assert.equal(mayInstall(c), true, c);
   for (const c of ['ls', 'git commit -m "a"', 'node test.js', 'echo $HOME']) assert.equal(mayInstall(c), false, c);
+});
+
+test('hook: what the user allowed is not asked about again in the session, once the call ran', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-asked-'));
+  const away = (async () => { throw new TypeError('fetch failed'); }) as typeof fetch;
+  const gone = (async () => new Response('{}', { status: 404 })) as typeof fetch;
+  const run = async (command: string, id: string, doFetch = away, session = 's1') => {
+    const input = { ...JSON.parse(call(command)), session_id: session, tool_use_id: id };
+    return ((await bashHook(input, doFetch, undefined, openAsked(dir, input))) as Out)?.hookSpecificOutput.permissionDecision;
+  };
+  const ran = (id: string, session = 's1') => openAsked(dir, { session_id: session, tool_use_id: id })!.ran();
+  assert.equal(await run('npm i zz-one', 'a'), 'ask');
+  assert.equal(await run('npm i zz-one', 'b'), 'ask'); // the user said no: nothing ran
+  ran('b', 's2'); // another session cannot answer for this one
+  assert.equal(await run('npm i zz-one', 'c'), 'ask');
+  ran('c');
+  assert.equal(await run('npm install zz-one -D', 'd'), undefined);
+  assert.equal(await run('npm i zz-one', 'e', away, 's2'), 'ask');
+  assert.equal(await run('npm i zz-one zz-two', 'f'), 'ask');
+  ran('never-asked');
+  assert.equal(await run('npm i zz-two', 'g'), 'ask');
+  // Allowed while nobody could say whether it exists: refused as soon as the registry says it does not.
+  assert.equal(await run('npm i zz-one', 'h', gone), 'deny');
+  ran('h');
+  assert.equal(await run('npm i zz-one', 'i', gone), 'deny');
+});
+
+test('hook: told that a call ran, the command and the plugin print nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-asked-'));
+  openAsked(dir, { session_id: 's', tool_use_id: 'x' })!.asked(['unknown npm:zz-one']);
+  for (const [event, more, count] of [['PostToolUseFailure', { is_interrupt: true }, 0], ['PostToolUse', {}, 1]] as const) {
+    const input = JSON.stringify({ ...JSON.parse(call('npm i zz-one')), hook_event_name: event, session_id: 's', tool_use_id: 'x', ...more });
+    const r = spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'hook'], { input, encoding: 'utf8', env: { ...process.env, VANTGATE_HOME: dir } });
+    assert.deepEqual([r.stdout, r.status, openAsked(dir, { session_id: 's', tool_use_id: 'y' })!.allowed().size], ['', 0, count]);
+    assert.equal(await check(input, { command: '/no/such/program' }), '');
+  }
 });

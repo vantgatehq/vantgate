@@ -1895,3 +1895,22 @@ test('a slow key store at the first result does not use up the time of the check
   assert.equal(JSON.parse(gate.fromServer(result(1, { content: [{ type: 'text', text: 'hello' }] })).toClient!).result.content[0].text, 'hello');
   assert.equal(log.some((e) => JSON.stringify(e).includes('too-slow-to-check')), false);
 });
+
+test('packages: what the user allowed once is not asked about again in the session under another command', async () => {
+  const { packageFacts } = await import('../src/listed.ts');
+  const packages = packageFacts(process.cwd(), (async () => { throw new Error('down'); }) as typeof fetch);
+  const { gate } = setup('default: allow\n', undefined, { packages, localAsk: true });
+  let id = 0;
+  const run = async (command: string) => {
+    await packages.prepare({ command });
+    return gate.fromClient(call(++id, 'shell', { command }));
+  };
+  const no = await run('npm i first-lib');
+  gate.answer(no.ask!.id, false);
+  const yes = await run('npm i first-lib -D');
+  assert.ok(yes.ask, 'a no is not remembered as a yes');
+  await run('ls'); // another call before the answer
+  assert.ok(gate.answer(yes.ask.id, true).toServer);
+  assert.ok((await run('npm i first-lib && npm test')).toServer);
+  assert.ok((await run('npm i first-lib second-lib')).ask, 'a name that was not part of it');
+});

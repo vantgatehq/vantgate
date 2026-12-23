@@ -5,13 +5,13 @@
 
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { Fact, Wanted } from './invented.ts';
-import { allNames, askRegistries, MOST, openAnswers, type Answers } from './listed.ts';
+import { allNames, askRegistries, keyOf, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
 import { netFetch } from './netproxy.ts';
 
 const answer = (permissionDecision: 'deny' | 'ask', permissionDecisionReason: string) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
 const unchecked = (why: string) => answer('ask', `Vantgate could not check the packages this command installs (${why}). Allow it only if you know them.`);
 
-export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers): Promise<object | undefined> {
+export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked): Promise<object | undefined> {
   const i = input as { cwd?: unknown; turn_id?: unknown; tool_name?: unknown; tool_input?: { command?: unknown } } | null;
   if ((i?.tool_name !== 'Bash' && i?.tool_name !== 'PowerShell') || typeof i.tool_input?.command !== 'string') return undefined;
   // Not vantgate itself: this hook is that package already running, and its own skills (/vantgate:setup) would be asked about for its first 30 days.
@@ -20,9 +20,16 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   const all = allNames(args, cwd).filter((w) => !(w.ecosystem === 'npm' && w.name === 'vantgate'));
   const wanted = all.slice(0, MOST);
   // A scoped npm name may live on a company's own registry.
-  const facts: Fact[] = (await askRegistries(wanted, { args, cwd, answers, doFetch })).map((f, k) => (f === 'missing' && wanted[k]!.name.startsWith('@') ? 'new' : f));
+  const facts: Fact[] = (await askRegistries(wanted, { answers, doFetch })).map((f, k) => (f === 'missing' && wanted[k]!.name.startsWith('@') ? 'new' : f));
+  // The user's yes counts for what was asked: a name allowed while no registry answered is still refused when one says it does not exist.
+  const allowed = facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
+  facts.forEach((f, k) => allowed?.has(`${f} ${keyOf(wanted[k]!)}`) && (facts[k] = 'ok'));
   const list = (ws: Wanted[]) => ws.slice(0, 20).map((w) => `${w.name} (${w.ecosystem})`).join(', ') + (ws.length > 20 ? ` and ${ws.length - 20} more` : '');
-  const named = (f: Fact) => list(wanted.filter((_, k) => facts[k] === f));
+  const named = (f: Fact) => {
+    const ws = wanted.filter((_, k) => facts[k] === f);
+    if (f !== 'missing') asked?.asked(ws.map((w) => `${f} ${keyOf(w)}`));
+    return list(ws);
+  };
   if (facts.includes('missing')) return answer('deny', `Vantgate: ${named('missing')} does not exist in its registry. AI tools make up package names, and attackers register them. Check the right name before installing.`);
   // Codex, whose hook input has a turn_id, runs the command when a hook answers "ask" (seen in 0.179.0), so there it is refused.
   if (facts.includes('new')) return answer(i.turn_id === undefined ? 'ask' : 'deny', `Vantgate: ${named('new')} was first published less than 30 days ago, or is a scoped name the public registry does not know. Install it only if you know it${i.turn_id === undefined ? '' : ': the user can run the command in their own terminal'}.`);
@@ -30,6 +37,8 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   if (all.length > MOST) return unchecked(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`);
   return undefined;
 }
+
+const withMemory = (input: unknown, dir?: string) => bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined);
 
 /** The answer to one call as Claude Code sends it, within `ms`. A long one is checked in a thread, which can be stopped in the middle of a search. */
 export function hookAnswer(text: string, ms = 30_000, dir?: string): Promise<object | undefined> {
@@ -50,7 +59,7 @@ export function hookAnswer(text: string, ms = 30_000, dir?: string): Promise<obj
       done(input?.turn_id !== undefined && o?.hookSpecificOutput.permissionDecision === 'ask' ? answer('deny', `${o.hookSpecificOutput.permissionDecisionReason} The user can run the command in their own terminal.`) : out);
       void worker?.terminate();
     };
-    if (text.length < 20_000) return void bashHook(input, netFetch, dir ? openAnswers(dir) : undefined).then(end, () => end(unchecked('an error in Vantgate')));
+    if (text.length < 20_000) return void withMemory(input, dir).then(end, () => end(unchecked('an error in Vantgate')));
     worker = new Worker(new URL(import.meta.url), { workerData: { vantgateHook: input, dir } });
     worker.on('message', end);
     worker.on('error', () => end(unchecked('an error in Vantgate')));
@@ -58,4 +67,4 @@ export function hookAnswer(text: string, ms = 30_000, dir?: string): Promise<obj
   });
 }
 
-if (!isMainThread && workerData?.vantgateHook) parentPort!.postMessage(await bashHook(workerData.vantgateHook, netFetch, workerData.dir ? openAnswers(workerData.dir) : undefined));
+if (!isMainThread && workerData?.vantgateHook) parentPort!.postMessage(await withMemory(workerData.vantgateHook, workerData.dir));
