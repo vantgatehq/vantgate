@@ -293,6 +293,16 @@ vantgate explain read_file '{"path":"/home/me/.env"}'
 
 `explain` puts the call through your policy and the built-in checks and prints `ALLOWED`, `ASKS YOU` or `BLOCKED` with the reason. Nothing is run. It cannot know what happens within a session: tools held back because they changed, or private data read earlier.
 
+## Asking your AI about Vantgate
+
+```json
+{ "mcpServers": { "vantgate": { "command": "npx", "args": ["-y", "vantgate", "mcp"] } } }
+```
+
+`vantgate mcp` is a small MCP server with three tools that only read: `check_configs` checks your MCP servers, skills and rule files as `vantgate audit --user` does, `recent_activity` tells what was stopped or asked about and why, and `setup_plan` shows what `vantgate setup` would change. Your AI, and so its provider, sees the names of your servers and the findings, not the values of keys.
+
+This alone protects nothing: the other servers run behind Vantgate only after you run `vantgate setup --write` yourself.
+
 ## Learning mode: let Vantgate suggest your policy
 
 Writing a policy by hand is the hard part. Learning mode watches real use and writes the first draft:

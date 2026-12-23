@@ -61,6 +61,7 @@ experimental (these may change before 1.0):
   vantgate hook   (a PreToolUse hook for the shell of Claude Code and Codex: refuses installs of package names that do not exist)
   vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown)
   vantgate report [--days <n>] [--lang ko] [--dir <state dir>]   (the audit log as evidence in Markdown, by OWASP Agentic Top 10 risk; 30 days unless given; --lang ko writes it in Korean)
+  vantgate mcp [--dir <state dir>]   (an MCP server with three read-only tools: check your configs, recent activity, what setup would change)
   vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
   vantgate verify-log [--sign | --against <receipt>] [--dir <state dir>]   (--sign prints a signed receipt to keep elsewhere; --against checks the log with it)
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
@@ -105,7 +106,7 @@ if (argv[0] === 'feedback') {
   }
   process.exit(0);
 }
-const sub = ['hook', 'probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'report', 'stop', 'resume', 'explain'].includes(argv[0]!) ? argv.shift() : undefined;
+const sub = ['hook', 'probe', 'doctor', 'verify-log', 'init', 'bug-report', 'bugs', 'audit', 'wrap', 'ui', 'learn', 'changes', 'rollback', 'pack', 'export-log', 'pins', 'login', 'logout', 'setup', 'activity', 'report', 'stop', 'resume', 'explain', 'mcp'].includes(argv[0]!) ? argv.shift() : undefined;
 /** Values that must never be in a note; the proxy adds the user's secrets. */
 const masked: string[] = [];
 const crashNote = openCrashNotes(version, masked);
@@ -160,6 +161,11 @@ if (sub === 'probe') {
   const report = await probe(url);
   process.stdout.write(report.markdown);
   process.exit(report.failed ? 1 : 0);
+}
+if (sub === 'mcp') {
+  const { serveSelf } = await import('./selfserver.ts');
+  await serveSelf(process.argv[1]!, (['dir', 'policy'] as const).flatMap((k) => (args.values[k] === undefined ? [] : [`--${k}=${args.values[k]}`])), version);
+  process.exit(0);
 }
 const setup = resolveSetup(args.values, args.positionals);
 // Only an option in the client's config: an environment variable or a policy setting a shell can set along with the change.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- `vantgate mcp` starts Vantgate as an MCP server of its own, with three read-only tools: `check_configs` (what `vantgate audit --user` finds), `recent_activity` (what was stopped or asked about, and why) and `setup_plan` (what `vantgate setup` would change). It changes nothing, and it does not put your other servers behind Vantgate: `vantgate setup --write` does.
+
 ## 0.1.15 (beta, 2026-12-23)
 
 **Update if you use the Claude Code hook.** Up to 0.1.14 a prompt that the AI had scheduled itself counted as typed by you, so an address in it could be sent to without a question (first line under Fixed).
