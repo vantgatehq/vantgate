@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Faster
+
+- Large results are checked in less than half the time: 3 MB of ordinary text took 6 to 7 seconds and takes about 2.5, so a git diff of 2.5 MB is no longer withheld as "too-slow-to-check" (4 of 420 calls to a git server were). Two things cost the time: rules that begin with "not after a letter" could not skip ahead in the text, and the text was read three times in nearly the same shape. What is found is the same.
+
 ## 0.1.13 (beta, 2026-12-23)
 
 **Update the Claude Code plugin too.** With the plugin of 0.1.12 a project you opened could switch the install check off, or run its own code in its place, with a `node_modules/vantgate` folder or an `.npmrc` of its own.

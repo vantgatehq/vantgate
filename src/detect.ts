@@ -223,11 +223,14 @@ export const visible = (s: string) => s.replace(HIDDEN, (c) => `\\u{${c.codePoin
 export const unmasked = (s: string) => s.replace(/[\ufdfa\ufdfb]/g, ' ').normalize('NFKC').replace(INVISIBLE, '').replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]!);
 
 /** The text in the shapes the rules should see. Exported for tests. */
-export function views(s: string, depth = 0): string[] {
-  const plain = unmasked(s);
-  const joined = plain
+const join = (plain: string) =>
+  plain
     .replace(/(\p{L})[-‐‑·.](?=\p{L})/gu, '$1')
     .replace(/\b(?:\p{L} {1,2}){3,}\p{L}\b/gu, (run) => run.replace(/ {2}/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' '));
+
+export function views(s: string, depth = 0): string[] {
+  const plain = unmasked(s);
+  const joined = join(plain);
   const out = new Set([s, plain, joined]);
   if (depth < 2) for (const d of decoded(plain)) for (const v of views(d, depth + 1)) out.add(v);
   return [...out];
@@ -246,23 +249,85 @@ export const MAX_MS = 5000;
 const WINDOW = 1 << 18;
 const OVERLAP = 1 << 14; // longer than any rule reaches, so nothing is lost where two windows meet
 const globals = new WeakMap<RegExp, RegExp>();
+// "Not after a letter" at the front of a pattern keeps the engine from skipping to the first letter that could start a match:
+// nine times the time on ordinary text. The same pattern without it matches wherever the rule does and more, so where it
+// finds nothing in a window the rule is not run there.
+const NOT_AFTER_LETTER = '(?<!\\p{L})';
+const looser = new WeakMap<RegExp, RegExp | null>();
+/** The pattern without "not after a letter", or null when it has none or has one inside a "not followed by" or "not after", where leaving it out would match less. */
+function loosen(re: RegExp, flags: string): RegExp | null {
+  const src = re.source;
+  if (!src.includes(NOT_AFTER_LETTER)) return null;
+  const negative: boolean[] = [];
+  for (let i = 0, inClass = false; i < src.length; i++) {
+    if (src[i] === '\\') i++;
+    else if (inClass) inClass = src[i] !== ']';
+    else if (src[i] === '[') inClass = true;
+    else if (src[i] === ')') negative.pop();
+    else if (src.startsWith(NOT_AFTER_LETTER, i)) {
+      if (negative.includes(true)) return null;
+      i += NOT_AFTER_LETTER.length - 1;
+    } else if (src[i] === '(') negative.push(src.startsWith('(?!', i) || src.startsWith('(?<!', i));
+  }
+  return new RegExp(src.replaceAll(NOT_AFTER_LETTER, ''), flags);
+}
 
 /** Whether the rule matches; undefined when `until` came first. A long text is read a window at a time, to look at the clock in between. */
-function matches({ re, then, aboutTool }: Rule, s: string, until: number, own?: string): boolean | undefined {
+function matches({ re, then, aboutTool }: Rule, s: string, until: number, own?: string, from = 0, to = Infinity): boolean | undefined {
   let g = globals.get(re);
   if (!g) globals.set(re, (g = new RegExp(re.source, re.flags.replace('g', '') + 'g')));
-  for (let start = 0; ; start += WINDOW - OVERLAP) {
+  for (let start = from; ; start += WINDOW - OVERLAP) {
     if (performance.now() > until) return undefined;
     // A rule about whole lines (m) looks along a line of any length, so it gets all of the text.
     const last = re.multiline || start + WINDOW >= s.length;
     const text = last ? s : s.slice(0, start + WINDOW);
+    let loose = looser.get(re);
+    if (loose === undefined) looser.set(re, (loose = loosen(re, g.flags)));
+    if (loose) {
+      loose.lastIndex = start;
+      if (!loose.test(text)) {
+        if (last) return false;
+        continue;
+      }
+    }
     g.lastIndex = start;
-    for (let m = g.exec(text); m && (last || m.index < start + WINDOW - OVERLAP); m = g.exec(text)) {
+    for (let m = g.exec(text); m && m.index < to && (last || m.index < start + WINDOW - OVERLAP); m = g.exec(text)) {
       if (aboutTool ? (m.groups?.tool ?? m.groups?.tool2) !== own : !then || then.test(s.slice(g.lastIndex, g.lastIndex + 310))) return true;
       if (!m[0]) g.lastIndex++;
     }
     if (last) return false;
   }
+}
+
+type Piece = [text: string, from?: number, to?: number];
+const BLOCK = 2 * OVERLAP;
+
+/**
+ * What views gives for a long text, without reading nearly the same text twice: of the text with look-alike and unseen
+ * characters replaced, only the lines where that changed something. Each such stretch comes with the lines around it: a
+ * match counts where it starts within one block (at least 2 × OVERLAP) of the stretch, and one more block is there on each
+ * side for a rule to look at. A rule reaches less than OVERLAP, so it finds there what it would find in the whole text.
+ */
+function pieces(s: string): Piece[] {
+  const blocks: string[] = [];
+  for (let at = 0; at < s.length; at += blocks.at(-1)!.length) {
+    const cut = s.indexOf('\n', at + BLOCK); // whole lines: no character is rewritten together with a line break
+    blocks.push(s.slice(at, cut < 0 ? s.length : cut + 1));
+  }
+  const plain = blocks.map(unmasked);
+  const out: Piece[] = [[s]];
+  const size = (a: number, b: number) => plain.slice(Math.max(0, a), Math.max(0, b)).reduce((n, x) => n + x.length, 0);
+  for (let i = 0; i < blocks.length; i++) {
+    if (plain[i] === blocks[i]) continue;
+    let j = i;
+    while (j + 1 < blocks.length && plain.slice(j + 1, j + 5).some((b, k) => b !== blocks[j + 1 + k])) j++; // stretches whose surroundings would overlap are one
+    out.push([plain.slice(Math.max(0, i - 2), j + 3).join(''), size(i - 2, i - 1), size(i - 2, j + 2)]);
+    i = j;
+  }
+  const all = plain.join('');
+  out.push([join(all)]);
+  for (const d of decoded(all)) for (const v of views(d, 1)) out.push([v]);
+  return out;
 }
 
 /** Returns the ids of the rules matched by any string inside `value`; TOO_SLOW is among them when `until` (performance.now()) came first. */
@@ -271,10 +336,10 @@ export function scan(value: unknown, kind: 'definition' | 'result', extra: reado
   const rules = [...RULES, ...extra].filter((r) => kind === 'definition' || !r.definitionOnly);
   const own = kind === 'definition' && value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string' ? (value as { name: string }).name : undefined;
   for (const s of strings(value)) {
-    for (const v of views(s))
+    for (const [v, from, to] of s.length < 4 * BLOCK ? views(s).map((v): Piece => [v]) : pieces(s))
       for (const rule of rules) {
         if (hits.has(rule.id)) continue;
-        const hit = matches(rule, v, until, own);
+        const hit = matches(rule, v, until, own, from, to);
         if (hit === undefined) return [...hits, TOO_SLOW];
         if (hit) hits.add(rule.id);
       }
