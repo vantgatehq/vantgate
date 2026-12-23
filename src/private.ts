@@ -157,9 +157,13 @@ export function openKeyMemory(dir: string, since: number, store: Keystore = syst
   return { add: (result) => open().add(result), carried: (args) => (memory || existsSync(file) ? open().carried(args) : false) };
 }
 
-/** The same for addresses seen in tool results. */
-export const openAddressMemory = (dir: string, since: number, store: Keystore = systemKeystore): KeyMemory =>
-  createAddressMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(join(dir, 'address-prints.txt'), since), printFile(join(dir, 'address-trusted.txt'), since));
+/** The same for addresses seen in tool results. Opened with the first result, not at the start: asking Windows for the key takes a third of a second. */
+export function openAddressMemory(dir: string, since: number, store: Keystore = systemKeystore): KeyMemory {
+  const file = join(dir, 'address-prints.txt');
+  let memory: KeyMemory | undefined;
+  const open = () => (memory ??= createAddressMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(file, since), printFile(join(dir, 'address-trusted.txt'), since)));
+  return { add: (result) => open().add(result), carried: (args) => (memory || existsSync(file) ? open().carried(args) : false), trust: (value) => open().trust!(value) };
+}
 
 function printFile(file: string, since: number): PrintStore {
   if (existsSync(file) && statSync(file).mtimeMs < since) rmSync(file, { force: true });

@@ -1,4 +1,5 @@
 // shortcut: fixed regex rules still miss rephrasings they do not list (test/corpus.test.ts measures how many); the optional classifier in classifier.ts covers more.
+import { setImmediate } from 'node:timers/promises';
 import { LANGUAGE_RULES } from './languages.ts';
 
 export interface Rule {
@@ -225,4 +226,16 @@ export function scan(value: unknown, kind: 'definition' | 'result', extra: reado
       }
   }
   return [...hits];
+}
+
+/**
+ * Uses every rule once on nothing much. Node compiles a pattern on its first use, again on its second, and separately for
+ * text beyond Latin-1: over 100 ms for all rules, which the first answer of a server would otherwise wait for.
+ */
+export async function warmUp(): Promise<void> {
+  for (const text of ['.', '.', '\u2014', '\u2014'])
+    for (const rule of RULES) {
+      matches(rule, text, Infinity);
+      await setImmediate(); // a message that came in goes first
+    }
 }

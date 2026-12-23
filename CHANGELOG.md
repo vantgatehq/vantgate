@@ -81,6 +81,8 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 
 ### Faster
 
+- The injection patterns are made ready while the server starts instead of on its first answer, and code that only one command needs is loaded by that command. For a server that takes 0.28 s to start, Vantgate adds 0.12 s instead of 0.26 s until the tool list is there (Linux, median).
+- On Windows a server answers 0.35 s sooner at the start (0.75 s → 0.36 s until the first answer, with the line above): the system's key store is asked with the first tool result, not before the server starts. The first tool result waits that long once instead.
 - Looking for keys and card numbers in results and calls takes less than half the time (8,793 files: 14.7 s before, 6.0 s now): text without any part of a key format is no longer searched for all of them.
 - A server pinned to exact releases that got a clean answer from the malware list within the last day starts at once; the lookup runs while the server is running, and a bad answer stops it. Windows, `npx @modelcontextprotocol/server-filesystem@2.5.0`: 2.36 s before, 1.54 s now, 1.34 s without Vantgate (median of 7).
 - Checking a 100 KB answer: 209 ms before, 121 ms now (median).

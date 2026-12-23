@@ -1,44 +1,34 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { constants, copyFileSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+// Loaded at the start: what the proxy needs. A module that one command needs is loaded by that command, so a server starts sooner.
 import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { audit, clientServers, fetchedCode, unpinnedPackage, wrapConfig } from './configs.ts';
-import { explain } from './explain.ts';
-import { doctor, otherOnPath } from './doctor.ts';
-import { feedbackUrl } from './feedback.ts';
 import { startClassifier } from './classifier.ts';
 import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
-import { fingerprint, type Receipt, readReceipt, receiptText, signReceipt } from './receipt.ts';
-import { toBadge, toSarif } from './sarif.ts';
-import { auditSkills } from './skills.ts';
-import { startUi } from './ui.ts';
-import { activityText, summarize } from './activity.ts';
-import { activityView, doctorView, explainView, isTerminal, pickLang } from './term.ts';
-import { learningNotice, setLearning, suggest } from './learn.ts';
+import type { Receipt } from './receipt.ts';
+import { learningNotice } from './learn.ts';
 import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, planRollback, rollback } from './changes.ts';
-import { type Approvals, createApprovals } from './approve.ts';
+import type { Approvals } from './approve.ts';
+import { warmUp } from './detect.ts';
 import { createGate, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { netFetch } from './netproxy.ts';
-import { login, logout, openLoginPage, openTokens } from './oauth.ts';
-import { onboard } from './onboard.ts';
 import { checkedStart, checkPackages } from './packages.ts';
 import { defaultStateDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.ts';
 import { plantDecoys } from './decoy.ts';
 import { packageFacts } from './listed.ts';
-import { bugReport } from './report.ts';
 import { changedSettings, keepUsed, short } from './used.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
-import { toOtlp } from './otlp.ts';
 import { loadPolicy, parsePolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
 import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
@@ -97,6 +87,7 @@ if (argv[0] === '--help' || argv[0] === '-h' || argv.length === 0) {
 const version: string = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version;
 if (argv[0] === 'feedback') {
   const kind = (['bug', 'false-positive', 'feature'] as const).find((k) => argv.includes(`--${k}`)) ?? 'feedback';
+  const { feedbackUrl } = await import('./feedback.ts');
   const url = feedbackUrl(version, kind);
   process.stdout.write(`Tell us what works, what does not and what is missing (a GitHub account is needed; nothing is sent until you submit the form):\n${url}\n`);
   if (!argv.includes('--no-open')) {
@@ -207,12 +198,14 @@ if (sub === 'init') {
       process.stdout.write(`${b.fingerprint}  x${b.count}  v${b.version}  ${b.last_seen}  ${b.where_}  ${b.kind}: ${b.message}\n`);
   }
 } else if (sub === 'bug-report') {
+  const { bugReport } = await import('./report.ts');
   process.stdout.write(await bugReport(setup, version));
   process.stderr.write('\nCopy the text above into a new issue: https://github.com/vantgatehq/vantgate/issues/new/choose\n');
 } else if (sub === 'setup') {
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');
   try {
+    const { onboard } = await import('./onboard.ts');
     const r = onboard(setup, { write: Boolean(args.values.write), undo: Boolean(args.values.undo), days });
     if (r.changed) openAudit(setup.auditFile)(r.event!);
     process.stdout.write(r.lines.join('\n') + '\n');
@@ -223,6 +216,7 @@ if (sub === 'init') {
 } else if (sub === 'login' || sub === 'logout') {
   const url = setup.url;
   if (!url) fail(`${sub} needs --url <https url of a remote MCP server>`);
+  const { login, logout, openLoginPage } = await import('./oauth.ts');
   try {
     const server = existsSync(setup.policyFile) ? loadPolicy(setup.policyFile).server : undefined;
     const allowPrivate = server?.allowPrivateNetwork ?? false;
@@ -251,6 +245,8 @@ if (sub === 'init') {
     process.exitCode = 1;
   }
 } else if (sub === 'doctor') {
+  const { doctor, otherOnPath } = await import('./doctor.ts');
+  const { doctorView, isTerminal } = await import('./term.ts');
   // In a terminal the same lines are aligned and coloured; piped output is unchanged.
   const view = isTerminal() ? doctorView() : undefined;
   const out = (line: string) => (view ? view.line(line) : void process.stdout.write(`${line}\n`));
@@ -278,6 +274,7 @@ if (sub === 'init') {
 } else if (sub === 'export-log') {
   const log = readAudit(setup.auditFile);
   if (!log) fail(`no audit log at ${setup.auditFile}`);
+  const { toOtlp } = await import('./otlp.ts');
   process.stdout.write(JSON.stringify(toOtlp(log, version)) + '\n');
 } else if (sub === 'pins') {
   if (!existsSync(setup.pinsFile)) fail('no pins for this server yet; run it through vantgate first (give the same command after --)');
@@ -299,6 +296,7 @@ if (sub === 'init') {
     if (held.size) process.stdout.write('read the tool in the server first, then approve it with: vantgate pins --accept <tool> -- <server command>  (--accept-all approves every one listed)\n');
   }
 } else if (sub === 'verify-log') {
+  const { fingerprint, readReceipt, receiptText, signReceipt } = await import('./receipt.ts');
   let receipt: Receipt | undefined;
   if (args.values.against !== undefined) {
     try {
@@ -330,6 +328,8 @@ if (sub === 'init') {
   );
   process.exitCode = check.ok ? 0 : 1;
 } else if (sub === 'audit') {
+  const { toBadge, toSarif } = await import('./sarif.ts');
+  const { auditSkills } = await import('./skills.ts');
   const root = resolve(args.positionals[0] ?? process.cwd());
   const { files, findings } = audit(root, args.values.user ? { home: homedir(), platform: process.platform, env: process.env } : undefined);
   const configs = files.length;
@@ -437,6 +437,8 @@ if (sub === 'init') {
       : `Tool calls through the vantgate settings in ${setup.dir} work again, under your policy.\n`,
   );
 } else if (sub === 'explain') {
+  const { explain } = await import('./explain.ts');
+  const { explainView, isTerminal } = await import('./term.ts');
   const [tool, json, ...rest] = args.positionals;
   if (!tool || rest.length) fail('explain takes a tool name and, if you like, its arguments as JSON in quotes');
   let given: unknown = {};
@@ -457,6 +459,8 @@ if (sub === 'init') {
     fail((e as Error).message);
   }
 } else if (sub === 'activity') {
+  const { activityText, summarize } = await import('./activity.ts');
+  const { activityView, isTerminal, pickLang } = await import('./term.ts');
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 365) fail('--days must be a whole number from 1 to 365');
   const since = Date.now() - days * 864e5;
@@ -476,6 +480,7 @@ if (sub === 'init') {
   if (lang !== 'en' && lang !== 'ko') fail('--lang must be en or ko');
   process.stdout.write(complianceReport(readAudit(setup.auditFile), verifyAudit(setup.auditFile), days, Date.now(), lang));
 } else if (sub === 'learn') {
+  const { setLearning, suggest } = await import('./learn.ts');
   const days = args.values.days === undefined ? 7 : Number(args.values.days);
   if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');
   if (!existsSync(setup.policyFile)) fail(`no policy file at ${setup.policyFile}; run "vantgate init" first`);
@@ -517,6 +522,7 @@ if (sub === 'init') {
 } else if (sub === 'ui') {
   const port = args.values.port === undefined ? 0 : Number(args.values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port must be a port number');
+  const { startUi } = await import('./ui.ts');
   const ui = await startUi(setup, { port, open: !args.values['no-open'] });
   process.stdout.write(`Vantgate settings: ${ui.url}\nOnly this computer can open it. Press Ctrl+C to stop.\n`);
 } else {
@@ -762,8 +768,11 @@ async function runProxy() {
     if (out.ask) {
       // The client cannot ask the user (no elicitation): ask on a page in the local browser instead.
       const { id, tool, args, note } = out.ask;
-      approvals ??= createApprovals({ timeoutMs: Math.max(5, policy.limits.callTimeoutSeconds - 5) * 1000 });
-      void approvals.ask(tool, args, note).then((yes) => write(gate.answer(id, yes)));
+      void (async () => {
+        const { createApprovals } = await import('./approve.ts');
+        approvals ??= createApprovals({ timeoutMs: Math.max(5, policy.limits.callTimeoutSeconds - 5) * 1000 });
+        write(gate.answer(id, await approvals.ask(tool, args, note)));
+      })();
       return;
     }
     if (out.toServer !== undefined) toServer(out.toServer);
@@ -798,6 +807,8 @@ async function runProxy() {
     });
   };
   const tooLong = (from: string) => () => audit({ event: 'drop', from, reason: 'message larger than limits.maxMessageBytes' });
+  // Before the reader: nothing may wait between it and its listeners, or a line would be lost.
+  const oauth = url ? await import('./oauth.ts') : undefined;
   const client = new LineReader(process.stdin, policy.limits.maxMessageBytes, tooLong('client'));
   const timer = setInterval(() => (lookAround(), gate.tick().forEach(write)), 1000);
   timer.unref();
@@ -812,7 +823,7 @@ async function runProxy() {
   if (url) {
     const headers: Record<string, string> = {};
     if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
-    const tokens = policy.server.bearer ? undefined : openTokens(setup.loginFile, url, pinnedFetch(policy.server.allowPrivateNetwork), (t) => void (masked.includes(t) || masked.push(t)));
+    const tokens = policy.server.bearer ? undefined : oauth!.openTokens(setup.loginFile, url, pinnedFetch(policy.server.allowPrivateNetwork), (t) => void (masked.includes(t) || masked.push(t)));
     const upstream = createHttpUpstream({ url, headers, tokens, onMessage: guarded('server', gate.fromServer), maxMessageBytes: policy.limits.maxMessageBytes, allowPrivateNetwork: policy.server.allowPrivateNetwork });
     toServer = upstream.send;
     stopServer = () => void upstream.close();
@@ -847,6 +858,10 @@ async function runProxy() {
     });
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
   }
+
+  // The patterns are made ready while the server starts, not on its first answer. The two modules are loaded now, not when
+  // they are needed: an update may have replaced the files on disk by then.
+  void warmUp().then(() => Promise.all([import('./approve.ts'), import('./netrequest.ts')]));
 
   // Opt-in bug sharing: once per start, in the background, only when there is something new.
   // It never delays or fails the proxy; any error just leaves the bugs for the next start.
