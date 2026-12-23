@@ -10,7 +10,7 @@ import { openAudit, readAudit, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { loaderSigns, localCode } from './localcode.ts';
-import { audit, clientServers, fetchedCode, isToml, unpinnedPackage, wrapConfig } from './configs.ts';
+import { audit, byHand, clientServers, fetchedCode, guide, isToml, unpinnedPackage, wrapConfig, wrapToml } from './configs.ts';
 import { startClassifier } from './classifier.ts';
 import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
@@ -38,7 +38,7 @@ import { hiddenArguments, type Launch } from './sandbox.ts';
 import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
 const USAGE = `usage:
-  vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code and Cline configs behind vantgate; without --write it only shows what it would do)
+  vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code, Cline and Codex configs behind vantgate; without --write it only shows what it would do)
   vantgate [--policy <file>] [--dir <state dir>] [--unattended] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] [--unattended] --url <https url of a remote MCP server>
   vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate)
@@ -404,13 +404,13 @@ if (sub === 'init') {
 } else if (sub === 'wrap') {
   const file = args.positionals[0];
   if (!file) fail('wrap needs the config file to change, such as .mcp.json');
-  if (isToml(file)) fail(`vantgate does not change TOML files; see ${(await import('./configs.ts')).guide('codex-and-grok')} to put a server behind it by hand`);
+  if (byHand(file)) fail(`vantgate does not change this file; see ${guide('codex-and-grok')} to put a server behind it by hand`);
   const { readText, replaceConfig } = await import('./onboard.ts');
   let before: string;
   let result: ReturnType<typeof wrapConfig>;
   try {
     before = readText(file);
-    result = wrapConfig(before, process.platform);
+    result = (isToml(file) ? wrapToml : wrapConfig)(before, process.platform);
   } catch (e) {
     fail(`${file}: ${(e as Error).message}`);
   }

@@ -5,6 +5,11 @@
 ### New
 
 - `vantgate mcp` starts Vantgate as an MCP server of its own, with three read-only tools: `check_configs` (what `vantgate audit --user` finds), `recent_activity` (what was stopped or asked about, and why) and `setup_plan` (what `vantgate setup` would change). It changes nothing, and it does not put your other servers behind Vantgate: `vantgate setup --write` does.
+- `vantgate setup` puts the servers of Codex (`~/.codex/config.toml`) behind Vantgate too, and `--undo` gives back the file byte for byte: comments, order and spacing stay. Servers that send a token or headers of their own are left as they are and named.
+
+### Fixed
+
+- `vantgate setup --undo` turned a server whose own argument is `--url` into a remote server when the kept copy of the config was gone.
 
 ## 0.1.15 (beta, 2026-12-23)
 

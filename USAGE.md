@@ -168,7 +168,11 @@ Comments (VS Code allows them) and everything outside the server entries stay as
 
 ### Codex and Grok
 
-Codex and the `grok` terminal app keep their servers in a TOML file (`~/.codex/config.toml`, `~/.grok/config.toml`, and `.codex/` or `.grok/` in a project). `setup`, `doctor` and `audit` read it and name the servers that are not behind Vantgate, but do not change it. Put `vantgate` in front by hand:
+Codex keeps its servers in a TOML file: `~/.codex/config.toml`, and `.codex/config.toml` in a project. `vantgate setup` puts them behind Vantgate and `vantgate setup --undo` takes them out again; `vantgate wrap` does the file of a project. Only `command`, `args` and `url` change. Comments, order and spacing stay, and undo gives back the file byte for byte.
+
+A server is left as it is, and named with the reason, when it has settings Codex takes only for a server it reaches itself, such as `bearer_token_env_var` or `http_headers`: put the token in `secrets.env`, name it in `server.bearer`, then change the server by hand. So is a remote server on a computer that needs a proxy, because Codex does not hand on its proxy variables. Name them in the server's entry: `env_vars = ["HTTPS_PROXY"]`.
+
+The `grok` terminal app has the same kind of file (`~/.grok/config.toml`). `setup`, `doctor` and `audit` read it and name the servers that are not behind Vantgate, but do not change it. By hand, in either app:
 
 ```toml
 [mcp_servers.files]
@@ -176,7 +180,7 @@ command = "vantgate"                                 # on Windows: command = "cm
 args = ["--", "npx", "-y", "some-server@1.2.3"]      # a remote server: args = ["--url", "https://example.com/mcp"]
 ```
 
-Variables under `env` also have to be named in `server.env` of the policy. `codex exec` cannot ask you anything, so calls that need your yes are refused there. The Grok Build desktop app (Cursor's new name) still uses `~/.cursor/mcp.json`, which `setup` does change.
+Variables under `env` and `env_vars` also have to be named in `server.env` of the policy; setup does that. `codex exec` cannot ask you anything, so calls that need your yes are refused there. The Grok Build desktop app (Cursor's new name) still uses `~/.cursor/mcp.json`, which `setup` does change.
 
 ## Claude Code's own Bash tool
 

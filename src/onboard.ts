@@ -5,7 +5,7 @@
 import { chmodSync, chownSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, type Stats, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { isMap, parseDocument } from 'yaml';
-import { behindVantgate, guide, isToml, parseConfig, serversIn, unwrapConfig, userFiles, wrapConfig } from './configs.ts';
+import { behindVantgate, byHand, guide, isToml, readConfig, serversIn, unwrapConfig, unwrapToml, userFiles, wrapConfig, wrapToml } from './configs.ts';
 import { setLearning } from './learn.ts';
 import { withFolderLock } from './lock.ts';
 import { parsePolicy } from './policy.ts';
@@ -142,9 +142,8 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
   let servers = 0;
   for (const file of userFiles(home, platform, env)) {
     if (!existsSync(file)) continue;
-    if (isToml(file)) {
+    if (byHand(file)) {
       const before = readFileSync(file, 'utf8');
-      // Codex and Grok: said, not changed, because rewriting TOML would lose the user's comments.
       let found: string[] | undefined;
       try {
         found = serversIn(parseToml(before)).filter(({ spec }) => (behindVantgate(spec) !== undefined) === undo).map(({ name }) => name);
@@ -152,7 +151,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
         // said below
       }
       if (found && !found.length) continue;
-      lines.push(file, `  ${found ? `${found.join(', ')}: left as ${found.length > 1 ? 'they are' : 'it is'}, setup does not change TOML files` : 'not read: not valid TOML'}; see ${guide('codex-and-grok')} to ${undo ? 'take a server out' : 'put a server behind vantgate'} by hand`);
+      lines.push(file, `  ${found ? `${found.join(', ')}: left as ${found.length > 1 ? 'they are' : 'it is'}, setup does not change this file` : 'not read: not valid TOML'}; see ${guide('codex-and-grok')} to ${undo ? 'take a server out' : 'put a server behind vantgate'} by hand`);
       servers++; // so it does not say there are none
       continue;
     }
@@ -161,18 +160,24 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       const before = readText(file);
       // A server that may read the state folder could switch vantgate off, so vantgate would refuse to start in front of it.
       const reason = (inner: string[]) => (locationProblems({ ...s, penv: { ...s.penv, cwd: home }, commandArgs: inner.slice(1) }).length ? `is given a folder that holds vantgate's own settings (${s.dir}); give it a narrower folder first` : undefined);
-      const r = undo ? unwrapConfig(before, file, platform, keptCopies(file)) : wrapConfig(before, platform, reason);
+      const toml = isToml(file);
+      // Codex starts a server without the variables that say where the state folder is and how to reach the network.
+      const proxied = Object.values(networkEnv(env)).some((names) => names.length);
+      const tomlReason = (inner: string[]) => (inner.length ? reason(inner) : proxied ? `is a remote server, and Codex does not hand vantgate the proxy settings of this computer; see ${guide('codex-and-grok')}` : undefined);
+      const r = toml ? (undo ? unwrapToml(before) : wrapToml(before, platform, tomlReason, env.VANTGATE_HOME || env.XDG_STATE_HOME ? ['--dir', s.dir] : [])) : undo ? unwrapConfig(before, file, platform, keptCopies(file)) : wrapConfig(before, platform, reason);
       for (const n of r.wrapped) lines.push(`  ${n}: ${write ? '' : 'would '}${undo ? (write ? 'taken out of vantgate' : 'be taken out of vantgate') : write ? 'put behind vantgate' : 'be put behind vantgate'}`);
       for (const k of r.skipped) lines.push(`  ${k.name}: left as it is, ${k.reason}`);
       if (!r.wrapped.length && !r.skipped.length) lines.push(undo ? '  nothing behind vantgate' : '  nothing to do');
       if (r.wrapped.length) jobs.push({ file, before, after: r.text });
-      servers += serversIn(parseConfig(before).data).length;
+      servers += serversIn(readConfig(file, before)).length;
       if (!undo)
-        for (const { spec } of serversIn(parseConfig(r.text).data)) {
+        for (const { spec } of serversIn(readConfig(file, r.text))) {
           const v = behindVantgate(spec);
           if (!v) continue;
           if (v.url) logins.push(v.url);
-          else if (typeof spec.env === 'object' && spec.env !== null) for (const n of Object.keys(spec.env)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) envNames.add(n);
+          // env_vars: names of the user's own variables that Codex hands to the server.
+          const own = Array.isArray(spec.env_vars) ? spec.env_vars.map((e) => String((e as { name?: unknown }).name ?? e)) : [];
+          if (!v.url) for (const n of [...(typeof spec.env === 'object' && spec.env !== null ? Object.keys(spec.env) : []), ...own]) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) envNames.add(n);
         }
     } catch (e) {
       lines.push(`  not changed: ${(e as Error).message}`);

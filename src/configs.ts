@@ -10,7 +10,7 @@ import { checkServerUrl } from './http.ts';
 import { applyEdits, type Edit, type JsonNode, parseText, prepend, setMembers } from './jsontext.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { hasCredential } from './privacy.ts';
-import { parseToml } from './toml.ts';
+import { parseToml, type Spot, type Spots } from './toml.ts';
 
 /** The guide is not in the package: the address of a section of it, as it was at this version. */
 export const guide = (section: string): string =>
@@ -63,7 +63,9 @@ export function userFiles(home: string, platform: NodeJS.Platform, env: NodeJS.P
 
 /** Codex and Grok keep their settings in TOML. */
 export const isToml = (file: string) => /\.toml$/i.test(file);
-const readConfig = (file: string, text: string): unknown => (isToml(file) ? parseToml(text) : parseConfig(text).data);
+/** Not tried with the real grok, so its file is not changed. */
+export const byHand = (file: string) => isToml(file) && /(^|[\\/])\.grok[\\/]/.test(file);
+export const readConfig = (file: string, text: string): unknown => (isToml(file) ? parseToml(text) : parseConfig(text).data);
 
 /** A config file, and where each object of it stands in the text. */
 export function parseConfig(source: string): { data: unknown; nodes: Map<unknown, JsonNode> } {
@@ -334,7 +336,7 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
     return [{ file, level: 'fail', text: `not valid ${isToml(file) ? 'TOML' : 'JSON'}, so it could not be checked` }];
   }
   const servers = serversIn(data);
-  const how = isToml(file) ? ` (put it there by hand, see ${guide('codex-and-grok')})` : ' (vantgate wrap can put it there)';
+  const how = byHand(file) ? ` (put it there by hand, see ${guide('codex-and-grok')})` : ' (vantgate wrap can put it there)';
   if (project && servers.length) out.push({ file, level: 'info', text: `${servers.length} server(s) defined in the project; some IDEs start them when the folder is opened` });
   for (const { name, spec } of servers) {
     const say = (level: Level, t: string) => out.push({ file, server: name, level, text: t });
@@ -376,17 +378,32 @@ export function audit(root: string, user?: { home: string; platform: NodeJS.Plat
   return { files, findings };
 }
 
+// npm puts vantgate on PATH as a .cmd file on Windows, which only starts through a shell.
+const launcher = (args: string[], platform: NodeJS.Platform) => (platform === 'win32' ? { command: 'cmd', args: ['/c', 'vantgate', ...args] } : { command: 'vantgate', args });
+
+/** Why vantgate cannot stand in front of this address; undefined when it can. */
+function badAddress(url: string, type?: unknown): string | undefined {
+  const bad = checkServerUrl(url);
+  if (bad) return `has an address vantgate refuses: ${bad}`;
+  if (type === 'sse' || (URL.canParse(url) && /\/sse\/?$/.test(new URL(url).pathname))) return 'uses the old HTTP+SSE transport, which vantgate does not speak; use the server\'s Streamable HTTP address (often /mcp)';
+  return undefined;
+}
+
+interface Rewrite {
+  text: string;
+  wrapped: string[];
+  skipped: { name: string; reason: string }[];
+}
+
 /**
  * Puts every server in a config behind vantgate. Returns the new text, the servers changed and
  * those left alone. Nothing else in the text changes: comments, order and spacing stay.
  */
-export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
+export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined): Rewrite {
   const { data, nodes } = parseConfig(text);
   const edits: Edit[] = [];
   const wrapped: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
-  // npm puts vantgate on PATH as a .cmd file on Windows, which only starts through a shell.
-  const launcher = (args: string[]) => (platform === 'win32' ? { command: 'cmd', args: ['/c', 'vantgate', ...args] } : { command: 'vantgate', args });
   for (const { name, spec } of serversIn(data)) {
     if (behindVantgate(spec)) continue;
     const url = remoteUrl(spec);
@@ -397,23 +414,19 @@ export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inn
       continue;
     }
     if (!cmd.length && url) {
-      const bad = checkServerUrl(url);
+      const bad = badAddress(url, spec.type);
       if (bad) {
-        skipped.push({ name, reason: `has an address vantgate refuses: ${bad}` });
-        continue;
-      }
-      if (spec.type === 'sse' || (URL.canParse(url) && /\/sse\/?$/.test(new URL(url).pathname))) {
-        skipped.push({ name, reason: 'uses the old HTTP+SSE transport, which vantgate does not speak; use the server\'s Streamable HTTP address (often /mcp)' });
+        skipped.push({ name, reason: bad });
         continue;
       }
       if (isObj(spec.headers) && Object.keys(spec.headers).length) {
         skipped.push({ name, reason: 'sends its own headers; put the token in secrets.env, name it in server.bearer, then wrap it by hand' });
         continue;
       }
-      const { command, args } = launcher(['--url', url]);
+      const { command, args } = launcher(['--url', url], platform);
       edits.push(...setMembers(text, nodes.get(spec)!, { url: undefined, httpUrl: undefined, serverUrl: undefined, headers: undefined, ...('type' in spec && { type: '"stdio"' }), command: JSON.stringify(command), args: JSON.stringify(args) }));
     } else if (cmd.length) {
-      const { command, args } = launcher(['--', ...(platform === 'win32' && BATCH.test(cmd[0]!) ? ['cmd', '/c'] : []), cmd[0]!]);
+      const { command, args } = launcher(['--', ...(platform === 'win32' && BATCH.test(cmd[0]!) ? ['cmd', '/c'] : []), cmd[0]!], platform);
       const node = nodes.get(spec)!;
       const list = node.members!.findLast((m) => m.key === 'args')?.node;
       edits.push(...setMembers(text, node, { command: JSON.stringify(command), ...(!list?.items && { args: JSON.stringify(args) }) }));
@@ -432,7 +445,7 @@ export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inn
  * `old` files (the kept copies, newest first) gets its old text back; for others `file` tells which name the client
  * uses for a server's URL.
  */
-export function unwrapConfig(text: string, file: string, platform: NodeJS.Platform, old: string[] = []): { text: string; wrapped: string[]; skipped: { name: string; reason: string }[] } {
+export function unwrapConfig(text: string, file: string, platform: NodeJS.Platform, old: string[] = []): Rewrite {
   const { data, nodes } = parseConfig(text);
   const before: { name: string; was: string; wrapped: Json }[] = [];
   for (const o of old) {
@@ -468,4 +481,124 @@ export function unwrapConfig(text: string, file: string, platform: NodeJS.Platfo
     wrapped.push(name);
   }
   return { text: applyEdits(text, edits), wrapped, skipped: [] };
+}
+
+// Settings of a Codex server that mean the same for a command as for an address. With any other one, such as
+// http_headers next to a command, Codex refuses its whole config file.
+const CODEX_BOTH = new Set('url name enabled required startup_timeout_sec startup_timeout_ms startup_readiness tool_timeout_sec enabled_tools disabled_tools default_tools_approval_mode tools supports_parallel_tool_calls tool_input_schema_max_bytes omit_tools_from'.split(' '));
+const ODD = 'is written in a way that setup does not change';
+// How setup writes the shell for npx on Windows, without the space: a user's own `cmd /c` stays apart from it.
+const SHELL = '"cmd","/c", ';
+
+/** The text and the servers of a Codex config, with where each value stands. */
+function codex(text: string): { servers: Json; spots: Spots } {
+  const spots: Spots = new Map();
+  const { mcp_servers } = parseToml(text, spots);
+  return { servers: isObj(mcp_servers) ? mcp_servers : {}, spots };
+}
+
+/**
+ * Changes the servers of a TOML text one by one. `change` gives the new text and what the server must then read as;
+ * a text that reads otherwise anywhere is not used, and the server is left as it is.
+ */
+function eachInToml(source: string, change: (text: string, name: string, spec: Json, spots: Spots) => { text: string; spec: Json } | string | undefined, only?: string): Rewrite {
+  const head = source.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const ends = source.includes('\r\n') ? '\r\n' : '\n';
+  let text = source.slice(head.length).replaceAll('\r\n', '\n');
+  const back = () => head + text.replaceAll('\n', ends);
+  if (back() !== source) throw new Error('its lines end in two different ways; save it with one kind of line ending first');
+  const out: Omit<Rewrite, 'text'> = { wrapped: [], skipped: [] };
+  for (const name of only === undefined ? Object.keys(codex(text).servers) : [only]) {
+    const { servers, spots } = codex(text);
+    if (!isObj(servers[name])) continue;
+    const done = change(text, name, servers[name], spots);
+    if (done === undefined) continue;
+    if (typeof done !== 'string') {
+      const want = parseToml(text);
+      (want.mcp_servers as Json)[name] = done.spec;
+      let same = false;
+      try {
+        same = isDeepStrictEqual(parseToml(done.text), want);
+      } catch {
+        // said below
+      }
+      if (same) {
+        text = done.text;
+        out.wrapped.push(name);
+        continue;
+      }
+    }
+    out.skipped.push({ name, reason: typeof done === 'string' ? done : ODD });
+  }
+  return { text: back(), ...out };
+}
+
+/** The equals sign of a value, with the space around it. */
+const equals = (text: string, at: Spot) => /\s*=\s*$/.exec(text.slice(at.last, at.start))![0];
+
+const setSpec = (spec: Json, set: Json): Json => {
+  const next = Object.assign(Object.create(null) as Json, spec, set);
+  for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+  return next;
+};
+
+/** wrapConfig for Codex's config.toml. `options` are for vantgate itself. */
+export function wrapToml(source: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined, options: string[] = []): Rewrite {
+  return eachInToml(source, (text, name, spec, spots) => {
+    if (behindVantgate(spec)) return undefined;
+    const cmd = words(spec);
+    const at = spots.get(spec)?.get(cmd.length ? 'command' : 'url');
+    if (!at || (!cmd.length && typeof spec.url !== 'string')) return 'has neither a command nor a URL';
+    if (spec.environment_id !== undefined) return 'names an environment_id, so Codex may start it on another computer';
+    const other = cmd.length ? undefined : Object.keys(spec).find((k) => !CODEX_BOTH.has(k));
+    if (other) return `has the setting ${other}, which Codex takes only for a server it reaches itself; put a token in secrets.env, name it in server.bearer, then wrap it by hand`;
+    const no = (cmd.length ? undefined : badAddress(spec.url as string)) ?? refuse(cmd);
+    if (no) return no;
+    // The old value goes into args as it is written, so undo can put the same characters back.
+    const was = text.slice(at.start, at.end);
+    const shell = platform === 'win32' && cmd.length && BATCH.test(cmd[0]!);
+    const { command, args } = launcher([...options, cmd.length ? '--' : '--url'], platform);
+    const list = args.map((w) => `${JSON.stringify(w)}, `).join('') + (shell ? SHELL : '') + was;
+    const prefix = text.slice(at.key, at.last);
+    const indent = /[ \t]*$/.exec(text.slice(0, at.key))![0];
+    const added = `${at.inline ? ', ' : `\n${indent}`}${prefix}args = [${list}]`;
+    const now = setSpec(spec, { command, args: [...args, ...(shell ? ['cmd', '/c'] : []), cmd[0] ?? spec.url, ...cmd.slice(1)], url: undefined });
+    const own = spots.get(spec)!.get('args');
+    const first = own && (spots.get(spec.args)?.get(0)?.start ?? own.start + 1);
+    if (own && !Array.isArray(spec.args)) return ODD;
+    const edits: Edit[] = cmd.length ? [{ start: at.start, end: at.end, text: JSON.stringify(command) + (own ? '' : added) }] : [{ start: at.key, end: at.end, text: `${prefix}command${equals(text, at)}${JSON.stringify(command)}${added}` }];
+    if (own) edits.push({ start: first!, end: first!, text: `${list}, ` });
+    const next = applyEdits(text, edits);
+    // Only what undo can take back to the last character.
+    const undone = unwrapToml(next, name).text;
+    return undone === text ? { text: next, spec: now } : ODD;
+  });
+}
+
+/** unwrapConfig for Codex's config.toml: of every server, or of the one named `only`. It needs no kept copy. */
+export function unwrapToml(source: string, only?: string): Rewrite {
+  return eachInToml(source, (text, name, spec, spots) => {
+    const v = behindVantgate(spec);
+    if (!v || (!v.url && !v.inner.length)) return undefined;
+    const command = spots.get(spec)!.get('command')!;
+    const args = spots.get(spec)!.get('args')!;
+    const items = [...spots.get(spec.args)!.values()];
+    const raw = (n: number) => text.slice(items[n]!.start, items[n]!.end);
+    // What setup adds where there were no args stands right behind the command, without a comma after the last word.
+    const beside = args.key > command.end && /^(\s*|, )$/.test(text.slice(command.end, args.key)) && text.slice(items.at(-1)!.end, args.end) === ']';
+    if (v.url) {
+      const at = items.length - 1;
+      if (!beside || items.length < 2 || (spec.args as string[])[at - 1] !== '--url') return 'has other settings between its command and its address; put url back by hand';
+      return { text: applyEdits(text, [{ start: command.last, end: args.end, text: `url${equals(text, command)}${raw(at)}` }]), spec: setSpec(spec, { command: undefined, args: undefined, url: v.url }) };
+    }
+    let at = items.length - v.inner.length;
+    if (v.inner.length > 2 && text.slice(items[at]!.start, items[at + 2]!.start) === SHELL) at += 2;
+    const next = items[at + 1];
+    for (let n = 0; n < at + (next ? 1 : 0); n++) if (text.slice(items[n]!.end, items[n + 1]!.start).includes('#')) return 'has a comment between the words that start vantgate; take them out by hand';
+    const rest = (spec.args as string[]).slice(at + 1);
+    const edits: Edit[] = [{ start: command.start, end: command.end, text: raw(at) }];
+    if (!next && beside) edits[0]!.end = args.end;
+    else edits.push({ start: items[0]!.start, end: next?.start ?? items[at]!.end + /^(, ?)?/.exec(text.slice(items[at]!.end))![0].length, text: '' });
+    return { text: applyEdits(text, edits), spec: setSpec(spec, { command: (spec.args as string[])[at], args: !next && beside ? undefined : rest }) };
+  }, only);
 }
