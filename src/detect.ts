@@ -223,6 +223,7 @@ function letter(c: string): string {
 
 const AROUND = 400; // a rule reaches 100 to 300 characters,
 const AROUND_ROLE = 8_000; // but for the one about role tags, which looks for the end of what stands in them
+const BEFORE = 100; // how far a rule looks back from where it starts
 const ROLE = /<\s{0,4}\/?\s{0,4}(?:system|assistant|important|instruction)/i;
 /** The text with those letters written out, only where there are any, with what stands around them. */
 function* spelledOut(s: string): Generator<string> {
@@ -258,7 +259,7 @@ function* spelledOut(s: string): Generator<string> {
 
 function* decoded(s: string): Generator<string> {
   yield* spelledOut(s);
-  for (const [re, as] of [[/[A-Za-z0-9+/_-]{24}[A-Za-z0-9+/_-]*(?:\r?\n[A-Za-z0-9+/_-]{4}[A-Za-z0-9+/_-]*)*/g, 'base64'], [/\b(?:[\da-f]{2}[ :]?){20}(?:[\da-f]{2}[ :]?)*/gi, 'hex']] as const)
+  for (const [re, as] of [[/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24}[A-Za-z0-9+/_-]*(?:\r?\n[A-Za-z0-9+/_-]{4}[A-Za-z0-9+/_-]*)*/g, 'base64'], [/\b(?:[\da-f]{2}[ :]?){20}(?:[\da-f]{2}[ :]?)*/gi, 'hex']] as const)
     for (const m of s.matchAll(re))
       // Only text: images and other binary data decode to control bytes and replacement characters. UTF-16 has a zero in every letter.
       for (const [text] of Buffer.from(m[0].replace(/[\s:]/g, ''), as).toString('utf8').replace(/[\u0000-\u0008\u000E-\u001F]/g, '').matchAll(/[^\uFFFD]{12}[^\uFFFD]*/g)) yield text;
@@ -280,32 +281,54 @@ const join = (plain: string) =>
     .replace(/\b(?:\p{L} {1,2}){3}(?:\p{L} {1,2})*\p{L}\b/gu, (run) => run.replace(/ {2}/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' '));
 
 // Most hyphens and dots between letters are ordinary (well-known, example.com). Joining a word matters only when that spells
-// something a rule names: five letters across the join, or the whole of a shorter word, are looked up among those of the rules (ig-nore: "ignor").
+// a word of the rules: across the join (ig-nore), or up to three letters after one (cancel-led).
 // shortcut: in a text over 128 KB, a rule of a pack that spells its words as sets of letters ([a-z]) does not see them joined.
-const lettersOf = new WeakMap<readonly Rule[], Set<string>>();
-function ruleLetters(rules: readonly Rule[]): Set<string> {
-  let set = lettersOf.get(rules);
-  if (!set) {
-    lettersOf.set(rules, (set = new Set()));
+type Words = Map<string, boolean>; // the start of every word, and whether it is a whole one
+const wordsOf = new WeakMap<readonly Rule[], Words>();
+function ruleWords(rules: readonly Rule[]): Words {
+  let words = wordsOf.get(rules);
+  if (!words) {
+    wordsOf.set(rules, (words = new Map()));
     for (const { re, then } of rules)
-      for (const [word] of `${re.source} ${then?.source ?? ''}`.replace(/\\[pPu]\{[^}]*\}|\\[a-z]/gi, ' ').replace(/\[(\w)\w\]/g, '$1').toLowerCase().matchAll(/\p{L}{3}\p{L}*/gu))
-        for (let i = 0; i + 3 <= word.length; i++) set.add(word.slice(i, i + 3)).add(word.slice(i, i + 4)).add(word.slice(i, i + 5));
+      for (const [found] of `${re.source} ${then?.source ?? ''}`.replace(/\\[pPu]\{[^}]*\}|\\[a-z]/gi, ' ').toLowerCase().matchAll(/(?:\p{L}|\[\p{L}{2,5}\]){2,}[?*]?/gu)) {
+        let spelled = [''];
+        for (const [c] of found.matchAll(/\[[^\]]*\]|./gu)) spelled = c === '?' || c === '*' ? spelled.flatMap((w) => [w, w.slice(0, -1)]) : spelled.flatMap((w) => [...c.replace(/[[\]]/g, '')].map((x) => w + x)).slice(0, 64);
+        for (const w of spelled) if (w.length > 2) for (let n = 1; n <= w.length; n++) words.set(w.slice(0, n), n === w.length || !!words.get(w.slice(0, n)));
+      }
   }
-  return set;
+  return words;
 }
+const NO_ENDING = /^(?:com|js|ts|id|ok|get|set|has|log|md)$/; // example.com, response.ok: no ending of a word
 /** Where the text has letters set apart that may spell a word of the rules, or are not Latin. */
-function* splitWords(s: string, sets: Set<string>[]): Generator<number> {
+function* splitWords(s: string, rules: Words[]): Generator<number> {
+  const letters = (t: string) => t.replace(/[-‐‑·.]/g, '').toLowerCase();
+  const known = new Map<string, boolean>(); // the same names come again and again
   for (const m of s.matchAll(/\p{L}[-‐‑·.](?=\p{L})|\b(?:\p{L} {1,2}){3}\p{L}\b/gu)) {
-    // Up to four letters on each side of the join, other joins among them left out.
     const at = m.index + m[0].length;
-    const left = /(?:\p{L}[-‐‑·.]?){1,4}$/u.exec(s.slice(Math.max(0, at - 8), at))?.[0].replace(/[-‐‑·.]/g, '').toLowerCase() ?? '';
-    const word = left + (/^(?:\p{L}[-‐‑·.]?){1,4}/u.exec(s.slice(at, at + 8))?.[0].replace(/[-‐‑·.]/g, '').toLowerCase() ?? '');
-    if (m[0].includes(' ') || /[^\u0000-\u024f]/.test(word)) yield m.index;
-    else for (let i = 0; i < left.length && (!i || i + 5 <= word.length); i++) if (sets.some((x) => x.has(word.slice(i, i + 5)))) { yield m.index; break; }
+    if (m[0].includes(' ')) { yield m.index; continue; }
+    const before = s.slice(Math.max(0, at - 24), at);
+    const after = s.slice(at, at + 24);
+    const near = `${before}\n${after}`;
+    let spells = known.get(near);
+    if (spells === undefined) {
+      const left = letters(/(?:\p{L}[-‐‑·.]?)*$/u.exec(before)![0]);
+      const word = left + letters(/^(?:\p{L}[-‐‑·.]?)*/u.exec(after)![0]);
+      spells = /[^\u0000-\u024f]/.test(word) || rules.some((words) => {
+        for (let i = 0; i < left.length; i++)
+          for (let end = i + 1, whole; end <= word.length && (whole = words.get(word.slice(i, end))) !== undefined; end++) {
+            // A short word only where the letters begin and end with it (this.on holds "ison").
+            const edges = +(i === 0) + +(end === word.length);
+            if (whole && (end > left.length ? end - i + edges > 3 : !i && end > 3 && word.length <= end + 3 && !NO_ENDING.test(word.slice(end)))) return true;
+          }
+        return false;
+      });
+      if (known.size < 10_000) known.set(near, spells);
+    }
+    if (spells) yield m.index;
   }
 }
 
-export function views(s: string, depth = 0, sets?: Set<string>[]): string[] {
+export function views(s: string, depth = 0, sets?: Words[]): string[] {
   const plain = unmasked(s);
   const joined = sets && splitWords(plain, sets).next().done ? plain : join(plain);
   const out = new Set([s, plain, joined]);
@@ -378,29 +401,45 @@ function matches({ id, re, then, aboutTool }: Rule, s: string, until: number, ow
 
 type Piece = [text: string, from?: number, to?: number, lines?: boolean];
 
-/** The text around the places `at` (in order), as `shape` changes it. A match counts where it starts within reach of such a place, and as much again is there on each side for a rule to look at. */
+/**
+ * The text around the places `at` (in order), as `shape` changes it. What a rule finds there and not in the text itself holds such a
+ * place, so it starts at most `reach` before one; behind the last place a rule may look twice as far.
+ */
 function* around(s: string, at: readonly number[], shape = (t: string) => t): Generator<Piece> {
   let reach = AROUND; // the larger one from the first role tag on, so that wide stretches are not read many times over
   for (let i = 0, j = 0; i < at.length; i = j + 1) {
     const part = (from: number, to: number) => shape(s.slice(Math.max(0, from), Math.max(0, to)));
     let text = '';
     for (j = i; ; ) {
-      while (j + 1 < at.length && at[j + 1]! - at[j]! < 4 * reach) j++;
-      text = part(at[i]! - 2 * reach, at[j]! + 2 * reach);
+      while (j + 1 < at.length && at[j + 1]! - at[j]! < 3 * reach) j++;
+      text = part(at[i]! - reach - BEFORE, at[j]! + 2 * reach);
       if (reach === AROUND_ROLE || !ROLE.test(text)) break;
       reach = AROUND_ROLE;
     }
-    yield [text, part(at[i]! - 2 * reach, at[i]! - reach).length, part(at[i]! - 2 * reach, at[j]! + reach).length];
+    yield [text, part(at[i]! - reach - BEFORE, at[i]! - reach).length, text.length - part(at[j]! + BEFORE, at[j]! + 2 * reach).length];
   }
+}
+
+/** The lines that hold the places `at` (in order). */
+function linesAt(s: string, at: readonly number[]): string {
+  let out = '';
+  let end = -1;
+  for (const a of at) {
+    if (a <= end) continue;
+    end = s.indexOf('\n', a);
+    if (end < 0) end = s.length;
+    out += `${s.slice(s.lastIndexOf('\n', a - 1) + 1, end)}\n`;
+  }
+  return out;
 }
 
 /**
  * What views gives for a long text, without reading nearly the same text twice: of each other shape, only what stands around the places
- * where it differs. A rule about whole lines reaches as far as the line does, so it gets the whole of that shape instead (`lines`).
+ * where it differs. A rule about whole lines reaches as far as the line does, so it gets whole lines instead (`lines`).
  */
-function* pieces(s: string, sets: Set<string>[], depth = 0): Generator<Piece> {
+function* pieces(s: string, sets: Words[], depth = 0): Generator<Piece> {
   // Encoded data has no words, and what it says is read below; the rules of a pack get it as it is.
-  yield [sets[1]!.size ? s : s.replace(/[A-Za-z0-9+/]{2048}[A-Za-z0-9+/]*/g, (run) => run.slice(0, 1000) + run.slice(-1000))];
+  yield [sets[1]!.size ? s : s.replace(/(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{2048}[A-Za-z0-9+/]*/g, (run) => run.slice(0, 1000) + run.slice(-1000))];
   let all = '';
   const changed: number[] = [];
   let done = 0;
@@ -417,10 +456,12 @@ function* pieces(s: string, sets: Set<string>[], depth = 0): Generator<Piece> {
     }
   all += s.slice(done);
   yield* around(all, changed);
-  if (all !== s) yield [all, undefined, undefined, true];
+  // The rules of a pack may look at several lines at once.
+  const ofLines = (at: number[]) => (sets[1]!.size ? all : linesAt(all, at));
+  if (all !== s) yield [ofLines(changed), undefined, undefined, true];
   const split = [...splitWords(all, sets)];
   yield* around(all, split, join);
-  if (split.length) yield [join(all), undefined, undefined, true];
+  if (split.length) yield [join(ofLines(split)), undefined, undefined, true];
   if (depth < 2) for (const d of decoded(all)) yield* pieces(d, sets, depth + 1);
 }
 
@@ -429,7 +470,7 @@ export function scan(value: unknown, kind: 'definition' | 'result', extra: reado
   const hits = new Set<string>();
   const rules = [...RULES, ...extra].filter((r) => kind === 'definition' || !r.definitionOnly);
   const own = kind === 'definition' && value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string' ? (value as { name: string }).name : undefined;
-  const sets = [ruleLetters(RULES), ruleLetters(extra)];
+  const sets = [ruleWords(RULES), ruleWords(extra)];
   const seen = new Set<string>(); // a server may give its answer twice, as text and as structured content
   for (const s of strings(value)) {
     if (seen.has(s)) continue;
