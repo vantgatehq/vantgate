@@ -328,7 +328,7 @@ if (sub === 'init') {
       process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies one another server already offers' : n.startsWith(SKILL_TEXT) ? 'flagged' : 'added after the list was approved'}\n`);
       for (const l of pins.changes(n)) process.stdout.write(`    ${l}\n`);
     }
-    if (held.size) process.stdout.write('read the change, or the tool or skill in the server, first, then approve it with: vantgate pins --accept <name> -- <server command>  (--accept-all approves every one listed)\n');
+    if (held.size) process.stdout.write('read the change, or the tool or skill in the server, first, then approve it with: vantgate pins --accept "<name>" -- <server command>  (--accept-all approves every one listed)\n');
   }
 } else if (sub === 'verify-log') {
   const { fingerprint, readReceipt, receiptText, signReceipt } = await import('./receipt.ts');

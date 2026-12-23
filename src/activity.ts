@@ -71,7 +71,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['server', /not pinned/, 'Server packages without a fixed version', 'Write an exact version, such as name@1.2.3, in the client config.'],
   ['server', /72 hours/, 'Server packages released less than 72 hours ago', 'Consider an older version for now.'],
   ['server', /not reachable/, 'Malware list not reachable', 'Checked again at the next start.'],
-  ['server', /name or version changed/, 'Servers whose name or version changed', 'If you updated it, delete its pins file (pins-*.json in the folder that holds the policy); its tools are then approved anew.'],
+  ['server', /name or version changed/, 'Servers whose name or version changed', 'If you updated it, accept with vantgate pins.'],
   ['server', /.?/, 'Servers whose instructions look like an attack', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['server-request', /.?/, 'Servers asking your client for something not allowed', NOT_YOU],
   ['request', /.?/, 'Requests Vantgate does not pass on', NOT_YOU],

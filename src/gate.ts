@@ -4,7 +4,7 @@ import { DuplicateKeyError, idFromEnds, parseExact, parseStrict, TooDeepError } 
 import { stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { namesKeyFiles, readsSecretEnv, type Risk, riskOf } from './outgoing.ts';
-import { INSTRUCTIONS, type Pins } from './pins.ts';
+import { INSTRUCTIONS, type Pins, VERSION } from './pins.ts';
 import { auditInstructions, bytesOf, filesOf, SKILL, skillRules, SKILL_TEXT, strongRules } from './skills.ts';
 import { maskPersonal } from './privacy.ts';
 import { createPrivateMemory, type PrivateMemory } from './private.ts';
@@ -132,7 +132,7 @@ function* readableText(v: unknown): Generator<string> {
 
 const OWN_FILES = "a parameter refers to vantgate's own files";
 const TAINTED = 'this session, or another MCP server vantgate guards with the same settings folder, has read untrusted content, so tools that can send data out are blocked until it restarts';
-const SERVER_CHANGED = "the server's name or version changed after it was first approved";
+const SERVER_CHANGED = "the server's name or version changed after it was first approved; the user can look at it with \"vantgate pins\"";
 const ASKS_FORBIDDEN = 'the server asked the client for something vantgate does not allow';
 const REDACTED = '[redacted by vantgate]';
 const CONFIRM_KEY = 'vantgate_confirm';
@@ -597,9 +597,9 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       audit({ event: 'list', tool: tool.name, decision: policy.onInjection, reason: 'look-alike letters in the name' });
       if (policy.onInjection === 'block') return 'its name is written with look-alike or invisible letters';
     }
-    if (tool.name === INSTRUCTIONS) {
-      audit({ event: 'list', tool: tool.name, decision: 'block', reason: "tool named like the server's instructions" });
-      return "its name is reserved for the server's instructions";
+    if (tool.name === INSTRUCTIONS || tool.name === VERSION) {
+      audit({ event: 'list', tool: tool.name, decision: 'block', reason: "tool named like the server's own approval" });
+      return "its name is reserved for the approval of the server's instructions and version";
     }
     const rules = scan(tool, 'definition', packRules, until);
     if (rules.length) {

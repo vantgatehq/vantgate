@@ -6,8 +6,9 @@ import { SKILL, SKILL_TEXT } from './skills.ts';
 export type PinState = 'new' | 'added' | 'copied' | 'same' | 'changed';
 export type HeldKind = 'changed' | 'added' | 'copied';
 
-/** The name under which a server's instructions are pinned, next to its tools. No tool may have it. */
+/** The names under which a server's instructions, and its name and version, are approved next to its tools. No tool may have them. */
 export const INSTRUCTIONS = 'server instructions';
+export const VERSION = 'server version';
 
 export interface Pins {
   /** A tool definition, pinned on first sight. */
@@ -119,8 +120,7 @@ function copiesAnother(file: string, program: string, tool: { name: string; desc
 
 /**
  * Trust on first use: the first definition seen for a tool, and the first server name and
- * version, are pinned; any later difference is reported as 'changed'. To accept a change,
- * delete the pins file. With `readOnly` nothing is written (used by `vantgate doctor`).
+ * version, are pinned; any later difference is reported as 'changed' until `accept`. With `readOnly` nothing is written (used by `vantgate doctor`).
  * `program` names what runs, without version and arguments; with it, copies of another program's tools are held.
  */
 export function openPins(file: string, server: string, { readOnly = false, program }: { readOnly?: boolean; program?: string } = {}): Pins {
@@ -196,12 +196,18 @@ export function openPins(file: string, server: string, { readOnly = false, progr
       return !text && pinned.has(INSTRUCTIONS) ? 'same' : this.check({ name: INSTRUCTIONS, description: text });
     },
     pending: () => new Map([...pending].map(([n, p]) => [n, p.kind])),
-    changes: (name) => name.startsWith(SKILL_TEXT) ? ['its text looks like a prompt injection or hides something; read this file before you approve it'] : describeChange(pending.get(name)?.kind === 'changed' ? shapes.get(name) : undefined, pending.get(name)?.shape, name.startsWith(SKILL) ? 'files' : 'parameters'),
+    changes(name) {
+      if (name.startsWith(SKILL_TEXT)) return ['its text looks like a prompt injection or hides something; read this file before you approve it'];
+      const p = pending.get(name);
+      const lines = describeChange(p?.kind === 'changed' ? shapes.get(name) : undefined, p?.shape, name.startsWith(SKILL) ? 'files' : 'parameters');
+      return name === VERSION ? lines.filter((l) => !l.startsWith('parameters')).map((l) => l.replace(/^description/, 'version')) : lines;
+    },
     accept(name) {
       const p = pending.get(name);
       if (!p) return false;
-      pinned.set(name, p.hash);
-      if (p.words) words.set(name, p.words);
+      if (name === VERSION) serverInfo = p.hash;
+      else pinned.set(name, p.hash);
+      if (p.words && name !== VERSION) words.set(name, p.words);
       if (p.shape) shapes.set(name, p.shape);
       pending.delete(name);
       save();
@@ -209,12 +215,20 @@ export function openPins(file: string, server: string, { readOnly = false, progr
     },
     checkServer(info) {
       const h = hash(info);
-      if (serverInfo === undefined) {
-        serverInfo = h;
-        save();
-        return 'new';
+      const { name, version } = (info ?? {}) as { name?: unknown; version?: unknown };
+      const shape = { text: `${textOf(name)} ${textOf(version)}`.slice(0, 600), params: [] };
+      if (serverInfo !== undefined && serverInfo !== h) {
+        hold(VERSION, h, 'changed', [], shape);
+        return 'changed';
       }
-      return serverInfo === h ? 'same' : 'changed';
+      const state = serverInfo === undefined ? 'new' : 'same';
+      serverInfo = h;
+      // Back to the approved version: the other one is no longer offered, so it is not left to be approved. Older pins have no shape yet.
+      if (pending.delete(VERSION) || !shapes.has(VERSION)) {
+        shapes.set(VERSION, shape);
+        save();
+      }
+      return state;
     },
   };
 }

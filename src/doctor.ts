@@ -235,7 +235,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     }
     say(
       hello!.passed?.includes('"error"') ? 'fail' : 'ok',
-      `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${info && pins.checkServer({ name: info.name, version: info.version }) === 'changed' ? ' (CHANGED since it was pinned)' : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,
+      `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${info && pins.checkServer({ name: info.name, version: info.version }) === 'changed' ? ' (CHANGED since it was pinned; see vantgate pins)' : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,
     );
     if ((hello!.raw as { result?: { instructions?: unknown } }).result?.instructions && !JSON.parse(hello!.passed ?? '{}').result?.instructions) say('warn', "the server's instructions for the AI are held back (they look like an injection, or changed since they were approved; see vantgate pins)");
     if (!modern) sendLine(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
