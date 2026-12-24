@@ -6,7 +6,7 @@
 
 import { readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { fileAt, fromUrl, near, partsOf, pipLines, PUBLIC_PYTHON as PUBLIC, upward } from './listed.ts';
+import { fileAt, fromUrl, homes, near, partsOf, pipLines, PUBLIC_PYTHON as PUBLIC, upward } from './listed.ts';
 import { homeDir } from './paths.ts';
 import { plainSetup, plainText } from './pysource.ts';
 import { parseToml } from './toml.ts';
@@ -242,7 +242,8 @@ export function pythonCode(tool: string, base: string, args: string[], asModule:
   if (tool === 'uv') {
     // Settings of uv count for each of its commands, and stand in uv.toml or in pyproject.toml, also of the folders above.
     const home = homeDir();
-    for (const d of upward(base).filter((x) => !upward(home).includes(x) && x !== dirname(x))) {
+    const mine = homes();
+    for (const d of upward(base).filter((x) => !mine.has(x) && x !== dirname(x))) {
       for (const [f, t] of [[join(d, 'uv.toml'), toml(join(d, 'uv.toml'))], [join(d, 'pyproject.toml'), at(toml(join(d, 'pyproject.toml')), 'tool', 'uv')]] as const) {
         for (const key of ['index-url', 'extra-index-url', 'find-links', 'index', 'pip']) for (const x of texts(at(t, key))) if (/:\/\/|^[./]/.test(x) && !PUBLIC.test(x)) say(f, `takes packages from ${x}`);
         for (const key of ['python-install-mirror', 'pypy-install-mirror', 'python-downloads-json-url', 'config-settings', 'config-settings-package', 'extra-build-variables']) if (at(t, key) !== undefined) say(f, `sets ${key}`);

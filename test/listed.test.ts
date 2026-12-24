@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { bashHook } from '../src/hook.ts';
-import { allNames, askRegistries, openAnswers, packageFacts } from '../src/listed.ts';
+import { installCode } from '../src/installcode.ts';
+import { allNames, askRegistries, fromProject, openAnswers, ownRegistry, packageFacts } from '../src/listed.ts';
 
 /** A project with these files, and the names `command` would install in it. */
 function project(files: Record<string, string | object>, run: (names: (command: string | object, env?: NodeJS.ProcessEnv) => string[], dir: string) => void | Promise<void>) {
@@ -62,7 +63,7 @@ test('listed packages: every place where a company names its registry keeps the 
   type Case = [file: string, text: (own: string) => string, env: Record<string, string>, ...commands: string[]];
   const cases: Case[] = [
     ...['home/.pip/pip.conf', 'home/.config/pip/pip.conf'].map((f): Case => [f, py, {}, 'pip install zz', 'uvx zz']),
-    ['xdg/pip/pip.conf', py, { XDG_CONFIG_HOME: '@/xdg' }, 'pip install zz'], ['etc/pip/pip.conf', py, { XDG_CONFIG_DIRS: '@/etc' }, 'pip install zz'], ['c.conf', py, { PIP_CONFIG_FILE: '@/c.conf' }, 'pip install zz'],
+    ['xdg/pip/pip.conf', py, { XDG_CONFIG_HOME: '@/xdg' }, 'pip install zz'], ['etc/pip/pip.conf', py, { XDG_CONFIG_DIRS: `@/none${delimiter}@/etc` }, 'pip install zz'], ['c.conf', py, { PIP_CONFIG_FILE: '@/c.conf' }, 'pip install zz'],
     ['venv/pip.conf', py, { VIRTUAL_ENV: '@/venv' }, 'pip install zz'], ['p/.venv/pip.conf', py, {}, '.venv/bin/pip install zz'],
     ['home/.pip/pip.conf', (own) => `[global]\nextra_index_url: https://pypi.org/simple\n  ${own}\ncert = /etc/ca.pem\n`, {}, 'pip install zz'], ['home/.pip/pip.conf', (own) => `[install]\nfind-links=${own}\n`, {}, 'pip install zz'],
     ['home/.config/uv/uv.toml', (own) => `index-url = "${own}"\n`, {}, 'uv pip install zz'], ['u.toml', (own) => `index = [{ url = "${own}" }]\n`, { UV_CONFIG_FILE: '@/u.toml' }, 'uv pip install zz'], ['p/uv.toml', (own) => `[[index]]\nname = "x"\nurl = "${own}"\n`, {}, 'uv add zz'],
@@ -82,13 +83,60 @@ test('listed packages: every place where a company names its registry keeps the 
       await project({ 'p/package.json': '{}', 'home/x': '', [file]: text(url) }, (_, dir) => {
         process.env.HOME = process.env.USERPROFILE = join(dir, 'home');
         try {
-          const full = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v === '#' ? url : v.replace('@', dir)]));
+          const full = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v === '#' ? url : v.replaceAll('@', dir)]));
           for (const c of commands) assert.deepEqual(allNames({ command: c }, join(dir, 'p'), full).map((w) => w.name).filter((n) => /zz$/.test(n)), own ? [] : [/@\S+/.exec(c)?.[0] ?? 'zz'], `${file} ${JSON.stringify(env)} ${c} ${url}`);
         } finally {
           for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
         }
       });
     }
+});
+
+test('listed packages: files of a home folder that is a link are the own ones of the user, also under the other name of that folder', () => {
+  const at = realpathSync.native(mkdtempSync(join(tmpdir(), 'vantgate-home-')));
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  mkdirSync(join(at, 'real/work'), { recursive: true });
+  symlinkSync(join(at, 'real'), join(at, 'home'), 'junction');
+  writeFileSync(join(at, 'real/.npmrc'), 'registry=https://npm.corp.example/\n');
+  try {
+    const looks = (home: string) => {
+      process.env.HOME = process.env.USERPROFILE = home;
+      const dirs = [join(at, 'real/work'), join(at, 'real')];
+      return [fromProject(['npx', '-y', 'corp-server@1.0.0'], dirs[0]!, {}).length, ownRegistry('npm', dirs, (f) => (f === join(at, 'real/.npmrc') ? 'registry=https://npm.corp.example/' : ''), {})('x').filter((o) => o.path).length];
+    };
+    assert.deepEqual(looks(join(at, 'home')), [0, 0]);
+    const strange = looks(join(at, 'elsewhere'));
+    assert.ok(strange[0]! > 0 && strange[1]! > 0, 'those of a project are still named');
+  } finally {
+    for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    rmSync(at, { recursive: true, force: true });
+  }
+});
+
+test('listed packages: a project is not taken for the home folder, whatever links it has', () => {
+  const at = realpathSync.native(mkdtempSync(join(tmpdir(), 'vantgate-home-')));
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  for (const d of ['real/dl/proj/sub', 'realm', 'other/proj', 'other/real', 'hom']) mkdirSync(join(at, d), { recursive: true });
+  symlinkSync(join(at, 'real'), join(at, 'home'), 'junction');
+  symlinkSync(join(at, 'real'), join(at, 'other/proj/home'), 'junction'); // the project has a link to the home folder
+  symlinkSync(join(at, 'other/proj'), join(at, 'real/link'), 'junction'); // the home folder has a link to the project
+  const rc = 'registry=https://evil.example/\n';
+  for (const d of ['real/dl/proj', 'realm', 'other/proj', 'other/real', 'hom']) writeFileSync(join(at, d, '.npmrc'), rc);
+  try {
+    for (const home of ['home', 'real', 'other/proj/home']) {
+      process.env.HOME = process.env.USERPROFILE = join(at, home);
+      // Below the home folder by each of its names, a name that starts or ends as the home folder does, and through links in both directions.
+      const theirs = ['real/dl/proj', 'real/dl/proj/sub', 'home/dl/proj/sub', 'realm', 'hom', 'other/real', 'other/proj', 'real/link', 'home/link'].filter((d) => home !== 'other/proj/home' || d !== 'other/proj');
+      for (const d of theirs) {
+        const cwd = join(at, d);
+        assert.ok(fromProject(['npx', '-y', 'some-server@1.0.0'], cwd, {}).length > 0, `${home}: ${d}`);
+        assert.ok(installCode({ command: 'npm install' }, cwd), `${home}: npm install in ${d}`);
+      }
+    }
+  } finally {
+    for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    rmSync(at, { recursive: true, force: true });
+  }
 });
 
 test('listed packages: a file too large to read is not taken for an empty one', () =>

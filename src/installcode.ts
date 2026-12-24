@@ -8,7 +8,7 @@ import { statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { installsIn, type Install, type InstallCode } from './invented.ts';
 import { pythonCode } from './installpython.ts';
-import { allNames, fileAt, fromDisk, MANIFESTS, notRead, npmParts, opening, steersNpm, upward, yamlTop } from './listed.ts';
+import { allNames, fileAt, fromDisk, homes, MANIFESTS, notRead, npmParts, opening, steersNpm, upward, yamlTop } from './listed.ts';
 import { homeDir } from './paths.ts';
 import { LIMIT_MS, within } from './within.ts';
 
@@ -74,7 +74,8 @@ function found({ tool, quiet, names, args, asModule }: Install, base: string): I
   const { folders, odd } = npmParts(dir, fromDisk);
   root = folders[0]!;
   // Settings are read from the folders above too; those of the home folder are the user's own.
-  const above = upward(dir).filter((d) => !upward(home).includes(d) && d !== dirname(d));
+  const mine = homes();
+  const above = upward(dir).filter((d) => !mine.has(d) && d !== dirname(d));
   const rcs = above.map((d) => join(d, '.npmrc'));
   const rc = rcs.flatMap((f) => settings(read(f)).map(([key, v]) => ({ f, key, v })));
   for (const { f, key, v } of rc) {

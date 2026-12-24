@@ -3,8 +3,8 @@
 // left out: a registry has already answered for them.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
 import { runnerPackages } from './configs.ts';
 import { installsIn, lookUp, type Fact, type InstallCode, type Wanted } from './invented.ts';
@@ -101,7 +101,7 @@ const pythonSources = (text: string): string[] => [
 export function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], from: Read, env: NodeJS.ProcessEnv, platform = process.platform): (name: string, tool?: string) => OwnRegistry[] {
   const read: Read = (path) => (/npmrc$/.test(path) || path === (env.npm_config_userconfig ?? env.NPM_CONFIG_USERCONFIG) ? npmrc(from(path), env) : from(path));
   const home = homeDir();
-  const mine = new Set(upward(home)); // a file in the home folder or above it is the user's own, also when the project is in there
+  const mine = homes(); // a file in the home folder or above it is the user's own, also when the project is in there
   const of = (names: string[]) => dirs.flatMap((d) => names.map((f) => ({ path: mine.has(d) ? undefined : join(d, f), text: read(join(d, f)) })));
   // The user's own, unless a variable leads into the project.
   const users = (files: (string | undefined)[]) => files.flatMap((f) => (f ? [{ path: dirs.some((d) => !mine.has(d) && isInside(f, d, platform)) ? f : undefined, text: read(f) }] : []));
@@ -110,7 +110,7 @@ export function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], from
     return url === undefined ? [] : [{ path, url }];
   });
   const set = (names: RegExp, known: (value: string) => boolean): OwnRegistry[] => (Object.keys(env).some((k) => names.test(k) && env[k] && !known(env[k])) ? [{ url: '' }] : []);
-  const config = [env.XDG_CONFIG_HOME, join(home, '.config'), env.APPDATA, ...(env.XDG_CONFIG_DIRS ?? '/etc/xdg').split(':'), env.PROGRAMDATA, join(home, 'Library/Application Support'), '/etc'].filter((d): d is string => !!d && isAbsolute(d));
+  const config = [env.XDG_CONFIG_HOME, join(home, '.config'), env.APPDATA, ...(env.XDG_CONFIG_DIRS ?? '/etc/xdg').split(delimiter), env.PROGRAMDATA, join(home, 'Library/Application Support'), '/etc'].filter((d): d is string => !!d && isAbsolute(d));
   const inConfig = (...names: string[]) => config.flatMap((d) => names.map((f) => join(d, f)));
   if (ecosystem === 'crates.io') {
     const files = [...of([join('.cargo', 'config.toml'), join('.cargo', 'config')]), ...users(['config.toml', 'config'].map((f) => join(env.CARGO_HOME || join(home, '.cargo'), f)))];
@@ -262,6 +262,15 @@ function fromPyproject(text: string): string[] | undefined {
 
 /** This folder and the ones above it. */
 export const upward = (dir: string): string[] => (dirname(dir) === dir ? [dir] : [dir, ...upward(dirname(dir))]);
+/** The home folder and those above it, also as the system names them: a home that is a link has another name in the folder a program runs in. */
+export const homes = (): Set<string> => {
+  const home = homeDir();
+  try {
+    return new Set([...upward(home), ...upward(realpathSync.native(home))]);
+  } catch {
+    return new Set(upward(home));
+  }
+};
 
 /** The keys at the top of a YAML file with the text of each; no answer when it is not written the usual way, line by line. */
 export function yamlTop(text: string): Map<string, string> | undefined {
@@ -365,7 +374,7 @@ const npmVersion = () => {
 export function fromProject(cmd: string[], cwd: string, env: NodeJS.ProcessEnv): string[] {
   const packages = runnerPackages(cmd).filter((p) => settingsOf(p.runner) === 'npm');
   if (!packages.length) return [];
-  const mine = new Set(upward(homeDir()));
+  const mine = homes();
   const [out, dirs] = [new Set<string>(), upward(cwd).filter((d) => !mine.has(d))];
   for (const { name, spec } of packages) {
     // A tag such as latest is looked up in the registry.
@@ -406,7 +415,7 @@ export function waitFor(cmd: string[], cwd: string | undefined, env: NodeJS.Proc
   if (/(^|\s)(--registry|--(default-|extra-)?index(-url)?|--find-links|-[if])\b/.test(line) || packages.some((p) => own(p.name, 'pip').length)) return undefined;
   const ofUser = [...waitsSaid(tool, line, true), ...waitsSaid(tool, Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n'))];
   if (/--no-(before|min-release-age|exclude-newer)(?![\w-])/.test(line) || ofUser.some((age) => !(age >= YOUNG && age < Infinity))) return undefined;
-  const mine = new Set(upward(homeDir()));
+  const mine = homes();
   const home = homeDir();
   if (tool === 'uv') {
     const named = env.UV_CONFIG_FILE || /--config-file[=\s]["']?([^\s"']+)/.exec(line)?.[1];

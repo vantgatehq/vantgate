@@ -86,9 +86,13 @@ for (const [name, check] of Object.entries(CHECKS))
     for (const [start, unit] of TEXTS)
       for (const end of ['x', '"', 'x.pub', ' \n', ' x \\\nls']) {
         const s = start + unit.repeat(Math.ceil(N / unit.length)) + end;
-        const at = performance.now();
-        check(s);
-        const ms = Math.round(performance.now() - at);
+        // A slow pattern is slow each time; a computer that stood still for some seconds, as those of CI do, is not.
+        let ms = Infinity;
+        for (let i = 0; i < 3 && ms >= 5000; i++) {
+          const at = performance.now();
+          check(s);
+          ms = Math.round(performance.now() - at);
+        }
         assert.ok(ms < 5000, `${JSON.stringify([start, unit, end])}: ${ms} ms`);
       }
   });

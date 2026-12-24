@@ -69,6 +69,7 @@ After the update, quit all your AI apps and start them again: a server that is s
 - On Windows, `vantgate doctor` ended a server that npx was still downloading after 20 seconds, and npx then kept half of it and started that half ever after, so the server never worked again. A download now gets up to 3 minutes, and `doctor` says that it is waiting.
 - When a server does not start because an earlier download of npx was cut off (by any program, or by turning the computer off), `vantgate doctor` and the proxy name the folder to delete.
 - `vantgate verify-log` says so when the line it stops at was written at the same moment as the one before it, which versions 0.1.13 to 0.1.16 could do by themselves, and the guide says what to do then. It is still `BROKEN`: a line put in by hand looks the same.
+- When your home folder is a link (often so on company computers), your own `.npmrc` counted as a file of a stranger's project for a server started in that folder: Vantgate warned about it, and held back a new version of the server though you had written its number.
 - Fewer needless questions: `grep` for a pattern such as `"\\.env.*"` or `*key*` was taken for opening a key file, and `cat\` followed by a line end for a hidden command.
 
 ## 0.1.17 (beta, 2026-12-24)
