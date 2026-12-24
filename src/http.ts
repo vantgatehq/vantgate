@@ -11,6 +11,7 @@ import { parseExact } from './json.ts';
 import { Bytes } from './lines.ts';
 import { proxyFor, request } from './netproxy.ts';
 import type { Tokens } from './oauth.ts';
+import { isObj } from './paths.ts';
 import { argumentText, headerParams } from './xheaders.ts';
 
 export interface HttpUpstream {
@@ -126,7 +127,6 @@ const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
 const NAMED = new Set(['tools/call', 'resources/read', 'prompts/get']);
 const HEADER_MISMATCH = -32020;
 type Json = Record<string, unknown>;
-const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const tryJson = (text: string): unknown => {
   try {
@@ -246,6 +246,15 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
     if (id !== undefined) onMessage(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message } }));
   };
 
+  /** The answer to a request; refused for its token, before anything ran, it is sent once more with a renewed one. */
+  const renewed = async (request: (token?: string) => Promise<Response>, token?: string) => {
+    const res = await request(token);
+    const newer = res.status === 401 && token ? await tokens!.renew(token) : undefined;
+    if (!newer || newer === token) return res;
+    void res.body?.cancel().catch(() => {});
+    return request(newer);
+  };
+
   /** The GET stream of the 2025-11-25 binding: from the start, or from an event id. Undefined when the server has none. */
   async function getStream(place: Place, signal: AbortSignal): Promise<ReadableStream<Uint8Array> | undefined> {
     if (await addressProblem(url, allowPrivateNetwork, lookup)) return undefined;
@@ -263,14 +272,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
         signal,
       });
     const token = await tokens?.get();
-    let res = await get(token);
-    if (res.status === 401 && token) {
-      const newer = await tokens!.renew(token);
-      if (newer && newer !== token) {
-        void res.body?.cancel().catch(() => {});
-        res = await get(newer);
-      }
-    }
+    const res = await renewed(get, token);
     if (res.ok && res.body && (res.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) return res.body;
     void res.body?.cancel().catch(() => {});
     return undefined;
@@ -380,15 +382,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
       } catch (e) {
         return errorFor(id, (e as Error).message); // our own text: the stored login cannot be opened
       }
-      let res = await send(token);
-      if (res.status === 401 && token) {
-        // Refused before anything ran, so the same message may be sent again with a renewed token.
-        const newer = await tokens!.renew(token);
-        if (newer && newer !== token) {
-          void res.body?.cancel().catch(() => {});
-          res = await send(newer);
-        }
-      }
+      const res = await renewed(send, token);
       if (res.status === 401 || (res.status === 403 && /insufficient_scope/i.test(res.headers.get('www-authenticate') ?? ''))) {
         void res.body?.cancel().catch(() => {});
         if (res.status === 403) tokens?.want(res.headers.get('www-authenticate') ?? '');

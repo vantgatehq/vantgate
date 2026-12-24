@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { clear, isMine, release, take } from './lock.ts';
 
@@ -50,9 +50,32 @@ function older(file: string): { file: string; n: number }[] {
     .sort((a, b) => a.n - b.n);
 }
 
+/** The servers (as `start` names them) that ran through vantgate since it was last taken out of the configs. */
+export function startedServers(auditText: string): Set<string> {
+  const out = new Set<string>();
+  for (const line of auditText.split('\n')) {
+    if (!/"event":"(start|policy-change)"/.test(line)) continue;
+    try {
+      const e = JSON.parse(line);
+      if (e.event === 'start' && typeof e.server === 'string') out.add(e.server);
+      else if (e.via === 'setup' && e.undo) out.clear();
+    } catch {
+      // a broken line: doctor says so
+    }
+  }
+  return out;
+}
+
 /** The whole log as text, or only the files written to since `since`. Empty when there is none. */
 export function readAudit(file: string, since = 0): string {
-  return [...older(file).map((o) => o.file), file].filter((f) => existsSync(f) && statSync(f).mtimeMs >= since).map((f) => readFileSync(f, 'utf8')).join('');
+  const files = [...older(file).map((o) => o.file), file].filter((f) => existsSync(f) && statSync(f).mtimeMs >= since);
+  try {
+    return files.map((f) => readFileSync(f, 'utf8')).join('');
+  } catch (e) {
+    // shortcut: a text of more than 512 MB, some two million calls, cannot be made; read file by file when somebody has that many.
+    if (e instanceof RangeError) throw new Error(`the audit log (${files.length} files) is too large to read at once; move the oldest ${basename(file).replace(/\.jsonl$/, '')}.*.jsonl files to another folder and run this again`);
+    throw e;
+  }
 }
 
 /** The entries on settings (start, pins, policy-change), the newest first. Any other line a proxy wrote comes as { program: true }, unread. */
@@ -202,6 +225,8 @@ export interface AuditCheck {
   /** 1-based line number where the chain breaks, or 0 when the head file disagrees. */
   brokenAt?: number;
   reason?: string;
+  /** The line with the break goes on from the same line as the one before it, as two proxies that write at once leave it. A line put in by hand looks the same. */
+  twin?: boolean;
   /** The file with the break, when it is one set aside before. */
   file?: string;
   /** Files that came before the oldest one here and are gone. */
@@ -231,6 +256,7 @@ function verifyOnce(file: string, expect?: string): AuditCheck {
   const before = older(file);
   let total = 0;
   let prev: string | undefined = GENESIS;
+  let from: unknown; // what the line before goes on from
   let start = GENESIS; // what the last file goes on from
   let next = 1;
   let ts = '';
@@ -260,12 +286,13 @@ function verifyOnce(file: string, expect?: string): AuditCheck {
       } catch {
         return broken('not JSON');
       }
-      if (prev !== undefined && entry.prev !== prev) return broken('hash chain broken (a line was changed, removed or inserted)');
+      if (prev !== undefined && entry.prev !== prev) return { ...broken('hash chain broken (a line was changed, removed or inserted)'), ...(entry.prev === from && { twin: true }) };
       if (entry.event === 'log-changed') return broken(`before this line was written, the log was changed: ${String(entry.reason)}`);
       if (typeof entry.ts === 'string') {
         if (Date.parse(ts) - Date.parse(entry.ts) > 60_000) clockBack = { ts: entry.ts, before: ts, ...clockBack, times: (clockBack?.times ?? 0) + 1 };
         ts = entry.ts;
       }
+      from = entry.prev;
       prev = sha(line);
       if (prev === expect) found = true;
     }

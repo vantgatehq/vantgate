@@ -14,6 +14,8 @@ interface Word {
 }
 interface Command {
   words: Word[];
+  /** Where it begins, with what it reads and writes. */
+  start: number;
   /** Reads what the command before it writes. */
   piped: boolean;
   /** Commands with the same number are one pipeline. */
@@ -42,8 +44,9 @@ function read(s: string): Shell {
   let loose = false;
   let line = 0;
   let groups = 0;
+  let deeper = 0; // ( ) past the hundredth count as part of that one
   let group: number[] = [];
-  let now: Command = { words: [], piped: false, line, group };
+  let now: Command = { words: [], start: 0, piped: false, line, group };
   let word: Word | undefined;
   const endWord = (at: number) => {
     if (word) now.words.push({ ...word, end: at });
@@ -53,7 +56,7 @@ function read(s: string): Shell {
     endWord(at);
     if (now.words.length) commands.push(now);
     if (!piped) line++;
-    now = { words: [], piped, line, group };
+    now = { words: [], start: at + 1, piped, line, group };
   };
   for (let i = 0; i < s.length; ) {
     const c = s[i]!;
@@ -66,12 +69,13 @@ function read(s: string): Shell {
     else if (c === '\n' || c === ';' || c === '&' || c === '|') endCommand(i, false), (i += s[i + 1] === c ? 2 : 1);
     else if (c === '(') {
       if (word || now.words.length) loose = true; // f() { }, a=(…)
-      if (group.length === 100) return { commands, loose: true };
-      group = [...group, ++groups];
+      if (group.length < 100) group = [...group, ++groups];
+      else deeper++;
       endCommand(i++, now.piped);
     } else if (c === ')') {
       endCommand(i, false);
-      group = group.slice(0, -1);
+      if (deeper) deeper--;
+      else group = group.slice(0, -1);
       now = { ...now, group };
       i++;
     } else if (c === '<' || c === '>') (loose = true), endWord(i++);
@@ -163,6 +167,28 @@ function grepArgs(args: Word[]): { patterns: Word[]; leftOut: Word[]; files: Wor
   }
   if (!given && plain.length) out.patterns.push(plain.shift()!);
   return { ...out, files: [...out.files, ...plain] };
+}
+
+/**
+ * The command without the patterns with a * or ? that a grep looks for in files: no shell makes file names of "^_\*\*(User|Agent)". Left in when the grep
+ * picks from what it is given (cat $(ls -A | grep ".e*")) or from a file this command has written, and when it is a function or an alias.
+ */
+export function withoutPatterns(s: string): string {
+  if (!/grep\b/.test(s) || !/[*?[]/.test(s) || /\(\s*\)|\b(alias|function)\b/.test(s)) return s;
+  let rest = '';
+  let at = 0;
+  const end = (path: string) => path.replace(/.*\//s, '');
+  const written = new Map<string, number>(); // the files that the command writes, and where first
+  for (const m of s.matchAll(/(?:>|\btee\s(?:-a\s)?)\s{0,5}["']?(?!\/dev\/null)([^\s"';&|<>()]{1,300})/g)) if (!written.has(end(m[1]!))) written.set(end(m[1]!), m.index);
+  const first = [...written.values()][0] ?? Infinity;
+  for (const c of shellCommands(s).commands) {
+    const { name, args } = program(c);
+    const g = GREP.test(name) && !c.piped ? grepArgs(args) : undefined;
+    const start = c.words[0]!.start;
+    if (!g?.files.length || g.files.some((f) => (g.deep || f.glob || f.open ? first : (written.get(end(f.text)) ?? Infinity)) < start)) continue;
+    for (const w of g.patterns) if (w.start >= at && /^'[^']*[*?[][^']*'$|^"[^"$`]*[*?[][^"$`]*"$/.test(s.slice(w.start, w.end))) (rest += `${s.slice(at, w.start)}""`), (at = w.end);
+  }
+  return rest + s.slice(at);
 }
 
 // Programs that know --exclude or --ignore-pattern, and what may stand before one of these without taking it as its own value.
@@ -292,6 +318,59 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
  */
 export function pieces(s: string): string[] {
   return [...new Set([...s.split(/[\n;|&]+/), ...shellCommands(s).commands.map((c) => c.words.map((w) => (/\s/.test(w.text) ? w.text.split(/[\n;|&]/, 1)[0] : w.text)).join(' '))])];
+}
+/**
+ * The commands that a command gives to another shell, as that shell gets them: bash -c "find . -name '*.env' | xargs cat", eval "...". Also those inside them.
+ * No limit on how deep: each one inside another needs its quotes written twice. shortcut: what a remote shell gets (ssh host "...") is not among them.
+ */
+export function innerCommands(s: string): string[] {
+  if (!/\b(sh|eval)\b|[azk]sh\b/.test(s)) return [];
+  const own = shellCommands(s).commands.flatMap((c) => {
+    let words = c.words.map((w) => w.text);
+    const start = programAt(words, OR_EVAL);
+    if (words.slice(0, start).includes('eval')) return [words.slice(start).join(' ')];
+    words = words.slice(start);
+    const at = /^(\S*\/)?(ba|z|k|da)?sh$/.test(words[0]!) ? words.findIndex((w, i) => i > 0 && /^-\w*c$/.test(w)) : -1;
+    return at < 0 || !words[at + 1] ? [] : [words[at + 1]!];
+  });
+  return [...new Set(own.filter((x) => x.length < s.length))].flatMap((x) => [x, ...innerCommands(x)]);
+}
+
+const STARTS_ANOTHER = /^(\S*\/)?(sudo|doas|watch|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|builtin|busybox|timeout|if|elif|while|until|then|else|do|!|\{)$/;
+const OR_EVAL = new RegExp(`^eval$|${STARTS_ANOTHER.source}`);
+/** The options of these that take the next word. */
+const TAKES: Record<string, RegExp> = { sudo: /^-[ughpCDRrtTU]$/, doas: /^-[uC]$/, env: /^-[uC]$/, timeout: /^-[sk]$/, nice: /^-n$/, ionice: /^-[cnp]$/, stdbuf: /^-[ioe]$/, exec: /^-a$/, time: /^-[fo]$/, watch: /^-n$/ };
+/** Where in the words of a command its program stands: after A=b, sudo -u me, env -u X, timeout 5. */
+export function programAt(words: string[], another = STARTS_ANOTHER): number {
+  let i = 0;
+  for (let before = ''; i < words.length - 1; i++) {
+    const w = words[i]!;
+    if (another.test(w)) before = w.replace(/^.*\//, '');
+    else if (before === 'command' && /^-v$/i.test(w)) return words.length; // only looks whether there is such a program
+    else if (before && (TAKES[before] ?? /^-[ugdIo]$/).test(w)) i++;
+    else if (!/^\w+\+?=/.test(w) && !(before && /^[-\d]/.test(w)) && !(before === 'timeout' && /^\$\{?\w/.test(w) && !/^\d/.test(words[i - 1]!))) break;
+  }
+  return Math.min(i, words.length);
+}
+/** The command without what stands before the names of its programs, and without their folders: A=b sudo -u me /usr/bin/env | x is env | x. */
+export function unwrapped(s: string): string {
+  let out = '';
+  let from = 0;
+  for (const { words, start } of shellCommands(s).commands) {
+    // What is read or written may stand first: </dev/null cat x
+    let i = 0;
+    while (i < words.length - 1 && /[<>]&?\s*$/.test(s.slice(Math.max(0, words[i]!.start - 9), words[i]!.start))) i++;
+    i += programAt(words.slice(i).map((w) => w.text), OR_EVAL);
+    const first = words[i];
+    if (!first) continue;
+    let to = first.start + (/^["']?(?:[\w.+-]*\/)+(?=[\w{$\x60\\])/.exec(s.slice(first.start, first.end))?.[0].length ?? 0);
+    // Of what stands before it only the second sign of && and || is no part of it.
+    const at = start + (/[&|]/.test(s[start]!) && s[start] === s[start - 1] ? 1 : 0);
+    if (!/\S/.test(s.slice(at, to))) continue;
+    out += `${s.slice(from, at)} `;
+    from = to;
+  }
+  return out + s.slice(from);
 }
 /** Whether what a decoder writes goes to a shell: base64 -d <anything> | sh. */
 export function runsDecoded(s: string): boolean {

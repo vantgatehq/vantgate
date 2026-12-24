@@ -64,8 +64,8 @@ test('a card number is hidden whatever number stands next to it', () => {
 });
 
 test('a tool that reads and sends counts as one that sends', () => {
-  for (const n of ['get_and_send_email', 'get-and-send-email', 'read_then_upload', 'list_and_forward_messages', 'fetch_and_post']) assert.equal(ruleFor(n, false).rule.sink, true, n);
-  for (const n of ['get_messages', 'search_emails', 'list_posts', 'search_and_get_messages', 'get_command_and_control', 'read_text_file']) assert.equal(ruleFor(n, false).rule.sink, undefined, n);
+  for (const n of ['get_and_send_email', 'get-and-send-email', 'read_then_upload', 'list_and_forward_messages', 'fetch_and_post']) assert.equal(ruleFor(n).rule.sink, true, n);
+  for (const n of ['get_messages', 'search_emails', 'list_posts', 'search_and_get_messages', 'get_command_and_control', 'read_text_file']) assert.equal(ruleFor(n).rule.sink, undefined, n);
 });
 
 test('http: the media type of an answer is read in any case', async () => {

@@ -1,11 +1,13 @@
 // `vantgate audit` for instruction files: skills, agents, commands and rules that an AI client reads and follows.
 // They are instructions by nature, so only what an honest one has no reason to hold is reported.
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Finding } from './configs.ts';
 import { scan } from './detect.ts';
 import { hidesCommand, namesKeyFile } from './outgoing.ts';
+import { elsewhere, isInside, NOT_ORDINARY, ordinary } from './paths.ts';
+import { realPath } from './setup.ts';
 import { hasCredential } from './privacy.ts';
 
 /** Names under which skills of MCP servers are kept in the pins file: the skill itself, and a text of it that a rule stopped. */
@@ -132,20 +134,30 @@ const MAX_BYTES = 1_000_000;
 
 /** The instruction files under a project or home folder, the scripts that come with a skill included. */
 export function instructionFiles(root: string): string[] {
-  const out: string[] = SINGLE.map((f) => join(root, f)).filter((f) => existsSync(f));
-  // Links are not followed: a repository could point one at any folder.
+  const out: string[] = SINGLE.map((f) => join(root, f)).filter((f) => ordinary(f) !== undefined);
+  const top = realPath(root);
+  const seen = new Set<string>();
+  // A link to a folder is followed inside the project only: a repository could point one at any folder. It is named then.
   const walk = (dir: string, depth: number) => {
-    if (depth > 8) return;
+    if (elsewhere(dir)) return void out.push(dir);
+    const real = realPath(dir);
+    if (depth > 8 || seen.has(real)) return;
+    seen.add(real);
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (out.length >= MAX_FILES) return;
       const path = join(dir, e.name);
       if (e.isDirectory()) {
         if (e.name !== 'node_modules' && e.name !== '.git') walk(path, depth + 1);
-      } else if (e.isFile() && TEXT.has(extname(e.name).toLowerCase())) out.push(path);
+      } else if (e.isSymbolicLink() && ordinary(path) === false) {
+        const to = elsewhere(path) ? undefined : realPath(path);
+        if (to === undefined || !isInside(to, top, process.platform)) out.push(path);
+        // One that leads back up to where it stands is no skill.
+        else if (e.name !== 'node_modules' && !isInside(real, to, process.platform)) walk(path, depth + 1);
+      } else if ((e.isFile() || e.isSymbolicLink()) && TEXT.has(extname(e.name).toLowerCase())) out.push(path);
     }
   };
   // A folder that is itself a skill, or the repository of one.
-  for (const f of existsSync(join(root, 'SKILL.md')) ? ['.'] : FOLDERS) if (existsSync(join(root, f))) walk(join(root, f), 0);
+  for (const f of ordinary(join(root, 'SKILL.md')) !== undefined ? ['.'] : FOLDERS) if (ordinary(join(root, f)) !== undefined) walk(join(root, f), 0);
   return [...new Set(out)];
 }
 
@@ -200,6 +212,7 @@ export function auditInstructions(file: string, text: string): Finding[] {
 export function auditSkills(root: string): { files: string[]; findings: Finding[] } {
   const files = instructionFiles(root);
   const findings = files.flatMap((f): Finding[] => {
+    if (!ordinary(f)) return [{ file: f, level: 'warn', text: NOT_ORDINARY }];
     try {
       return statSync(f).size > MAX_BYTES ? [{ file: f, level: 'info', text: 'larger than 1 MB, not checked' }] : auditInstructions(f, readFileSync(f, 'utf8'));
     } catch {

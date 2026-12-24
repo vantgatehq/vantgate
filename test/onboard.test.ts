@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, parse } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { unwrapConfig, userFiles, wrapConfig } from '../src/configs.ts';
+import { launcherText } from '../src/launcher.ts';
 import { networkEnv, passEnv, replaceConfig } from '../src/onboard.ts';
 import { parsePolicy } from '../src/policy.ts';
 import { locationProblems, resolveSetup, stopTree } from '../src/setup.ts';
@@ -111,7 +112,7 @@ test('setup: a config it cannot or may not change stays as it is, is named, and 
   assert.match(r.out, /not changed: it is not UTF-8 text/);
   assert.match(r.out, /NOT changed: .*mcp\.json: it is read-only/);
   assert.equal(readFileSync(a.cursor, 'utf8'), good);
-  assert.match(readFileSync(a.windsurf, 'utf8'), /"vantgate"/);
+  assert.match(readFileSync(a.windsurf, 'utf8'), /vantgate"/);
 });
 
 test('setup: replacing a config keeps its mode and link, waits for Claude Code, and never writes over a newer file', { skip: win }, async () => {
@@ -366,4 +367,61 @@ test('someone who has set nothing up is told what to do next, whatever they type
 test('the installed command can still speak on a Node too old for the rest', () => {
   assert.equal(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).bin.vantgate, 'dist/start.js');
   assert.doesNotMatch(readFileSync(join(root, 'src/start.ts'), 'utf8'), /^(import|export) /m); // loaded before the first line runs
+});
+
+test('setup: an app that was opened without the PATH of the shell still finds vantgate, also after a change of Node.js version', { skip: win && 'npm is on the PATH of every app there' }, () => {
+  const home = mkdtempSync(join(tmpdir(), "vantgate it's "));
+  const manager = join(home, 'versions');
+  const install = (version: string) => {
+    const bin = join(manager, version, 'bin');
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(process.execPath, join(bin, 'node'));
+    writeFileSync(join(bin, 'vantgate'), `#!/bin/sh\necho "${version} $*"\n`, { mode: 0o755 });
+    return bin;
+  };
+  const first = install('v22.18.0');
+  const terminal = join(home, 'terminal'); // like fnm: gone when the terminal closes
+  symlinkSync(first, terminal);
+  const env = { ...process.env, HOME: home, VANTGATE_HOME: join(home, 'state'), PATH: `${terminal}:/usr/bin:/bin` };
+  const was = '{ "mcpServers": { "a": { "command": "npx", "args": ["-y", "x@1.0.0"] } } } // mine\n';
+  const config = join(home, '.claude.json');
+  writeFileSync(config, was);
+  const setup = (...more: string[]) => spawnSync(process.execPath, [CLI, 'setup', '--write', ...more], { encoding: 'utf8', cwd: home, env });
+  assert.equal(setup().status, 0);
+  unlinkSync(terminal);
+  const { command, args } = JSON.parse(readFileSync(config, 'utf8').replace('// mine', '')).mcpServers.a;
+  assert.equal(command, join(home, 'state', 'bin', 'vantgate'));
+  const start = (PATH = '/usr/bin:/bin') => spawnSync(command, args, { encoding: 'utf8', env: { PATH } });
+  assert.equal(start().stdout, 'v22.18.0 -- npx -y x@1.0.0\n');
+  // Another version, and the old one taken away.
+  const second = install('v24.1.0');
+  rmSync(join(manager, 'v22.18.0'), { recursive: true });
+  assert.equal(start().stdout, 'v24.1.0 -- npx -y x@1.0.0\n');
+  // What PATH has goes first, as when the name alone stood in the config.
+  const own = join(home, 'own');
+  mkdirSync(own);
+  writeFileSync(join(own, 'vantgate'), '#!/bin/sh\necho own\n', { mode: 0o755 });
+  assert.equal(start(`${own}:/usr/bin:/bin`).stdout, 'own\n');
+  assert.equal(start(`${dirname(command)}:${second}:/usr/bin:/bin`).status, 0, 'does not start itself for ever');
+  // Without vantgate the server is not started either.
+  rmSync(manager, { recursive: true });
+  const none = start();
+  assert.deepEqual([none.status, none.stdout], [127, '']);
+  assert.match(none.stderr, /not found, so this server was not started/);
+  // A launcher that was deleted is named by doctor, and setup puts it back.
+  rmSync(command);
+  env.PATH = `${install('v24.1.0')}:/usr/bin:/bin`;
+  const doctor = spawnSync(process.execPath, [CLI, 'doctor'], { encoding: 'utf8', cwd: home, env });
+  assert.match(doctor.stdout, /\[FAIL\] your client configs start .*vantgate, which is not there/);
+  assert.equal(doctor.status, 1);
+  assert.equal(setup().status, 0);
+  assert.equal(start().stdout, 'v24.1.0 -- npx -y x@1.0.0\n');
+  assert.equal(setup('--undo').status, 0);
+  assert.equal(readFileSync(config, 'utf8'), was);
+});
+
+test('setup: the name alone stays in the configs where every app finds it', () => {
+  const node = '/usr/bin/node';
+  assert.equal(launcherText({ PATH: 'C:\\npm' }, 'win32', node), undefined);
+  assert.equal(launcherText({ PATH: '/nowhere' }, 'linux', node), undefined);
 });

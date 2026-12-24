@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { parse } from 'yaml';
+import { elsewhere, isObj } from './paths.ts';
 import type { Sandbox } from './sandbox.ts';
 import { PERSONAL_KINDS, type PersonalKind } from './privacy.ts';
 
@@ -91,11 +92,10 @@ export const BASE_SERVER_REQUESTS = ['ping', 'roots/list'];
 const OPTIONAL_SERVER_REQUESTS = ['sampling/createMessage', 'elicitation/create'];
 
 type Rec = Record<string, unknown>;
-const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 // A typo such as `acton: deny` must stop startup, not silently allow the tool.
 function rec(v: unknown, where: string, keys: string[]): Rec {
-  if (!isRec(v)) throw new Error(`policy: ${where} must be a mapping`);
+  if (!isObj(v)) throw new Error(`policy: ${where} must be a mapping`);
   for (const k of Object.keys(v)) {
     if (!keys.includes(k)) throw new Error(`policy: unknown key "${k}" in ${where} (a typo, or a setting of a newer vantgate)`);
   }
@@ -274,7 +274,7 @@ export function resolvedPath(v: string): string {
 const isAbsolutePath = (p: string) => posix.isAbsolute(p) || /^[a-z]:[\\/]/i.test(p) || /^\\\\[^\\]/.test(p);
 const isWindowsPath = (p: string) => /^[a-z]:[\\/]/i.test(p) || p.startsWith('\\\\');
 /** "." and ".." resolved, one separator, no trailing separator; Windows paths lower-cased (case-insensitive there). */
-function normalizePath(p: string): string {
+export function normalizePath(p: string): string {
   if (isWindowsPath(p)) return win32.normalize(p).replace(/(?<!\\)\\+$/, '').toLowerCase();
   return posix.normalize(p).replace(/(?<!\/)\/+$/, '') || '/';
 }
@@ -303,6 +303,7 @@ export function pathUnder(value: string, folders: readonly string[], realpath?: 
     if (!lexicallyUnder(value, f)) return false;
     const realFolder = realpath?.(f, true);
     if (realFolder === undefined) return true; // not on this machine (a container or remote path): lexical check only
+    if (elsewhere(value, [f])) return false; // a link in the folder that leads to another computer; it is not followed there
     const real = realpath!(value, false);
     return real !== undefined && lexicallyUnder(real, normalizePath(realFolder));
   });
@@ -340,11 +341,11 @@ const ONE_WORD_ARG = /^(model|profile|provider|engine|agent|branch|ref|revision|
  * `outer`: the argument that holds this one ({ files: [{ path }] }), whose `options: true` counts. Inside it a "name" is often data (a flag or CSS property being described), so it is left alone.
  */
 function optionInjection(args: unknown, rule: ToolRule | undefined, outer?: string): string | undefined {
-  if (!isRec(args)) return undefined;
+  if (!isObj(args)) return undefined;
   for (const [key, given] of Object.entries(args)) {
     const top = outer ?? key;
     if (rule?.args.get(top)?.options) continue;
-    if (key === 'scripts' && isRec(given)) continue; // package.json: a name for each command, and a command has options
+    if (key === 'scripts' && isObj(given)) continue; // package.json: a name for each command, and a command has options
     for (const part of Array.isArray(given) ? given.flat(Infinity) : [given]) {
       const deeper = optionInjection(part, rule, top);
       if (deeper) return deeper;
@@ -368,7 +369,7 @@ export function decide(policy: Policy, tool: string, args: unknown, learning = f
   if (injected) return injected;
   if (!rule) return undefined;
   for (const [key, r] of rule.args) {
-    const given = isRec(args) ? args[key] : undefined;
+    const given = isObj(args) ? args[key] : undefined;
     // With options: true alone, an argument that holds others passes too, and those may start with "-".
     if (r.options && !r.pattern && !r.under && !r.hosts && typeof given === 'object' && given !== null) continue;
     // A list of strings (read_multiple_files' "paths") passes only if every item does; an empty list passes nothing.

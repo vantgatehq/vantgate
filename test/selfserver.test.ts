@@ -49,6 +49,8 @@ test('vantgate mcp: three read-only tools, nothing the caller writes becomes an 
   assert.match(of(4).result.content[0].text, /files/);
   assert.match(of(5).result.content[0].text, /Nothing recorded yet/);
   for (const id of [3, 4, 5]) assert.equal(of(id).result.isError, false);
+  for (const said of [of(1).result.instructions, ...[3, 4, 5].map((id) => of(id).result.content[0].text)]) assert.match(said, /protects nothing.*vantgate setup --write/);
+  assert.doesNotMatch(of(3).result.content[0].text, /runs behind vantgate/, 'its own entry is no protection');
   for (const id of [6, 7, 8, 9]) assert.equal(of(id).error.code, -32602, String(id));
   assert.equal(of(10).error.code, -32601);
   assert.deepEqual(of(11).result, {});

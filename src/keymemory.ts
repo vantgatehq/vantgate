@@ -167,11 +167,6 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
   // shortcut: kept by this proxy only, not shared with the others of the state folder; a piece in other capitals than the value (but hex) or cut to 4 and wrapped in letters is not known, add when seen.
   const cuts = new Map<number, number>(); // hash of a cut -> spelling number * 65536 + offset * 8 + length - 4
   const spellingsLeft: { gone: Uint8Array; count: number }[] = [];
-  const cutHash = (s: string) => {
-    let h = seed;
-    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
-    return h >>> 0;
-  };
   const learnCuts = (value: string) => {
     const letters = value.replace(/[^A-Za-z0-9]+/g, '');
     // Only of a value that reads as made by a machine: the words and dates of a name or a version come in ordinary calls all day.
@@ -182,7 +177,7 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
       for (let size = 4; size <= 7; size++)
         for (let at = 0; at + size <= n && cuts.size < 200_000; at++) {
           const cut = spelling.slice(at, at + size);
-          if (changes(cut) > 1) cuts.set(cutHash(cut), id * 65536 + at * 8 + size - 4);
+          if (changes(cut) > 1) cuts.set(quick(cut), id * 65536 + at * 8 + size - 4);
         }
     }
   };
@@ -235,7 +230,7 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
         if (s.length > 100_000) continue;
         for (const [word] of s.matchAll(/[A-Za-z0-9+_]{4}[A-Za-z0-9+_]*/g)) {
           // Hex is the same in capitals; a value's own letters are not.
-          const cut = word.length <= 7 ? (cuts.get(cutHash(word)) ?? (/^[0-9A-F]+$/.test(word) ? cuts.get(cutHash(word.toLowerCase())) : undefined)) : undefined;
+          const cut = word.length <= 7 ? (cuts.get(quick(word)) ?? (/^[0-9A-F]+$/.test(word) ? cuts.get(quick(word.toLowerCase())) : undefined)) : undefined;
           if (cut === undefined) continue;
           const left = spellingsLeft[cut >>> 16]!;
           for (let at = (cut & 0xffff) >>> 3, end = at + word.length; at < end; at++) if (!left.gone[at]) (left.gone[at] = 1), left.count++;

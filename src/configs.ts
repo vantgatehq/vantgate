@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { checkServerUrl } from './http.ts';
 import { applyEdits, type Edit, type JsonNode, parseText, prepend, setMembers } from './jsontext.ts';
 import { loaderSigns, localCode } from './localcode.ts';
-import { absoluteOr, elsewhere } from './paths.ts';
+import { absoluteOr, elsewhere, isObj, NOT_ORDINARY, ordinary } from './paths.ts';
 import { plain, plainPath } from './names.ts';
 import { hasCredential } from './privacy.ts';
 import { parseToml, type Spot, type Spots } from './toml.ts';
@@ -97,7 +97,6 @@ export function parseConfig(source: string): { data: unknown; nodes: Map<unknown
 }
 
 type Json = Record<string, unknown>;
-const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 export interface ServerEntry {
   name: string;
   spec: Json;
@@ -206,7 +205,8 @@ function wrappedIn(spec: Json): { inner: string[]; url?: string } | undefined {
  * The servers in the user's own client configs: those behind vantgate, each command once, and the names of those that are not.
  * shortcut: a --policy or --dir written in the config is not carried over, doctor checks them with its own.
  */
-export function clientServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { behind: { name: string; file: string; inner: string[]; url?: string; cwd?: string }[]; outside: { name: string; file: string }[] } {
+export function clientServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { behind: { name: string; file: string; inner: string[]; url?: string; cwd?: string }[]; outside: { name: string; file: string }[]; gone: string[] } {
+  const gone = new Set<string>();
   const found = new Map<string, { name: string; file: string; inner: string[]; url?: string; cwd?: string }>();
   const outside: { name: string; file: string }[] = [];
   for (const file of userFiles(home, platform, env)) {
@@ -219,12 +219,13 @@ export function clientServers(home: string, platform: NodeJS.Platform, env: Node
     for (const { name, spec, project } of serversIn(data)) {
       const w = behindVantgate(spec);
       const cwd = typeof spec.cwd === 'string' ? resolve(project ?? '.', spec.cwd) : project;
+      if (w && isAbsolute(String(spec.command)) && !existsSync(String(spec.command))) gone.add(String(spec.command));
       const key = w && (w.url ?? JSON.stringify(w.inner));
       if (w && (w.url || w.inner.length)) found.set(key!, found.get(key!) ?? { name, file, ...w, cwd });
       else if (!w) outside.push({ name, file });
     }
   }
-  return { behind: [...found.values()], outside };
+  return { behind: [...found.values()], outside, gone: [...gone] };
 }
 
 // npm installs these on Windows as .cmd files, which only start through a shell.
@@ -246,6 +247,8 @@ export interface RunnerPackage {
   version?: string;
   /** Whether the version names one release: 1.2.3 for npm; for PyPI also ==1.0. */
   exact: boolean;
+  /** npx, uvx, ...; 'uv run' for what it adds to a program of the project. */
+  runner: string;
 }
 
 /**
@@ -288,7 +291,7 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
     let i = 0;
     while (i < rest.length && rest[i]!.startsWith('-')) i += DOCKER_VALUE.has(rest[i]!) ? 2 : 1;
     const image = rest[i];
-    return image ? [{ ecosystem: 'image', spec: image, name: image, exact: /@sha256:[0-9a-f]{64}$/i.test(image) }] : [];
+    return image ? [{ ecosystem: 'image', runner, spec: image, name: image, exact: /@sha256:[0-9a-f]{64}$/i.test(image) }] : [];
   }
   // The packages: --package/--from values and what uvx adds with --with, else the first word that is not an option.
   const python = /^(uvx|uv|pipx)$/.test(runner);
@@ -317,7 +320,7 @@ export function runnerPackages(cmd: string[]): RunnerPackage[] {
   const real = (spec: string) => (create ? spec.replace(/^(@[^/@]+)(?:\/([^@]+))?|^[^@]+/, (w, scope?: string, name?: string) => (scope ? `${scope}/create${name ? `-${name}` : ''}` : `create-${w}`)) : spec);
   return [...(local ? [] : main.map(real)), ...added].map((spec) => {
     const [, name, version] = (python ? /^([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(?:(?:==|@)([^,;*]+))?$/ : /^(@?[^@]+)(?:@(.+))?$/).exec(spec.replace(/^.+@npm:/, '')) ?? [undefined, python ? spec.replace(/[[<>=~!; ][^]*$/, '') : spec, undefined];
-    return { ecosystem: python ? 'PyPI' : 'npm', spec, name: name!, ...(version ? { version: version.trim() } : {}), exact: version !== undefined && (python ? /^\d[\w.!+-]*$/ : EXACT).test(version.trim()) };
+    return { ecosystem: python ? 'PyPI' : 'npm', runner: local ? 'uv run' : runner, spec, name: name!, ...(version ? { version: version.trim() } : {}), exact: version !== undefined && (python ? /^\d[\w.!+-]*$/ : EXACT).test(version.trim()) };
   });
 }
 
@@ -432,9 +435,11 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
     const wrapped = behindVantgate(spec);
     const url = wrapped?.url ?? remoteUrl(spec);
     const runner = wrapped && projectFirst(words(spec));
+    // `vantgate mcp`, as the MCP registry installs it: people take it for the protection itself.
+    const state = wrapped && !wrapped.url && !wrapped.inner.length ? 'is vantgate on its own, with no server behind it: this entry protects nothing, "vantgate setup" shows how to put your servers behind vantgate' : 'runs behind vantgate';
     if (runner && project && cwd !== undefined && holdsVantgate(resolve(cwd, typeof spec.cwd === 'string' ? spec.cwd : '.'))) say('warn', `${runner} starts the vantgate that lies in this project, which may be another program of that name. ${TO_BE_SURE}`);
-    else if (runner) say('info', `runs behind vantgate. In a project that has a package of that name ${runner} would start that one instead. ${TO_BE_SURE}`);
-    else if (wrapped) say('info', 'runs behind vantgate');
+    else if (runner) say('info', `${state}. In a project that has a package of that name ${runner} would start that one instead. ${TO_BE_SURE}`);
+    else if (wrapped) say('info', state);
     else if (wrappedIn(spec)) say('warn', `has an address beside the vantgate command, and some clients go straight to the address; take ${['url', 'httpUrl', 'serverUrl'].find((k) => typeof spec[k] === 'string')} out`);
     else if (url) say('warn', `remote server ${plain(originOf(url), 100)} is not behind vantgate${checkServerUrl(url) ? '' : how}`);
     else if (words(spec).length) say('warn', `not behind vantgate${how}`);
@@ -468,8 +473,10 @@ export function audit(root: string, user?: { home: string; platform: NodeJS.Plat
   const files: string[] = [];
   const findings: Finding[] = [];
   const read = (file: string, project: boolean) => {
-    if (!existsSync(file)) return;
+    const there = ordinary(file);
+    if (there === undefined) return;
     files.push(file);
+    if (!there) return void findings.push({ file, level: 'warn', text: NOT_ORDINARY });
     findings.push(...auditConfig(file, readFileSync(file, 'utf8'), project, project ? root : user!.home));
   };
   for (const f of PROJECT_FILES) read(join(root, f), true);
@@ -478,7 +485,7 @@ export function audit(root: string, user?: { home: string; platform: NodeJS.Plat
 }
 
 // npm puts vantgate on PATH as a .cmd file on Windows, which only starts through a shell.
-const launcher = (args: string[], platform: NodeJS.Platform) => (platform === 'win32' ? { command: 'cmd', args: ['/c', 'vantgate', ...args] } : { command: 'vantgate', args });
+const launcher = (args: string[], platform: NodeJS.Platform, program = 'vantgate') => (platform === 'win32' ? { command: 'cmd', args: ['/c', 'vantgate', ...args] } : { command: program, args });
 
 /** Why a server that is started by a command would no longer start, or not be checked, with vantgate before that command. */
 function leaveAlone(spec: Json): string | undefined {
@@ -513,7 +520,7 @@ const readable = (text: string) => (parseConfig(text), text);
  * Puts every server in a config behind vantgate. Returns the new text, the servers changed and
  * those left alone. Nothing else in the text changes: comments, order and spacing stay.
  */
-export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined): Rewrite {
+export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined, program?: string): Rewrite {
   const { data, nodes } = parseConfig(text);
   const edits: Edit[] = [];
   const wrapped: string[] = [];
@@ -537,10 +544,10 @@ export function wrapConfig(text: string, platform: NodeJS.Platform, refuse: (inn
         skipped.push({ name, reason: 'sends its own headers; put the token in secrets.env, name it in server.bearer, then wrap it by hand' });
         continue;
       }
-      const { command, args } = launcher(['--url', url], platform);
+      const { command, args } = launcher(['--url', url], platform, program);
       edits.push(...setMembers(text, nodes.get(spec)!, { url: undefined, httpUrl: undefined, serverUrl: undefined, headers: undefined, ...('type' in spec && { type: '"stdio"' }), command: JSON.stringify(command), args: JSON.stringify(args) }));
     } else if (cmd.length) {
-      const { command, args } = launcher(['--', ...(platform === 'win32' && BATCH.test(cmd[0]!) ? ['cmd', '/c'] : []), cmd[0]!], platform);
+      const { command, args } = launcher(['--', ...(platform === 'win32' && BATCH.test(cmd[0]!) ? ['cmd', '/c'] : []), cmd[0]!], platform, program);
       const node = nodes.get(spec)!;
       const list = node.members!.findLast((m) => m.key === 'args')?.node;
       edits.push(...setMembers(text, node, { command: JSON.stringify(command), ...(!list?.items && { args: JSON.stringify(args) }) }));
@@ -581,7 +588,9 @@ export function unwrapConfig(text: string, file: string, platform: NodeJS.Platfo
     if (!v || (!v.url && !v.inner.length)) continue;
     const node = nodes.get(spec)!;
     if (edits.some((e) => e.start <= node.start && node.end <= e.end)) continue; // came back with the server around it
-    const at = before.findIndex((b) => b.name === name && isDeepStrictEqual(b.wrapped, spec));
+    // Setup writes either the name or the path of its launcher.
+    const named = typeof spec.command === 'string' && isAbsolute(spec.command) && base(spec.command) === 'vantgate' ? { ...spec, command: 'vantgate' } : spec;
+    const at = before.findIndex((b) => b.name === name && isDeepStrictEqual({ ...b.wrapped }, { ...named }));
     const [known] = at < 0 ? [] : before.splice(at, 1);
     if (known) before.push(known); // last, so that the same server in two projects gets each its own text back
     if (known) edits.push({ start: node.start, end: node.end, text: known.was });
@@ -660,7 +669,7 @@ const setSpec = (spec: Json, set: Json): Json => {
 };
 
 /** wrapConfig for Codex's config.toml. `options` are for vantgate itself. */
-export function wrapToml(source: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined, options: string[] = []): Rewrite {
+export function wrapToml(source: string, platform: NodeJS.Platform, refuse: (inner: string[]) => string | undefined = () => undefined, options: string[] = [], program?: string): Rewrite {
   return eachInToml(source, (text, name, spec, spots) => {
     if (behindVantgate(spec)) return undefined;
     const cmd = words(spec);
@@ -674,7 +683,7 @@ export function wrapToml(source: string, platform: NodeJS.Platform, refuse: (inn
     // The old value goes into args as it is written, so undo can put the same characters back.
     const was = text.slice(at.start, at.end);
     const shell = platform === 'win32' && cmd.length && BATCH.test(cmd[0]!);
-    const { command, args } = launcher([...options, cmd.length ? '--' : '--url'], platform);
+    const { command, args } = launcher([...options, cmd.length ? '--' : '--url'], platform, program);
     const list = args.map((w) => `${JSON.stringify(w)}, `).join('') + (shell ? SHELL : '') + was;
     const prefix = text.slice(at.key, at.last);
     const indent = /[ \t]*$/.exec(text.slice(0, at.key))![0];

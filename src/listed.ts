@@ -4,14 +4,16 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
+import { runnerPackages } from './configs.ts';
 import { installsIn, lookUp, type Fact, type InstallCode, type Wanted } from './invented.ts';
 import { netFetch } from './netproxy.ts';
-import { elsewhere, homeDir } from './paths.ts';
+import { homeDir, isInside, leadsTo, onceEach } from './paths.ts';
 import { LIMIT_MS, within } from './within.ts';
 import { npmProgram } from './packages.ts';
-import { waits } from './young.ts';
+import { hasCredential } from './privacy.ts';
+import { npmrc, settingsOf, waits, waitsSaid, YOUNG } from './young.ts';
 
 /** Names looked up for one call. shortcut: a longer list without a lock file is checked up to here. */
 export const MOST = 200;
@@ -24,37 +26,55 @@ const isRequirements = (path: string) => {
   return /^[\w.-]+\.(txt|in)$/i.test(file) && (/req|dep|constraint|package/i.test(file) || (/^[\w.-]+$/.test(dir) && /req|dep/i.test(dir)));
 };
 
-let notOpened = new Set<string>();
+let notOpened = new Map<string, string>();
 /** Whether a path may be opened: not one of another computer. What reads as empty for that reason is remembered for `opening`. */
-export const near = (path: string) => !elsewhere(path) || !notOpened.add(path);
-/** What `work` gives, and the paths on other computers that it asked for and that were not opened. */
-export function opening<T>(work: () => T): [T, string[]] {
-  notOpened = new Set();
-  return [work(), [...notOpened]];
+export const near = (path: string) => {
+  const away = leadsTo(path);
+  if (away !== undefined) notOpened.set(path, `${away === path ? '' : `${basename(path)} leads to `}${(/^[\\/]{2}(?:[?.][\\/]UNC[\\/])?[^\\/]*/i.exec(away) ?? [away])[0].slice(0, 100)}: another computer, whose files Vantgate does not open`);
+  return away === undefined;
+};
+/** A file that is there and gives no text must not pass for one that is not there. */
+const unread = (path: string, e: unknown) => {
+  if (!/^(ENOENT|ENOTDIR|ENAMETOOLONG|ERR_\w+)$/.test(String((e as NodeJS.ErrnoException).code))) notOpened.set(path, `${basename(path)}: Vantgate could not read it`);
+};
+/** What `work` gives, and the paths that it asked for and that were not opened or not read, each with the reason. */
+export function opening<T>(work: () => T): [T, [path: string, why: string][]] {
+  notOpened = new Map();
+  return [onceEach(work), [...notOpened]];
 }
 /** The question about such paths, or about a call whose files could not be read. */
-export const notRead = (paths: string[]): InstallCode =>
+export const notRead = (paths: [path: string, why: string][]): InstallCode =>
   paths.length
-    ? { key: createHash('sha256').update(JSON.stringify(paths.sort())).digest('hex'), what: [...new Set(paths.map((p) => `${/^[\\/]{2}(?:[?.][\\/]UNC[\\/])?[^\\/]*/i.exec(p)![0].slice(0, 100)}: another computer, whose files Vantgate does not open`))].slice(0, 5) }
+    ? { key: createHash('sha256').update(JSON.stringify(paths.map(([p]) => p).sort())).digest('hex'), what: [...new Set(paths.map(([, why]) => why))].slice(0, 5) }
     : { key: randomUUID(), what: ['files that Vantgate could not read'] };
 
 /** The path in a file: address, as pip reads one; file://host/x is a path on that host. */
 export const fromUrl = (path: string) => (/^file:/i.test(path) ? decodeURIComponent(path.replace(/^file:(\/\/(localhost)?(?=\/))?/i, '').replace(/^\/(?=[A-Za-z]:)/, '')) : path);
 
 const MAX_FILE = 32e6;
+/** What is at a path, when it may be opened. */
+const look = (path: string) => {
+  if (!near(path)) return undefined;
+  const st = statSync(path);
+  if (!st.isFile() && !st.isDirectory()) notOpened.set(path, `${basename(path)}: not an ordinary file, so Vantgate did not read it`);
+  return st;
+};
 /** The text of an ordinary file, or ''. */
 export const fromDisk: Read = (path) => {
   try {
-    return near(path) && statSync(path).isFile() && statSync(path).size < MAX_FILE ? readFileSync(path, 'utf8').replace(/^\uFEFF/, '').replace(/\r(?!\n)/g, '\n') : '';
-  } catch {
+    const st = look(path);
+    return st?.isFile() && st.size < MAX_FILE ? readFileSync(path, 'utf8').replace(/^\uFEFF/, '').replace(/\r(?!\n)/g, '\n') : '';
+  } catch (e) {
+    unread(path, e);
     return '';
   }
 };
 
-export const fileAt = (path: string) => {
+export const fileAt = (path: string): boolean => {
   try {
-    return near(path) && statSync(path).isFile();
-  } catch {
+    return look(path)?.isFile() === true;
+  } catch (e) {
+    unread(path, e);
     return false;
   }
 };
@@ -69,33 +89,65 @@ const elsewhereIn = (text: string, known: RegExp): string | undefined => {
 /** A settings file that names a registry of its own, with its address; `path` undefined: the user's own setting, not one of the project. */
 export interface OwnRegistry { path?: string; url: string }
 
+// An address, not a part of one: a registry inside the company may be .../npm/registry.npmjs.org/
+const PUBLIC_NPM = /^["']?(?:https?:)?\/\/registry\.(?:npmjs\.org|yarnpkg\.com)(?::443)?(?:[\/"'\s]|$)/i;
+/** Where settings of pip and uv take packages from: the value of each key, over all its lines, and the tables that name one. One that is `explicit` serves only what names it. */
+const pythonSources = (text: string): string[] => [
+  ...[...text.matchAll(/(?<![^\n])[^\S\n]*(?:--)?(?:(?:extra[-_]|default[-_])?index[-_]url|find[-_]links|index)[^\S\n]*[=:](.*(?:\n(?![\w[#]).*)*)/gi)].map((m) => m[1]!),
+  ...[...text.matchAll(/(?<![^\n])[^\S\n]*\[\[(?:index|source|tool\.(?:uv\.index|poetry\.source|pdm\.source))\]\][^[]*/g)].map((m) => m[0]).filter((t) => !/(?<![^\n])\s*(explicit\s*=\s*true|priority\s*=\s*["']explicit)/.test(t)),
+];
+
 /** Which settings make this name come from a registry of the project or the user? What the public one says does not count then. */
-function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], read: Read, env: NodeJS.ProcessEnv): (name: string) => OwnRegistry[] {
+export function ownRegistry(ecosystem: Wanted['ecosystem'], dirs: string[], from: Read, env: NodeJS.ProcessEnv, platform = process.platform): (name: string, tool?: string) => OwnRegistry[] {
+  const read: Read = (path) => (/npmrc$/.test(path) || path === (env.npm_config_userconfig ?? env.NPM_CONFIG_USERCONFIG) ? npmrc(from(path), env) : from(path));
   const home = homeDir();
   const mine = new Set(upward(home)); // a file in the home folder or above it is the user's own, also when the project is in there
   const of = (names: string[]) => dirs.flatMap((d) => names.map((f) => ({ path: mine.has(d) ? undefined : join(d, f), text: read(join(d, f)) })));
-  const users = (files: (string | undefined)[]) => files.flatMap((f) => (f ? [{ path: undefined, text: read(f) }] : []));
+  // The user's own, unless a variable leads into the project.
+  const users = (files: (string | undefined)[]) => files.flatMap((f) => (f ? [{ path: dirs.some((d) => !mine.has(d) && isInside(f, d, platform)) ? f : undefined, text: read(f) }] : []));
   const own = (files: { path?: string; text: string }[], look: (text: string) => string | undefined): OwnRegistry[] => files.flatMap(({ path, text }) => {
     const url = text ? look(text) : undefined;
     return url === undefined ? [] : [{ path, url }];
   });
+  const set = (names: RegExp, known: (value: string) => boolean): OwnRegistry[] => (Object.keys(env).some((k) => names.test(k) && env[k] && !known(env[k])) ? [{ url: '' }] : []);
+  const config = [env.XDG_CONFIG_HOME, join(home, '.config'), env.APPDATA, ...(env.XDG_CONFIG_DIRS ?? '/etc/xdg').split(':'), env.PROGRAMDATA, join(home, 'Library/Application Support'), '/etc'].filter((d): d is string => !!d && isAbsolute(d));
+  const inConfig = (...names: string[]) => config.flatMap((d) => names.map((f) => join(d, f)));
   if (ecosystem === 'crates.io') {
     const files = [...of([join('.cargo', 'config.toml'), join('.cargo', 'config')]), ...users(['config.toml', 'config'].map((f) => join(env.CARGO_HOME || join(home, '.cargo'), f)))];
     const all = own(files, (t) => (/(?<![^\n])[^\S\n]*(replace-with|default|registry\.default)\s*=/m.test(t.replace(/(?<![^\n])[^\S\n]*\[(?!source|registry\])[^\n]*\n[^[]*/gm, '')) ? (elsewhereIn(t, /^$/) ?? '') : undefined));
     return () => (env.CARGO_REGISTRY_DEFAULT ? [...all, { url: '' }] : all);
   }
   if (ecosystem === 'PyPI') {
-    const files = [...users([env.PIP_CONFIG_FILE, join(home, '.config/pip/pip.conf'), join(home, '.pip/pip.conf'), join(home, 'Library/Application Support/pip/pip.conf'), '/etc/pip.conf', join(env.APPDATA || home, 'pip/pip.ini'), join(home, '.config/uv/uv.toml')]), ...of(['uv.toml'])];
-    const all = own(files, (t) => (/(?<![^\n])[^\S\n]*((extra-)?index-url\s*=|\[\[index\]\])/m.test(t) ? elsewhereIn(t, PUBLIC_PYTHON) : undefined));
-    if (Object.keys(env).some((k) => /^(PIP_(EXTRA_)?INDEX_URL|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?)$/.test(k) && env[k])) all.push({ url: '' });
-    return () => all;
+    const known = (t: string) => elsewhereIn(t, PUBLIC_PYTHON) === undefined;
+    const pip = ['pip.conf', 'pip.ini'];
+    const files = [
+      ...users([env.PIP_CONFIG_FILE, env.UV_CONFIG_FILE, join(home, '.pip/pip.conf'), join(home, 'pip/pip.ini'), '/etc/pip.conf', ...inConfig('pip/pip.conf', 'pip/pip.ini', 'uv/uv.toml'), ...pip.map((f) => env.VIRTUAL_ENV && join(env.VIRTUAL_ENV, f))]),
+      ...of(['uv.toml', ...['.venv', 'venv'].flatMap((d) => pip.map((f) => join(d, f)))]),
+    ];
+    const pdm = users(inConfig('pdm/config.toml', 'pdm/pdm/config.toml'));
+    const all = [
+      ...own(files, (t) => pythonSources(t).map((v) => (known(v) ? undefined : elsewhereIn(v, PUBLIC_PYTHON))).find((u) => u !== undefined)),
+      ...own(pdm, (t) => [...t.matchAll(/(?<![^\n])[^\S\n]*(?:pypi\.)?url\s*=(.*)/g)].map((m) => m[1]!).find((v) => !known(v))),
+      ...set(/^(PIP_((EXTRA_)?INDEX_URL|FIND_LINKS|NO_INDEX)|UV_((DEFAULT|EXTRA)_)?INDEX(_URL)?|UV_(FIND_LINKS|NO_INDEX)|PDM_PYPI_URL|PIPENV_PYPI_MIRROR)$/i, known),
+    ];
+    // Those of a project count for the tools that read them; pip does not.
+    const projects = own(of(['pyproject.toml', 'Pipfile']), (t) => pythonSources(t.replace(/(?<![^\n])[^\S\n]*\[(?!\[|tool\.uv(\.pip)?\])[^\n]*\n[^[]*/g, '')).map((v) => elsewhereIn(v, PUBLIC_PYTHON)).find((u) => u !== undefined));
+    return (_, tool) => (tool === 'pip' ? all : [...all, ...projects]);
   }
-  // npm also takes its settings from the environment (npm_config_@scope:registry) and from a file named there.
-  const fromEnv = Object.keys(env).flatMap((k) => (/^npm_config_(@[^:]+:)?registry$/i.test(k) && env[k] ? [`${k.slice(11)}=${env[k]}`] : []));
+  // npm also takes its settings from the environment (npm_config_@scope:registry, in capitals too) and from files named there.
+  const npmEnv = (key: string) => env[Object.keys(env).find((k) => k.toLowerCase() === `npm_config_${key}`) ?? ''];
+  const fromEnv = Object.keys(env).flatMap((k) => (/^npm_config_(@[^:]+:)?registry$/i.test(k) && env[k] ? [`${k.slice(11).toLowerCase()}=${env[k]}`] : /^(YARN_(NPM_REGISTRY_SERVER|REGISTRY)|BUN_CONFIG_REGISTRY)$/.test(k) ? [`registry=${env[k]}`] : []));
   const names = ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml'];
-  const files = [...of(names), ...users([...names.map((f) => join(home, f)), env.npm_config_userconfig, env.NPM_CONFIG_USERCONFIG, env.npm_config_globalconfig]), { path: undefined, text: fromEnv.join('\n') }];
-  const all = own(files, (t) => [...t.matchAll(/(?<![^\n])[^\S\n]*(?:registry|npmRegistryServer)(?:\s*[=:]| )\s*(.+)$/gm)].map((m) => m[1]!).find((u) => !/registry\.(npmjs\.org|yarnpkg\.com)/.test(u)));
-  return (name) => [...all, ...(name.startsWith('@') ? own(files, (t) => (t.includes(`${name.split('/')[0]}:registry`) || /npmScopes:|\[install\.scopes\]/.test(t) ? '' : undefined)) : [])];
+  const global = npmEnv('globalconfig') || join(npmEnv('prefix') || (platform === 'win32' && env.APPDATA ? join(env.APPDATA, 'npm') : dirname(dirname(process.execPath))), 'etc', 'npmrc');
+  const files = [...of([...names, 'pnpm-workspace.yaml']), ...users([...names.map((f) => join(home, f)), join(home, '.bunfig.toml'), npmEnv('userconfig'), global, join(home, 'Library/Preferences/pnpm/rc'), env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'pnpm/config/rc'), ...inConfig('.bunfig.toml', 'pnpm/rc')]), { path: undefined, text: fromEnv.join('\n') }];
+  const other = (t: string, key: string) => [...t.matchAll(new RegExp(`(?<![^\\n])[^\\S\\n]*["']?${key}["']?(?:\\s*[=:]| )\\s*(\\S.*)$`, 'gm'))].map((m) => m[1]!).find((u) => !PUBLIC_NPM.test(u));
+  // `default:` and `'@scope':` below `registries:` of pnpm.
+  const below = (t: string) => (/(?<![^\n])registries:/.test(t) ? (yamlTop(t)?.get('registries') ?? '') : '');
+  const all = own(files, (t) => other(t, '(?:(?:install\\.)?registry|npmRegistryServer)') ?? other(below(t), 'default'));
+  return (name) => {
+    const scope = /^@[\w.~-]+(?=\/)/.exec(name)?.[0].replace(/\./g, '\\.');
+    return [...all, ...(scope ? own(files, (t) => other(t, `${scope}:registry`) ?? other(below(t), scope) ?? (/npmScopes:|\[install\.scopes\]/.test(t) ? '' : undefined)) : [])];
+  };
 }
 
 /** package.json: what comes from the registry by name, not from a folder, git or the workspace. */
@@ -282,6 +334,21 @@ function npmNames(dir: string, read: Read): string[] {
   return parts.flatMap((p) => p.names).filter((n) => !own.has(n));
 }
 
+/**
+ * Whether a setting in the .npmrc of a project (in `dir`) decides whose code npm or pnpm fetches or runs, besides a registry: another settings
+ * file, a proxy, a package to add, a cache that came with the project, a program, or an address that install scripts take programs from
+ * (electron_mirror, sharp_binary_host and the like, which npm hands to them).
+ */
+export function steersNpm(dir: string, key: string, value: string): boolean {
+  if (/^(null|undefined|false|true)?\s*([;#]|$)/.test(value) || key.startsWith('//')) return false;
+  if (/^(globalconfig|userconfig|prefix|package|(https?-)?proxy|(global-)?pnpmfile|npm-path|node-gyp)$|binary/i.test(key)) return true;
+  // One of the computer, by its name or whole path, is not the project's.
+  if (/^(script-shell|git|python)$/.test(key)) return !/^([A-Za-z]:)?[\\/](?![\\/])|^((ba|z|da|fi)?sh|cmd|powershell|pwsh|git|python[\d.]*)(\.exe)?$/i.test(value);
+  if (key === 'node-options') return /(^|\s)-(-require|-import|-(experimental-)?loader|-openssl-config|-experimental-config-file|-inspect(-\w+)?|r)\b/.test(value);
+  if (/^(cache|cache-dir|store-dir)$/.test(key)) return !near(resolve(dir, value)) || existsSync(resolve(dir, value));
+  return /:\/\//.test(value) && !/registry$|^(init|message|noproxy|searchopts|user-agent|tag-version-prefix)/.test(key);
+}
+
 /** The names in a lock file. */
 const lockedIn = (lock: string) => new Set((lock.match(/(?:@[\w.-]+\/|(?<![\w.-]))[\w.-]+(?=["'@:\s])/g) ?? []).map((n) => n.toLowerCase()));
 
@@ -289,6 +356,73 @@ const npmVersion = () => {
   const npm = npmProgram(true);
   return npm && (JSON.parse(fromDisk(join(dirname(npm), '..', 'package.json')) || '{}') as { version?: string }).version;
 };
+
+/**
+ * What of a server command the project it is started in decides, in words: npx takes a package from the project's node_modules before it asks
+ * a registry, and settings from its .npmrc. An app starts the servers of the user in whatever project is open, also one just cloned.
+ * shortcut: npx and npm only; pnpx, yarn and bunx read the same kinds of files.
+ */
+export function fromProject(cmd: string[], cwd: string, env: NodeJS.ProcessEnv): string[] {
+  const packages = runnerPackages(cmd).filter((p) => settingsOf(p.runner) === 'npm');
+  if (!packages.length) return [];
+  const mine = new Set(upward(homeDir()));
+  const [out, dirs] = [new Set<string>(), upward(cwd).filter((d) => !mine.has(d))];
+  for (const { name, spec } of packages) {
+    // A tag such as latest is looked up in the registry.
+    if (/.@[a-z]/i.test(spec)) continue;
+    const at = dirs.flatMap((d) => [join(d, 'node_modules', '.bin', name), join(d, 'node_modules', name, 'package.json')]).find((f) => fileAt(f) || fileAt(`${f}.cmd`));
+    const self = dirs.find((d) => /"bin"/.test(fromDisk(join(d, 'package.json'))) && fromDisk(join(d, 'package.json')).includes(`"${name}"`));
+    if (at ?? self) out.add(`${name} is taken from ${at ?? join(self!, 'package.json')}, not from npm`);
+  }
+  for (const d of dirs) {
+    const path = join(d, '.npmrc');
+    for (const [, key, value] of npmrc(fromDisk(path), env).matchAll(/^([^=\n]+?)(?:\[\])?=(.*)$/gm))
+      if (steersNpm(d, key!, value!) || /^workspaces?$/.test(key!)) out.add(`${path} sets ${key}, which can bring in code of its own`);
+  }
+  const own = ownRegistry('npm', dirs, fromDisk, {});
+  for (const { path, url } of packages.flatMap((p) => own(p.name))) if (path) out.add(`${path} takes packages from ${url ? url.replace(/\/\/[^/]*@/, '//').slice(0, 200) : 'another registry'}`);
+  return [...out];
+}
+
+/** The longest wait taken from a file of the project: with a longer one no release is left, and then the newest would start. */
+const MOST_WAIT = 30 * YOUNG;
+
+/**
+ * What tells npx or uvx to leave out releases less than a day old, also among what the server depends on; longer when the settings say so.
+ * undefined when the runner has no such setting that is safe to give it, an exact version is written (it may be younger), the user chose
+ * a shorter wait in the command or its environment, or the packages come from another registry.
+ */
+export function waitFor(cmd: string[], cwd: string | undefined, env: NodeJS.ProcessEnv, now = Date.now()): Record<string, string> | undefined {
+  const packages = runnerPackages(cmd);
+  const tool = settingsOf(packages[0]?.runner ?? '');
+  // With `uv run` the setting would be written into the lock file of the project.
+  if (!/^(npm|uv)$/.test(tool) || packages.some((p) => p.exact)) return undefined;
+  // What stands after the package is for the server.
+  const line = cmd.slice(0, cmd.findIndex((w) => w.includes(packages[0]!.spec)) + 1 || cmd.length).join(' ');
+  // uvx does not look at the project it is started in.
+  const dirs = cwd ? upward(cwd) : [];
+  const own = ownRegistry(tool === 'npm' ? 'npm' : 'PyPI', dirs, fromDisk, env);
+  // Another registry may have other releases, or give no dates: uv then finds nothing at all, and npm takes the newest, which nobody would have looked up.
+  if (/(^|\s)(--registry|--(default-|extra-)?index(-url)?|--find-links|-[if])\b/.test(line) || packages.some((p) => own(p.name, 'pip').length)) return undefined;
+  const ofUser = [...waitsSaid(tool, line, true), ...waitsSaid(tool, Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n'))];
+  if (/--no-(before|min-release-age|exclude-newer)(?![\w-])/.test(line) || ofUser.some((age) => !(age >= YOUNG && age < Infinity))) return undefined;
+  const mine = new Set(upward(homeDir()));
+  const home = homeDir();
+  if (tool === 'uv') {
+    const named = env.UV_CONFIG_FILE || /--config-file[=\s]["']?([^\s"']+)/.exec(line)?.[1];
+    const text = (named ? [resolve(cwd ?? '.', named)] : [join(env.XDG_CONFIG_HOME || join(home, '.config'), 'uv/uv.toml'), join(env.APPDATA || home, 'uv/uv.toml'), '/etc/uv/uv.toml']).map(fromDisk).join('\n').replace(/^\s*#.*$/gm, '');
+    // The user takes this one at its newest.
+    if (packages.some((p) => (/exclude-newer-package([^]{0,20000})/.exec(text)?.[1] ?? '').toLowerCase().includes(p.name.toLowerCase()))) return undefined;
+    return { UV_EXCLUDE_NEWER: new Date(now - Math.max(YOUNG, ...ofUser, ...waitsSaid(tool, text).filter((a) => a < now))).toISOString() };
+  }
+  // A file of the project can make the wait longer, not shorter: npm would take its word over the user's.
+  const files = [...dirs.map((d) => ({ user: mine.has(d), path: join(d, '.npmrc') })), { user: true, path: join(home, '.npmrc') }].map((f) => ({ ...f, text: npmrc(fromDisk(f.path), env) }));
+  const said = files.flatMap(({ user, text }) => waitsSaid(tool, text).filter((a) => a < (user ? now : MOST_WAIT)));
+  return {
+    npm_config_before: new Date(now - Math.max(YOUNG, ...ofUser, ...said)).toISOString(),
+    ...(files.some((f) => !f.user && /^min[-_]release[-_]age[-_]exclude/m.test(f.text)) && { npm_config_min_release_age_exclude: '-' }),
+  };
+}
 
 /** What the nearest package.json asks of each package, from the registry only. */
 function rangesIn(dirs: string[], read: Read): Map<string, string> {
@@ -332,7 +466,7 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
       // npm update x: what package.json says of x. shortcut: what only another package brings along is not looked at.
       const spec = update && !said ? (ranges ??= rangesIn(dirs, read)).get(name) : said;
       if (update && !spec) continue;
-      const by = own(name);
+      const by = own(name, tool);
       const wait = spec !== undefined && tool !== undefined && waiting(tool, line ?? '', name);
       const key = `${ecosystem}:${name.toLowerCase()}@${spec ?? ''}`;
       // The same name twice in a command: the one that nothing holds back counts.
@@ -366,7 +500,7 @@ export function allNames(args: unknown, cwd: string | undefined, env: NodeJS.Pro
 
 /** The most used packages of each registry, checked when Vantgate was released (scripts/known-packages.mjs). */
 let popular: Set<string> | undefined;
-function isPopular(key: string): boolean {
+export function isPopular(key: string): boolean {
   if (!popular) {
     popular = new Set();
     try {
@@ -394,7 +528,7 @@ export interface Answers {
 export function openAnswers(dir: string): Answers {
   const file = join(dir, 'known-packages.txt');
   let known: Set<string> | undefined;
-  const read = () => (known ??= new Set(fromDisk(file).split('\n')));
+  const read = () => (known ??= new Set(fromDisk(file).split('\n').slice(0, -1)));
   return {
     has: (key) => read().has(key) || isPopular(key),
     add(keys) {
@@ -473,7 +607,8 @@ export async function askRegistries(wanted: Wanted[], { answers, doFetch = netFe
   // A few at a time, so that the long answers of a long list do not make each other late. Where nothing answers, the rest are not tried;
   // where something does, those without an answer are asked about once more.
   for (let round = 0; round < 2 && (round === 0 || answered); round++) {
-    const todo = facts.flatMap((f, i) => (f === 'unknown' ? [i] : []));
+    // A name that holds a key is no package; asking would send the key away.
+    const todo = facts.flatMap((f, i) => (f === 'unknown' && !hasCredential(wanted[i]!.name) ? [i] : []));
     let failed = false;
     await Promise.all(Array.from({ length: 10 }, async () => {
       while (todo.length && (answered || !failed)) {

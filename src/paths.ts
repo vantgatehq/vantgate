@@ -1,3 +1,4 @@
+import { lstatSync, readlinkSync, statSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { isAbsolute, posix, win32 } from 'node:path';
 
@@ -91,15 +92,76 @@ const UNC = /^[\\/]{2}(?![?.][\\/][a-z]:)/i;
  * Whether a path lies on another computer: \\host\share, //host/share, \\?\UNC\host\share. Windows connects there as soon as a program looks
  * for the file, sends the user's login and waits, so Vantgate does not look: a command or a file somebody else wrote may name it.
  * A share that we are started from, or that holds the home folder or the user's settings, is in use already. On other systems // is an ordinary path.
- * shortcut: a link in the project that leads to another computer is not seen; git makes links on Windows only with core.symlinks.
+ * A symbolic link may lead there too, so on Windows each part of the path is looked at before the next one, without following it.
  */
-export function elsewhere(path: string, near?: string[], platform = process.platform): boolean {
-  if (platform !== 'win32') return false;
-  const full = win32.resolve(path);
-  if (!UNC.test(full) && !UNC.test(path)) return false;
+export const elsewhere = (path: string, near?: string[], platform = process.platform): boolean => leadsTo(path, near, platform) !== undefined;
+
+/** The path on another computer that a path stands for, also through links; undefined when it stays on this one. */
+export function leadsTo(path: string, near: string[] = [], platform = process.platform, link = linkOf): string | undefined {
+  if (platform !== 'win32') return undefined;
   const share = (p: string) => win32.parse(p.replace(/^\\\\\?\\UNC\\/i, '\\\\')).root.toLowerCase();
-  return !(near ?? [process.cwd(), homeDir(), process.env.APPDATA ?? '.']).some((n) => UNC.test(win32.resolve(n)) && share(win32.resolve(n)) === share(full));
+  const inUse = (p: string) => [...near, process.cwd(), homeDir(), process.env.APPDATA ?? '.'].some((n) => UNC.test(win32.resolve(n)) && share(win32.resolve(n)) === share(win32.resolve(p)));
+  const away = (p: string) => UNC.test(p) && !inUse(p);
+  // What looks like an address of another computer as it is written counts too: resolve may make a local path of it.
+  const full = win32.resolve(path);
+  if (away(path) || away(full)) return path;
+  const split = (p: string) => p.slice(win32.parse(p).root.length).split('\\').filter(Boolean).reverse();
+  let at = win32.parse(full).root;
+  let left = 40; // links, more than are found one behind the other in earnest
+  for (const rest = split(full); rest.length; ) {
+    const p = win32.join(at, rest.pop()!);
+    const to = link(p);
+    if (to === null) return undefined; // nothing there, nor below
+    // A mounted volume has no letter; that is this computer.
+    if (to === undefined || /^\\\\\?\\Volume\{/i.test(to) || left-- <= 0) {
+      at = p;
+      continue;
+    }
+    const next = win32.resolve(at, to);
+    if (away(next)) return win32.join(next, ...rest.reverse());
+    at = win32.parse(next).root;
+    rest.push(...split(next));
+  }
+  return undefined;
 }
+
+let looked: Map<string, string | undefined | null> | undefined;
+/** While `work` runs, each link is looked at once: one install asks for thousands of files in the same folders. Never longer, as links may change. */
+export function onceEach<T>(work: () => T): T {
+  looked = new Map();
+  try {
+    return work();
+  } finally {
+    looked = undefined;
+  }
+}
+
+/** Where the link at this path leads; undefined when it is no link, null when there is nothing. */
+function linkOf(path: string): string | undefined | null {
+  if (looked?.has(path)) return looked.get(path);
+  let to: string | undefined | null;
+  try {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    to = !st ? null : st.isSymbolicLink() ? readlinkSync(path) : undefined;
+  } catch {
+    // not ours to look at
+  }
+  looked?.set(path, to);
+  return to;
+}
+
+/** Whether there is an ordinary file of this computer at a path; undefined when there is nothing. Reading a pipe or a device may never end. */
+export function ordinary(path: string): boolean | undefined {
+  try {
+    return elsewhere(path) ? false : statSync(path, { throwIfNoEntry: false })?.isFile();
+  } catch {
+    return false;
+  }
+}
+/** What `audit` says of the rest. */
+export const NOT_ORDINARY = 'not an ordinary file on this computer, or a link that leads to one outside the project; it was not checked';
+
+export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export function* stringsIn(v: unknown): Generator<string> {
   if (typeof v === 'string') yield v;

@@ -6,11 +6,12 @@
 // config. Only a sandbox around the AI's shell stops that (see the guide, USAGE.md in the repository); this makes a quiet edit a visible one.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { newestFirst } from './audit.ts';
 import { visible } from './detect.ts';
+import { replaceFile } from './lock.ts';
 import { parsePolicy } from './policy.ts';
 
 export const short = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12);
@@ -25,6 +26,8 @@ export interface Settings {
   pinsId: string;
   pins: string;
   hadPins: boolean;
+  /** When they were read, as the log writes times. */
+  since?: string;
 }
 
 const copyOf = (s: Settings) => join(dirname(s.auditFile), `used-${short(s.policyFile)}.yaml`);
@@ -43,6 +46,7 @@ export function changedSettings(s: Settings): string | undefined {
   const [policyId, policy] = [short(s.policyFile), short(s.policy)];
   let known: string | undefined;
   let pins: string | undefined;
+  let settled = false; // whether older entries can still say anything about the pins
   let traces = false; // of a proxy that ran here before
   let started = false; // with settings nobody doubted
   let doubted = false;
@@ -55,9 +59,13 @@ export function changedSettings(s: Settings): string | undefined {
     }
     started ||= e.event === 'start';
     if (e.policyId === policyId) known ??= String(e.policy);
-    if (e.pinsId === s.pinsId && e.pins !== undefined) pins ??= String(e.pins);
+    if (e.pinsId === s.pinsId && e.pins !== undefined && !settled) {
+      // Another proxy of this server may approve tools while this one starts: what was read is then the last entry before that, or one since.
+      if (pins === undefined || e.pins === s.pins) pins = String(e.pins);
+      settled = pins === s.pins || s.since === undefined || String(e.ts) < s.since;
+    }
     if (e.event === 'start' && e.policyId === undefined) old.push(e);
-    if (known && pins) break;
+    if (known && settled) break;
   }
   const kept = read(copyOf(s));
   const differs = () => {
@@ -82,5 +90,5 @@ export function changedSettings(s: Settings): string | undefined {
 
 /** Keeps the text of the policy in use, to show what differs next time. */
 export function keepUsed(s: Settings): void {
-  if (read(copyOf(s)) !== s.policy) writeFileSync(copyOf(s), s.policy, { mode: 0o600 });
+  if (read(copyOf(s)) !== s.policy) replaceFile(copyOf(s), s.policy);
 }

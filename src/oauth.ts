@@ -10,11 +10,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { openInBrowser } from './approve.ts';
 import { readLimited } from './http.ts';
 import { forgetKey, isSealedText, type Keystore, keystoreWorks, seal, systemKeystore, unseal } from './keystore.ts';
-import { clear, release, take } from './lock.ts';
+import { age, clear, keepFresh, release, take } from './lock.ts';
+import { isObj } from './paths.ts';
 import { OTHER_USER, sameUser } from './peer.ts';
 
 type Json = Record<string, unknown>;
-const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
@@ -359,13 +359,18 @@ function saveLogin(file: string, l: Login, store: Keystore, plainOk = false): bo
  */
 async function locked<T>(file: string, work: () => T | Promise<T>, waitMs = 90_000): Promise<T> {
   const lock = `${file}.lock`;
-  for (const began = performance.now(); !take(lock); await sleep(200)) {
-    clear(lock, 60_000);
-    if (performance.now() - began > waitMs) throw new Error('another vantgate program is changing the stored login; try again');
+  // Rounds, not a clock: after the computer slept every lock looks old, and its holder, awake again too, needs a moment to say
+  // that it is still at work. Taking the lock from it would send a renewal token twice, for which login servers end the login.
+  for (let [round, old] = [0, 0]; !take(lock); await sleep(200)) {
+    old = age(lock) > 60_000 ? old + 1 : 0;
+    clear(lock, old > 25 ? 60_000 : Infinity);
+    if (++round > waitMs / 200) throw new Error('another vantgate program is changing the stored login; try again');
   }
+  const done = keepFresh(lock);
   try {
     return await work();
   } finally {
+    done();
     release(lock);
   }
 }

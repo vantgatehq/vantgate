@@ -8,13 +8,19 @@ import { parsePolicy } from './policy.ts';
 
 // shortcut: kinds are guessed from tool names; a tool named "sync" that uploads data is missed. Review the suggestion before saving it.
 const SINK = /(send|post|publish|upload|e?mail|message|notify|webhook|http|request|push|comment|tweet|share|create_issue|create_pull)/i;
-const SOURCE = /(fetch|browse|scrape|crawl|search|web|url|download|read|issue|inbox|page|get_)/i;
+// Tools that bring in what strangers wrote. Not marked `source` by itself: after a single use every tool that sends is refused until a restart,
+// which stopped 26 of 60 recorded GitHub tasks without an attack. The user is told instead (see Suggestion.outside).
+const OUTSIDE = /(^|[_-])(fetch|browse|scrape|crawl|web|url|download|inbox|e?mails?|issues?|comments?|messages?|page)([_-]|$)/i;
 // Tools that read what is the user's own.
-const PRIVATE = /(^|[_-])(read|get|list|search|fetch|query|open|find|export|load)\w*[_-](\w+[_-])?(inbox|e?mails?|messages?|contacts?|events?|calendars?|notes?|documents?|docs?|(text_|media_|multiple_)?files?|records?|rows?|memor(y|ies)|conversations?|chats?|graph|nodes)([_-]|$)/i;
+const PRIVATE = /(^|[_-])(read|get|list|search|fetch|query|open|find|export|load)\w*[_-](\w+[_-])?(user_info(rmation)?|profile|inbox|e?mails?|messages?|contacts?|events?|calendars?|notes?|documents?|docs?|(text_|media_|multiple_)?files?|records?|rows?|memor(y|ies)|conversations?|chats?|graph|nodes)([_-]|$)/i;
 // search_emails and get_messages read; they do not send. Of get_and_send_email each part is looked at.
 const READS = /^(get|list|search|read|find|fetch|query|check|view)[_-]/i;
+// A search that is a POST of its API (API-post-search, post_database_query).
+const POSTED_SEARCH = /^(\w+-)?post[_-](.*[_-])?(search|query)$/i;
 const DANGER = /(delete|remove|drop|destroy|exec|shell|command|kill|truncate|terminate|purge|wipe|format(?!ion))/i;
-const WRITE = /(write|edit|append|create|move|copy|rename|save|update|patch)/i;
+const WRITE = /(write|edit|append|prepend|create|move|copy|rename|save|update|patch|replace|insert|modify|(add|put|set)_(\w+_)?(file|lines?|content)|apply_?diff|unzip|extract_(archive|files?|zip))/i;
+// Refused because the definition of the tool waits for the user (gate.ts), not because the policy lacks it.
+const HELD = /^(this tool is unavailable because|the server was updated and this tool is not in)/;
 
 export interface ToolUse {
   name: string;
@@ -33,6 +39,8 @@ export interface Suggestion {
   /** Tools the server offered that were never called and are not in the policy (they stay denied). */
   neverUsed: string[];
   uses: ToolUse[];
+  /** Added tools that bring in what strangers wrote, for the user to mark `source`. */
+  outside: string[];
 }
 
 export function readUses(auditText: string, since: number): { uses: ToolUse[]; offered: Set<string> } {
@@ -50,6 +58,8 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
     if (e.event === 'tools' && Array.isArray(e.names)) for (const n of e.names) if (typeof n === 'string') offered.add(n);
     if (e.event === 'list' && typeof e.tool === 'string') offered.add(e.tool);
     if (e.via === 'hook') continue; // the client's own shell, not a tool of a server
+    // Only `vantgate pins` approves such a tool: a call that something talked the AI into would write it into the policy.
+    if (e.decision === 'block' && HELD.test(String(e.reason))) continue;
     // A call the user said yes to is mostly logged as that answer alone.
     const said = e.event === 'confirm' && e.decision === 'allow';
     if ((e.event === 'call' || e.event === 'result' || said) && typeof e.tool === 'string') {
@@ -63,13 +73,12 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
   return { uses: [...uses.values()].sort((a, b) => b.calls - a.calls), offered };
 }
 
-export function ruleFor(name: string, flagged: boolean): { rule: Record<string, boolean>; why: string[] } {
+export function ruleFor(name: string): { rule: Record<string, boolean>; why: string[] } {
   // getComments and listMessages read like get_comments and list_messages.
   name = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   const rule: Record<string, boolean> = {};
   const why: string[] = [];
-  if (name.split(/[_-](?:and|then|or)[_-]/i).some((part) => SINK.test(part) && !READS.test(part))) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
-  if (SOURCE.test(name) || flagged) (rule.source = true), why.push(flagged ? 'its results set off the injection rules (source)' : 'its name suggests it reads outside content (source)');
+  if (name.split(/[_-](?:and|then|or)[_-]/i).some((part) => SINK.test(part) && !READS.test(part) && !POSTED_SEARCH.test(part))) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
   if (PRIVATE.test(name.slice(0, 200))) (rule.private = true), why.push('its name suggests it reads your own data, so sending a piece of it out asks you first (private)');
   if (DANGER.test(name)) (rule.confirm = true), why.push('its name suggests it deletes or runs things, so it asks you first (confirm)');
   else if (WRITE.test(name)) (rule.backup = true), why.push('its name suggests it changes files, so they are backed up first (backup)');
@@ -85,7 +94,7 @@ export function suggest(auditText: string, policyText: string, since: number): S
   for (const u of uses) {
     // A name with control or direction characters is not written into the policy: nobody could review that line.
     if (policy.tools.has(u.name) || u.calls + u.blocked === 0 || printable(u.name) !== u.name) continue;
-    const { rule, why } = ruleFor(u.name, u.flagged > 0);
+    const { rule, why } = ruleFor(u.name);
     if (!isMap(doc.get('tools'))) doc.set('tools', doc.createNode({}));
     doc.setIn(['tools', u.name], doc.createNode(rule, { flow: true }));
     added.push({ name: u.name, rule, why });
@@ -100,6 +109,7 @@ export function suggest(auditText: string, policyText: string, since: number): S
     unused: [...policy.tools.keys()].filter((t) => offered.has(t) && !called.has(t) && policy.tools.get(t)!.action === 'allow'),
     neverUsed: [...offered].filter((t) => !called.has(t) && !policy.tools.has(t)).sort(),
     uses,
+    outside: uses.filter((u) => added.some((a) => a.name === u.name && !a.rule.sink) && (u.flagged > 0 || OUTSIDE.test(u.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2')))).map((u) => u.name),
   };
 }
 

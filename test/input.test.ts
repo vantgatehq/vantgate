@@ -103,7 +103,7 @@ test('input: a list of 3,000 tools is pinned with one write, and all of it', () 
   performance.now = () => at;
   const write = fs.writeFileSync;
   let writes = 0;
-  fs.writeFileSync = (...args) => (args[0] === file && writes++, write(...args));
+  fs.writeFileSync = (...args) => (String(args[0]).startsWith(file) && writes++, write(...args));
   syncBuiltinESMExports();
   try {
     gate.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools } }));

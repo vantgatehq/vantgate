@@ -2,9 +2,10 @@
 // that goes over several lines must stay as they are: the compiler tells which they are, because it writes every other
 // line back with its four spaces. In the end it has to give the same code back, to the byte.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const dist = join(root, 'dist');
@@ -32,3 +33,7 @@ try {
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
+
+// What `vantgate doctor` compares the installed files with (src/files.ts).
+const sum = (f) => createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16);
+writeFileSync(join(dist, 'files.json'), JSON.stringify(Object.fromEntries(files.map((f) => [basename(f), sum(f)]))));

@@ -144,6 +144,11 @@ function work(s: string, many: number): [string, boolean] {
     })
     .replace(PROGRAM_HOME, "'~'")
     .replace(/\benv\s+(?:-C\s*|--chdir[=\s]\s*)(\S+)\s/g, 'cd $1 && ');
+  // A loop that adds to a word each time (for x in a b; do p=$p$x; done) is written out; the others only need every value there is.
+  t = t.replace(/\bfor\s{1,9}(\w{1,60})\s{1,9}in\s{1,9}([^\n;|&()<>\x60$]{1,2000})[;\n]\s{0,99}do\s([^]{1,500}?)[;\n]\s{0,99}done\b/g, (all, name: string, list: string, body: string) => {
+    const words = list.trim().split(/\s+/);
+    return words.length <= 100 && /\b(\w{1,60})(?:\+=|=["']?\$\{?\1\b)/.test(body) ? words.map((w) => body.replace(/\$(\w{1,60})/g, '${$1}').replace(VARIABLE, (v, a?: string, how?: string, _by?: string, b?: string) => ((a ?? b) === name && !how ? w : v))).join('; ') : all;
+  });
   const values: Values = new Map();
   dropped = false;
   let room = ROOM + 4 * t.length;
@@ -161,7 +166,9 @@ function work(s: string, many: number): [string, boolean] {
     else if (m[9]) give(m[9], pathOf(m[10]!));
   }
   // A folder that a container is given under another name: -v ~/.codex:/x ... cat /x/auth.json
-  for (const m of [...t.matchAll(/\s(?:-v|--volume)[=\s]["']?([^\s:"']+):(\/[^\s:"']*[^\s:"'/])/g)].slice(0, 20)) if (/[~$.]/.test(m[1]!)) t = t.slice(0, m.index + m[0].length) + t.slice(m.index + m[0].length).replaceAll(m[2]!, m[1]!);
+  const volumes = [...t.matchAll(/\s(?:-v|--volume)[=\s]\s{0,99}["']?([^\s:"']+):(\/[^\s:"']*[^\s:"'/])/g)];
+  if (volumes.length > 20) dropped = true;
+  for (const m of volumes.slice(0, 20)) if (/[~$.]/.test(m[1]!)) t = t.slice(0, m.index + m[0].length) + t.slice(m.index + m[0].length).replaceAll(m[2]!, m[1]!);
   if (/[$%{]/.test(t))
     t = t.replace(/[^\s;|&()<>\x60]+/g, (word) => {
       if (!/[$%{]/.test(word)) return word;

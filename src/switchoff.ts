@@ -1,0 +1,106 @@
+// Whether a shell command removes, breaks or loosens Vantgate itself. An AI's own shell can do that like any other command, and afterwards nothing
+// is checked: the hook lines of the clients let commands run once Vantgate is gone, for a user who removed it.
+// shortcut: names that the command does not write out (rm vantga*, a script that does it, a compiled program) are not seen; a sandbox around the shell is the real limit.
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { shellCommands } from './named.ts';
+import { HOME, workedOut } from './worked.ts';
+
+// What a plugin's first look lets through must not be more than this (check.mjs).
+const NAMED = /vantgate|\.(?:claude|codex)\b|\bcodex\b.{0,200}hooks/i;
+// A variable or a {list} may put such a name together.
+const MAY_NAME = /[=${]/;
+const OWN = new RegExp(
+  [
+    String.raw`^(?:[~/$%]|[a-z]:).{0,400}(?:/(?:s?bin|shims|npm|nodejs)/vantgate(?:\.(?:cmd|ps1|exe))?|/node_modules/vantgate(?:/.*)?|(?:state|application support|roaming|state_home\}?|appdata[}%]?)/vantgate(?:/.*)?)$`,
+    String.raw`^(?:\$\{?|\$env:|%)vantgate_home\b`,
+    String.raw`^${HOME.replaceAll(String.raw`[\\/]`, '/')}/\.claude(?:/plugins(?:/(?:cache|marketplaces|repos|data|[\w-]{1,40}\.json))?(?:/vantgate.*)?)?$`,
+    String.raw`^${HOME.replaceAll(String.raw`[\\/]`, '/')}/\.codex(?:/hooks(?:\.json|/.*)?)?$`,
+  ].join('|'),
+  'i',
+);
+// The files that name the hook hold much else, so a change in place counts only when it names the hook; what takes or writes the whole file always does.
+const APP_FILE = new RegExp(String.raw`^${HOME.replaceAll(String.raw`[\\/]`, '/')}/(?:\.claude/settings\.json|\.codex/config\.toml)$`, 'i');
+const HOOK_WORDS = /vantgate|hooks/i;
+const CHANGES = /^(?:rm|rmdir|unlink|shred|mv|chmod|chattr|truncate|tee|dd|sed|perl|del|erase|rd|ren|rename|move|remove-item|ri|move-item|mi|rename-item|clear-content|set-content|sc|out-file|trash|trash-put|rimraf)$/i;
+const CHANGES_LAST = /^(?:cp|ln|install|rsync|copy|copy-item|new-item)$/i;
+// chmod that only gives rights, as in the usual repair of a hook that does not start.
+const GIVES = /^(?:[ugoa]*\+[rwxX]+(?:,[ugoa]*\+[rwxX]+)*|0?[67][0-7]{2})$/;
+const BEFORE = /^(?:sudo|doas|env|time|timeout|nice|nohup|command|exec|xargs|if|then|else|while|until|do|!|\{|npx|-\w{1,20}|[\d.]{1,9}[smhd]?|\w{1,60}=.*)$/;
+const SHELLS = /^(?:(?:ba|z|da|k)?sh|su|eval|cmd|powershell|pwsh|watch)(?:\.exe)?$/i;
+const PACKAGE_TOOLS = /^(?:npm|pnpm|yarn|bun|volta|corepack|mise|asdf)$/;
+const REMOVES = /^(?:uninstall|un|unlink|remove|rm|r)$/;
+const RUNS_PACKAGE = /^(?:npx|bunx|pnpx|npm|pnpm|yarn|bun|deno|node|exec|dlx|x|run|--|-.*)$/;
+const PROGRAM = /\b(?:node|deno|bun|python[\d.]*|perl|ruby|php)\b/;
+const IN_CODE = /(?:node_modules|state|bin|cache|marketplaces|Application Support)["'\s,/\\]{1,8}vantgate\b/;
+const CODE_CHANGES = /\b(?:unlink|rm|rmtree|rmdir|rename|remove|write|write_?text|writeFile|appendFile|truncate|chmod|move|copyfile|symlink)(?:Sync)?\s?\(|open\([^)\n]{0,200}["'][wa]b?["']|\brm -r/i;
+
+const base = (w: string) => w.split('/').at(-1)!;
+
+/** vantgate@0.1.5, or a tag or alias that may be anything. */
+function older(word: string): boolean {
+  const said = /^vantgate@(.*)$/.exec(word)?.[1];
+  if (said === undefined || said === 'latest') return false;
+  const numbers = (v: string) => /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/.exec(v)?.slice(1).map(Number);
+  const now = numbers(JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version) ?? [0, 0, 0];
+  const then = numbers(said);
+  const k = then?.findIndex((n, i) => n !== now[i]) ?? 0;
+  return !then || (k >= 0 && then[k]! < now[k]!);
+}
+
+/** Vantgate's own commands that loosen it: the user's to run. `hook` alone is what the client starts; from the AI it can only be a made-up call. */
+function loosens([verb, ...rest]: string[]): boolean {
+  const has = (re: RegExp) => rest.some((w) => re.test(w));
+  return verb === 'resume' || verb === 'hook' || (verb === 'setup' && has(/^--undo$/) && has(/^--write$/)) || (verb === 'pins' && has(/^--accept/)) || (verb === 'learn' && has(/^--(?:write|start)$/));
+}
+
+function off(text: string, depth: number): boolean {
+  // The places that a command looks up are written out: $(which vantgate), $(npm root -g)/vantgate.
+  let s = text.replace(/\$\([^()]{1,200}\)/g, (m) => m.replace(/["'\\]/g, '').replace(/\s{2,}/g, ' ')).replace(/(?:\$\(|`)\s{0,9}(?:which|command\s{1,9}-v|type\s{1,9}-[pP]|whereis\s{1,9}-b)\s{1,9}["']?vantgate["']?\s{0,9}[)`]/g, '/usr/bin/vantgate');
+  s = s.replace(/(?:\$\(|`)\s{0,9}(?:npm|pnpm)\s{1,9}(?:root\s{1,9}-g|-g\s{1,9}root|root\s{1,9}--global)\s{0,9}[)`]/g, '/usr/lib/node_modules').replace(/(?:\$\(|`)\s{0,9}npm\s{1,9}(?:prefix\s{1,9}-g|config\s{1,9}get\s{1,9}prefix)\s{0,9}[)`]/g, '/usr');
+  s = s.replace(/(?:\$\(|`)\s{0,9}(?:readlink\s{1,9}-f|realpath|dirname)\s{1,9}["']?(\/[\w./-]{1,200})["']?\s{0,9}[)`]/g, '$1');
+  if (PROGRAM.test(s) && IN_CODE.test(s) && CODE_CHANGES.test(s)) return true;
+  const hooks = HOOK_WORDS.test(s);
+  let dir = '';
+  const path = (w: string) => (/^(?:[~/$%]|[a-z]:)/i.test(w) || !dir ? w : `${dir}/${w}`).replace(/\/(?:\.?\/)+/g, '/').replace(/(?<=.)\/\*?$/, '');
+  for (const m of s.matchAll(/(>{1,2})\|?[ \t]{0,5}["']?([^\s"';&|<>]{1,400})/g)) if (OWN.test(path(m[2]!)) || (APP_FILE.test(path(m[2]!)) && (m[1] === '>' || hooks))) return true;
+  for (const c of shellCommands(s).commands) {
+    const all = c.words.map((w) => w.text);
+    let i = 0;
+    while (i < all.length - 1 && BEFORE.test(all[i]!)) i++;
+    const name = base(all[i]!).toLowerCase();
+    const args = all.slice(i + 1);
+    if (/^(?:cd|pushd|set-location)$/i.test(name) && args.length) dir = path(args.find((w) => !w.startsWith('-')) ?? '').slice(-1000);
+    if (depth < 3 && SHELLS.test(name) && args.some((w) => /\s/.test(w) && NAMED.test(w) && off(w, depth + 1))) return true;
+    const at = all.findIndex((w) => /^(?:.*\/)?vantgate(?:@[\w.^~-]{1,40})?$/.test(w));
+    if (at >= 0) {
+      const before = all.slice(i, at);
+      if (before.every((w) => RUNS_PACKAGE.test(base(w))) && loosens(all.slice(at + 1).filter((w, k) => k || w !== '--'))) return true;
+    }
+    const plugin = all.findIndex((w) => /^plugins?$/.test(w));
+    if (plugin >= 0 && all.slice(plugin + 1).some((w) => /^(?:uninstall|remove|rm|disable)$/.test(w)) && all.slice(plugin + 1).some((w) => /^(?:vantgate(?:@.*)?|--all|-a)$/.test(w))) return true;
+    if (name === 'codex' && /\bfeatures disable (?:\S+ ){0,5}\w*hooks\b|hooks\s?=\s?(?:false|\[|\{)/.test(args.join(' '))) return true;
+    if (PACKAGE_TOOLS.test(name) && (name === 'volta' || args.some((w) => /^(?:-[a-zA-Z]*g[a-zA-Z]*|--global|--location=global|global)$/.test(w)))) {
+      // What is put in its place: another version, a folder, a file. Without a version, or with this one or a newer one, it is the way to repair or update it.
+      const removes = args.some((w) => REMOVES.test(w));
+      if (args.some((w) => (removes && /^vantgate(?:@.*)?$/.test(w)) || older(w) || /^(?:[.~/]|file:|git|https?:).*vantgate/.test(w))) return true;
+    }
+    if (args.some((w) => GIVES.test(w)) && (name === 'chmod' || (name === 'find' && args.includes('chmod') && !args.includes('-delete')))) continue;
+    const files = args.filter((w) => !/^-/.test(w)).map((w) => path(w.replace(/^(?:of|if)=/, '')));
+    const touched = CHANGES_LAST.test(name) ? files.slice(-1) : CHANGES.test(name) && !(/^(?:sed|perl)$/.test(name) && !args.some((w) => /^(?:-\w*i|--in-place)/.test(w))) ? files : [];
+    if (touched.some((f) => OWN.test(f) || (APP_FILE.test(f) && (hooks || !/^(?:chmod|sed|perl)$/.test(name))))) return true;
+    if (name === 'find' && args.some((w) => /^-delete$|^(?:rm|unlink|shred|mv|chmod)$/.test(w)) && args.some((w) => /^\*?vantgate\*?$/.test(w) || OWN.test(path(w)))) return true;
+  }
+  return false;
+}
+
+export function switchesOff(command: string): boolean {
+  const joined = command.replace(/\\\r?\n/g, '');
+  if (!NAMED.test(joined.replace(/["'\\]/g, ''))) return MAY_NAME.test(joined) && NAMED.test(workedOut(joined)) && off(workedOut(joined), 0);
+  // Also what stands in $( ), or in a text that a shell gets; and with the line ends kept that only look taken back, after a comment for one.
+  const lines = command.replace(/\\\r?\n/g, '\n');
+  const inner = lines.replace(/\$\((?=\s{0,9}(?:which|command|type|whereis|npm (?:root|prefix|config)|pnpm root|readlink|realpath|dirname)\b)[^()]{0,200}\)/g, ' ').replace(/["'\\]/g, '');
+  const parts = inner.split(/[()`]+/).join('\n') + (/\|\s{0,9}(?:sudo )?\S{0,20}sh\b/.test(inner) ? `\n${inner.replace(/\becho(?: -\w+)?\s/g, '\n')}` : '');
+  return [...new Set([joined, workedOut(joined), lines, parts, joined.replaceAll('\\', '/')])].some((s) => off(s, 0));
+}

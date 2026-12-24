@@ -2,15 +2,15 @@
 // comments, and only ever writes a file that parsePolicy accepts. It listens on 127.0.0.1 only,
 // every request needs a per-run token, and every change is written to the audit log.
 
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 import { openAudit, readAudit } from './audit.ts';
 import { openInBrowser } from './approve.ts';
 import { nameList, summarize } from './activity.ts';
 import { actText } from './acttext.ts';
-import { OTHER_USER, sameUser } from './peer.ts';
+import { json, OTHER_USER, sameUser, tokenOk } from './peer.ts';
 import { noPolicy, parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
 import { type Setup, setStopped } from './setup.ts';
@@ -79,7 +79,7 @@ const GENERAL: Def[] = [
     group: 'general',
     key: 'onRiskyCall',
     label: 'Ask before a call that handles keys or hides what it runs',
-    help: 'You are asked before a tool gets a key or password, opens a file where keys are kept (.env, .ssh, .aws and the like), or runs a command written to hide what it does. Off only records it.',
+    help: 'You are asked before a tool gets a key, password or login, opens a file where keys are kept (.env, .ssh, .aws and the like), sends your files or environment variables out, changes a file that later runs by itself, or runs a command written to hide what it does. Off only records it.',
     get: (p) => p.onRiskyCall !== 'warn',
     set: (d, _p, on) => (on ? d.delete('onRiskyCall') : d.set('onRiskyCall', 'warn')),
   },
@@ -165,7 +165,7 @@ function toolDefs(p: Policy): Def[] {
         group: 'tools',
         key: 'confirm',
         label: `Ask me before ${name} runs`,
-        help: 'You see the arguments and approve each call. Clients that cannot ask get a refusal.',
+        help: 'You see the arguments and allow or deny each call. Where nobody can be asked, the call is blocked.',
         get: (q) => q.tools.get(name)!.confirm,
         set: (d, _q, on) => (on ? (ensure(d), d.setIn(at('confirm'), true)) : unset(d, 'confirm')),
       },
@@ -215,7 +215,7 @@ h1{display:flex;align-items:center;gap:.5rem}h1 svg{width:20px;height:20px}
 #file{margin:.25rem 0 0}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.7rem 1rem;border:1px solid var(--line);border-radius:8px;background:var(--soft);margin:1rem 0}
 .bar button{max-width:100%}.bar span{flex:1;min-width:12rem}.bar.stopped{border-color:var(--bad)}
-.rows{border:1px solid var(--line);border-radius:8px}.wide{overflow-x:auto}
+.rows{border:1px solid var(--line);border-radius:8px}.wide{overflow-x:auto;scroll-padding-left:11rem}
 .row{display:grid;grid-template-columns:auto 1fr auto;gap:.1rem 1rem;align-items:start;padding:.65rem 1rem;border-top:1px solid var(--line);cursor:pointer}
 .row:first-child{border-top:0}.row>div{min-width:0}.row b{font-weight:600;display:block}.row small,.legend{color:var(--dim);font-size:.9em}
 .row .mono{color:var(--dim)}.row>.mono{white-space:nowrap}
@@ -225,6 +225,8 @@ h1{display:flex;align-items:center;gap:.5rem}h1 svg{width:20px;height:20px}
 .sw:checked{background:var(--accent);border-color:var(--accent)}.sw:checked::after{left:15px;border-color:var(--bg)}
 table{width:100%;min-width:36rem;border-collapse:collapse}td.mono{white-space:nowrap}th,td{padding:.55rem .75rem;border-top:1px solid var(--line);text-align:center;vertical-align:top}
 tr:first-child th{border-top:0;background:var(--soft);font-weight:600}th:first-child,td:first-child{text-align:left}
+tr>th:first-child{position:sticky;left:0;z-index:1;min-width:8rem;white-space:normal;overflow-wrap:anywhere}
+tr+tr>th:first-child{background-color:var(--bg);box-shadow:inset 0 1px var(--line)}
 th.mono{font-weight:400;white-space:nowrap}th .mono{display:block;white-space:nowrap;font-weight:400;color:var(--dim)}td input{width:1.1rem;height:1.1rem;accent-color:var(--accent);cursor:pointer}
 .legend{margin:.6rem 0 0;padding:0;list-style:none}.legend b{color:var(--text)}
 .stats{display:flex;flex-wrap:wrap;gap:.25rem 1.5rem;margin:0 0 .6rem}.stats b{font:600 1.15em var(--mono)}
@@ -375,20 +377,16 @@ const loadActivity = () => call('GET', undefined, '/api/activity?lang=' + lang).
 call('GET').then((d) => { data = d; lang = d.lang || lang; $('lang').value = lang; render(); }, (e) => status('err', e.message)).then(loadActivity);
 </script></body></html>`;
 
-/** Starts the settings page and resolves with its address once it listens. */
-export async function startUi(setup: Setup, opts: { port?: number; open?: boolean } = {}): Promise<{ url: string; close: () => void }> {
+/** Starts the settings page and resolves with its address once it listens. `slow` is called once if no browser asked for the page within slowMs of opening it. */
+export async function startUi(setup: Setup, opts: { port?: number; open?: boolean; slow?: () => void; slowMs?: number } = {}): Promise<{ url: string; close: () => void }> {
   const token = randomBytes(24).toString('hex');
   const audit = openAudit(setup.auditFile);
   let host = '';
-  const json = (res: ServerResponse, code: number, body: unknown) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
+  let waiting: NodeJS.Timeout | undefined;
   const langFile = join(setup.dir, 'lang');
   // The language picked on this page; `vantgate ui` gets a new port, so the browser cannot remember it.
   const savedLang = () => (existsSync(langFile) ? matchLang(readFileSync(langFile, 'utf8').trim()) : undefined) ?? null;
   const state = () => ({ file: setup.policyFile, lang: savedLang(), stopped: existsSync(setup.stopFile), switches: switches(readFileSync(setup.policyFile, 'utf8')) });
-  const tokenOk = (req: IncomingMessage) => {
-    const got = Buffer.from(String(req.headers['x-vantgate-token'] ?? ''));
-    return got.length === token.length && timingSafeEqual(got, Buffer.from(token));
-  };
 
   const server = createServer(async (req, res) => {
     // A page on another site that points a name at 127.0.0.1 (DNS rebinding) sends its own Host.
@@ -397,6 +395,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
     const asked = new URL(`http://x/${(req.url ?? '').slice(1)}`);
     const path = asked.pathname;
     if (req.method === 'GET' && path === '/') {
+      clearTimeout(waiting);
       const nonce = randomBytes(16).toString('base64');
       return res
         .writeHead(200, {
@@ -407,7 +406,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
         .end(PAGE(nonce));
     }
     if (path !== '/api/switches' && path !== '/api/activity' && path !== '/api/stop' && path !== '/api/lang') return json(res, 404, { error: 'not found' });
-    if (!tokenOk(req)) return json(res, 403, { error: 'this page is out of date; open the address vantgate ui printed' });
+    if (!tokenOk(req, token)) return json(res, 403, { error: 'this page is out of date; open the address vantgate ui printed' });
     if (path === '/api/activity') {
       if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
       const lang = matchLang(asked.searchParams.get('lang') ?? undefined) ?? 'en';
@@ -452,6 +451,9 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
   host = `127.0.0.1:${port}`;
   // The token rides in the fragment, which the browser never sends to the server or in a Referer.
   const url = `http://${host}/#t=${token}`;
-  if (opts.open) openInBrowser(url, () => {}); // no browser to open: the address is printed anyway
-  return { url, close: () => server.close() };
+  if (opts.open) {
+    openInBrowser(url, () => {}); // no browser to open: the address is printed anyway
+    if (opts.slow) waiting = setTimeout(opts.slow, opts.slowMs ?? 5000);
+  }
+  return { url, close: () => (clearTimeout(waiting), server.close()) };
 }

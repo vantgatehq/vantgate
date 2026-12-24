@@ -7,13 +7,16 @@
 // release, which it lacks for many recent ones.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { type RunnerPackage, runnerPackages } from './configs.ts';
 import { readLimited } from './http.ts';
 import { netFetch } from './netproxy.ts';
+import { fromDisk, isPopular, keyOf, ownRegistry, upward } from './listed.ts';
 import { absoluteOr, homeDir } from './paths.ts';
+import { allows, newestOf, YOUNG } from './young.ts';
 
 export interface PackageVerdict {
   /** name@version, as looked up. */
@@ -24,8 +27,14 @@ export interface PackageVerdict {
   vulnerable?: string[];
   /** Hours since the release was published, when it is younger than NEW_HOURS. */
   newHours?: number;
+  /** The newest release, left out because it is less than a day old: `what` is the one before it. */
+  left?: { version: string; hours: number };
+  /** With `wait`: whether a release that is old enough is there. */
+  waits?: boolean;
   /** The malware list could not be asked. */
   unknown?: true;
+  /** It comes from a registry that the user's settings or the command name, so nothing was asked and its name stays on this computer. */
+  own?: true;
   /** How many packages it depends on were looked up; undefined when no list of them was found. */
   dependencies?: number;
 }
@@ -51,17 +60,43 @@ async function getJson(doFetch: typeof fetch, url: string, body: unknown, signal
   return obj(JSON.parse(text));
 }
 
-/** The release a runner would fetch (the newest one unless it is written down) and when it was published. */
-async function release(doFetch: typeof fetch, { ecosystem, name, version: wanted, exact }: RunnerPackage, signal: AbortSignal): Promise<{ version?: string; at?: number }> {
+interface Fetched {
+  version?: string;
+  at?: number;
+  left?: PackageVerdict['left'];
+  waits?: boolean;
+}
+/** The release a runner would fetch (the newest one unless it is written down) and when it was published. `wait`: when it leaves out what is younger than a day. */
+async function release(doFetch: typeof fetch, { ecosystem, name, spec, version: wanted, exact }: RunnerPackage, signal: AbortSignal, wait: number | undefined, now: number): Promise<Fetched> {
+  const cut = wait ?? now - YOUNG;
+  const settled = (out: Record<string, number>, newest: string | undefined, before: () => string | undefined): Fetched => {
+    const old = newest !== undefined && out[newest]! <= cut ? newest : wait !== undefined && !exact ? before() : undefined;
+    const version = old ?? newest;
+    if (version === undefined) return {};
+    return { version, at: out[version] ?? NaN, waits: old !== undefined, ...(old && newest && old !== newest && { left: { version: newest, hours: Math.max(0, Math.floor((now - (out[newest] ?? now)) / 36e5)) } }) };
+  };
   if (ecosystem === 'npm') {
     const d = await getJson(doFetch, `https://registry.npmjs.org/${name.replace('/', '%2f')}`, undefined, signal);
     const tags = obj(d['dist-tags']);
-    const version = exact ? wanted!.replace(/^v/, '') : (tags[wanted ?? 'latest'] ?? tags.latest);
-    return typeof version === 'string' ? { version, at: Date.parse(String(obj(d.time)[version])) } : {};
+    const { created: _, modified: __, ...time } = obj(d.time);
+    const there = d.versions ? obj(d.versions) : time; // `time` also names what was taken down
+    const out = Object.fromEntries(Object.entries(time).filter(([v]) => v in there).map(([v, t]) => [v, Date.parse(String(t))]));
+    // npm takes a deprecated release, or one that asks for another Node.js, only when there is no other or a tag stands for it.
+    const poor = (v: string) => Boolean(obj(there[v]).deprecated) || !allows(String(obj(obj(there[v]).engines).node ?? '*'), process.versions.node, 'npm', true);
+    const latest = String(tags.latest);
+    const range = wanted && !Object.hasOwn(tags, wanted) ? wanted : '';
+    const tag = exact ? wanted!.replace(/^v/, '') : wanted && !range ? String(tags[wanted]) : undefined;
+    const newest = tag ?? newestOf(range, out, { poor, latest }) ?? (typeof tags.latest === 'string' ? latest : undefined);
+    return settled(out, newest, () => newestOf(tag ? `<=${tag}` : range, out, { poor, latest, by: cut }));
   }
   const d = await getJson(doFetch, `https://pypi.org/pypi/${name}/${exact ? `${wanted}/` : ''}json`, undefined, signal);
-  const file = obj(Array.isArray(d.urls) ? d.urls[0] : undefined);
-  return { version: String(obj(d.info).version), at: Date.parse(String(file.upload_time_iso_8601)) };
+  const info = String(obj(d.info).version);
+  const dates = (files: unknown) => Math.max(...(Array.isArray(files) ? files : []).map((f) => Date.parse(String(obj(f).upload_time_iso_8601))));
+  // shortcut: a release that asks for another Python is not left out; uv then takes an older one.
+  const files = Object.entries(obj(d.releases)).filter(([, f]) => Array.isArray(f) && f.some((x) => !obj(x).yanked));
+  const out = { [info]: dates(d.urls), ...Object.fromEntries(files.map(([v, f]) => [v, dates(f)])) };
+  const range = /[=<>~!].*$/.exec(spec)?.[0] ?? '';
+  return settled(out, (exact ? undefined : newestOf(range, out, { registry: 'PyPI' })) ?? info, () => newestOf(range, out, { registry: 'PyPI', by: cut }));
 }
 
 /** npm's cache folder, whose _npx folder holds what npx installed. shortcut: one moved in .npmrc is not found. */
@@ -95,11 +130,11 @@ export function compiled(text: string): Pkg[] {
 }
 
 /** The tree uv would install. --no-build: working out a source package's needs would run its code. */
-async function plannedPython({ name, version }: Pkg, timeoutMs: number): Promise<Pkg[] | undefined> {
+async function plannedPython({ name, version }: Pkg, timeoutMs: number, wait: Record<string, string>): Promise<Pkg[] | undefined> {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-tree-'));
   try {
     const text = await new Promise<string>((done) => {
-      const child = spawn('uv', ['pip', 'compile', '--quiet', '--no-header', '--no-annotate', '--emit-index-annotation', '--no-build', '-'], { cwd: dir, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, timeout: timeoutMs, env: { ...process.env, UV_PYTHON_DOWNLOADS: 'never', NO_COLOR: '1' } });
+      const child = spawn('uv', ['pip', 'compile', '--quiet', '--no-header', '--no-annotate', '--emit-index-annotation', '--no-build', '-'], { cwd: dir, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, timeout: timeoutMs, env: { ...process.env, ...wait, UV_PYTHON_DOWNLOADS: 'never', NO_COLOR: '1' } });
       let out = '';
       child.stdout.on('data', (d) => (out += d));
       child.on('error', () => done(''));
@@ -121,14 +156,14 @@ async function plannedPython({ name, version }: Pkg, timeoutMs: number): Promise
 const NO_PROGRAMS = ['--permission', '--allow-fs-read=*', '--allow-fs-write=*', ...(process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net'] : [])];
 
 /** The tree npm or uv would install for a release. Only package descriptions are fetched; nothing is installed or run. */
-export async function planned(ecosystem: 'npm' | 'PyPI', { name, version }: Pkg, timeoutMs = 15_000): Promise<Pkg[] | undefined> {
-  if (ecosystem === 'PyPI') return plannedPython({ name, version }, timeoutMs);
+export async function planned(ecosystem: 'npm' | 'PyPI', { name, version }: Pkg, timeoutMs = 15_000, wait: Record<string, string> = {}): Promise<Pkg[] | undefined> {
+  if (ecosystem === 'PyPI') return plannedPython({ name, version }, timeoutMs, wait);
   const npm = npmProgram();
   if (!npm) return undefined;
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-tree-'));
   try {
     await new Promise<void>((done) => {
-      const child = spawn(process.execPath, [...NO_PROGRAMS, npm, 'install', '--prefix', dir, '--package-lock-only', '--ignore-scripts', '--allow-git=none', '--no-audit', '--no-fund', '--', `${name}@${version}`], { cwd: dir, stdio: 'ignore', windowsHide: true, timeout: timeoutMs });
+      const child = spawn(process.execPath, [...NO_PROGRAMS, npm, 'install', '--prefix', dir, '--package-lock-only', '--ignore-scripts', '--allow-git=none', '--no-audit', '--no-fund', '--', `${name}@${version}`], { cwd: dir, stdio: 'ignore', windowsHide: true, timeout: timeoutMs, env: { ...process.env, ...wait } });
       child.on('error', () => done());
       child.on('close', () => done());
     });
@@ -140,26 +175,30 @@ export async function planned(ecosystem: 'npm' | 'PyPI', { name, version }: Pkg,
   }
 }
 
+/** The folder where npx installs these packages: npm names it after them. (Only npm 11 and later also write them into its package.json.) */
+export const npxFolder = (cache: string, specs: string[]) => join(cache, '_npx', createHash('sha512').update([...specs].sort((a, b) => a.localeCompare(b, 'en')).join('\n')).digest('hex').slice(0, 16));
+const lockIn = (folder: string) => join(folder, 'node_modules', '.package-lock.json');
+
 /** What npx installed before for these packages. */
 function installed(cache: string, specs: string[]): Pkg[] {
-  const found = new Map<string, Pkg>();
-  let folders: string[] = [];
   try {
-    folders = readdirSync(join(cache, '_npx'));
+    return locked(lockIn(npxFolder(cache, specs)));
   } catch {
-    // npx was not used yet
+    return []; // not used yet, or half written
   }
-  for (const folder of folders) {
-    try {
-      const at = join(cache, '_npx', folder);
-      const kept = obj(obj(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')))._npx).packages;
-      if (!Array.isArray(kept) || !specs.every((s) => kept.includes(s))) continue;
-      for (const p of locked(join(at, 'node_modules', '.package-lock.json'))) found.set(`${p.name}@${p.version}`, p);
-    } catch {
-      // half written or of another npm version
-    }
-  }
-  return [...found.values()];
+}
+
+/**
+ * What to do about half a download of npx, for a server that stopped before it answered. npx looks only whether the server's
+ * own package is in its folder, so when the first download was cut off, it starts what is there from then on. A whole one has
+ * .package-lock.json, which npm writes last. npm 10 may also write it over a half that it took for whole: `missing` says that
+ * the server could not find a part of itself. Nothing is deleted here: the folder is the user's.
+ */
+export function cutOff(cmd: string[], env: NodeJS.ProcessEnv, missing = false, platform: NodeJS.Platform = process.platform): string | undefined {
+  const specs = runnerPackages(cmd).filter((p) => p.ecosystem === 'npm').map((p) => p.spec);
+  const folder = npxFolder(npmCache(env, platform), specs);
+  if (!specs.length || !existsSync(join(folder, 'node_modules')) || (!missing && existsSync(lockIn(folder)))) return;
+  return `its download was cut off, and npx does not repair that by itself. Close your AI apps, delete the folder ${folder} and start again`;
 }
 
 /** The dependencies of a release, as deps.dev resolved them. */
@@ -186,8 +225,29 @@ async function suspects(doFetch: typeof fetch, ecosystem: string, all: Pkg[], si
   return out;
 }
 
+/** Servers everybody knows to be public, which known-packages does not hold. */
+const KNOWN_SERVERS = /^(@modelcontextprotocol\/server-[a-z-]+|@playwright\/mcp|@upstash\/context7-mcp|@notionhq\/notion-mcp-server|mcp-remote|chrome-devtools-mcp|firecrawl-mcp|mcp-server-(fetch|git|time|sqlite))$/;
+
+/**
+ * Whether a package comes from a registry of the user: the settings of the user, or the command itself, name one. What only a file of the project
+ * says does not count, or a project could turn the lookup off. A name that everybody knows is public also behind a company's own mirror.
+ */
+export function fromOwnRegistry(cmd: string[], ecosystem: 'npm' | 'PyPI', name: string, cwd = process.cwd(), env = process.env): boolean {
+  const said: Record<string, string> = {};
+  const option = ecosystem === 'npm' ? /^--((?:@[^:]+:)?registry)(?:=(.*))?$/ : /^(?:--((?:default-|extra-)?index(?:-url)?|pypi-url)|-i)(?:=(.*))?$/;
+  // Also inside the text of a shell: sh -c "npx --registry https://... x".
+  const words = cmd.flatMap((w) => (/\s/.test(w) ? w.split(/[\s"';&|]+/) : [w]));
+  words.forEach((w, i) => {
+    const [all, key, value] = option.exec(w) ?? [];
+    if (all) said[ecosystem === 'npm' ? `npm_config_${key}` : `PIP_${key?.startsWith('extra') ? 'EXTRA_' : ''}INDEX_URL`] = value ?? words[i + 1] ?? '';
+    const [, variable, set] = /^(\w+)=(.+)$/.exec(w) ?? [];
+    if (variable) said[variable] = set!;
+  });
+  return !KNOWN_SERVERS.test(name) && !isPopular(keyOf({ ecosystem, name })) && ownRegistry(ecosystem, upward(cwd), fromDisk, { ...env, ...said })(name, 'pip').some((o) => o.path === undefined);
+}
+
 /** Looks up every package a server command would fetch, and what those depend on. Empty when the command is not a package runner. */
-export async function checkPackages(cmd: string[], { doFetch = netFetch, timeoutMs = 5000, now = Date.now(), cache = npmCache(), plan = planned }: { doFetch?: typeof fetch; timeoutMs?: number; now?: number; cache?: string; plan?: typeof planned } = {}): Promise<PackageVerdict[]> {
+export async function checkPackages(cmd: string[], { doFetch = netFetch, timeoutMs = 5000, now = Date.now(), cache = npmCache(), plan = planned, own = (p) => fromOwnRegistry(cmd, p.ecosystem, p.name), wait }: { wait?: Record<string, string>; doFetch?: typeof fetch; timeoutMs?: number; now?: number; cache?: string; plan?: typeof planned; own?: (p: { ecosystem: 'npm' | 'PyPI'; name: string }) => boolean } = {}): Promise<PackageVerdict[]> {
   const packages = runnerPackages(cmd);
   const before = packages.some((p) => p.ecosystem === 'npm') ? installed(cache, packages.map((p) => p.spec)) : [];
   const verdicts = await Promise.all(
@@ -195,6 +255,7 @@ export async function checkPackages(cmd: string[], { doFetch = netFetch, timeout
       .filter((p): p is RunnerPackage & { ecosystem: 'npm' | 'PyPI' } => p.ecosystem !== 'image' && NAME[p.ecosystem].test(p.name))
       .map(async (p) => {
         const { name } = p;
+        if (own(p)) return [{ what: p.version ? `${name}@${p.version}` : name, malware: [], own: true as const }];
         const signal = AbortSignal.timeout(timeoutMs);
         // An exact version is looked up at once; the registry is then only asked for its age.
         const ask = async (version: string, of = name, by = signal): Promise<string[]> => {
@@ -207,13 +268,15 @@ export async function checkPackages(cmd: string[], { doFetch = netFetch, timeout
           }
           return live.flatMap((v) => [v.id, ...(Array.isArray(v.aliases) ? v.aliases : [])].filter((id): id is string => typeof id === 'string' && /^MAL-[\d-]+$/.test(id)).slice(0, 1));
         };
-        const known = release(doFetch, p, signal).catch((): { version?: string; at?: number } => ({}));
+        const known = release(doFetch, p, signal, wait && (Date.parse(wait.npm_config_before ?? wait.UV_EXCLUDE_NEWER ?? '') || now - YOUNG), now).catch((): Fetched => ({}));
         const version = p.exact ? p.version!.replace(/^v/, '') : (await known).version;
-        const verdict: PackageVerdict = { what: version ? `${name}@${version}` : name, malware: [] };
+        const { left, waits } = wait ? await known : {};
+        const verdict: PackageVerdict = { what: version ? `${name}@${version}` : name, malware: [], ...(left && { left }), ...(wait && { waits: waits === true }) };
         if (version === undefined) return [{ ...verdict, unknown: true as const }];
         const bad: PackageVerdict[] = [];
         const fromList = () => listed(doFetch, p.ecosystem, { name, version }, AbortSignal.timeout(timeoutMs)).catch(() => undefined);
-        const graph = p.ecosystem === 'PyPI' || !before.length ? plan(p.ecosystem, { name, version }).then((t) => t ?? fromList()) : fromList();
+        // What npx installed says nothing about what a newer release brings along.
+        const graph = p.ecosystem === 'PyPI' || !before.some((d) => d.name === name && d.version === version) ? plan(p.ecosystem, { name, version }, 15_000, waits ? wait : {}).then((t) => t ?? fromList()) : fromList();
         try {
           verdict.malware = await ask(version);
           const all = new Map([...(p.ecosystem === 'npm' ? before : []), ...((await graph) ?? [])].map((d) => [`${d.name}@${d.version}`, d]));

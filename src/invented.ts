@@ -299,7 +299,7 @@ export interface InstallCode {
 }
 
 /** As one sentence in a question. */
-export const runs = ({ what }: InstallCode): string => `This install runs code or takes packages that the project itself names: ${what.slice(0, 5).join('; ')}${what.length > 5 ? `; and ${what.length - 5} more` : ''}. Allow it if you trust this project.`;
+export const runs = ({ what }: InstallCode): string => `This install runs code or packages of the project itself. Do you trust it?\n${what.slice(0, 5).join('; ')}${what.length > 5 ? `; and ${what.length - 5} more` : ''}.`;
 
 const DAY = 864e5;
 const DAYS_30 = 30 * DAY;

@@ -91,8 +91,8 @@ test('ui: the page needs its token and its own host, and every change is audited
 
 test('approval page: shows the exact arguments, needs the token and the right Host, and no answer means no', async () => {
   let pageUrl = '';
-  const a = createApprovals({ open: (u) => (pageUrl = u), timeoutMs: 1500 });
-  const pending = a.ask('write_file', { path: '/home/me/.bashrc', content: 'echo hi\u200b\u202e' }, 'The server does not say that this tool only reads.');
+  const a = createApprovals({ open: (u) => (pageUrl = u), timeoutMs: 1500, openingMs: 0 });
+  const pending = a.ask('write_file', { path: '/home/me/.bashrc', content: 'echo hi\u200b\u202e' }, 'It may change files or data: its server does not say that it only reads.');
   while (!pageUrl) await new Promise((r) => setTimeout(r, 10));
   const u = new URL(pageUrl);
   const p = new URLSearchParams(u.hash.slice(1));
@@ -115,8 +115,8 @@ test('approval page: shows the exact arguments, needs the token and the right Ho
   assert.equal((await send('/answer', { method: 'POST', token: 'x'.repeat(48), body: JSON.stringify({ id: p.get('id'), yes: true }) })).status, 403, 'wrong token');
   const shown = JSON.parse((await send(`/request?id=${p.get('id')}`, { token: p.get('t')! })).body);
   assert.equal(shown.tool, 'write_file');
-  assert.equal(shown.note, 'The server does not say that this tool only reads.');
-  assert.equal(JSON.parse((await send(`/request?lang=ko&id=${p.get('id')}`, { token: p.get('t')! })).body).note, '서버가 이 도구를 읽기 전용이라고 밝히지 않았습니다.');
+  assert.equal(shown.note, 'It may change files or data: its server does not say that it only reads.');
+  assert.equal(JSON.parse((await send(`/request?lang=ko&id=${p.get('id')}`, { token: p.get('t')! })).body).note, '파일이나 데이터를 바꿀 수 있습니다. 서버가 읽기 전용이라고 밝히지 않았습니다.');
   assert.match(shown.args, /\\u\{200b\}\\u\{202e\}/, 'invisible characters are spelled out');
   assert.equal((await send('/answer', { method: 'POST', token: p.get('t')!, body: JSON.stringify({ id: p.get('id'), yes: true }) })).status, 200);
   assert.equal(await pending, true);
@@ -124,6 +124,84 @@ test('approval page: shows the exact arguments, needs the token and the right Ho
   assert.equal(await a.ask('send_email', {}), false, 'no answer in time is a no');
   assert.equal(showValue({ a: 'x\u0007' }), '{\n  "a": "x\\u0007"\n}', 'control characters stay escaped');
   a.close();
+});
+
+test('approval page: nothing can be allowed before it is shown, a long text does not hide the path after it, and the picked language is used', async () => {
+  let page = '';
+  let picked: string | undefined = 'ja';
+  const a = createApprovals({ open: (u) => (page = u), timeoutMs: 1500, openingMs: 0, lang: () => picked });
+  const ask = async (args: unknown) => {
+    page = '';
+    void a.ask('write_file', args);
+    while (!page) await new Promise((r) => setTimeout(r, 5));
+    const u = new URL(page), h = new URLSearchParams(u.hash.slice(1));
+    const { args: shown } = (await (await fetch(`${u.origin}/request?id=${h.get('id')}`, { headers: { 'x-vantgate-token': h.get('t')! } })).json()) as { args: string };
+    return { u, lang: h.get('lang'), shown };
+  };
+  const first = await ask({ content: 'line\n'.repeat(3000), path: '/etc/passwd', list: ['b', 'a'] });
+  assert.equal(first.lang, 'ja');
+  assert.deepEqual(Object.keys(JSON.parse(first.shown)), ['list', 'path', 'content']);
+  assert.deepEqual(JSON.parse(first.shown).list, ['b', 'a'], 'only the order of the arguments changes');
+  picked = undefined;
+  assert.equal((await ask(['z', 'a'])).lang, null, "none picked: the browser's");
+  const html = await (await fetch(first.u.origin)).text();
+  for (const id of ['yes', 'project']) assert.match(html, new RegExp(`<button id="${id}" disabled>`));
+  assert.match(html, /<button id="no" class="primary">/, 'no can be said at any time');
+  assert.match(html, /visibilitychange', arm/, 'a page that opens over another one does not take its click');
+  assert.ok(html.indexOf('id="wider" hidden') > html.indexOf('id="done"'), 'the wider yes stands apart from the plain one');
+  a.close();
+});
+
+test('approval: the time to open the browser is not taken from the user, is bounded, and a call nobody waits for cannot be allowed', async () => {
+  let page = '';
+  let wanted = true;
+  const a = createApprovals({ open: (u) => (page = u), timeoutMs: 400, openingMs: 1200 });
+  const ask = async () => {
+    page = '';
+    const asked = performance.now();
+    const said = a.ask('t', {}, undefined, undefined, () => wanted).then((yes) => ({ yes, ms: performance.now() - asked }));
+    while (!page) await new Promise((r) => setTimeout(r, 5));
+    const u = new URL(page), p = new URLSearchParams(u.hash.slice(1)), headers = { 'x-vantgate-token': p.get('t')!, 'content-type': 'application/json' };
+    return { said, wait: (ms: number) => new Promise((r) => setTimeout(r, ms)), show: () => fetch(`${u.origin}/request?id=${p.get('id')}`, { headers }).then((r) => r.status), yes: () => fetch(`${u.origin}/answer`, { method: 'POST', headers, body: JSON.stringify({ id: p.get('id'), yes: true }) }).then((r) => r.status) };
+  };
+  let q = await ask();
+  await q.wait(700); // longer than timeoutMs
+  assert.equal(await q.show(), 200);
+  assert.equal(await q.yes(), 200);
+  assert.equal((await q.said).yes, true);
+
+  q = await ask();
+  await q.wait(300);
+  await q.show();
+  await q.wait(200);
+  assert.equal(await q.show(), 200);
+  const { yes, ms } = await q.said;
+  assert.ok(!yes && ms < 1100, `loading the page again gives no more time (${Math.round(ms)} ms)`);
+  assert.deepEqual([await q.show(), await q.yes()], [404, 404], 'too late');
+
+  q = await ask();
+  assert.equal((await q.said).yes, false, 'a page that never shows the call is a no');
+  assert.equal(await q.yes(), 404);
+
+  q = await ask();
+  await q.show();
+  wanted = false;
+  assert.equal(await q.yes(), 404);
+  assert.equal((await q.said).yes, false);
+  a.close();
+});
+
+test('ui: says so once when no browser asks for the page', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-ui-'));
+  writeFileSync(join(dir, 'policy.yaml'), POLICY);
+  let said = 0;
+  const start = () => startUi(resolveSetup({ dir }, []), { open: true, slow: () => said++, slowMs: 300 });
+  const quick = await start(), slow = await start();
+  await fetch(quick.url);
+  await new Promise((r) => setTimeout(r, 600));
+  quick.close();
+  slow.close();
+  assert.equal(said, 1);
 });
 
 test('the example policy and its Korean copy say the same thing, and the English one has no Korean beyond the link line', () => {

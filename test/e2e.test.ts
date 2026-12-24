@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -186,6 +186,35 @@ test('cli: doctor says at once when the server stops before it answers', async (
   assert.ok(Date.now() - started < 15_000, 'it does not wait out the 20 seconds');
 });
 
+test('cli: a server that npx starts from half a download says what to do, in doctor and in the proxy', { skip: process.platform === 'win32' && 'the stand-in for npx is a shell script' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: deny\nserver: { malwareCheck: false }\n');
+  const half = join(dir, '.npm', '_npx', '1fa28e90e6f82308');
+  mkdirSync(join(half, 'node_modules'), { recursive: true });
+  mkdirSync(join(dir, 'bin'));
+  writeFileSync(join(dir, 'bin', 'npx'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  for (const sub of [['doctor'], []]) {
+    const p = spawn(process.execPath, [CLI, ...sub, '--dir', dir, '--', 'npx', '-y', '@modelcontextprotocol/server-filesystem@2.5.0'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, HOME: dir, PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+    let out = '';
+    for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (out += d));
+    await once(p, 'close');
+    assert.ok(out.includes(`before it answered; its download was cut off, and npx does not repair that by itself. Close your AI apps, delete the folder ${half} and start again`), out);
+  }
+});
+
+test('cli: doctor gives a server that is still being downloaded more than 20 seconds', { timeout: 120_000, skip: process.platform === 'win32' && 'the stand-in for npx is a shell script' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
+  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\nserver: { malwareCheck: false }\n');
+  mkdirSync(join(dir, 'bin'));
+  writeFileSync(join(dir, 'bin', 'npx'), `#!/bin/sh\nsleep 27\nexec "${process.execPath}" "${join(root, 'test/fake-server.ts')}"\n`, { mode: 0o755 });
+  const p = spawn(process.execPath, [CLI, 'doctor', '--dir', dir, '--', 'npx', '-y', 'slow@1.0.0'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HOME: dir, PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+  let out = '';
+  for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (out += d));
+  assert.equal((await once(p, 'close'))[0], 0, out);
+  assert.match(out, /still being downloaded/);
+  assert.match(out, /\[ ok \] server: /);
+});
+
 test('cli: doctor talks to servers of both protocol eras', async () => {
   for (const modern of [true, false]) {
     const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
@@ -263,7 +292,7 @@ test('cli: untrusted content read through one server blocks sink tools of anothe
   assert.equal((await reader.request(1, 'tools/call', call)).content[0]!.text, 'hi');
   const blocked = await sender.request(2, 'tools/call', call);
   assert.equal(blocked.isError, true);
-  assert.match(blocked.content[0]!.text, /another MCP server/);
+  assert.match(blocked.content[0]!.text, /another server/);
   assert.equal((await elsewhere.request(1, 'tools/call', call)).isError, undefined, 'a separate settings folder is not affected');
   await Promise.all([reader.stop(), sender.stop(), elsewhere.stop()]);
 });

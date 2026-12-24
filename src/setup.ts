@@ -205,6 +205,15 @@ export function batchLine(command: string, args: string[], path: string, exists:
   return { command: /[\\/]/.test(command) ? command : CMD(), args: ['/d', '/s', '/c', `"${[target.replace(CMD_META, '^$1'), ...args.slice(c + 2).map(arg)].join(' ')}"`], verbatim: true };
 }
 
+/**
+ * On Windows npx, npm and pnpm are batch files, which only cmd can start: how to write the command. Not done unasked,
+ * because cmd reads arguments in its own way. Without `path` only a name that ends in .cmd or .bat is one.
+ */
+export function batchHint(command: string, path = '', exists?: (f: string) => boolean, platform: NodeJS.Platform = process.platform): string | undefined {
+  const found = platform === 'win32' && !/[\r\n]/.test(command) && (path || /\.(cmd|bat)$/i.test(command)) && batchLine('cmd', ['/c', command], path, exists);
+  return found ? `${command} is a batch file, which Windows starts only through cmd. Write the server command as: cmd /c ${/\s/.test(command) ? `"${command}"` : command} ...` : undefined;
+}
+
 /** How to start the server: as given, or inside the sandbox when the policy asks for it. */
 export function launch(s: Setup, policy: Policy, env: Record<string, string>): Launch {
   const plain = { command: s.command!, args: s.commandArgs, env };

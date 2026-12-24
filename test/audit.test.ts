@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { openAudit, readAudit, verifyAudit } from '../src/audit.ts';
@@ -123,6 +123,26 @@ test('audit: a lock let go between two looks is not taken from whoever has it ne
   rmSync(lock);
   assert.deepEqual(await once(p, 'close'), [0, null]);
   assert.match(readAudit(file), /"late"/);
+});
+
+test('audit: two lines written at once are told from a line that was changed or removed, and the log can be started anew', () => {
+  const { file, write, lines } = make(3);
+  const all = lines();
+  const second = JSON.stringify({ ...JSON.parse(all[2]!), tool: 'other' });
+  writeFileSync(file, [...all, second].join('\n') + '\n');
+  const { ok, brokenAt, twin } = verifyAudit(file);
+  assert.deepEqual([ok, brokenAt, twin], [false, 4, true]);
+  const out = spawnSync(process.execPath, ['src/cli.ts', 'verify-log', '--dir', dirname(file)], { encoding: 'utf8' });
+  assert.equal(out.status, 1);
+  assert.match(out.stdout, /BROKEN.*line 4: [^]*\nnote: .*read both lines/);
+  for (const changed of [[all[0]!, all[2]!], [all[0]!, all[1]!.replace('t1', 'xx'), all[2]!]]) {
+    writeFileSync(file, changed.join('\n') + '\n');
+    assert.equal(verifyAudit(file).ok, false);
+    assert.equal(verifyAudit(file).twin, undefined);
+  }
+  for (const f of [file, `${file}.head`]) rmSync(f);
+  write({ event: 'call', tool: 'new' });
+  assert.deepEqual([verifyAudit(file).ok, verifyAudit(file).lines], [true, 1]);
 });
 
 test('audit: of programs that find the lock of a dead one, only one goes on', { timeout: 60_000 }, async () => {

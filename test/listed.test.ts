@@ -55,6 +55,42 @@ test('listed packages: Python requirements and pyproject.toml', () =>
     },
   ));
 
+test('listed packages: every place where a company names its registry keeps the names here, and the public address there does not', async () => {
+  const py = (own: string) => `[global]\nindex-url = ${own}\n`;
+  const table = (name: string) => (own: string) => `[project]\nname = "a"\n[[${name}]]\nname = "x"\nurl = "${own}"\n`;
+  const [npm, scoped] = [(own: string) => `registry=${own}\n`, (own: string) => `@acme:registry=${own}\n`];
+  type Case = [file: string, text: (own: string) => string, env: Record<string, string>, ...commands: string[]];
+  const cases: Case[] = [
+    ...['home/.pip/pip.conf', 'home/.config/pip/pip.conf'].map((f): Case => [f, py, {}, 'pip install zz', 'uvx zz']),
+    ['xdg/pip/pip.conf', py, { XDG_CONFIG_HOME: '@/xdg' }, 'pip install zz'], ['etc/pip/pip.conf', py, { XDG_CONFIG_DIRS: '@/etc' }, 'pip install zz'], ['c.conf', py, { PIP_CONFIG_FILE: '@/c.conf' }, 'pip install zz'],
+    ['venv/pip.conf', py, { VIRTUAL_ENV: '@/venv' }, 'pip install zz'], ['p/.venv/pip.conf', py, {}, '.venv/bin/pip install zz'],
+    ['home/.pip/pip.conf', (own) => `[global]\nextra_index_url: https://pypi.org/simple\n  ${own}\ncert = /etc/ca.pem\n`, {}, 'pip install zz'], ['home/.pip/pip.conf', (own) => `[install]\nfind-links=${own}\n`, {}, 'pip install zz'],
+    ['home/.config/uv/uv.toml', (own) => `index-url = "${own}"\n`, {}, 'uv pip install zz'], ['u.toml', (own) => `index = [{ url = "${own}" }]\n`, { UV_CONFIG_FILE: '@/u.toml' }, 'uv pip install zz'], ['p/uv.toml', (own) => `[[index]]\nname = "x"\nurl = "${own}"\n`, {}, 'uv add zz'],
+    ['p/pyproject.toml', table('tool.uv.index'), {}, 'uv add zz'], ['p/pyproject.toml', (own) => `[tool.uv]\nextra-index-url = [\n  "${own}",\n]\n`, {}, 'uv add zz'], ['p/pyproject.toml', table('tool.poetry.source'), {}, 'poetry add zz'], ['p/pyproject.toml', table('tool.pdm.source'), {}, 'pdm add zz'], ['p/Pipfile', table('source'), {}, 'pipenv install zz'],
+    ['home/.config/pdm/config.toml', (own) => `[pypi]\nurl = "${own}"\n`, {}, 'pdm add zz'],
+    ['home/.npmrc', npm, {}, 'npm install zz', 'npx zz'], ['home/.npmrc', scoped, {}, 'npm install @acme/zz'], ['p/.npmrc', scoped, {}, 'npm install @acme/zz'], ['pre/etc/npmrc', npm, { npm_config_prefix: '@/pre' }, 'npm install zz'], ['g', npm, { NPM_CONFIG_GLOBALCONFIG: '@/g' }, 'npm install zz'],
+    ['home/.config/pnpm/rc', npm, {}, 'pnpm add zz'], ['p/pnpm-workspace.yaml', (own) => `packages:\n  - a\nregistries:\n  default: ${own}\n`, {}, 'pnpm add zz'], ['p/pnpm-workspace.yaml', (own) => `registries:\n  '@acme': ${own}\n`, {}, 'pnpm add @acme/zz'],
+    ['home/.yarnrc.yml', (own) => `npmRegistryServer: "${own}"\n`, {}, 'yarn add zz'], ['home/.yarnrc', (own) => `registry "${own}"\n`, {}, 'yarn add zz'], ['home/.bunfig.toml', (own) => `[install]\nregistry = "${own}"\n`, {}, 'bun add zz'],
+    ...['NPM_CONFIG_REGISTRY', 'npm_config_registry', 'YARN_NPM_REGISTRY_SERVER', 'BUN_CONFIG_REGISTRY'].map((k): Case => ['p/x', String, { [k]: '#' }, 'npm install zz', 'yarn add zz', 'bun add zz']),
+    ...['PIP_INDEX_URL', 'PIP_EXTRA_INDEX_URL', 'UV_INDEX_URL', 'UV_DEFAULT_INDEX', 'PIP_FIND_LINKS', 'PDM_PYPI_URL'].map((k): Case => ['p/x', String, { [k]: '#' }, 'pip install zz', 'uv add zz', 'pdm add zz']),
+  ];
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  for (const [file, text, env, ...commands] of cases)
+    for (const own of ['far', 'looks public', '']) {
+      const python = !/^(npm|npx|pnpm|yarn|bun)/.test(commands[0]!);
+      const url = own === 'looks public' ? (python ? 'https://pypi.org@acme.example/simple' : 'https://registry.npmjs.org@acme.example/') : own ? (python ? 'https://acme.example/simple' : 'https://acme.example/npm/registry.npmjs.org/') : python ? 'https://pypi.org/simple' : 'https://registry.npmjs.org/';
+      await project({ 'p/package.json': '{}', 'home/x': '', [file]: text(url) }, (_, dir) => {
+        process.env.HOME = process.env.USERPROFILE = join(dir, 'home');
+        try {
+          const full = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v === '#' ? url : v.replace('@', dir)]));
+          for (const c of commands) assert.deepEqual(allNames({ command: c }, join(dir, 'p'), full).map((w) => w.name).filter((n) => /zz$/.test(n)), own ? [] : [/@\S+/.exec(c)?.[0] ?? 'zz'], `${file} ${JSON.stringify(env)} ${c} ${url}`);
+        } finally {
+          for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+        }
+      });
+    }
+});
+
 test('listed packages: a file too large to read is not taken for an empty one', () =>
   project({ 'requirements.txt': `zz\n${'# x\n'.repeat(8_000_001)}` }, (names) => assert.throws(() => names('pip install -r requirements.txt'), /requirements\.txt is too large to read/)));
 
@@ -170,4 +206,13 @@ test('listed packages: one name without an answer among others is asked about ag
     return Response.json({ time: { created: '2015-01-01T00:00:00Z' } });
   }) as typeof fetch;
   assert.deepEqual(await askRegistries(['a', 'b', 'c'].map((name) => ({ ecosystem: 'npm', name })), { doFetch: flaky }), ['ok', 'ok', 'ok']);
+});
+
+test('listed packages: a name that holds a key is not sent to the registry, and is asked about', async () => {
+  const sent: string[] = [];
+  const registry = (async (url: string) => (sent.push(url), Response.json({ time: { created: '2015-01-01T00:00:00Z' } }))) as unknown as typeof fetch;
+  const key = `ghp_${'a1B2c3D4e5'.repeat(4).slice(0, 36)}`;
+  const answer = await bashHook({ tool_name: 'Bash', cwd: tmpdir(), tool_input: { command: `npm install zz ${key} x-${key}` } }, registry);
+  assert.match(JSON.stringify(answer), /"ask"/);
+  assert.ok(sent.length > 0 && !sent.join().toLowerCase().includes(key.toLowerCase()), sent.join());
 });

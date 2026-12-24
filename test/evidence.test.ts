@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openAudit, readAudit, verifyAudit } from '../src/audit.ts';
 import { TITLES } from '../src/activity.ts';
-import { complianceReport, TITLES_KO } from '../src/evidence.ts';
+import { ACT_TEXT } from '../src/acttext.ts';
+import { complianceReport } from '../src/evidence.ts';
 
 test('report: the audit log by OWASP risk, and whether the record is whole', () => {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-evidence-'));
@@ -31,7 +32,7 @@ test('report: the audit log by OWASP risk, and whether the record is whole', () 
     assert.match(ko, /ASI04 공급망/);
     assert.equal(ko.split('\n').length, md.split('\n').length, 'the same lines as the English report');
     assert.doesNotMatch(ko.replace(/OWASP Top 10 for Agentic Applications|EU AI Act|Vantgate|COMPLIANCE-KR\.md|MCP|ASI\d+|AI/g, ''), /[A-Za-z]{4,} [A-Za-z]{4,} [A-Za-z]{4,}/, 'no English sentence is left');
-    assert.deepEqual(TITLES.filter((t) => !TITLES_KO[t]), [], 'every group title has a Korean one');
+    assert.deepEqual(TITLES.filter((t) => !ACT_TEXT[t]?.[0]), [], 'every group title has a Korean one');
     assert.match(md, /Integrity: Whole: every entry is chained .* \(9 entries\)/);
     assert.match(md, /Coverage: 1 server\(s\) started behind Vantgate in this period, by version 0\.1\.12, under 1 policy \(abc123abc123\)/);
     assert.match(md, /cannot show: servers and tools that were not behind Vantgate/);

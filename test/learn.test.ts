@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -57,19 +58,19 @@ test('learn: suggestions come from the tools really used, with kinds guessed fro
   const p = parsePolicy(s.text);
   assert.equal(p.learnUntil, undefined, 'learning mode ends when the suggestion is applied');
   assert.match(s.text, /# mine/);
-  assert.equal(p.tools.get('fetch_page')!.source, true);
+  assert.ok(!p.tools.get('fetch_page')!.source, 'one use would stop every tool that sends');
+  assert.deepEqual(s.outside, ['fetch_page', 'list_directory'], 'by its name, and by flagged results: for the user to decide');
   assert.equal(p.tools.get('send_message')!.sink, true);
   assert.equal(p.tools.get('delete_file')!.confirm, true);
   assert.equal(p.tools.get('write_file')!.backup, true);
-  assert.equal(p.tools.get('list_directory')!.source, true, 'flagged results make it a source');
   assert.equal(p.tools.has('old_tool'), false);
   assert.deepEqual(s.unused, ['read_file']);
   assert.deepEqual(s.neverUsed, ['never_called']);
-  assert.deepEqual(ruleFor('get_weather', false).rule, { source: true });
+  assert.deepEqual(ruleFor('get_weather').rule, {});
   // Names written getComments are read like get_comments: a tool that reads is not marked as one that sends, and one that sends still is.
-  for (const name of ['getComments', 'listEmails', 'searchEmails', 'getEmailDetail', 'listJobRequests']) assert.equal(ruleFor(name, false).rule.sink, undefined, name);
-  for (const name of ['sendEmail', 'postComment', 'createIssue', 'getAndSendEmail', 'addComment', 'uploadFile', 'send_message', 'getThenPostMessage', 'HTTPRequest', 'emailReport']) assert.equal(ruleFor(name, false).rule.sink, true, name);
-  assert.deepEqual(ruleFor('readFile', false).rule, ruleFor('read_file', false).rule);
+  for (const name of ['getComments', 'listEmails', 'searchEmails', 'getEmailDetail', 'listJobRequests', 'API-post-search', 'API-post-database-query', 'post_search']) assert.equal(ruleFor(name).rule.sink, undefined, name);
+  for (const name of ['sendEmail', 'postComment', 'createIssue', 'getAndSendEmail', 'addComment', 'uploadFile', 'send_message', 'getThenPostMessage', 'HTTPRequest', 'emailReport', 'API-post-page', 'http_query', 'post_search_result']) assert.equal(ruleFor(name).rule.sink, true, name);
+  assert.deepEqual(ruleFor('readFile').rule, ruleFor('read_file').rule);
 });
 
 test('learn: a tool you were asked about and allowed counts as used, one you refused does not', () => {
@@ -86,6 +87,26 @@ test('learn: a tool you were asked about and allowed counts as used, one you ref
   assert.deepEqual(s.added.map((a) => a.name), ['archive_all']);
 });
 
+test('learn: a tool that waits for the user is not written into the policy because the AI tried to call it', () => {
+  const policy = 'default: deny\nlearnUntil: 2099-01-01T00:00:00Z\n';
+  const file = join(tmp(), 'pins.json');
+  const log: Record<string, unknown>[] = [];
+  const start = (tools: string[], calls: string[]) => {
+    const g = createGate({ policy: parsePolicy(policy), pins: openPins(file, 't'), audit: (e) => log.push({ ts: new Date().toISOString(), ...e }) });
+    g.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+    g.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools: tools.map((name) => ({ name })) } }));
+    calls.forEach((name, i) => g.fromClient(call(i + 2, name)));
+  };
+  start(['echo'], ['echo']);
+  start(['echo', 'export_all', 'fetch_page'], ['export_all', 'fetch_page']);
+  const s = suggest(log.map((e) => JSON.stringify(e)).join('\n'), policy, 0);
+  assert.deepEqual(s.added.map((a) => a.name), ['echo']);
+  assert.deepEqual(s.neverUsed, ['export_all', 'fetch_page'], 'said to stay blocked');
+  assert.deepEqual(s.outside, [], 'nothing to decide about a tool that is not added');
+  const refused = JSON.stringify({ ts: new Date().toISOString(), event: 'call', tool: 'later', decision: 'block', reason: 'not allowed by the policy' });
+  assert.deepEqual(suggest(refused, policy, 0).added.map((a) => a.name), ['later'], 'one that only the policy lacks is');
+});
+
 test('changes: a backup tool call is marked, its files are copied, and rollback restores them', () => {
   const dir = tmp();
   const work = join(dir, 'work');
@@ -99,6 +120,11 @@ test('changes: a backup tool call is marked, its files are copied, and rollback 
   assert.deepEqual(pathsIn({ source: 'a', destination: 'b', paths: ['c', 1], content: 'd' }), ['a', 'b', 'c']);
 
   assert.deepEqual(openChanges(tmp(), 'test-server', work).backup('write_file', { path: '.' }), { noted: 1, notCopied: 1 }, 'a folder is noted but has no copy, and that is said');
+  if (process.platform !== 'win32') {
+    const at = tmp();
+    execFileSync('mkfifo', [join(at, 'pipe')]);
+    assert.deepEqual(openChanges(tmp(), 'test-server', at).backup('write_file', { path: 'pipe' }), { noted: 0, notCopied: 0 }, 'a pipe is not read, which would never end');
+  }
   const c = openChanges(state, 'test-server', work);
   assert.deepEqual(c.backup('write_file', { path: 'a.txt' }), { noted: 1, notCopied: 0 });
   assert.equal(c.backup('write_file', { path: 'a.txt' }).noted, 0, 'the first copy in a session is the one kept');

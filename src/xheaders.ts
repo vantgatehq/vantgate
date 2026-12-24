@@ -1,9 +1,8 @@
+import { isObj } from './paths.ts';
 // Tool parameters a server wants copied into HTTP headers (x-mcp-header, MCP 2026-07-28). The client
 // behind vantgate speaks stdio and may ignore them, so vantgate adds the headers; without them a server
 // must refuse the call. A tool whose annotations break the rules is invalid and must not be offered.
 
-type Json = Record<string, unknown>;
-const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const KEY = 'x-mcp-header';
 const DATA = new Set(['default', 'const', 'enum', 'examples', KEY]); // values, not schemas
 const MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']); // name -> schema

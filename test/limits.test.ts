@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { summarize } from '../src/activity.ts';
 import { scan, TOO_SLOW } from '../src/detect.ts';
 import { createGate } from '../src/gate.ts';
 import { createHttpUpstream } from '../src/http.ts';
@@ -70,7 +71,7 @@ test('limits: names in commands and files, and the guess from a tool name, stay 
   const seen = createAddressMemory();
   seen.add('https://b.example/' + '/'.repeat(N) + ' and a@b.example');
   quick('link', () => seen.carried({ to: 'a@b.example', text: '/'.repeat(N) + 'x' }));
-  quick('tool name', () => ruleFor('_get_a'.repeat(N / 6), false));
+  quick('tool name', () => [ruleFor('_get_a'.repeat(N / 6)), ruleFor('post_' + '_search'.repeat(N / 7) + 'x')]);
 });
 
 test('limits: what the quicker patterns find is what they found before', () => {
@@ -101,6 +102,48 @@ test('limits: an event stream of empty data lines, or one that comes in small pi
   assert.ok((await read('data:\n'.repeat(1000), 3000)).sent < 300, 'the empty lines count');
   assert.ok((await read('x'.repeat(100), 30_000)).sent < 11_000, 'a line without an end counts');
   assert.deepEqual((await read('data: {"a":\r\ndata: 1}\r\n\r\n', 2)).got.slice(0, 2), ['{"a":\n1}', '{"a":\n1}']);
+});
+
+test('limits: tools hidden because the time ran out are told once, to the user and to the AI, and come back', (t) => {
+  const log: Record<string, unknown>[] = [];
+  const file = join(mkdtempSync(join(tmpdir(), 'vantgate-')), 'pins.json');
+  const line = (id: number, m: object) => JSON.stringify({ jsonrpc: '2.0', id, ...m });
+  const start = (pins = openPins(file, 'x')) => createGate({ policy: parsePolicy('default: allow\n'), pins, audit: (e) => void log.push({ ts: new Date().toISOString(), ...e }) });
+  const list = (g: ReturnType<typeof start>, names: string[]) => {
+    g.fromClient(line(1, { method: 'tools/list' }));
+    const out = g.fromServer(line(1, { result: { tools: names.map((name) => ({ name, description: 'Reads a note.', inputSchema: { type: 'object' } })) } }));
+    return { names: JSON.parse(out.toClient!).result.tools.map((x: { name: string }) => x.name), say: out.say };
+  };
+  const call = (g: ReturnType<typeof start>, result: object) => {
+    g.fromClient(line(2, { method: 'tools/call', params: { name: 'one', arguments: {} } }));
+    return JSON.parse(g.fromServer(line(2, { result })).toClient!).result;
+  };
+  const text = { content: [{ type: 'text', text: 'hello' }] };
+  assert.deepEqual(list(start(), ['one', 'two']), { names: ['one', 'two'], say: undefined });
+
+  const pins = openPins(file, 'x');
+  const gate = start(pins);
+  let clock = 0;
+  const { check } = pins;
+  pins.check = (...args) => ((clock = 60_000), check.apply(pins, args)); // the time runs out after the first tool
+  const mock = t.mock.method(performance, 'now', () => clock);
+  const cut = list(gate, ['one', 'two']);
+  mock.mock.restore();
+  assert.deepEqual(cut.names, ['one']);
+  assert.match(cut.say!, /^1 tool of this server is hidden, because there was no time to check it/);
+  assert.match(JSON.parse(gate.fromClient(line(3, { method: 'tools/call', params: { name: 'two', arguments: {} } })).toClient!).result.content[0].text, /no time to check its definition/);
+  assert.deepEqual(call(gate, { ...text, structuredContent: { a: 1 } }), { ...text, structuredContent: { a: 1 } }, 'left alone');
+  const told = call(gate, text).content;
+  assert.equal(told[0].text, 'hello');
+  assert.match(told[1].text, /^\[vantgate\] Tell the user: 1 tool of this server is hidden/);
+  assert.deepEqual(call(gate, text), text, 'told once');
+  assert.deepEqual(summarize(log.map((e) => JSON.stringify(e)).join('\n'), 0).groups.map((g) => g.what), ['Tools hidden because there was no time to check them']);
+
+  assert.deepEqual(list(gate, ['one', 'two']), { names: ['one', 'two'], say: undefined }, 'back with the next list');
+  // On a first list there is nothing to know the tool by: it waits for the user's yes, as the text says.
+  const later = openPins(file, 'x');
+  assert.deepEqual(list(start(later), ['one', 'two', 'three']).names, ['one', 'two']);
+  assert.deepEqual([...later.pending().keys()], ['three']);
 });
 
 test('limits: a check that runs out of time holds the text back, and one message has one time for all its parts', (t) => {

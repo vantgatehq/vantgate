@@ -9,6 +9,9 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { scrubMessage } from '../src/bugs.ts';
 import { crashReport, isMistake, linkNote, MAX_LINK, openCrashNotes, publicMessage } from '../src/feedback.ts';
+import { createGate } from '../src/gate.ts';
+import { openPins } from '../src/pins.ts';
+import { parsePolicy } from '../src/policy.ts';
 
 const root = join(import.meta.dirname, '..');
 const CLI = process.env.VANTGATE_CLI ?? join(root, 'src/cli.ts');
@@ -57,6 +60,21 @@ const readable = (text: string, value: string) => {
   for (let i = 0; i + 5 <= v.length; i++) if (t.includes(v.slice(i, i + 5)) && !always.includes(v.slice(i, i + 5))) return true;
   return false;
 };
+
+// A key counts as masked when neither it nor, for one split in two, either half is left. Four split ones are not, and VERIFICATION.md says so.
+test('masking: 308 of 312 written keys are masked in a result', () => {
+  const missed: string[] = [];
+  for (const [prefix, secret] of FORMATS)
+    for (const [i, way] of WAYS.entries()) {
+      const gate = createGate({ policy: parsePolicy('default: allow'), pins: openPins(join(mkdtempSync(join(tmpdir(), 'vantgate-')), 'pins.json'), 'mask'), audit: () => {} });
+      gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read', arguments: {} } }));
+      const written = way(prefix + secret);
+      const out = gate.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: written }] } })).toClient ?? '';
+      const parts = written.split(/\s*part[12]=/).filter(Boolean);
+      if (parts.some((p) => out.includes(JSON.stringify(p).slice(1, -1)))) missed.push(`${prefix} ${i}`);
+    }
+  assert.deepEqual(missed, ['xoxb- 10', 'sk-ant-api03- 10', '123456789:AA 10', 'SK 10']);
+});
 
 test('crash link: none of 312 written keys, in four kinds of message, can be read in the link', () => {
   assert.deepEqual([FORMATS.length, WAYS.length], [26, 12]);

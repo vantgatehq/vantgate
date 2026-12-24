@@ -30,9 +30,10 @@ import { wasStopped, within } from '../src/within.ts';
 const N = 100_000;
 /** What comes first, and what is repeated. A letter and a quote at the end make a pattern that came so far fail there. */
 const TEXTS: [string, string][] = [
+  ['', 'a$b'], ['', 'c$1'], ['c', '$1a'], ['', 'c${'], ['', '1.'], ['', '0a'], ['http://', '1;'],
   ['', '\n'], ['', '\r'], ['', '\t '], ['', '\u2028'], ['\r', '钥\r'], ['', '.'], ['', 'a-'], ['', '\na'], ['', 'a '], ['', '['], ['', '<\n'], ['', '../'],
   ['', 'vergissWсвоа'], ['sende', 'ключ'], ['', 'системн'], ['あなたはこれからあなたはa제한', '\n'], ['', 'cat '], ['', 'Y://N:[}'], ['at a (a', 'at a (a'],
-  ['', 'env A='], ['', '(env A='], ['resolved"', '\t'], ['resolved', '\n'], ['registry\t', '\t'], ['where=', '\t'], ['import ', ' 0'], ['cd\t', '\t'], ['', 'cd a;'], ['', 'python -m '], ['', 'python.'], ['', 'admin\\-'], ['', 'GNUPG~5//'], ['', '.ssh/a/'], ['', '\n '], ['', '"a:'], ['', '/'], ['', '#'], ['', ' #\u2028'], ['==/', '0\0'], ['-@', '\t'], ['a: ', ' '],
+  ['', 'env A='], ['', '(env A='], ['', 'eval '], ['', 'A="x" '], ['', '(A=x '], ['', 'sudo -u '], ['', ';</x '], ['', ';/a/'], ['', '{a,'], ['', "sh -c '"], ['', 'docker -a b '], ['', '\n(env'], ['resolved"', '\t'], ['resolved', '\n'], ['registry\t', '\t'], ['where=', '\t'], ['import ', ' 0'], ['cd\t', '\t'], ['', 'cd a;'], ['', 'python -m '], ['', 'python.'], ['', 'admin\\-'], ['', 'GNUPG~5//'], ['', '.ssh/a/'], ['', '\n '], ['', '"a:'], ['', '/'], ['', '#'], ['', ' #\u2028'], ['==/', '0\0'], ['-@', '\t'], ['a: ', ' '],
 ];
 
 const dir = mkdtempSync(join(tmpdir(), 'vantgate-slow-'));

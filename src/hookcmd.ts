@@ -1,0 +1,90 @@
+// What `vantgate hook` runs. start.ts loads this file alone: it runs before shell commands, and all of cli.ts takes a third longer to load.
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openAudit } from './audit.ts';
+import { openCrashNotes } from './feedback.ts';
+import { rootProblem } from './held.ts';
+import { hookAnswer, logged, typed } from './hook.ts';
+import { openAsked } from './listed.ts';
+import { defaultStateDir, homeDir } from './paths.ts';
+import { openAddressMemory } from './private.ts';
+
+// What no code expected, as in cli.ts, which has its own handlers in place before these when it loads this file.
+const crashNote = openCrashNotes((() => {
+  try {
+    return JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version;
+  } catch {
+    return 'unknown';
+  }
+})());
+// Whether a shell command waits for the answer; of the other events the hook is only told.
+let waiting = false;
+const crashed = (where: string) => (error: unknown) => {
+  console.error(error);
+  const note = crashNote(error, `hook.${where}`);
+  if (note) console.error(`\nvantgate: this is an error in vantgate itself. ${note}`);
+  if (!waiting) process.exit(1);
+  // A client lets a command run when its hook ends with any other code. With this one it does not, and shows the text.
+  console.error('Vantgate could not check this command (an error in Vantgate).');
+  process.exit(2);
+};
+process.on('uncaughtException', crashed('uncaughtException'));
+process.on('unhandledRejection', crashed('unhandledRejection'));
+
+async function stdin() {
+  const parts: Buffer[] = [];
+  let size = 0;
+  // What is longer than any command is cut off, so it cannot be read and the user is asked.
+  for await (const c of process.stdin) if ((size += c.length) <= 32e6) parts.push(c);
+  return Buffer.concat(parts).toString();
+}
+
+/** One call as the client sends it on stdin; start.ts has read it already, so that it can answer when this file fails. Ends the program. */
+export async function hookCommand(given?: string) {
+  const text = given ?? (await stdin());
+  const state = defaultStateDir({ cwd: process.cwd(), home: homeDir(), platform: process.platform, env: process.env });
+  // Where root would write through a link of another account, the answer is given without the folder.
+  const dir = rootProblem(state) ? undefined : state;
+  let prompt = false;
+  let ran = false;
+  let input: any;
+  // For `vantgate activity`. A log that cannot be written changes nothing about the answer.
+  const log = (entry: Record<string, unknown>) => {
+    if (dir === undefined) return;
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      // The id is the client's own text, so only a hash of it is kept.
+      const ask = entry.event === 'confirm' ? createHash('sha256').update(String(input.tool_use_id)).digest('hex').slice(0, 12) : undefined;
+      openAudit(join(dir, 'audit.jsonl'))({ tool: input.tool_name, ...entry, ask, via: 'hook' });
+    } catch {}
+  };
+  try {
+    input = JSON.parse(text);
+    if (input?.hook_event_name === 'UserPromptSubmit') prompt = true;
+    ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
+    const shell = /^(Bash|PowerShell)$/.test(input?.tool_name);
+    // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
+    if (ran && shell && input.is_interrupt !== true) log({ event: dir !== undefined && openAsked(dir, input)?.ran() ? 'confirm' : 'call', decision: 'allow' });
+    // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
+    const own = prompt ? typed(input) : undefined;
+    if (own && dir !== undefined) openAddressMemory(dir, 0).trust?.(own);
+  } catch {
+    // an address not remembered is asked about; a call that cannot be read is answered below
+  }
+  waiting = !prompt && !ran;
+  const out = !prompt && !ran ? await hookAnswer(text, undefined, dir) : undefined;
+  // Half an answer would let the call go on, so exit only when all of it is written.
+  await new Promise<void>((done) => process.stdout.write(out ? JSON.stringify(out) + '\n' : '', () => {
+    waiting = false;
+    process.exitCode = 0; // answered, for start.ts
+    done();
+  }));
+  if (out && input) {
+    const entry = logged(out);
+    // Also what was asked for want of an answer in time, so that the user's yes to it is known.
+    if (entry.decision === 'ask' && dir !== undefined) openAsked(dir, input)?.asked([]);
+    log(entry);
+  }
+  process.exit(0);
+}

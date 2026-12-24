@@ -2,6 +2,7 @@
 // what was stopped, sorted by the OWASP Top 10 for Agentic Applications (2026). By our own reading; not legal advice.
 
 import { nameList, summarize, type Group } from './activity.ts';
+import { actText } from './acttext.ts';
 import type { AuditCheck } from './audit.ts';
 
 /** [risk, group titles from activity.ts that belong to it]; a group may count for more than one risk. */
@@ -9,60 +10,13 @@ const RISKS: [string, RegExp][] = [
   ['ASI01 Agent goal hijack', /hidden instructions|Sending data out|look like an attack/],
   ['ASI02 Tool misuse', /not in your policy|your policy blocks|outside what your policy|change things|Too many calls|would take as an option/],
   ['ASI03 Identity and privilege abuse', /carry a key|decoy key|own files/],
-  ['ASI04 Supply chain', /server packages|Malicious|looks like malware|fetch their code|new or changed|copy another|same name|name or version changed|Malware list|Installs (of packages|that could not)/i],
+  ['ASI04 Supply chain', /server packages|Malicious|looks like malware|fetch their code|new or changed|copy another|same name|name or version changed|were updated|left out for a day|Malware list|Installs (of packages|that could not)/i],
   ['ASI05 Unexpected code execution', /carry a key|would take as an option/],
   ['ASI06 Memory and context poisoning', /Answers with hidden|Notices with hidden/],
   ['ASI08 Cascading failures', /Too many calls|did not answer in time|vantgate stop|over the size limit/],
   ['ASI10 Rogue agents', /own files|decoy key/],
 ];
 
-/** The group titles of activity.ts in Korean; test/evidence.test.ts fails when one is missing. */
-export const TITLES_KO: Record<string, string> = {
-  'Calls held because the settings had changed': '설정이 바뀌어 멈춘 호출',
-  'Tools your policy asks you about': '정책에서 물어보게 한 도구',
-  'Calls you were asked about and did not allow': '물어봤지만 허용하지 않은 호출',
-  'Tools that are not in your policy': '정책에 없는 도구',
-  'Tools your policy blocks': '정책이 막은 도구',
-  'Sending data out after reading content from strangers': '외부 내용을 읽은 뒤의 데이터 전송',
-  "Attempts to reach Vantgate's own files": 'Vantgate 자체 파일에 접근하려는 시도',
-  'Calls that carried a decoy key from the sandbox': '샌드박스의 미끼 키가 실린 호출',
-  'Installs of packages that do not exist or are very new': '존재하지 않거나 아주 새로운 패키지 설치',
-  'Installs that run code of the project itself': '프로젝트 자체 코드를 실행하는 설치',
-  'Installs that could not be checked': '확인하지 못한 패키지 설치',
-  'Arguments that a command line would take as an option': '명령줄이 옵션으로 받아들일 인수',
-  'Calls that carry a key, open a key file or hide what they run': '키가 실렸거나, 키 파일을 열거나, 실행 내용을 숨긴 호출',
-  'Calls of tools that can change things': '무언가를 바꿀 수 있는 도구 호출',
-  'Arguments outside what your policy allows': '정책이 허용한 범위를 벗어난 인수',
-  'Too many calls in one minute': '1분 안에 너무 많은 호출',
-  'Calls that took too long to check': '확인하는 데 너무 오래 걸린 호출',
-  'Tools held back because they are new or changed': '새로 생겼거나 바뀌어서 보류된 도구',
-  'Calls to tools with hidden instructions in their description': '설명에 숨은 지시가 있는 도구에 대한 호출',
-  'Calls to tools that were held back': '보류된 도구에 대한 호출',
-  'Everything, because you used vantgate stop': '전체 (vantgate stop 사용)',
-  'Answers the classifier did not judge in time': '판별기가 제때 판단하지 못한 응답',
-  'Answers with hidden instructions for the AI': 'AI에게 보내는 숨은 지시가 든 응답',
-  'Notices with hidden instructions for the AI': 'AI에게 보내는 숨은 지시가 든 알림',
-  "Tools that copy another server's tool": '다른 서버의 도구를 베낀 도구',
-  'Tools with the same name on two servers': '두 서버에 같은 이름으로 있는 도구',
-  'Tools that are new or changed since you approved them': '승인한 뒤 새로 생겼거나 바뀐 도구',
-  'Tools with a broken definition': '정의가 잘못된 도구',
-  'Tools with hidden instructions in their description': '설명에 숨은 지시가 있는 도구',
-  'Malicious server packages': '악성 서버 패키지',
-  'Server code that looks like malware': '악성 코드처럼 보이는 서버 코드',
-  'Server packages with known security holes': '알려진 보안 구멍이 있는 서버 패키지',
-  'Servers that fetch their code from an address': '인터넷 주소에서 코드를 받아 실행하는 서버',
-  'Server packages without a fixed version': '버전을 고정하지 않은 서버 패키지',
-  'Server packages released less than 72 hours ago': '공개된 지 72시간이 안 된 서버 패키지',
-  'Malware list not reachable': '악성 패키지 목록에 연결할 수 없음',
-  'Servers whose name or version changed': '이름이나 버전이 바뀐 서버',
-  'Servers whose instructions look like an attack': '안내문이 공격처럼 보이는 서버',
-  'Servers asking your client for something not allowed': '허용되지 않은 것을 클라이언트에 요청한 서버',
-  'Requests Vantgate does not pass on': 'Vantgate가 전달하지 않는 요청',
-  'Calls the server did not answer in time': '서버가 제때 응답하지 않은 호출',
-  'Calls stopped because the backup failed': '백업 실패로 멈춘 호출',
-  'Messages over the size limit': '크기 제한을 넘은 메시지',
-  'Errors inside Vantgate': 'Vantgate 내부 오류',
-};
 const RISKS_KO: Record<string, string> = {
   'ASI01 Agent goal hijack': 'ASI01 에이전트 목표 탈취',
   'ASI02 Tool misuse': 'ASI02 도구 오용',
@@ -103,7 +57,7 @@ export function complianceReport(log: string, check: AuditCheck, days: number, n
   const names = (key: string) => [...new Set(starts.map((e) => e[key]).filter((v): v is string => typeof v === 'string'))];
   const learned = entries.filter((e) => e.event === 'call' && e.learning === true).length;
   if (lang === 'ko') {
-    const what = (t: string) => TITLES_KO[t] ?? t;
+    const what = (t: string) => actText('ko', t);
     const recordKo = !first && check.ok
       ? '아직 기록이 없습니다. 클라이언트가 Vantgate를 거쳐 서버를 실행하면 기록이 시작됩니다.'
       : !check.ok

@@ -8,7 +8,7 @@ import { statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { installsIn, type Install, type InstallCode } from './invented.ts';
 import { pythonCode } from './installpython.ts';
-import { allNames, fileAt, fromDisk, MANIFESTS, notRead, npmParts, opening, upward, yamlTop } from './listed.ts';
+import { allNames, fileAt, fromDisk, MANIFESTS, notRead, npmParts, opening, steersNpm, upward, yamlTop } from './listed.ts';
 import { homeDir } from './paths.ts';
 import { LIMIT_MS, within } from './within.ts';
 
@@ -79,7 +79,7 @@ function found({ tool, quiet, names, args, asModule }: Install, base: string): I
   const rc = rcs.flatMap((f) => settings(read(f)).map(([key, v]) => ({ f, key, v })));
   for (const { f, key, v } of rc) {
     if (key.includes('${')) say(f, `${key} = ${v}`);
-    else if (/^(git|script-shell|pnpmfile|global-pnpmfile)$/.test(key) && (tool === 'npm' || tool === 'pnpm')) say(f, `${key} = ${v}`);
+    else if (tool !== 'bun' && ((tool !== 'yarn' && /^(git|script-shell)$/.test(key)) || steersNpm(dirname(f), key, v))) say(f, `${key} = ${v}`);
     else if (/^(@[^:]+:)?registry$/.test(key) && !PUBLIC.test(`${v}/`)) say(f, `takes packages from ${v}`);
   }
   const yaml = (path: string, keys: RegExp) => {
@@ -89,15 +89,15 @@ function found({ tool, quiet, names, args, asModule }: Install, base: string): I
   };
   for (const w of odd) say(join(root, 'package.json'), `a part of the project is at ${w}`);
   // bun takes the parts of a project from pnpm's file too.
-  if (tool === 'pnpm' || tool === 'bun') yaml(join(root, 'pnpm-workspace.yaml'), /^(script-?shell|(global-?)?pnpmfile|config-?dependencies|registr(y|ies))$/i);
+  if (tool === 'pnpm' || tool === 'bun') yaml(join(root, 'pnpm-workspace.yaml'), /^(script-?shell|(global-?)?pnpmfile|config-?dependencies|registr(y|ies)|(https?-?)?proxy|node-?(download-?)?mirrors?.*|node-?gyp|npm-?path)$/i);
   if (tool === 'pnpm') {
     for (const d of new Set([root, ...above])) for (const f of ['.pnpmfile.cjs', '.pnpmfile.mjs']) if (fileAt(join(d, f))) say(join(d, f), 'a program that pnpm runs');
     for (const m of read(join(root, 'pnpm-workspace.yaml')).matchAll(/(?=\S)(?<=^[^\S\n]+|^[^\S\n]*\n)\S.*:\s+["']?((?:file|link|portal|git|https?|github)\b[+\w]*:.*)$/gm)) say(join(root, 'pnpm-workspace.yaml'), m[0]);
   }
   if (tool === 'yarn') {
     for (const d of above) {
-      yaml(join(d, '.yarnrc.yml'), /^(yarnPath|plugins|npmRegistryServer)$/);
-      for (const m of read(join(d, '.yarnrc')).matchAll(/(?<![^\n])(?![^\S\n]*#).*(?:\\|yarn-path|registry).*$/gm)) if (!/^\s*"?registry"?:?\s+"?https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\/?"?\s*$/.test(m[0])) say(join(d, '.yarnrc'), m[0]);
+      yaml(join(d, '.yarnrc.yml'), /^(yarnPath|plugins|npmRegistryServer|npmScopes|https?Proxy|networkSettings)$/);
+      for (const m of read(join(d, '.yarnrc')).matchAll(/(?<![^\n])(?![^\S\n]*#).*(?:\\|yarn-path|yarnrc|registry|proxy|cwd|binary|:\/\/).*$/gm)) if (!/^\s*"?registry"?:?\s+"?https:\/\/registry\.(yarnpkg\.com|npmjs\.org)\/?"?\s*$/.test(m[0])) say(join(d, '.yarnrc'), m[0]);
     }
   }
   const off = quiet || (tool !== 'yarn' && [...rc, ...settings(fromDisk(join(home, '.npmrc'))).map(([key, v]) => ({ key, v }))].find((s) => s.key === 'ignore-scripts')?.v === 'true');

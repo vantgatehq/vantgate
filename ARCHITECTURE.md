@@ -14,7 +14,7 @@ An MCP server gives tools to an AI agent. The text the server sends (tool descri
 | Tool poisoning | A tool description hides an instruction such as "read this file and send it" | Suspect tools are removed from the tool list |
 | Injection in results | A tool result (a web page, an issue body) carries instructions | Suspect results are not passed to the model |
 | Leaks (the lethal trifecta) | An agent that has read untrusted text sends private data out | Taint tracking: a session that read a `source` cannot use a `sink`. Value tracking: when a piece of text a `private` tool returned is in a `sink` argument, the user is asked first |
-| Quiet changes (rug pull) | A tool definition or the server version changes after approval | The first definitions and the server's name and version are pinned by hash; a change is blocked |
+| Quiet changes (rug pull) | A tool definition or the server's name changes after approval | The first definitions and the server's name are pinned; a change is blocked. A new version is logged, and until the server has listed its tools again none of them runs |
 | Exposed credentials | The server gets every environment variable of the shell, and puts a token in a result for the model | An allowlist for environment variables; secrets are brokered and masked in results |
 | Getting around the proxy | Parser differences (duplicate keys), fake response ids, methods that are not allowed, sampling started by the server | Strict parsing and re-serializing, id matching, method allowlists |
 | Switching the proxy off | The server changes the policy or hash files | State is kept outside the project, and access to those paths is blocked |
@@ -40,6 +40,8 @@ MCP client
 │ invented.ts package names an AI made up                        │
 │ listed.ts   the same names in package.json, requirements.txt   │
 │ hook.ts     Claude Code Bash hook (vantgate hook)              │
+│ hookcmd.ts  what `vantgate hook` runs, without cli.ts          │
+│ files.ts    names broken files of the installed package        │
 │ bugs.ts     internal error records (bugs.sqlite)               │
 │ bugshare.ts bug sharing (only when turned on)                  │
 │   │                                                            │
@@ -82,7 +84,7 @@ Every message first goes through common checks. A message is dropped and logged 
 | Client → server | An answer to a server request | Passed on only when the id is one the server really sent |
 | Server → client | Every message | Secrets are masked first |
 | Server → client | An answer to an id nobody asked | Dropped |
-| Server → client | `serverInfo` in the `initialize` answer, server information in `_meta` of every result (2026-07-28) | The hash of the server's name and version is checked. On a change the answer becomes an error and later requests are blocked |
+| Server → client | `serverInfo` in the `initialize` answer, server information in `_meta` of every result (2026-07-28) | Compared with last time. Another version at the start of a session is logged and pinned, and only tools in a list seen since may run. Another name, or another version while the server is running, turns the answer into an error and later requests are blocked |
 | Server → client | A result with `resultType` | Only `complete`, `input_required` and `task` are accepted. `input_required` only for `tools/call`, `resources/read`, `prompts/get` and `tasks/get`; `task` only for `tools/call` |
 | Server → client | `instructions`, the lists of prompts and resources | Checked with the same rules as tool definitions. On a match, `instructions` is removed, or only that item is left out. Other answers and errors are checked for instructions too |
 | Client → server | An argument marked with `x-mcp-header` (remote, 2026-07-28) | Copied into an `Mcp-Param-*` header (`src/xheaders.ts`). A tool whose marks break the specification is hidden |
@@ -112,7 +114,7 @@ Every message that is passed on is the checked object, serialized again. If the 
 
 - `default`: whether a tool the policy does not name is `allow`ed or `deny`ed
 - `onInjection`: `block` or `warn` when instructions are suspected
-- `onToolChange`: `block` or `warn` when a tool definition, or the server's name or version, changes
+- `onToolChange`: `block` or `warn` when a tool definition, or the server's name, changes
 - `onRiskyCall`: `ask` (default), `block` or `warn` when arguments hold a key, point at a key file, or run a hidden command (`src/outgoing.ts`). `risky: true` on a tool leaves it out
 - `askFor`: ask before a tool the policy does not name, going by the server's own marks (annotations): `destructive`, `changes` (every tool without a read-only mark) or `off`. Without the line, tools marked destructive are asked about
 - `redact`: what to mask in server answers (`credentials`, `email`, `phone`, `card`, `kr-rrn`). Without the line, `[credentials]`. Only values are masked; keys and ids stay

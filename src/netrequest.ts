@@ -75,6 +75,7 @@ const tunnels = new Map<string, TunnelAgent>();
 /** One request, through the network proxy where there is one. `lookup` finds the address when there is none. A redirect is an answer like any other. */
 export function request(url: URL, init: RequestInit = {}, lookup?: unknown): Promise<Response> {
   return new Promise((resolve, reject) => {
+    init.signal?.throwIfAborted();
     const proxy = proxyFor(url);
     let agent: HttpAgent | undefined;
     if (proxy && !(agent = tunnels.get(proxy.href))) tunnels.set(proxy.href, (agent = new TunnelAgent(proxy)));
@@ -94,6 +95,8 @@ export function request(url: URL, init: RequestInit = {}, lookup?: unknown): Pro
       resolve(new Response(empty ? null : (Readable.toWeb(res) as ReadableStream), { status, headers }));
     });
     req.on('error', reject);
+    // While the tunnel is being made the request has no socket yet, and node reports an abort only once it has one.
+    init.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
     req.end(typeof init.body === 'string' ? init.body : undefined);
   });
 }

@@ -2,7 +2,9 @@
 // token, and it goes to the browser on a command line, which every account on the computer can read. So the token
 // alone does not say that it is the user: on Linux the kernel's table of connections does.
 
+import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 
 const OPEN = ' 01 '; // only the state column is written this way
@@ -41,6 +43,13 @@ export function sameUser(s: Pick<Socket, 'remoteAddress' | 'remotePort' | 'local
     if (!find(ours, theirs)) return false;
   }
   return true;
+}
+
+/** What both local pages answer with, and whether a request brings the token of the page. */
+export const json = (res: ServerResponse, status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
+export function tokenOk(req: IncomingMessage, token: string): boolean {
+  const got = Buffer.from(String(req.headers['x-vantgate-token'] ?? ''));
+  return got.length === token.length && timingSafeEqual(got, Buffer.from(token));
 }
 
 export const OTHER_USER = 'this page answers only to the account that started vantgate';

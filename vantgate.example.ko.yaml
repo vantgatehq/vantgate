@@ -14,7 +14,7 @@ default: deny
 onInjection: block
 
 # 처음 승인된 뒤 도구 정의나 서버 이름·버전이 바뀌었을 때: block 또는 warn (기본값 block)
-# 바뀐 정의를 받아들이려면 상태 폴더의 pins-*.json 파일을 지우세요.
+# 바뀐 정의를 받아들이려면: vantgate pins --accept <도구> -- <서버 명령>
 # 처음 승인된 목록 뒤에 새로 생긴 도구도 여기에 따라 막힙니다. 정책에 이름을 적으면 허용됩니다.
 onToolChange: block
 
@@ -22,6 +22,10 @@ onToolChange: block
 # 무엇을 실행하는지 숨긴 명령일 때: ask(먼저 물어봄, 기본값), block, warn(기록만)
 # 물어볼 수 없으면 차단합니다. 원래 그런 일을 하는 도구에는 tools 아래에 risky: true를 적으세요.
 onRiskyCall: ask
+
+# 세션이 믿을 수 없는 글을 읽은 뒤에 부른 `sink` 도구: block(기본값)은 클라이언트를 다시 시작할 때까지 거부하고,
+# ask는 호출마다 물어봅니다.
+# onTaintedSend: ask
 
 # 아래 tools에 없는 도구를 쓰기 전에 물어보기. destructive: 서버가 위험하다고 표시한 도구, changes: 읽기 전용 표시가 없는 도구 모두.
 # 적지 않으면 서버가 위험하다고 표시한 도구만 물어봅니다. 끄려면 off.
@@ -34,6 +38,7 @@ redact: [credentials, email, phone, card, kr-rrn]
 
 server:
   # 서버에 그대로 넘길 환경 변수. PATH 같은 기본 변수는 따로 적지 않아도 넘어갑니다.
+  # 회사 프록시를 쓰면 서버가 접속할 수 있게 HTTP_PROXY, HTTPS_PROXY, NO_PROXY를 여기에 적으세요.
   env: []
   # 상태 폴더의 secrets.env에서 읽어 서버에만 넘기는 비밀값. 서버가 돌려주는 글에서는 가립니다.
   secrets: []
@@ -50,7 +55,8 @@ server:
   # npx, uvx 등으로 실행하는 서버 패키지가 공개 악성 목록(osv.dev)에 있으면 시작하지 않음. 패키지 이름과 버전만 전송.
   # 로컬 폴더의 코드로 도는 서버는 대신 그 코드에 악성 로더의 흔적이 있는지 읽어 봄. 둘 다 끄려면 false
   # malwareCheck: true
-  # 서버를 운영체제의 격리 환경에서 실행 (Linux는 bubblewrap 설치 필요, macOS는 그대로 됨. Windows는 아직 안 되며 켜면 시작하지 않음).
+  # 서버를 운영체제의 격리 환경에서 실행 (Linux는 bubblewrap 설치 필요, macOS와 Windows는 그대로 됨).
+  # Windows에서 npx로 시작하는 서버는 관리자가 한 번 권한을 주어야 합니다(README.ko.md의 '사용' 참고).
   # 적은 폴더와 시스템 프로그램, 서버 전용 홈 폴더만 보이고, network: true가 없으면 인터넷과 내부망에 접속하지 못합니다.
   # npx나 uvx로 받아 오는 서버는 network: true가 필요합니다. 서버마다 다르게 하려면 --policy로 정책 파일을 나누세요.
   # sandbox:
@@ -110,6 +116,8 @@ tools:
     sink: true
     # 1분 동안 부를 수 있는 최대 횟수 (없으면 제한 없음)
     perMinute: 10
+    # 이 한도를 인자 하나의 값(프로젝트, 고객 등)마다 따로 셈:
+    # perMinuteBy: project_id
     # 부를 때마다 사용자에게 인자를 보여 주고 허락을 받음(클라이언트의 elicitation 사용).
     # 거절하면 차단, 사용자에게 물을 수 없는 클라이언트면 차단.
     confirm: true

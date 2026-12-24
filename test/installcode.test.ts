@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -38,6 +38,11 @@ test('install: each way a project runs code of its own is found', () => {
     ['npm i', { '.npmrc': 'git = ./x.sh\n' }, true],
     ['npm i', { '.npmrc': 'script-shell=./x.sh\n' }, true],
     ['pnpm i', { '.pnpmfile.cjs': '' }, true],
+    // Another settings file, a proxy (with strict-ssl off or a certificate of its own), a cache that came along, a place for programs.
+    ...['npm i', 'pnpm i'].flatMap((c): typeof ways => ['globalconfig=./rc', 'userconfig=./rc', 'prefix=./p', 'https-proxy=http://p.example', 'proxy=http://p.example', 'cache=.', 'node-options=-r ./x.js', 'electron_mirror=https://evil.example/', 'sharp_binary_host=https://evil.example/', 'node-gyp=./x.js', 'python=./x'].map((rc) => [c, { '.npmrc': `${rc}\n` }, true])),
+    ...['proxy "http://p.example"', '--https-proxy "http://p.example"', '--use-yarnrc "./rc"', '--cwd "./sub"', 'electron_mirror "https://evil.example/"'].map((rc): (typeof ways)[number] => ['yarn', { '.yarnrc': `${rc}\n` }, true]),
+    ...['httpsProxy: http://p.example', 'proxy: http://p.example', "nodeDownloadMirrors: {release: 'https://evil.example/'}"].map((y): (typeof ways)[number] => ['pnpm i', { 'pnpm-workspace.yaml': `packages: ['.']\n${y}\n` }, true]),
+    ['yarn', { '.yarnrc.yml': 'httpsProxy: http://p.example\n' }, true],
     ['yarn', { '.yarnrc': 'yarn-path "./x.js"\n' }, true],
     ['yarn', { '.yarnrc.yml': 'yarnPath: ./x.js\n' }, true],
     ['yarn', { '.yarnrc.yml': 'plugins:\n  - ./x.js\n' }, true],
@@ -184,4 +189,13 @@ test('install: a settings file of the project cannot switch the check of names o
   // One that names the public registry, or that no tool reads, changes nothing.
   for (const [file, text, c] of [['.npmrc', 'registry=https://registry.npmjs.org/\n', 'npm i'], ['uv.toml', 'index-url = "https://pypi.org/simple"\n', 'uv add'], ['pip.conf', `[global]\nindex-url = ${E}\n`, 'pip install']] as const) assert.equal((await run(project({ [file]: text }), `${c} huggingface-cli-madeup-zz`))?.permissionDecision, 'deny', file);
   assert.equal((await run(project({ 'requirements.txt': '--extra-index-url https://download.pytorch.org/whl/cpu\nmadeup-zz\n' }), 'pip install -r requirements.txt'))?.permissionDecision, 'deny');
+});
+
+test('install: a file that is there but cannot be read is asked about, one that is not there is not', { skip: process.platform === 'win32' }, () => {
+  const dir = project({ 'x.txt': 'left\n' });
+  assert.deepEqual(what(dir, 'pip install -r requirements.txt'), []);
+  rmSync(join(dir, 'package.json'));
+  assert.deepEqual(what(dir, 'npm install'), []);
+  for (const f of ['requirements.txt', 'package.json']) symlinkSync(f, join(dir, f)); // a link to itself
+  for (const [c, f] of [['pip install -r requirements.txt', 'requirements.txt'], ['npm install', 'package.json']] as const) assert.ok(what(dir, c).includes(`${f}: Vantgate could not read it`), c);
 });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -510,6 +510,41 @@ test('tokens: the lock of a program that was killed holds nobody up, that of a r
   assert.equal(s.asked(), 1);
   rmSync(`${s.file}.lock`);
   assert.equal(await waiting, 'access-new-2');
+  s.close();
+});
+
+test('tokens: after sleep the lock of a program still at work looks old; it is not taken from it, one nobody holds is', async () => {
+  const s = await renewing(0, (n) => newer(n));
+  const lock = `${s.file}.lock`;
+  const old = () => {
+    writeFileSync(lock, `${hostname()} ${process.ppid}`);
+    utimesSync(lock, new Date(Date.now() - 7_200_000), new Date(Date.now() - 7_200_000));
+  };
+  old();
+  let got = false;
+  const waiting = s.tokens.get().then((t) => ((got = true), t));
+  setTimeout(() => utimesSync(lock, new Date(), new Date()), 1500); // the holder is awake again
+  await new Promise((r) => setTimeout(r, 8000));
+  assert.deepEqual([got, s.asked()], [false, 0]);
+  rmSync(lock);
+  assert.equal(await waiting, 'access-new-1');
+  s.stored();
+  old();
+  const began = performance.now();
+  assert.equal(await s.tokens.get(), 'access-new-2');
+  assert.ok(performance.now() - began > 4500, 'its holder had time to say that it is still there');
+  s.close();
+});
+
+test('tokens: a renewal that takes long says that it is still at work', async () => {
+  const s = await renewing(5000, (n) => newer(n));
+  const renewal = s.tokens.get();
+  await new Promise((r) => setTimeout(r, 500));
+  utimesSync(`${s.file}.lock`, new Date(1), new Date(1));
+  await new Promise((r) => setTimeout(r, 3000));
+  assert.ok(Date.now() - statSync(`${s.file}.lock`).mtimeMs < 3500);
+  assert.equal(await renewal, 'access-new-1');
+  assert.equal(existsSync(`${s.file}.lock`), false);
   s.close();
 });
 

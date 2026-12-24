@@ -6,9 +6,10 @@
 // calls are not recognized; `confirm: true` on the sending tool covers those.
 
 import { createHmac, randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { views } from './detect.ts';
+import { scrubMessage } from './bugs.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
 import { isSealedText, type Keystore, seal, systemKeystore, unseal } from './keystore.ts';
 import { clear, release, take } from './lock.ts';
@@ -138,7 +139,7 @@ export function createPrivateMemory(key: Buffer, share?: PrintStore): PrivateMem
  * the keystore holds one key per file, so of two that make it at once the later one would replace the key of the file
  * the earlier one wrote. A key that is gone is made anew, because every call needs it; the old fingerprints then match nothing.
  */
-function sharedKey(file: string, store: Keystore): Buffer {
+const sharedKey = (file: string, store: Keystore): Buffer => usable(file, () => {
   const open = () => {
     const key = Buffer.from(JSON.parse(unseal(file, readFileSync(file, 'utf8'), store)).key, 'base64');
     if (key.length !== 32) throw new Error('not a key');
@@ -170,6 +171,22 @@ function sharedKey(file: string, store: Keystore): Buffer {
   } finally {
     release(lock);
   }
+});
+
+/** An error here refuses the call or the result, so it has to say which file is the trouble. */
+export class OwnFileError extends Error {}
+function usable<T>(file: string, fn: () => T): T {
+  for (let left = 10; ; left--)
+    try {
+      return fn();
+    } catch (e) {
+      // Windows answers EPERM or EBUSY while another program is deleting the file or has it open; that is over in a moment.
+      if (left > 0 && process.platform === 'win32' && /^(EPERM|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        continue;
+      }
+      throw new OwnFileError(`Vantgate cannot use its own file ${basename(file)} (${(e as NodeJS.ErrnoException).code ?? scrubMessage((e as Error).message)})`);
+    }
 }
 
 /** The memory shared by the proxies of one state folder: what was read since `since`. */
@@ -177,50 +194,52 @@ export function openPrivateMemory(dir: string, since: number, store: Keystore = 
   return createPrivateMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(join(dir, 'private-prints.txt'), since));
 }
 
-/** The same for values read from key files. Opened when the first is read here or by another proxy, so nothing is made for users who never do. */
+/** Opened when the first value is read here or by another proxy, so nothing is made for users who never do, and Windows is not asked for the key at the start, which takes a third of a second. */
+function opened(file: string, make: () => KeyMemory): KeyMemory {
+  let memory: KeyMemory | undefined;
+  const open = () => (memory ??= make());
+  return { add: (result) => open().add(result), carried: (args) => (memory || existsSync(file) ? open().carried(args) : false), trust: (value) => open().trust?.(value) };
+}
+
+/** The same for values read from key files. */
 export function openKeyMemory(dir: string, since: number, store: Keystore = systemKeystore): KeyMemory {
   const file = join(dir, 'key-prints.txt');
-  let memory: KeyMemory | undefined;
-  const open = () => (memory ??= createKeyMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(file, since)));
-  return { add: (result) => open().add(result), carried: (args) => (memory || existsSync(file) ? open().carried(args) : false) };
+  return opened(file, () => createKeyMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(file, since)));
 }
 
-/** The same for addresses seen in tool results. Opened with the first result, not at the start: asking Windows for the key takes a third of a second. */
+/** The same for addresses seen in tool results. */
 export function openAddressMemory(dir: string, since: number, store: Keystore = systemKeystore): KeyMemory {
   const file = join(dir, 'address-prints.txt');
-  let memory: KeyMemory | undefined;
-  const open = () => (memory ??= createAddressMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(file, since), printFile(join(dir, 'address-trusted.txt'), since)));
-  return { add: (result) => open().add(result), carried: (args) => (memory || existsSync(file) ? open().carried(args) : false), trust: (value) => open().trust!(value) };
-}
-
-/** Another proxy may delete the file between two lines here. Windows answers EPERM or EBUSY meanwhile; that is over in a moment. */
-function again<T>(fn: () => T): T {
-  for (let left = 10; ; left--)
-    try {
-      return fn();
-    } catch (e) {
-      if (left === 0 || !/^(ENOENT|EPERM|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-    }
+  return opened(file, () => createAddressMemory(sharedKey(join(dir, 'private-key.json'), store), printFile(file, since), printFile(join(dir, 'address-trusted.txt'), since)));
 }
 
 /** Exported for the tests. */
 export function printFile(file: string, since: number): PrintStore {
-  if (existsSync(file) && statSync(file).mtimeMs < since) rmSync(file, { force: true });
+  // Another proxy may delete the file at any moment, also between two lines here, and begin a new one.
+  const stat = () => statSync(file, { throwIfNoEntry: false });
+  if ((stat()?.mtimeMs ?? since) < since) rmSync(file, { force: true });
   let offset = 0;
+  let which = '';
   const write = (prints: number[]) => {
     // shortcut: a full file starts over, so other servers forget what was read long ago; this one keeps it in memory.
-    if (existsSync(file) && statSync(file).size > MAX_FILE) rmSync(file, { force: true });
+    if ((stat()?.size ?? 0) > MAX_FILE) rmSync(file, { force: true });
     appendFileSync(file, `${Date.now()} ${prints.map((p) => p.toString(36)).join(' ')}\n`, { mode: 0o600 });
   };
   const read = () => {
-    if (!existsSync(file)) return [];
-    const size = statSync(file).size;
-    if (size < offset) offset = 0;
-    if (size === offset) return [];
-    const b = Buffer.alloc(size - offset);
-    const fd = openSync(file, 'r');
+    let fd: number;
     try {
+      fd = openSync(file, 'r');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw e;
+    }
+    let b: Buffer;
+    try {
+      const { size, ino, birthtimeMs } = fstatSync(fd);
+      if (size < offset || which !== `${ino} ${birthtimeMs}`) offset = 0;
+      which = `${ino} ${birthtimeMs}`;
+      if (size === offset) return [];
+      b = Buffer.alloc(size - offset);
       readSync(fd, b, 0, b.length, offset);
     } finally {
       closeSync(fd);
@@ -233,5 +252,5 @@ export function printFile(file: string, since: number): PrintStore {
       return Number(at) >= since ? prints.map((p) => parseInt(p, 36)) : [];
     });
   };
-  return { write: (prints) => again(() => write(prints)), read: () => again(read) };
+  return { write: (prints) => usable(file, () => write(prints)), read: () => usable(file, read) };
 }

@@ -58,41 +58,47 @@ const FALSE_ALARM = 'If this was harmless, report it with: vantgate feedback --f
 export const KINDS: [string, RegExp, string, string][] = [
   ['call', /not listed in the policy/, 'Tools that are not in your policy', 'Need one? Add it under tools in the policy, or let vantgate learn suggest entries.'],
   ['call', /denied by the policy/, 'Tools your policy blocks', 'Meant to be. To allow one, change its action in the policy or with vantgate ui.'],
-  ['call', /read untrusted content/, 'Sending data out after reading content from strangers', 'Check what the AI tried to send. Restart the MCP client for a clean session.'],
+  ['call', /read untrusted content/, 'Sending data out after reading content from strangers', 'Check what the AI tried to send. Restart the AI app for a clean session.'],
   ['call', /vantgate's own files/, "Attempts to reach Vantgate's own files", 'Not something ordinary work does: look at what the AI had just read.'],
   ['call', /decoy key/, 'Calls that carried a decoy key from the sandbox', 'Something is collecting keys: stop the server and look at what the AI had just read.'],
   ['call', /registry does not know|less than 30 days|release that came out less than a day/, 'Installs of packages that do not exist or are very new', 'AI tools make up package names. Check the name on npmjs.com or pypi.org before installing it yourself.'],
   ['call', /project itself/, 'Installs that run code of the project itself', 'An install in a folder from somebody else runs what its package.json says, with your rights. Look at the scripts there before you allow it, or install with --ignore-scripts.'],
   ['call', /could not be looked up/, 'Installs that could not be checked', 'The package registry did not answer. Check the network, or set server.packageCheck: false in the policy if this computer never reaches it.'],
   ['call', /starts with "-"/, 'Arguments that a command line would take as an option', 'If the tool needs it, set options: true for that argument in the policy.'],
-  ['call', /key or password|keys (or passwords )?are( usually)? kept|hides what|run by itself|key read from|read from a file where/, 'Calls that carry a key, open a key file or hide what they run', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
+  ['call', /key or password|keys (or passwords )?are( usually)? kept|hides what|run by itself|AI run or follow|key read from|read from a file where/, 'Calls that carry a key, open a key file or hide what they run', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
   ['call', /tool can change things|needs the user's yes/, 'Calls of tools that can change things', 'Add the tool to the policy with action: allow if it may always run.'],
   ['call', /argument "/, 'Arguments outside what your policy allows', 'If the call was fine, widen under, hosts or pattern for that argument.'],
   ['call', /times in the last minute/, 'Too many calls in one minute', 'A loop, usually. Raise perMinute for the tool if the pace was right.'],
+  ['call', /no time to check its definition/, 'Tools hidden because there was no time to check them', 'Restart the app when the computer is less busy. If tools are still missing then, look at vantgate pins.'],
   ['call', /took too long/, 'Calls that took too long to check', FALSE_ALARM],
   ['call', /definition changed|copies a tool|appeared after/, 'Tools held back because they are new or changed', 'Review them with vantgate pins, then accept the ones you trust.'],
   ['call', /prompt injection/, 'Calls to tools with hidden instructions in their description', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['call', /settings are not the ones/, 'Calls held because the settings had changed', 'If you changed them, say yes when asked; where nobody can be asked, start the server with --unattended. If not, put the policy back and look at what the AI ran.'],
-  ['call', /not approved/, 'Calls you were asked about and did not allow', 'If you saw no question, your client answered no by itself: it cannot show one when it runs without a window.'],
+  ['call', /not approved/, 'Calls you were asked about and did not allow', 'If you saw no question, your AI app answered no by itself: it cannot show one when it runs without a window.'],
   ['call', /./, 'Calls to tools that were held back', 'vantgate pins shows tools that are new or changed.'],
   ['confirm', /^$/, 'Tools your policy asks you about', 'Meant to be. If you always say yes to one, take confirm off that tool in the policy or with vantgate ui.'],
   ['stopped', /.?/, 'Everything, because you used vantgate stop', 'Turn it back on with vantgate resume.'],
   ['result', /classifier-no-answer/, 'Answers the classifier did not judge in time', 'Check that the program under classifier in the policy still runs.'],
+  ['result', /^ *too-slow-to-check$/, 'Calls that took too long to check', FALSE_ALARM],
   ['result', /.?/, 'Answers with hidden instructions for the AI', `${FALSE_ALARM}. If it keeps happening with one tool, write onInjection: warn under that tool in the policy: its answers then pass and are only logged`],
   ['notification', /.?/, 'Notices with hidden instructions for the AI', FALSE_ALARM],
   ['list', /copied from another/, "Tools that copy another server's tool", 'Accept with vantgate pins only if you want both.'],
   ['list', /same name/, 'Tools with the same name on two servers', 'The AI may mix them up. Block the one you do not need.'],
   ['list', /definition changed|added after|skill is held|its digest/, 'Tools that are new or changed since you approved them', 'Review them with vantgate pins, then accept the ones you trust.'],
   ['list', /x-mcp-header|named like|skill without|without a name/, 'Tools with a broken definition', 'Tell the makers of the server.'],
+  ['list', /^ *too-slow-to-check$/, 'Tools hidden because there was no time to check them', 'Restart the app when the computer is less busy. If tools are still missing then, look at vantgate pins.'],
   ['list', /.?/, 'Tools with hidden instructions in their description', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['server', /known malicious/, 'Malicious server packages', 'Remove the server. If it ran before, treat the keys and passwords on this computer as stolen.'],
   ['server', /malware loader/, 'Server code that looks like malware', 'Read that code before you start the server again. If you trust it, set server.sandbox in the policy to run it shut in.'],
   ['server', /vulnerabilities/, 'Server packages with known security holes', 'Update the server to a fixed version.'],
   ['server', /fetches code/, 'Servers that fetch their code from an address', 'Whoever controls that address controls what runs here. Use a package with an exact version instead.'],
-  ['server', /not pinned/, 'Server packages without a fixed version', 'Write an exact version, such as name@1.2.3, in the client config.'],
+  ['server', /not pinned/, 'Server packages without a fixed version', 'Write an exact version, such as name@1.2.3, in the config of the AI app.'],
+  ['server', /less than a day old/, 'Newest server releases left out for a day', 'Nothing to do. If you need one now, write its number in the server command.'],
   ['server', /72 hours/, 'Server packages released less than 72 hours ago', 'Consider an older version for now.'],
   ['server', /not reachable/, 'Malware list not reachable', 'Checked again at the next start.'],
-  ['server', /name or version changed/, 'Servers whose name or version changed', 'If you updated it, accept with vantgate pins.'],
+  ['server', /project decides/, 'Projects that decide what runs as a server', 'Look at the package.json, .npmrc and node_modules of that project, or start the server from another folder.'],
+  ['server', /name or version changed/, 'Servers whose name or version changed', 'Restart the app; if this stays, look at it with vantgate pins.'],
+  ['server', /was updated/, 'Servers that were updated', 'Nothing to do. Tools that changed with it are held back; vantgate pins lists them.'],
   ['server', /.?/, 'Servers whose instructions look like an attack', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['server-request', /.?/, 'Servers asking your client for something not allowed', NOT_YOU],
   ['request', /.?/, 'Requests Vantgate does not pass on', NOT_YOU],
@@ -110,6 +116,9 @@ const ROUTINE = /tool can change things|^$/;
 
 // Signs of an attack come first, however rare.
 const SEVERE = /hidden instructions|Malicious|own files|look like an attack|looks like malware|Sending data out|copy another/;
+
+/** The groups a user has to look at: the signs of an attack, and what stays held back or broken until somebody does something. */
+export const LOOK_AT = new RegExp(`${SEVERE.source}|since you approved them|name or version changed|known security holes|backup failed|Errors inside Vantgate|time to check them`);
 
 export function summarize(auditText: string, since: number): Activity {
   const out: Activity = { calls: 0, flagged: 0, asked: { allowed: 0, denied: 0, notPossible: 0 }, routine: 0, masked: 0, hidden: 0, groups: [], allowed: [], days: [] };

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { replaceFile } from './lock.ts';
 import { SKILL, SKILL_TEXT } from './skills.ts';
 
 export type PinState = 'new' | 'added' | 'copied' | 'same' | 'changed';
@@ -15,9 +16,12 @@ export interface Pins {
   /**
    * A tool definition, pinned on first sight. With `acceptNew` false an unknown tool is reported
    * as 'added' and not pinned, so it stays out until it is approved. The same goes for 'copied': a new
-   * tool whose definition repeats one that another program in the state folder already offers.
+   * tool whose definition repeats one that another program in the state folder already offers. 'named': the policy names
+   * it, which counts unless the tool of another program may be meant (see `elsewhere`).
    */
-  check(tool: { name: string; description?: unknown; inputSchema?: unknown }, acceptNew?: boolean): PinState;
+  check(tool: { name: string; description?: unknown; inputSchema?: unknown }, acceptNew?: boolean | 'named'): PinState;
+  /** Whether another program in the state folder offers a tool of this name: one policy serves them all, and an entry does not say whose tool it is about. */
+  elsewhere(name: string): boolean;
   /** The text a server gives the model when a client connects ("" for none), pinned on first sight like a tool. */
   checkInstructions(text: string): PinState;
   /** Runs `fn` and writes the file once at its end instead of once per tool: a list of thousands of tools took seconds. */
@@ -29,8 +33,17 @@ export interface Pins {
   sawSkills(): void;
   /** A digest of what is approved: the tools and the server's name and version. */
   digest(): string;
-  /** The server's name and version from initialize (or server/discover), pinned on first sight. */
-  checkServer(info: unknown): PinState;
+  /**
+   * The server's name and version from initialize (or server/discover), pinned on first sight. 'updated': the same server in
+   * another version, which is pinned at once, because its tools are compared one by one. Another name is 'changed', and so is
+   * another version with `hold`: while the server runs, or when nobody looked at what was fetched. They wait for `accept`.
+   */
+  checkServer(info: unknown, hold?: boolean): PinState | 'updated';
+  /** Whether the server came in another version and nobody has seen its whole list since, also when that was in an earlier session. */
+  readonly unlisted: boolean;
+  sawList(): void;
+  /** The pinned name and version, as text. */
+  serverText(): string | undefined;
   /** Tools held back because their definition changed, they were added, or they copy another server's tool. */
   pending(): Map<string, HeldKind>;
   /** What differs between the approved definition of a held-back tool and the one the server sends now, as lines for a person. */
@@ -97,9 +110,20 @@ function repeats(original: string[], words: string[], sameName: boolean): boolea
   return shared / original.length >= (sameName ? 0.6 : 0.9) || (sameName && words.length >= 5 && shared / words.length >= 0.8);
 }
 
-/** Whether another program that shares this state folder was the first to offer this tool. */
-function copiesAnother(file: string, program: string, tool: { name: string; description?: unknown }): boolean {
-  const words = wordsOf(tool);
+function readPins(file: string) {
+  const text = readFileSync(file, 'utf8');
+  try {
+    return Object(JSON.parse(text));
+  } catch {
+    throw new Error(`the list of approved tools ${file} is damaged. Delete that file and start again: the tools the server offers then are the new list, and you are asked once whether that is right`);
+  }
+}
+
+/** What starts a program and says nothing about which: `uv run --directory a server.py`. */
+const LAUNCHER = / (run|exec|start|x|dlx|tool|\/\w)$/i;
+
+/** Whether `test` holds for what is saved of another program that shares this state folder. */
+function another(file: string, program: string, test: (saved: { program?: unknown; words: [string, string[]][]; tools?: [string, string][] }) => boolean): boolean {
   let files: string[] = [];
   try {
     files = readdirSync(dirname(file)).filter((f) => /^pins-[0-9a-f]+\.json$/.test(f) && join(dirname(file), f) !== file);
@@ -110,40 +134,60 @@ function copiesAnother(file: string, program: string, tool: { name: string; desc
     try {
       const saved = JSON.parse(readFileSync(join(dirname(file), f), 'utf8'));
       // The same program with other arguments, or another version of it, offers the same tools by right.
-      if (typeof saved.program !== 'string' || saved.program === program) return false;
-      return (saved.words as [string, string[]][]).some(([name, w]) => repeats(w, words, name === tool.name));
+      return saved.program !== program && test(saved);
     } catch {
       return false; // a broken pins file of another server says nothing about this one
     }
   });
 }
 
+/** Whether another program that shares this state folder was the first to offer this tool. */
+function copiesAnother(file: string, program: string, tool: { name: string; description?: unknown }): boolean {
+  const words = wordsOf(tool);
+  return another(file, program, (saved) => typeof saved.program === 'string' && saved.words.some(([name, w]) => repeats(w, words, name === tool.name)));
+}
+
 /**
  * Trust on first use: the first definition seen for a tool, and the first server name and
  * version, are pinned; any later difference is reported as 'changed' until `accept`. With `readOnly` nothing is written (used by `vantgate doctor`).
+ * `beforeSave` runs before every write, so that the log never lags behind what another proxy can read here.
  * `program` names what runs, without version and arguments; with it, copies of another program's tools are held.
  */
-export function openPins(file: string, server: string, { readOnly = false, program }: { readOnly?: boolean; program?: string } = {}): Pins {
-  const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+export function openPins(file: string, server: string, { readOnly = false, program, beforeSave }: { readOnly?: boolean; program?: string; beforeSave?: () => void } = {}): Pins {
+  const saved = existsSync(file) ? readPins(file) : {};
   // A Map, not an object: tool names come from the server and "__proto__" must not escape pinning.
   const pinned = new Map<string, string>(saved.tools ?? []);
   const words = new Map<string, string[]>(saved.words ?? []);
   let serverInfo: string | undefined = saved.serverInfo;
   let skills: true | undefined = saved.skills;
+  let unlisted: true | undefined = saved.unlisted;
   // The last definition seen for a held-back tool, so `vantgate pins --accept` can approve exactly that one.
   const pending = new Map<string, { hash: string; kind: HeldKind; words?: string[]; shape?: Shape }>(saved.pending ?? []);
   const shapes = new Map<string, Shape>(saved.shapes ?? []);
   let batching = false;
   let unsaved = false;
   const save = () => {
-    unsaved = batching;
-    if (!readOnly && !batching) writeFileSync(file, JSON.stringify({ server, program, serverInfo, skills, tools: [...pinned], pending: [...pending], words: [...words], shapes: [...shapes] }, null, 2));
+    unsaved = true;
+    if (readOnly || batching) return;
+    beforeSave?.();
+    replaceFile(file, JSON.stringify({ server, program, serverInfo, skills, unlisted, tools: [...pinned], pending: [...pending], words: [...words], shapes: [...shapes] }, null, 2));
+    unsaved = false;
   };
   const hold = (name: string, h: string, kind: HeldKind, w: string[], shape: Shape) => {
     const p = pending.get(name);
     if (p?.hash === h && p.kind === kind) return;
     pending.set(name, { hash: h, kind, words: w, shape });
     save();
+  };
+  /**
+   * Whether the pinned name and version have this name. Kept is their text, "name version", and their hash, which says where the name ends:
+   * "files pro" is not "files" in a version "pro 2". Pins from before 0.1.12 have no text, so for them the answer is no.
+   */
+  const sameName = (name: unknown) => {
+    const [text, start] = [shapes.get(VERSION)?.text, `${textOf(name)} `];
+    if (!text?.startsWith(start)) return false;
+    const rest = text.slice(start.length);
+    return [rest, ...(rest ? [Number(rest)] : [undefined, null])].some((version) => hash({ name, version }) === serverInfo);
   };
   // Not a tool: with the instructions alone pinned, the first tool list is still to come.
   return {
@@ -152,6 +196,14 @@ export function openPins(file: string, server: string, { readOnly = false, progr
     sawSkills() {
       if (skills) return;
       skills = true;
+      save();
+    },
+    get unlisted() {
+      return unlisted === true;
+    },
+    sawList() {
+      if (!unlisted) return;
+      unlisted = undefined;
       save();
     },
     digest: () => hash([[...pinned].sort(), serverInfo ?? null]).slice(0, 12),
@@ -164,11 +216,12 @@ export function openPins(file: string, server: string, { readOnly = false, progr
         if (unsaved) save();
       }
     },
+    elsewhere: (name) => program !== undefined && another(file, LAUNCHER.test(program) ? '' : program, (saved) => (saved.tools ?? []).some(([n]) => n === name)),
     check(tool, acceptNew = true) {
       const h = hash(tool);
       const known = pinned.get(tool.name);
       if (known === undefined) {
-        const kind = program !== undefined && tool.name !== INSTRUCTIONS && copiesAnother(file, program, tool) ? 'copied' : acceptNew ? undefined : 'added';
+        const kind = program !== undefined && tool.name !== INSTRUCTIONS && copiesAnother(file, program, tool) ? 'copied' : acceptNew === 'named' ? (this.elsewhere(tool.name) ? 'added' : undefined) : acceptNew ? undefined : 'added';
         if (kind) {
           hold(tool.name, h, kind, wordsOf(tool), shapeOf(tool));
           return kind;
@@ -176,10 +229,13 @@ export function openPins(file: string, server: string, { readOnly = false, progr
         pinned.set(tool.name, h);
         words.set(tool.name, wordsOf(tool));
         shapes.set(tool.name, shapeOf(tool));
+        pending.delete(tool.name); // the policy names it by now
         save();
         return 'new';
       }
       if (known === h) {
+        // A tool back to its approved definition: the other one is no longer offered, so it is not left to be approved.
+        if (tool.name !== INSTRUCTIONS && pending.delete(tool.name)) save();
         // Pins written before 0.1.7 have no words yet, and those before 0.1.12 no shape.
         if (!words.has(tool.name) || !shapes.has(tool.name)) {
           words.set(tool.name, wordsOf(tool));
@@ -205,7 +261,7 @@ export function openPins(file: string, server: string, { readOnly = false, progr
     accept(name) {
       const p = pending.get(name);
       if (!p) return false;
-      if (name === VERSION) serverInfo = p.hash;
+      if (name === VERSION) (serverInfo = p.hash), (unlisted = true); // its tools were not compared yet
       else pinned.set(name, p.hash);
       if (p.words && name !== VERSION) words.set(name, p.words);
       if (p.shape) shapes.set(name, p.shape);
@@ -213,13 +269,22 @@ export function openPins(file: string, server: string, { readOnly = false, progr
       save();
       return true;
     },
-    checkServer(info) {
+    serverText: () => shapes.get(VERSION)?.text,
+    checkServer(info, wait = false) {
       const h = hash(info);
       const { name, version } = (info ?? {}) as { name?: unknown; version?: unknown };
       const shape = { text: `${textOf(name)} ${textOf(version)}`.slice(0, 600), params: [] };
       if (serverInfo !== undefined && serverInfo !== h) {
-        hold(VERSION, h, 'changed', [], shape);
-        return 'changed';
+        if (wait || !sameName(name)) {
+          hold(VERSION, h, 'changed', [], shape);
+          return 'changed';
+        }
+        serverInfo = h;
+        unlisted = true;
+        shapes.set(VERSION, shape);
+        pending.delete(VERSION);
+        save();
+        return 'updated';
       }
       const state = serverInfo === undefined ? 'new' : 'same';
       serverInfo = h;

@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { activityText, summarize } from '../src/activity.ts';
+import { openPins } from '../src/pins.ts';
+import { changedSettings, short } from '../src/used.ts';
 
 const root = join(import.meta.dirname, '..');
 const CLI = process.env.VANTGATE_CLI ?? join(root, 'src/cli.ts');
@@ -145,3 +147,25 @@ test('a proxy stopped on its first answer does not make the next start doubt the
   assert.doesNotMatch(await start(false), /approved tools|policy file/);
 });
 
+
+test('two proxies of one server that start together do not take each other for a change of the approved tools', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-used-'));
+  const [auditFile, policyFile] = [join(dir, 'audit.jsonl'), join(dir, 'policy.yaml')];
+  const entry = (second: number, e: object) => JSON.stringify({ ts: `2026-01-01T00:00:0${second}.000Z`, program: 'p', policy: short('a'), policyId: short(policyFile), pinsId: 'i', ...e });
+  writeFileSync(auditFile, [entry(1, { event: 'start', pins: 'none' }), entry(2, { event: 'pins', pins: 'one' }), entry(4, { event: 'pins', pins: 'two' }), entry(5, { event: 'pins', pins: 'three' })].join('\n') + '\n');
+  const read = (pins: string, since?: string) => changedSettings({ auditFile, policyFile, policy: 'a', server: 's', pinsId: 'i', pins, hadPins: true, since });
+  // Read at second 3: what was approved then, or by the other proxy since.
+  for (const pins of ['one', 'two', 'three']) assert.equal(read(pins, '2026-01-01T00:00:03.000Z'), undefined, pins);
+  for (const pins of ['none', 'other']) assert.match(read(pins, '2026-01-01T00:00:03.000Z')!, /approved tools/, pins);
+  for (const pins of ['one', 'two']) assert.match(read(pins, '2026-01-01T00:00:06.000Z')!, /approved tools/, `${pins}: an earlier list put back`);
+
+  // The log hears of every list before another proxy can read it.
+  const file = join(dir, 'pins-x.json');
+  const said: string[] = [];
+  const pins = openPins(file, 's', { beforeSave: () => said.push(pins.digest()) });
+  const onDisk = () => openPins(file, 's').digest();
+  for (const step of [() => pins.checkServer({ name: 'f', version: '1' }), () => pins.checkInstructions('hello'), () => pins.check({ name: 'echo', description: 'd' })]) {
+    step();
+    assert.equal(onDisk(), said.at(-1));
+  }
+});

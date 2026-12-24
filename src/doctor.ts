@@ -3,11 +3,12 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { verifyAudit } from './audit.ts';
 import { createGate } from './gate.ts';
-import { openPins, otherServersTools, printable } from './pins.ts';
+import { openPins, otherServersTools, printable, VERSION } from './pins.ts';
 import { loadPolicy, noPolicy, type Policy } from './policy.ts';
-import { fetchedCode, unpinnedPackage } from './configs.ts';
+import { fetchedCode, runnerPackages, unpinnedPackage } from './configs.ts';
 import { loaderSigns, localCode } from './localcode.ts';
-import { checkPackages } from './packages.ts';
+import { waitFor } from './listed.ts';
+import { checkPackages, cutOff } from './packages.ts';
 import { LineReader } from './lines.ts';
 import { hiddenArguments } from './sandbox.ts';
 import { openFolder } from './winacl.ts';
@@ -15,7 +16,7 @@ import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from 
 import { loginIsEncrypted, openTokens } from './oauth.ts';
 import { learningNotice } from './learn.ts';
 import { rootProblem } from './held.ts';
-import { childEnv, closedMode, foreignState, launch, loadSecrets, locationProblems, proxyHint, type Setup, stopTree } from './setup.ts';
+import { batchHint, childEnv, closedMode, foreignState, launch, loadSecrets, locationProblems, privateHomeOf, proxyHint, type Setup, stopTree } from './setup.ts';
 
 type Level = 'ok' | 'warn' | 'fail' | 'info';
 /** The release of the `vantgate` that client configs call by name, when it is not this one. */
@@ -92,7 +93,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   if (policy) {
     say(policy.default === 'deny' ? 'ok' : 'warn', `default: ${policy.default}${policy.default === 'allow' ? ' (tools not in the policy are allowed)' : ''}`);
     say(policy.onInjection === 'block' ? 'ok' : 'warn', `onInjection: ${policy.onInjection}`);
-    say(policy.onToolChange === 'block' ? 'ok' : 'warn', `onToolChange: ${policy.onToolChange} (tool definitions and server version)`);
+    say(policy.onToolChange === 'block' ? 'ok' : 'warn', `onToolChange: ${policy.onToolChange} (tool definitions and the server's name)`);
     const rules = [...policy.tools.entries()];
     const sinks = rules.filter(([, r]) => r.sink && r.action === 'allow').map(([n]) => n);
     const sources = rules.filter(([, r]) => r.source).map(([n]) => n);
@@ -133,34 +134,41 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
     const fetched = fetchedCode([s.command, ...s.commandArgs]);
     if (fetched) say('warn', `the server command runs ${fetched}; the malware list and the version checks cannot cover it`);
     let malicious = false;
+    let wait: Record<string, string> | undefined;
+    // As the proxy does it: a server that is not pinned is started with releases at least a day old, when there are any.
+    const look = async (cmd: string[]) => {
+      wait = policy && waitFor(cmd, s.penv.cwd, childEnv(policy, new Map(), process.env, process.platform));
+      const found = await checkPackages(cmd, { wait });
+      if (!found.length || found.some((p) => p.waits === false)) wait = undefined;
+      return found;
+    };
     const local = localCode([s.command, ...s.commandArgs], s.penv.cwd, true);
     if (local?.signs.length) {
       malicious = !box && policy?.server.malwareCheck !== false;
       say(malicious ? 'fail' : 'warn', `the server's code in ${local.folder} looks like a malware loader (${loaderSigns(local)})${malicious ? '; it was not started' : ''}`);
     } else if (local) say('info', `the server runs from ${local.folder}, which no registry or malware list covers; nothing in its code looks like a malware loader${local.partial ? ', but it was too large to read completely' : ''}${box ? '' : '. If you did not write it, server.sandbox keeps it away from your files'}`);
-    for (const p of policy?.server.malwareCheck === false ? [] : await checkPackages([s.command, ...s.commandArgs])) {
+    for (const p of policy?.server.malwareCheck === false ? [] : await look([s.command, ...s.commandArgs])) {
       malicious ||= p.malware.length > 0;
       if (p.malware.length) say('fail', `the server package ${p.what} is reported as malicious: ${p.malware.join(', ')}; it was not started`);
+      else if (p.own) say('info', `did not ask the public malware list about ${p.what}, because your settings take it from another registry; its name stays on this computer`);
       else if (p.unknown) say('warn', `could not ask the malware list about ${p.what}`);
       else say('ok', `${p.what} is not on the malware list${p.dependencies ? `, nor are the ${p.dependencies} packages it depends on` : ''}`);
-      if (p.vulnerable) say('warn', `${p.what} has known security holes rated high or critical (${p.vulnerable.join(', ')}); update it to a fixed version`);
-      if (!p.malware.length && !p.unknown && p.dependencies === undefined) say('info', `no list of what ${p.what} depends on was found, so only the package itself was checked`);
+      if (p.vulnerable) say('warn', `${p.what} has known security holes rated high or critical (${p.vulnerable.join(', ')}); ${p.left ? `${p.left.version}, out for ${p.left.hours} hours, may close them` : 'update it to a fixed version'}`);
+      if (!p.malware.length && !p.unknown && !p.own && p.dependencies === undefined) say('info', `no list of what ${p.what} depends on was found, so only the package itself was checked`);
+      if (p.left) say('info', `${p.what} is used, because the newest release, ${p.left.version}, is ${p.left.hours} hours old; to use that one now, write its number in the server command`);
       if (p.newHours !== undefined) say('warn', `${p.what} was published ${p.newHours} hours ago; hijacked releases are usually found within days`);
     }
-    if (policy && !malicious && !link) await probe(s, policy, say); // it makes the home of a server in the sandbox
+    if (policy && !malicious && !link) await probe(s, policy, say, wait); // it makes the home of a server in the sandbox
   }
   return failed ? 1 : 0;
 }
 
-// Commands that download a package before they start it.
-const RUNNER = /(^|[\\/])(npx|bunx|pnpx|uvx|pipx)(\.(cmd|exe|ps1))?$/i;
-
-async function probe(s: Setup, policy: Policy, say: (level: Level, text: string) => void) {
+async function probe(s: Setup, policy: Policy, say: (level: Level, text: string) => void, wait?: Record<string, string>) {
   let env: Record<string, string>;
   let secrets: Map<string, string>;
   try {
     secrets = loadSecrets(s.secretsFile, policy.server.secrets);
-    env = childEnv(policy, secrets, process.env, process.platform);
+    env = { ...childEnv(policy, secrets, process.env, process.platform), ...wait };
   } catch {
     return; // already reported above
   }
@@ -183,6 +191,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   };
   let sendLine: (line: string) => void;
   let stop: () => void;
+  let half: () => string | undefined = () => undefined;
   if (s.url) {
     const headers: Record<string, string> = {};
     if (policy.server.bearer) headers.Authorization = `Bearer ${secrets.get(policy.server.bearer) ?? ''}`;
@@ -193,13 +202,18 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     sendLine = up.send;
     stop = () => void up.close();
   } else {
+    const batch = batchHint(s.command!);
+    if (batch) return say('fail', batch);
     let start;
     try {
       start = launch(s, policy, env);
     } catch (e) {
       return say('fail', (e as Error).message);
     }
-    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'ignore'], env: start.env, cwd: start.cwd, windowsVerbatimArguments: start.verbatim });
+    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'pipe'], env: start.env, cwd: start.cwd, windowsVerbatimArguments: start.verbatim });
+    let missing = false; // only this is looked for: what a server prints is not shown
+    child.stderr.on('data', (d) => (missing ||= /ERR_MODULE_NOT_FOUND|Cannot find (module|package)/.test(String(d))));
+    half = () => cutOff([s.command!, ...s.commandArgs], policy.server.sandbox ? { HOME: privateHomeOf(s) } : start.env, missing);
     child.on('error', (e: NodeJS.ErrnoException) => ((gone = e.code === 'ENOENT' ? 'not found' : 'could not be started'), wake()));
     // A little later, so that what the server printed last is read first.
     child.on('exit', (code) => setTimeout(() => ((gone = `stopped with exit code ${code}`), wake()), 300));
@@ -209,6 +223,8 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     sendLine = (line) => child.stdin.write(line + '\n');
     stop = () => stopTree(child);
   }
+  // Windows can only end a program at once, and npx then keeps half a download as if it were whole. So a download gets its time.
+  const downloads = s.command !== undefined && runnerPackages([s.command, ...s.commandArgs]).length > 0;
   const ask = async (id: number, method: string, params: unknown, waitMs = 20_000) => {
     const out = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     if (out.toServer) sendLine(out.toServer);
@@ -226,9 +242,12 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     let hello = discover;
     let info: Info | undefined = (discover?.raw as { result?: { _meta?: Record<string, Info> } })?.result?._meta?.['io.modelcontextprotocol/serverInfo'];
     if (!modern) {
-      hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate-doctor', version: '0' } });
-      if (!hello && gone === 'not found') return say('fail', `the program ${s.command} was not found, so the server could not be started; check that it is installed and on the PATH`);
-      if (!hello) return say('fail', gone ? `the server ${gone} before it answered; run its command by hand to see what it prints${RUNNER.test(s.command ?? '') || s.commandArgs.some((a) => RUNNER.test(a)) ? ' (a package runner such as npx downloads on the first start, and a download that was cut off leaves a broken cache)' : ''}` : 'the server answered neither server/discover nor initialize within 20 seconds');
+      const note = downloads ? setTimeout(() => process.stderr.write(`${process.stderr.isTTY ? '\r\x1b[K' : ''}The server is still being downloaded, as at a first start. Waiting up to 3 minutes...${process.stderr.isTTY ? '' : '\n'}`), 10_000) : undefined;
+      hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate-doctor', version: '0' } }, downloads ? 180_000 : 20_000);
+      clearTimeout(note);
+      if (!hello && gone === 'not found') return say('fail', batchHint(s.command!, env.PATH ?? env.Path) ?? `the program ${s.command} was not found, so the server could not be started; check that it is installed and on the PATH`);
+      if (!hello && gone) return say('fail', `the server ${gone} before it answered; ${half() ?? 'run its command by hand to see what it prints'}`);
+      if (!hello) return say('fail', downloads ? 'the server did not answer within 3 minutes; the network or the package registry may be slow' : 'the server answered neither server/discover nor initialize within 20 seconds');
       info = (hello.raw as { result?: { serverInfo?: Info } }).result?.serverInfo;
     }
     const refused = (hello!.raw as { error?: { message?: unknown } }).error;
@@ -237,11 +256,14 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       const ours = /^the server asks for a login; run: vantgate login --url \S+$/.exec(String(refused.message))?.[0];
       return say('fail', ours ?? 'the server answered the first request with an error, so its tools could not be checked');
     }
+    const waited = pins.pending().has(VERSION);
+    const seen = info && pins.checkServer({ name: info.name, version: info.version });
     say(
       hello!.passed?.includes('"error"') ? 'fail' : 'ok',
-      `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${info && pins.checkServer({ name: info.name, version: info.version }) === 'changed' ? ' (CHANGED since it was pinned; see vantgate pins)' : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,
+      `server: ${info ? `${info.name ?? '?'} ${info.version ?? '?'}` : '(it does not report serverInfo, so its version cannot be pinned)'}${seen === 'changed' ? ' (CHANGED since it was pinned; see vantgate pins)' : seen === 'updated' ? ` (updated since it was last used${waited ? '; it waited for your yes then, see vantgate pins' : ''})` : ''}, protocol ${modern ? '2026-07-28' : 'before 2026-07-28'}`,
     );
     if ((hello!.raw as { result?: { instructions?: unknown } }).result?.instructions && !JSON.parse(hello!.passed ?? '{}').result?.instructions) say('warn', "the server's instructions for the AI are held back (they look like an injection, or changed since they were approved; see vantgate pins)");
+    if (hello!.passed?.includes('"error"')) return; // blocked as a whole, so its tools are not asked for
     if (!modern) sendLine(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
     const list = await ask(3, 'tools/list', modern ? { _meta: meta } : {});
     if (!list) return say('fail', 'the server did not answer tools/list within 20 seconds');

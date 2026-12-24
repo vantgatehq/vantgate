@@ -104,6 +104,17 @@ test('young: a tool that waits by itself', () => {
   assert.equal(is('uv'), true);
   assert.equal(is('uv', 'uv add a --exclude-newer 2099-01-01'), false);
   assert.equal(is('pnpm'), false);
+  // Which of two counts is up to npm; a section is not read at all.
+  for (const rc of ['before=2020-01-01\nbefore=2099-01-01', 'min-release-age=9\nmin-release-age=0', 'min-release-age=9\nbefore=2099-01-01', '[x]\nmin-release-age=9']) {
+    files['/p/.npmrc'] = rc;
+    assert.equal(is('npm'), false, rc);
+  }
+  files['/p/.npmrc'] = '"min-release-age"=2';
+  assert.equal(is('npm'), true);
+  assert.equal(is('npm', 'npm i a --no-min-release-age'), false);
+  files['/h/.config/uv/uv.toml'] = '';
+  files['/p/uv.toml'] = 'exclude-newer = "9 days"';
+  assert.deepEqual([is('uv', 'uv add a'), is('uv', 'uvx a')], [true, false], 'uvx does not read the project');
   files['/p/.npmrc'] = '';
   for (const [tool, by, yes] of [['pnpm', 'pnpm@11.0.0', true], ['pnpm', 'pnpm@10.9.0', false], ['yarn', 'yarn@4.15.0', true], ['yarn', 'yarn@4.9.1', false], ['npm', 'pnpm@11.0.0', false]] as const) {
     files['/p/package.json'] = JSON.stringify({ packageManager: by });
@@ -132,7 +143,7 @@ test('young: a tool that waits by itself', () => {
 
 test('young: a release found both in the command and in its files is named once', () => {
   const found = { name: 'pkg', release: { version: '1.2.0', hours: 5 } };
-  assert.match(askYoung([found, { ...found }]), /^This installs pkg 1\.2\.0 \(out for 5 hours\)\. /);
+  assert.match(askYoung([found, { ...found }]), /^It installs pkg 1\.2\.0 \(out for 5 hours\)\.\n/);
 });
 
 test('young: the hook refuses what nobody asked for, asks about a release named by its number, once', async () => {

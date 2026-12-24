@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 
 // Lock files for what several proxies change together. The file names the program that holds it, so the lock of one
@@ -34,11 +34,27 @@ export function release(lock: string) {
   if (isMine(lock)) rmSync(lock, { force: true });
 }
 
+/** How long ago the holder took the lock or last said that it still has it. */
+export const age = (lock: string) => Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+
+/** Says every 2 seconds that the lock is still held, until the returned function is called. */
+export function keepFresh(lock: string): () => void {
+  const timer = setInterval(() => {
+    try {
+      if (isMine(lock)) utimesSync(lock, new Date(), new Date());
+    } catch {
+      // removed at this moment, or a file system without times: then it ages as before
+    }
+  }, 2000);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 /** Removes the lock when its holder is gone, or has had it for longer than `staleMs`. */
 export function clear(lock: string, staleMs: number, always = false) {
   const who = owner(lock);
   const [host, pid] = who.split(' ');
-  let gone = always || Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > staleMs;
+  let gone = always || age(lock) > staleMs;
   // In a container that shares this folder the number means nothing here.
   if (!gone && host === hostname() && Number(pid)) {
     try {
@@ -64,6 +80,21 @@ export function clear(lock: string, staleMs: number, always = false) {
     }
   } catch {
     // another process is removing it too
+  }
+}
+
+/** Writes a file as a whole: when the disk is full or the program is stopped in between, the old text stays. */
+export function replaceFile(file: string, text: string) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, text, { mode: 0o600 });
+    try {
+      renameSync(tmp, file);
+    } catch {
+      writeFileSync(file, text, { mode: 0o600 }); // Windows, while something reads it
+    }
+  } finally {
+    rmSync(tmp, { force: true });
   }
 }
 

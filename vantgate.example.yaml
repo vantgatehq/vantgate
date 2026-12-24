@@ -14,8 +14,10 @@ default: deny
 # When one tool's harmless results keep being held back, write onInjection: warn under that tool instead of here.
 onInjection: block
 
-# When a tool definition, or the server's name or version, changes after it was first approved: block or warn (default: block)
+# When a tool definition, or the server's name, changes after it was first approved: block or warn (default: block)
 # To accept the change, run: vantgate pins --accept <tool> -- <server command>
+# A new version of the server is only written to the log; tools that changed with it are held one by one. To be asked before any
+# new version runs, write an exact version in the server command and set server.requirePinned: true.
 # A tool that appears after the first approved list is held the same way. Naming it in this policy allows it.
 onToolChange: block
 

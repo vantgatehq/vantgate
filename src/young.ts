@@ -13,7 +13,7 @@ export interface Release {
   closes?: string;
 }
 
-const YOUNG = 24 * 36e5;
+export const YOUNG = 24 * 36e5;
 type Registry = 'npm' | 'PyPI' | 'crates.io';
 interface Version {
   numbers: number[];
@@ -72,6 +72,15 @@ export function allows(range: string, version: string, registry: Registry = 'npm
       return group;
     });
   });
+}
+
+/** The release npx or uvx takes for a range, of those that came out until `by`. `poor` ones only when there is no other; `latest` first when it fits. */
+export function newestOf(range: string, out: Record<string, number>, { by = Infinity, poor = () => false, latest, registry = 'npm' }: { by?: number; poor?: (version: string) => boolean; latest?: string; registry?: Registry } = {}): string | undefined {
+  const old = Object.keys(out).filter((v) => /^v?\d/i.test(v) && !(out[v]! > by));
+  if (latest !== undefined && old.includes(latest) && !poor(latest) && allows(range, latest, registry, !range)) return latest;
+  const pre = registry === 'PyPI' && old.every((v) => parse(v).side < 0);
+  const all = old.filter((v) => allows(range, v, registry, pre)).map((v) => ({ v, poor: poor(v), parsed: parse(v) }));
+  return all.sort((a, b) => Number(a.poor) - Number(b.poor) || compare(b.parsed, a.parsed))[0]?.v;
 }
 
 export interface Known {
@@ -141,7 +150,7 @@ const out = ({ name, release: r }: Found) => `${name} ${r!.version} (out for ${r
 const WHY = 'When somebody takes over a known package, the bad release is mostly found within a day';
 
 /** For the question about releases that the command itself names, or that have none before them. */
-export const askYoung = (what: Found[]): string => `This installs ${list(what, out)}. When somebody takes over a known package, the bad release is mostly found within a day. Allow it if you need exactly this release now.`;
+export const askYoung = (what: Found[]): string => `It installs ${list(what, out)}.\nBad releases are mostly found within a day. Do you need this one today?`;
 
 /** For the AI: the command left the choice to the tool, so nobody asked for this release, and an older one does. */
 export function stopYoung(what: Found[]): string {
@@ -160,21 +169,52 @@ const EXCEPT = /(?:release[-_]?age[-_]?exclu\w*|npm[-_]?preapproved[-_]?packages
 /** What a bare number counts, in milliseconds. */
 const UNIT: Record<string, number> = { npm: 864e5, poetry: 864e5, pnpm: 6e4, yarn: 6e4, bun: 1e3 };
 const SPAN: Record<string, number> = { w: 7 * 864e5, d: 864e5, h: 36e5, m: 6e4, s: 1e3 };
-/** What stands behind the setting, at the start of a line: 'on', 'off' (less than a day, or nothing this can read), or undefined when it is not there. */
-function setTo(key: string, text: string, unit = 0): 'on' | 'off' | undefined {
-  const [, value] = new RegExp(String.raw`^[^\S\n]{0,40}(?:--(?:config\.)?|["']|(?:p?npm|yarn|bun|uv|pip|pdm|poetry|cargo)_(?:config_)?)?(?:registry_)?(?:global[-_])?(?:${key})["']?(?:[^\S\n]{0,9}[=:][^\S\n]{0,9}|[^\S\n]{1,9})["']?([\w$][\w:.+-]{0,40}(?:[^\S\n][a-z]{1,9})?)`, 'im').exec(text) ?? [];
-  if (value === undefined) return undefined;
-  // What the shell fills in is not known here.
-  if (value.startsWith('$')) return 'on';
-  if (/^\d{4}-\d/.test(value)) return Date.parse(value) <= Date.now() - YOUNG ? 'on' : 'off';
-  if (/^[\d.]+$/.test(value)) return Number(value) * unit >= YOUNG ? 'on' : 'off';
+/** How long each setting of this name makes the tool wait, in milliseconds: 0 for one nothing here can read, Infinity for one the shell fills in. */
+const agesIn = (key: string, text: string, unit = 0): number[] => [...text.matchAll(new RegExp(String.raw`^[^\S\n]{0,40}(?:--(?:config\.)?|["']|(?:p?npm|yarn|bun|uv|pip|pdm|poetry|cargo)_(?:config_)?)?(?:registry_)?(?:global[-_])?(?:${key})["']?(?:[^\S\n]{0,9}[=:][^\S\n]{0,9}|[^\S\n]{1,9})["']?([\w$][\w:.+-]{0,40}(?:[^\S\n][a-z]{1,9})?)`, 'gim'))].map(([, value]) => {
+  if (value!.startsWith('$')) return Infinity;
+  if (/^\d{4}-\d/.test(value!)) return Date.now() - Date.parse(value!) || 0;
+  if (/^[\d.]+$/.test(value!)) return Number(value) * unit || 0;
   let time = false; // P1M is a month, PT1M a minute
   let span = 0;
-  for (const [, t, n, u] of value.toLowerCase().matchAll(/(t)?(\d+(?:\.\d+)?)\s?([a-z])/g)) {
+  for (const [, t, n, u] of value!.toLowerCase().matchAll(/(t)?(\d+(?:\.\d+)?)\s?([a-z])/g)) {
     time ||= t !== undefined;
-    span += Number(n) * (/^p/i.test(value) && u === 'm' && !time ? 30 * 864e5 : (SPAN[u!] ?? 0));
+    span += Number(n) * (/^p/i.test(value!) && u === 'm' && !time ? 30 * 864e5 : (SPAN[u!] ?? 0));
   }
-  return span >= YOUNG ? 'on' : 'off';
+  return span;
+});
+/** 'on' when each of them waits a day (which one of two counts is up to the tool), undefined when it is not set. */
+function setTo(key: string, text: string, unit?: number): 'on' | 'off' | undefined {
+  const ages = agesIn(key, text, unit);
+  return ages.length ? (ages.every((a) => a >= YOUNG) ? 'on' : 'off') : undefined;
+}
+/** The options of a command, one on a line. */
+const optionsOf = (line: string) => (line.match(/(?<![^\s])(?:--[\w.-]+(?:[=\s]\s?(?:"[^"]*"|'[^']*'|\S+))?|(?:p?npm|yarn|bun|uv|pip|pdm|poetry|cargo)_\w+=(?:"[^"]*"|'[^']*'|\S+))/gi) ?? []).join('\n');
+/** How long npm or uv is told to wait, by a command (`line`) or by a settings file. */
+export const waitsSaid = (tool: string, text: string, line = false): number[] => (tool === 'npm' ? [KEYS.npm!, 'before'] : [KEYS[tool]!]).flatMap((key) => agesIn(key, line ? optionsOf(text) : text, UNIT[tool]));
+/**
+ * An .npmrc the way npm reads it, one `key=value` on a line: quotes and variables also in the names, and nothing from the first [section] on.
+ * Otherwise `"\u0072egistry"=...` names a registry that only npm sees.
+ */
+export function npmrc(text: string, env: NodeJS.ProcessEnv): string {
+  const plain = (raw: string) => {
+    let t = raw.trim();
+    if (/^(".*"|'.*')$/.test(t)) {
+      if (t.startsWith("'")) t = t.slice(1, -1);
+      try {
+        t = String(JSON.parse(t));
+      } catch {
+        // stays as it is written
+      }
+    } else t = t.replace(/(?<!\\)[;#].*$/, '').replace(/\\([;#\\])/g, '$1').trim();
+    return t.replace(/\$\{([^}?]{1,200})(\?)?\}/g, (all, name: string, none?: string) => env[name] ?? (none ? '' : all)).replace(/\s+/g, ' ');
+  };
+  const out: string[] = [];
+  for (const line of text.split(/[\r\n]+/)) {
+    if (/^\[[^\]]*\]\s*$/.test(line)) break;
+    const at = line.indexOf('=');
+    if (!/^\s*([;#]|$)/.test(line)) out.push(at < 0 ? `${plain(line)}=true` : `${plain(line.slice(0, at))}=${plain(line.slice(at + 1))}`);
+  }
+  return out.join('\n');
 }
 const FILES: Record<string, string[]> = { npm: ['.npmrc'], pnpm: ['pnpm-workspace.yaml', '.npmrc'], yarn: ['.yarnrc.yml'], bun: ['bunfig.toml'], uv: ['uv.toml', 'pyproject.toml'], poetry: ['poetry.toml'], cargo: ['.cargo/config.toml'] };
 const HOME_FILES: Record<string, string[]> = { npm: ['.npmrc'], pnpm: ['.config/pnpm/config.yaml', '.config/pnpm/rc', '.npmrc'], yarn: ['.yarnrc.yml'], bun: ['.bunfig.toml'], uv: ['.config/uv/uv.toml', 'AppData/Roaming/uv/uv.toml'], pip: ['.config/pip/pip.conf', '.pip/pip.conf', 'Library/Application Support/pip/pip.conf', 'AppData/Roaming/pip/pip.ini'], poetry: ['.config/pypoetry/config.toml', 'Library/Application Support/pypoetry/config.toml', 'AppData/Roaming/pypoetry/config.toml'], cargo: ['.cargo/config.toml'] };
@@ -192,10 +232,16 @@ export function waits(tool: string, dirs: string[], home: string, read: (path: s
   const knows = () => byNumbers(parse(npm() ?? '').numbers, [11, 10]) >= 0;
   const says = (text: string) => {
     const set = setTo(key, text, UNIT[tool]);
-    return tool === 'npm' && (!set || (set === 'on' && !knows())) ? setTo('before', text) : set;
+    // In one file `before` wins.
+    return (tool === 'npm' ? setTo('before', text) : undefined) ?? (tool === 'npm' && set === 'on' && !knows() ? undefined : set);
   };
-  const text = [...fromEnv, ...files.map(read)].join('\n').replace(/^[^\S\n]*[#;].*$/gm, '');
-  const settings = says(text);
+  // The first that says something counts, as it does for the tools; the files of the project come before those of the user.
+  const first = (all: string[]) => all.map(says).find((s) => s !== undefined);
+  const texts = [fromEnv.join('\n'), ...files.map((f) => (tool === 'npm' ? npmrc(read(f), env) : read(f)).replace(/^[^\S\n]*[#;].*$/gm, ''))];
+  const text = texts.join('\n');
+  const settings = first(texts);
+  // uvx does not look at the project it is started in.
+  const users = tool === 'uv' ? first(texts.filter((_, i) => !i || files[i - 1]!.startsWith(`${home}/.config/`) || files[i - 1]!.startsWith(`${home}/AppData/`))) : settings;
   const except = (t: string) => [...t.matchAll(EXCEPT)].flatMap((m) => m[1]!.match(/[@\w./*-]+/g) ?? []).map((n) => n.replace(/(?<=.)@.*$/, '').toLowerCase());
   const always = except(text);
   // pnpm 11 and Yarn 4.15 wait a day unless told not to.
@@ -203,9 +249,10 @@ export function waits(tool: string, dirs: string[], home: string, read: (path: s
   const itself = by === tool && byNumbers(parse(version!).numbers, by === 'pnpm' ? [11] : [4, 15]) >= 0 && settings !== 'off';
   // What the command says wins over the settings.
   const ofLine = (line: string) => {
-    const options = (line.match(/(?<![^\s])(?:--[\w.-]+(?:[=\s]\s?(?:"[^"]*"|'[^']*'|\S+))?|(?:p?npm|yarn|bun|uv|pip|pdm|poetry|cargo)_\w+=(?:"[^"]*"|'[^']*'|\S+))/gi) ?? []).join('\n');
+    const options = optionsOf(line);
     const names = [...always, ...except(options)];
-    return { on: (says(options) ?? settings ?? (itself ? 'on' : 'off')) === 'on', names: new Set(names), some: names.filter((n) => n.includes('*')).slice(0, 100) };
+    const off = tool === 'npm' && /(?<![^\s])--no-(before|min-release-age)(?![\w-])/.test(line) ? 'off' : undefined;
+    return { on: (off ?? says(options) ?? (/\buvx\b|\buv\s+tool\b/.test(line) ? users : settings) ?? (itself ? 'on' : 'off')) === 'on', names: new Set(names), some: names.filter((n) => n.includes('*')).slice(0, 100) };
   };
   let last: ({ line: string } & ReturnType<typeof ofLine>) | undefined;
   return (line, name = '') => {

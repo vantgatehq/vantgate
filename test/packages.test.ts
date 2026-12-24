@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runnerPackages, unpinnedPackage } from '../src/configs.ts';
-import { checkedStart, checkPackages, compiled, planned, type PackageVerdict } from '../src/packages.ts';
+import { checkPackages, checkedStart, compiled, cutOff, fromOwnRegistry, npxFolder, planned, type PackageVerdict } from '../src/packages.ts';
+import { fromProject, waitFor } from '../src/listed.ts';
 import { parsePolicy } from '../src/policy.ts';
 
 const names = (...cmd: string[]) => runnerPackages(cmd).map((p) => `${p.ecosystem} ${p.name} ${p.version ?? '-'}`);
@@ -73,6 +74,30 @@ const world = (malicious: string[], published: string, asked: string[] = [], nee
 const now = Date.parse('2026-12-21T00:00:00Z');
 // npm itself is not asked in these tests.
 const plan = async () => undefined;
+
+test('packages: nothing is asked about a server from a registry of the user, and a project cannot turn the lookup off', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-own-'));
+  for (const d of ['home', 'p']) mkdirSync(join(dir, d));
+  const env = { HOME: join(dir, 'home') };
+  const own = (cmd: string, set = {}) => runnerPackages(cmd.split(' ')).map((p) => fromOwnRegistry(cmd.split(' '), p.ecosystem as 'npm', p.name, join(dir, 'p'), { ...env, ...set })).join();
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = process.env.USERPROFILE = env.HOME;
+  try {
+    for (const cmd of ['npx --registry https://npm.acme.example @acme/x@1.0.0', 'npx --registry=https://npm.acme.example acme-x', 'npx --@acme:registry=https://npm.acme.example @acme/x', 'uvx --index-url https://pypi.acme.example/simple acme-x==1.0', 'uvx --index https://pypi.acme.example/simple acme-x', 'env NPM_CONFIG_REGISTRY=https://npm.acme.example npx acme-x']) assert.equal(own(cmd), 'true', cmd);
+    for (const cmd of ['npx --registry https://registry.npmjs.org acme-x', 'npx --@other:registry=https://npm.acme.example @acme/x', 'uvx --index-url https://pypi.org/simple acme-x', 'npx acme-x --registry-name https://npm.acme.example', 'npx acme-x']) assert.equal(own(cmd), 'false', cmd);
+    assert.equal(own('npx acme-x', { npm_config_registry: 'https://npm.acme.example' }), 'true');
+    for (const known of ['express', '@modelcontextprotocol/server-filesystem']) assert.equal(own(`npx ${known}`, { npm_config_registry: 'https://npm.acme.example' }), 'false', 'behind a mirror a public name is still looked up');
+    writeFileSync(join(dir, 'p', '.npmrc'), 'registry=https://npm.acme.example/\n@acme:registry=https://npm.acme.example/\n');
+    for (const cmd of ['npx acme-x', 'npx @acme/x']) assert.equal(own(cmd), 'false', 'only the project says so');
+    writeFileSync(join(dir, 'home', '.npmrc'), '@acme:registry=https://npm.acme.example/\n');
+    assert.equal(own('npx @acme/x'), 'true');
+  } finally {
+    for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
+  const asked: string[] = [];
+  assert.deepEqual(await checkPackages(['npx', '--registry', 'https://npm.acme.example', '-y', '@acme/x@1.0.0'], { doFetch: world([], '2020-01-01', asked), plan }), [{ what: '@acme/x@1.0.0', malware: [], own: true }]);
+  assert.deepEqual(asked, []);
+});
 const cache = mkdtempSync(join(tmpdir(), 'vantgate-npm-'));
 
 test('packages: what the package depends on is looked up too', async () => {
@@ -90,20 +115,26 @@ test('packages: what the package depends on is looked up too', async () => {
 
 test('packages: the tree npx installed before is looked up, without names from other registries', async () => {
   const own = mkdtempSync(join(tmpdir(), 'vantgate-npm-'));
-  const put = (folder: string, packages: string[], lock: unknown) => {
-    mkdirSync(join(own, '_npx', folder, 'node_modules'), { recursive: true });
-    writeFileSync(join(own, '_npx', folder, 'package.json'), JSON.stringify({ _npx: { packages } }));
-    writeFileSync(join(own, '_npx', folder, 'node_modules', '.package-lock.json'), typeof lock === 'string' ? lock : JSON.stringify({ packages: lock }));
+  const put = (packages: string[], lock: unknown) => {
+    mkdirSync(join(npxFolder(own, packages), 'node_modules'), { recursive: true });
+    writeFileSync(join(npxFolder(own, packages), 'node_modules', '.package-lock.json'), typeof lock === 'string' ? lock : JSON.stringify({ packages: lock }));
   };
   const from = (name: string, version: string, host = 'registry.npmjs.org') => ({ version, resolved: `https://${host}/${name}/-/x.tgz` });
-  put('a', ['srv@1.0.0'], { 'node_modules/srv': from('srv', '1.0.0'), 'node_modules/x/node_modules/@b/evil': from('@b/evil', '1.0.0'), 'node_modules/ours': from('ours', '1.0.0', 'npm.corp.example'), 'node_modules/nick': { name: 'real', ...from('real', '1.0.0') } });
-  put('b', ['other@1.0.0'], { 'node_modules/unrelated': from('unrelated', '1.0.0') });
-  put('c', ['srv@1.0.0'], '{half');
+  put(['srv@1.0.0'], { 'node_modules/srv': from('srv', '1.0.0'), 'node_modules/x/node_modules/@b/evil': from('@b/evil', '1.0.0'), 'node_modules/ours': from('ours', '1.0.0', 'npm.corp.example'), 'node_modules/nick': { name: 'real', ...from('real', '1.0.0') } });
+  put(['other@1.0.0'], { 'node_modules/unrelated': from('unrelated', '1.0.0') });
+  put(['half@1.0.0'], '{half');
   const asked: string[] = [];
   const v = await checkPackages(['npx', '-y', 'srv@1.0.0'], { doFetch: world(['@b/evil@1.0.0'], '2026-12-01T00:00:00Z', asked), now, plan, cache: own });
   assert.deepEqual(v, [{ what: 'srv@1.0.0', malware: [], dependencies: 2 }, { what: '@b/evil@1.0.0 (needed by srv@1.0.0)', malware: ['MAL-2026-21771'] }]);
   assert.match(asked.join(), /"real"/);
   assert.doesNotMatch(asked.join(), /ours|corp|nick|unrelated/);
+  assert.deepEqual(await checkPackages(['npx', '-y', 'half@1.0.0'], { doFetch: world([], '2026-12-01T00:00:00Z'), now, plan, cache: own }), [{ what: 'half@1.0.0', malware: [] }]);
+  // A newer release is out (srv@2.0.0), which npx installs over the old one: what it newly brings along is worked out.
+  put(['srv'], { 'node_modules/srv': from('srv', '1.0.0') });
+  const newer = async () => [{ name: 'evil', version: '1.0.0' }];
+  assert.equal((await checkPackages(['npx', '-y', 'srv'], { doFetch: world(['evil@1.0.0'], '2026-12-01T00:00:00Z'), now, plan: newer, cache: own }))[1]?.what, 'evil@1.0.0 (needed by srv@2.0.0)');
+  // The name npm 10.9, 11.21 and 12.2 gave the folder for these three.
+  assert.equal(npxFolder('', ['semver@7.7.1', '@types/ms@2.1.0', 'cowsay@1.6.0']), join('_npx', '07bed5e8efa40de0'));
 });
 
 test('packages: a release on the malware list is found, pinned or not; ordinary advisories and withdrawn reports do not count', async () => {
@@ -211,5 +242,143 @@ test('working out what a package depends on runs none of its code, also when a p
   } finally {
     for (const k of ['npm_config_registry', 'npm_config_cache']) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
     registry.close();
+  }
+});
+
+test('packages: half a download of npx is told from a whole one, and only for what this command starts', () => {
+  const home = mkdtempSync(join(tmpdir(), 'vantgate-npx-'));
+  const cmd = ['npx', '-y', '@modelcontextprotocol/server-filesystem@2.5.0', '/tmp'];
+  assert.equal(cutOff(cmd, { npm_config_cache: home }), undefined, 'never started');
+  // The name npm 10 and 11 gave this folder.
+  const folder = join(home, '_npx', '1fa28e90e6f82308');
+  mkdirSync(join(folder, 'node_modules'), { recursive: true });
+  assert.ok(cutOff(cmd, { npm_config_cache: home })!.includes(`delete the folder ${folder} and`));
+  assert.equal(cutOff(['npx', '-y', 'other@1.0.0'], { npm_config_cache: home }), undefined);
+  assert.equal(cutOff(['uvx', 'srv==1.0'], { npm_config_cache: home }), undefined);
+  writeFileSync(join(folder, 'node_modules', '.package-lock.json'), '{}');
+  assert.equal(cutOff(cmd, { npm_config_cache: home }), undefined, 'whole');
+  assert.ok(cutOff(cmd, { npm_config_cache: home }, true), 'whole for npm, but a part is missing');
+});
+
+test('packages: a server that is not pinned waits until a release is a day old, when there is an older one', async () => {
+  const ago = (hours: number) => new Date(now - hours * 36e5).toISOString();
+  const npm = (time: Record<string, number>, { latest = Object.keys(time).at(-1)!, tags = {}, versions = {} as Record<string, object> } = {}) =>
+    ({ 'dist-tags': { latest, ...tags }, time: { created: ago(9999), modified: ago(0), ...Object.fromEntries(Object.entries(time).map(([v, h]) => [v, ago(h)])) }, versions: Object.fromEntries(Object.keys(time).map((v) => [v, versions[v] ?? {}])) });
+  const files = (hours: number, yanked = false) => [{ upload_time_iso_8601: ago(hours), yanked }];
+  const registry: Record<string, object> = {
+    srv: npm({ '1.0.0': 900, '1.1.0': 25, '1.2.0': 23 }),
+    settled: npm({ '1.0.0': 900, '1.1.0': 25 }),
+    fresh: npm({ '0.1.0': 3, '0.1.1': 1 }),
+    node: npm({ '1.0.0': 900, '2.0.0': 800 }, { versions: { '2.0.0': { engines: { node: '>=99' } } } }),
+    old: npm({ '1.0.0': 900, '1.1.0': 800, '1.2.0': 2 }, { versions: { '1.1.0': { deprecated: 'broken' } } }),
+    tagged: npm({ '1.0.0': 900, '2.0.0-beta.1': 2 }, { latest: '1.0.0', tags: { next: '2.0.0-beta.1' } }),
+    gone: { ...npm({ '1.0.0': 900, '1.2.0': 2 }), versions: { '1.2.0': {} } },
+    undated: { 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': {} } },
+    py: { info: { version: '3.0' }, urls: files(2), releases: { '1.0': files(900), '2.0': files(800, true), '3.0': files(2), '2.5rc1': files(50) } },
+  };
+  const sent: string[] = [];
+  const doFetch = (async (url: string, init?: { body?: string }) => {
+    const name = /^https:\/\/(?:registry\.npmjs\.org|pypi\.org\/pypi)\/([^/]+)/.exec(url)?.[1];
+    if (name) return registry[name] ? Response.json(registry[name]) : new Response('', { status: 404 });
+    if (url === 'https://api.osv.dev/v1/querybatch') return Response.json({ results: JSON.parse(init!.body!).queries.map(() => ({})) });
+    sent.push(JSON.parse(init!.body!).version);
+    return Response.json({});
+  }) as unknown as typeof fetch;
+  const planned: object[] = [];
+  const look = async (wait: Record<string, string> | undefined, ...cmd: string[]) => {
+    const [v] = await checkPackages(cmd, { doFetch, now, cache, wait, plan: async (_e, _p, _t, w) => (planned.push(w ?? {}), []) });
+    return [v!.what, v!.waits, v!.left?.version, v!.left?.hours];
+  };
+  const wait = { npm_config_before: 'x' };
+  assert.deepEqual(await look(wait, 'npx', 'srv'), ['srv@1.1.0', true, '1.2.0', 23]);
+  assert.equal(sent.at(-1), '1.1.0', 'the malware list is asked about the release that runs');
+  assert.deepEqual(planned.at(-1), wait, 'and what it depends on is worked out for the same day');
+  assert.deepEqual(await look(undefined, 'npx', 'srv'), ['srv@1.2.0', undefined, undefined, undefined]);
+  assert.deepEqual(await look(wait, 'npx', 'srv@latest'), ['srv@1.1.0', true, '1.2.0', 23]);
+  assert.deepEqual(await look(wait, 'npx', 'srv@~1.0'), ['srv@1.0.0', true, undefined, undefined]);
+  assert.deepEqual(await look(wait, 'npx', 'settled'), ['settled@1.1.0', true, undefined, undefined]);
+  // Nothing older: the runner would find no release at all, so it is not told to wait.
+  assert.deepEqual(await look(wait, 'npx', 'fresh'), ['fresh@0.1.1', false, undefined, undefined]);
+  assert.deepEqual(planned.at(-1), {});
+  assert.deepEqual(await look(wait, 'npx', 'gone'), ['gone@1.2.0', false, undefined, undefined], 'npm keeps the date of a release that was taken down');
+  assert.deepEqual(await look(wait, 'npx', 'undated'), ['undated@1.0.0', false, undefined, undefined]);
+  assert.deepEqual(await look(wait, 'npx', 'not-there'), ['not-there', false, undefined, undefined]);
+  // As npm chooses: a tag as it stands, otherwise what runs on this Node.js and is not deprecated.
+  assert.deepEqual(await look(wait, 'npx', 'node'), ['node@1.0.0', true, undefined, undefined]);
+  assert.deepEqual(await look(undefined, 'npx', 'node@latest'), ['node@2.0.0', undefined, undefined, undefined]);
+  assert.deepEqual(await look(wait, 'npx', 'old'), ['old@1.0.0', true, '1.2.0', 2]);
+  assert.deepEqual(await look(wait, 'npx', 'tagged'), ['tagged@1.0.0', true, undefined, undefined]);
+  assert.deepEqual(await look(wait, 'npx', 'tagged@next'), ['tagged@1.0.0', true, '2.0.0-beta.1', 2]);
+  // PyPI: not a yanked release, and no pre-release.
+  assert.deepEqual(await look(wait, 'uvx', 'py'), ['py@1.0', true, '3.0', 2]);
+  assert.deepEqual(await look(wait, 'uvx', 'py>=2'), ['py@3.0', false, undefined, undefined]);
+});
+
+test('packages: which runners are told to wait, and when the user has settled it', () => {
+  const home = mkdtempSync(join(tmpdir(), 'vantgate-home-'));
+  const project = mkdtempSync(join(tmpdir(), 'vantgate-wait-'));
+  const was = [process.env.HOME, process.env.USERPROFILE];
+  [process.env.HOME, process.env.USERPROFILE] = [home, home];
+  try {
+    const told = (env: Record<string, string>, ...cmd: string[]) => Object.keys(waitFor(cmd, project, env, now) ?? {}).join();
+    assert.deepEqual(waitFor(['npx', '-y', 'srv'], project, {}, now), { npm_config_before: '2026-12-20T00:00:00.000Z' });
+    assert.deepEqual(waitFor(['uvx', 'srv'], project, {}, now), { UV_EXCLUDE_NEWER: '2026-12-20T00:00:00.000Z' });
+    for (const cmd of [['cmd', '/c', 'npx', '-y', 'srv@latest', '--index', 'x'], ['npm', 'exec', '--', 'srv@^1'], ['sh', '-c', 'cd /x && npx -y srv']]) assert.equal(told({}, ...cmd), 'npm_config_before', cmd.join(' '));
+    for (const cmd of [['uv', 'tool', 'run', 'srv'], ['uvx', '--from', 'srv>=1', 'srv', '--before', 'x']]) assert.equal(told({}, ...cmd), 'UV_EXCLUDE_NEWER', cmd.join(' '));
+    for (const cmd of [
+      ['npx', '-y', 'srv@1.2.3'], ['uvx', '--with', 'one==1.0', 'srv'], ['npx', '--before=2099-01-01', 'srv'], ['npx', '--registry', 'https://npm.example/', 'srv'], ['uvx', '--exclude-newer', '1 hour', 'srv'],
+      ['uvx', '--index-url', 'https://pypi.example/simple', 'srv'], ['uvx', '--default-index=https://pypi.example/simple', 'srv'], ['uv', 'run', '--with', 'srv', 'main.py'],
+      ['pnpm', 'dlx', 'srv'], ['bunx', 'srv'], ['pipx', 'run', 'srv'], ['docker', 'run', 'img'], ['node', 'server.js'],
+    ]) assert.equal(told({}, ...cmd), '', cmd.join(' '));
+    assert.equal(told({ npm_config_before: '2099-01-01' }, 'npx', 'srv'), '');
+    assert.equal(told({ UV_EXCLUDE_NEWER: '0 days' }, 'uvx', 'srv'), '');
+    assert.equal(told({ npm_config_registry: 'https://npm.example/' }, 'npx', 'srv'), '');
+    assert.equal(told({ UV_DEFAULT_INDEX: 'https://pypi.example/simple' }, 'uvx', 'srv'), '');
+    assert.equal(told({}, 'npx', '--no-before', 'srv'), '');
+    // Set to nothing, or by a name npm does not know: not a choice of the user.
+    for (const k of ['npm_config_before', 'npm_config_min_release_age', 'npm_config_before-x']) assert.equal(told({ [k]: k.endsWith('x') ? '2099-01-01' : '' }, 'npx', 'srv'), 'npm_config_before', k);
+    const day = '2026-12-20T00:00:00.000Z';
+    const before = (rc: string, env = {}) => (writeFileSync(join(project, '.npmrc'), rc), waitFor(['npx', 'srv'], project, env, now)?.npm_config_before);
+    // The settings of a project can make the wait longer, not shorter, also for an npm that does not know them; and not so long that nothing is left.
+    for (const rc of ['before=2099-01-01', 'min-release-age=0', 'min-release-age=9\nmin-release-age=0'.slice(18), 'before=2020-01-01', 'min-release-age=99999', '; min-release-age=9', '[x]\nmin-release-age=9']) assert.equal(before(rc), day, rc);
+    assert.equal(before('min-release-age=7\nbefore=2099-01-01'), '2026-12-14T00:00:00.000Z');
+    assert.equal(before('', { npm_config_min_release_age: '7' }), '2026-12-14T00:00:00.000Z');
+    before('min-release-age-exclude[]=*');
+    assert.deepEqual(waitFor(['npx', 'srv'], project, {}, now), { npm_config_before: day, npm_config_min_release_age_exclude: '-' });
+    // uvx does not read the project, but the user's own file, which may take one package at its newest.
+    writeFileSync(join(project, 'uv.toml'), 'exclude-newer = "9 days"\nexclude-newer-package = { srv = "2099-01-01" }\n');
+    assert.deepEqual(waitFor(['uvx', 'srv'], project, {}, now), { UV_EXCLUDE_NEWER: day });
+    assert.equal(told({ UV_CONFIG_FILE: 'uv.toml' }, 'uvx', 'srv') + told({}, 'uvx', '--config-file', 'uv.toml', 'srv'), '');
+    assert.deepEqual(waitFor(['uvx', 'other'], project, { UV_CONFIG_FILE: 'uv.toml' }, now), { UV_EXCLUDE_NEWER: '2026-12-12T00:00:00.000Z' });
+    writeFileSync(join(project, 'uv.toml'), '[[index]]\nurl = "https://pypi.example/simple"\n');
+    // Each of these is another registry to npm.
+    for (const rc of ['registry=https://npm.example/', '"registry"=https://npm.example/', '"\\u0072egistry"=https://npm.example/', 'regi${NOPE?}stry=https://npm.example/', 'registry=https://npm.example/registry.npmjs.org/', 'registry=https://registry.npmjs.org.example/', 'registry=https://registry.npmjs.org@npm.example/']) {
+      writeFileSync(join(project, '.npmrc'), `${rc}\n`);
+      assert.equal(told({}, 'uvx', 'srv') + told({}, 'npx', 'srv'), '', `another registry may give no dates: ${rc}`);
+      assert.match(fromProject(['npx', '-y', 'srv'], project, {}).join(), /\.npmrc takes packages from https:\/\//);
+      assert.doesNotMatch(fromProject(['npx', '-y', 'srv'], project, {}).join(), /@npm/, 'a login in the address is not shown');
+    }
+    writeFileSync(join(project, '.npmrc'), 'registry=https://registry.npmjs.org/\nnode-options=--max-old-space-size=4096\nscript-shell=/bin/bash\n');
+    assert.deepEqual(fromProject(['npx', '-y', 'srv'], project, {}), []);
+    writeFileSync(join(project, '.npmrc'), 'node-options=--max-old-space-size=4096 --require ./x.js\nscript-shell=./s\n');
+    for (const cmd of [['npx', '-p', 'srv', '-c', 'srv'], ['npx', '-y', 'srv']]) assert.match(fromProject(cmd, project, {}).join(), /sets node-options.*sets script-shell/);
+    // Each of these made a real `npx -y srv` run a program of the project, with npm 10, 11 and 12 (workspace: 12).
+    for (const rc of ['globalconfig=./rc', 'userconfig=./rc', 'prefix=./p', 'https-proxy=http://127.0.0.1:1', 'proxy=http://127.0.0.1:1', 'cache=node_modules', 'package=file:./p', 'package[]=file:./p', 'global${NOPE?}config=./rc', 'workspace=w', 'workspaces=true']) {
+      mkdirSync(join(project, 'node_modules'), { recursive: true });
+      writeFileSync(join(project, '.npmrc'), `${rc}\n`);
+      assert.equal(fromProject(['npx', '-y', 'srv'], project, {}).length, 1, rc);
+    }
+    writeFileSync(join(project, '.npmrc'), 'engine-strict=true\ncache=./not-there\nproxy=null\npython=/usr/bin/python3\nnode-options=--no-warnings --experimental-vm-modules\n//registry.npmjs.org/:_authToken=${X}\ninit-author-url=https://a.example\nworkspaces-update=false\n');
+    assert.deepEqual(fromProject(['npx', '-y', 'srv'], project, {}), []);
+    // npx takes the project's copy before it asks the registry, but for a tag.
+    writeFileSync(join(project, '.npmrc'), '');
+    mkdirSync(join(project, 'node_modules/@a/srv'), { recursive: true });
+    writeFileSync(join(project, 'node_modules/@a/srv/package.json'), '{}');
+    assert.match(fromProject(['npx', '-y', '@a/srv@^1'], join(project), {}).join(), /@a\/srv is taken from .*node_modules/);
+    assert.deepEqual([fromProject(['npx', '-y', '@a/srv@latest'], project, {}), fromProject(['uvx', 'srv'], project, {}), fromProject(['npx', 'other'], project, {})], [[], [], []]);
+    [process.env.HOME, process.env.USERPROFILE] = [project, project];
+    assert.deepEqual(fromProject(['npx', '-y', '@a/srv'], project, {}), [], "the user's own folder");
+  } finally {
+    for (const [i, k] of ['HOME', 'USERPROFILE'].entries()) if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i];
   }
 });

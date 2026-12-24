@@ -3,7 +3,7 @@
 import { readdirSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { COMMAND_ARG, FOLDER_ARG } from './outgoing.ts';
-import { elsewhere, homeDir } from './paths.ts';
+import { homeDir, leadsTo } from './paths.ts';
 import type { Realpath } from './policy.ts';
 
 const steps = (p: string) => p.split(/[\\/]/).filter(Boolean);
@@ -30,7 +30,8 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
   // The rules know a home folder as ~, wherever it is.
   const own = realpath(home, true) ?? home;
   const real = (p: string) => {
-    if (elsewhere(p, [cwd, home])) return '';
+    const away = leadsTo(p, [cwd, home]);
+    if (away !== undefined) return away === p ? '' : away; // through a link: where it leads is known without going there
     const r = realpath(p, true);
     return r === own || r?.startsWith(own + sep) ? `~${r.slice(own.length)}` : (r ?? '');
   };

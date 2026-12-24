@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGate } from './gate.ts';
 import { checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
+import { isObj } from './paths.ts';
 import { openPins, printable } from './pins.ts';
 import { parsePolicy } from './policy.ts';
 
@@ -15,7 +16,6 @@ interface Finding {
   text: string;
 }
 type Json = Record<string, unknown>;
-const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const MARK: Record<Level, string> = { fail: 'Problem', warn: 'Check', ok: 'Good', info: 'Note' };
 const ACCEPT = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
 const HELLO = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate-probe', version: '0' } } };

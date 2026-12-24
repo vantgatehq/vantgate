@@ -3,10 +3,11 @@
 // `--undo` takes vantgate out again. Without --write it only says what it would do.
 
 import { closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, type Stats, writeFileSync } from 'node:fs';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { isMap, parseDocument } from 'yaml';
 import { behindVantgate, byHand, guide, isToml, readConfig, serversIn, unwrapConfig, unwrapToml, userFiles, wrapConfig, wrapToml } from './configs.ts';
 import { linkedTo } from './held.ts';
+import { folderOnPath, launcherText } from './launcher.ts';
 import { setLearning } from './learn.ts';
 import { withFolderLock } from './lock.ts';
 import { plain } from './names.ts';
@@ -36,9 +37,6 @@ export function passEnv(policyText: string, names: string[]): string {
   parsePolicy(text);
   return text;
 }
-
-const onPath = (name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
-  (env.PATH ?? env.Path ?? '').split(delimiter).some((d) => d && (platform === 'win32' ? ['.cmd', '.exe'] : ['']).some((ext) => existsSync(join(d, name + ext))));
 
 const NETWORK = /^((https?|all|no)_proxy|node_extra_ca_certs|ssl_cert_(file|dir)|requests_ca_bundle)$/i;
 
@@ -130,8 +128,23 @@ function keptCopies(file: string): string[] {
     .map((c) => c.text);
 }
 
+/** What was found and done, for the short form a terminal gets (summary.ts). The lines say the same at length. */
+export interface Facts {
+  undo: boolean;
+  write: boolean;
+  /** An app has `vantgate mcp`, the entry of the MCP registry, which protects nothing. */
+  own?: boolean;
+  /** The command "vantgate" is not installed yet. */
+  missing: boolean;
+  files: { file: string; put: string[]; already: string[]; left: { name: string; reason: string }[]; problem?: string }[];
+  policy?: { file: string; fresh: boolean; next: boolean; env: string[]; notes: string[]; learnUntil?: number };
+  backups: string[];
+  logins: string[];
+}
+
 export interface OnboardResult {
   lines: string[];
+  facts: Facts;
   changed: boolean;
   /** Configs that should have been changed and were not. */
   failed: number;
@@ -142,9 +155,12 @@ export interface OnboardResult {
 export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo: boolean; days: number }): OnboardResult {
   const { home, platform, env } = s.penv;
   // A look without --write works before installing (npx vantgate setup); writing needs the command clients will start.
-  const missing = !undo && !onPath('vantgate', env, platform);
+  const missing = !undo && !folderOnPath('vantgate', env, platform);
+  const starter = undo ? undefined : launcherText(env, platform);
+  const program = starter && join(s.dir, 'bin', 'vantgate');
   if (missing && write) throw new Error('the command "vantgate" is not on your PATH, so clients could not start it; install it first: npm install -g vantgate');
   const lines: string[] = [];
+  const facts: Facts = { undo, write, missing, files: [], backups: [], logins: [] };
   const envNames = new Set<string>();
   const logins: string[] = [];
   const jobs: { file: string; before: string; after: string }[] = [];
@@ -160,11 +176,15 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
         // said below
       }
       if (found && !found.length) continue;
-      lines.push(file, `  ${found ? `${found.join(', ')}: left as ${found.length > 1 ? 'they are' : 'it is'}, setup does not change this file` : 'not read: not valid TOML'}; see ${guide('codex-and-grok')} to ${undo ? 'take a server out' : 'put a server behind vantgate'} by hand`);
+      const see = `see ${guide('codex-and-grok')} to ${undo ? 'take a server out' : 'put a server behind vantgate'} by hand`;
+      facts.files.push({ file, put: [], already: [], left: (found ?? []).map((name) => ({ name, reason: `setup does not change this file; ${see}` })), problem: found ? undefined : `not read, because it is not valid TOML; ${see}` });
+      lines.push(file, `  ${found ? `${found.join(', ')}: left as ${found.length > 1 ? 'they are' : 'it is'}, setup does not change this file` : 'not read: not valid TOML'}; ${see}`);
       servers++; // so it does not say there are none
       continue;
     }
     lines.push(file);
+    const seen: Facts['files'][number] = { file, put: [], already: [], left: [] };
+    facts.files.push(seen);
     try {
       const before = readText(file);
       // A server that may read the state folder could switch vantgate off, so vantgate would refuse to start in front of it.
@@ -173,10 +193,16 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       // Codex starts a server without the variables that say where the state folder is and how to reach the network.
       const proxied = Object.values(networkEnv(env)).some((names) => names.length);
       const tomlReason = (inner: string[]) => (inner.length ? reason(inner) : proxied ? `is a remote server, and Codex does not hand vantgate the proxy settings of this computer; see ${guide('codex-and-grok')}` : undefined);
-      const r = toml ? (undo ? unwrapToml(before) : wrapToml(before, platform, tomlReason, env.VANTGATE_HOME || env.XDG_STATE_HOME ? ['--dir', s.dir] : [])) : undo ? unwrapConfig(before, file, platform, keptCopies(file)) : wrapConfig(before, platform, reason);
+      const r = toml ? (undo ? unwrapToml(before) : wrapToml(before, platform, tomlReason, env.VANTGATE_HOME || env.XDG_STATE_HOME ? ['--dir', s.dir] : [], program)) : undo ? unwrapConfig(before, file, platform, keptCopies(file)) : wrapConfig(before, platform, reason, program);
       for (const n of r.wrapped) lines.push(`  ${plain(n)}: ${write ? '' : 'would '}${undo ? (write ? 'taken out of vantgate' : 'be taken out of vantgate') : write ? 'put behind vantgate' : 'be put behind vantgate'}`);
       for (const k of r.skipped) lines.push(`  ${plain(k.name)}: left as it is, ${k.reason}`);
       if (!r.wrapped.length && !r.skipped.length) lines.push(undo ? '  nothing behind vantgate' : '  nothing to do');
+      seen.put = r.wrapped.map((n) => plain(n));
+      seen.left = r.skipped.map((k) => ({ name: plain(k.name), reason: k.reason }));
+      const alone = (w: ReturnType<typeof behindVantgate>) => w && !w.url && !w.inner.length;
+      const there = serversIn(readConfig(file, before)).map(({ name, spec }) => ({ name, w: behindVantgate(spec) }));
+      facts.own ||= there.some(({ w }) => alone(w));
+      seen.already = there.filter(({ w }) => w && !alone(w)).map(({ name }) => plain(name)).filter((n) => !seen.put.includes(n) && !seen.left.some((l) => l.name === n));
       if (r.wrapped.length) jobs.push({ file, before, after: r.text });
       servers += serversIn(readConfig(file, before)).length;
       if (!undo)
@@ -190,10 +216,11 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
         }
     } catch (e) {
       lines.push(`  not changed: ${(e as Error).message}`);
+      seen.problem = `not changed: ${(e as Error).message}`;
       servers++; // unread, so do not say there are none
     }
   }
-  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, GitHub Copilot, Cline, Codex and Grok)', NO_SERVERS], changed: false, failed: 0 };
+  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, GitHub Copilot, Cline, Codex and Grok)', NO_SERVERS], facts, changed: false, failed: 0 };
 
   // The policy goes first: a client that starts vantgate without one gets no server at all.
   let policy: string | undefined;
@@ -208,31 +235,50 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
     if (fresh) lines.push(`  ${write ? 'created' : 'would be created'}, in learning mode for ${days} days: tools are allowed and logged, every other protection is on${next === now ? '' : `; your servers get the environment variables they need: ${[...envNames].sort().join(', ')}`}`);
     else lines.push(next === now ? '  your policy is kept as it is' : `  ${write ? 'now passes' : 'would also pass'} the environment variables your servers use: ${[...envNames].sort().join(', ')}`);
     const kept = held.filter((n) => !parsePolicy(next).server.env.includes(n));
+    const p = parsePolicy(next);
+    facts.policy = { file: s.policyFile, fresh, next: next !== now, env: [...envNames].sort(), notes: [] };
+    if (kept.length) facts.policy.notes.push(`Not passed on, because the address holds a user name or password: ${kept.join(', ')}. A server that has to download something needs it; to allow that, add the name to server.env in this file`);
+    if (!fresh && (p.learnUntil ?? 0) < Date.now() && p.default === 'deny') facts.policy.notes.push('Tools that are not in your policy are blocked. To learn them from use: vantgate learn --start');
     if (kept.length) lines.push(`  not passed on, because the address holds a user name or password: ${kept.join(', ')}. A server that has to download something needs it; to allow that, add the name to server.env in this file`);
     if (!fresh && (parsePolicy(now).learnUntil ?? 0) < Date.now() && parsePolicy(now).default === 'deny') lines.push('  it blocks tools it does not list; to learn them from use: vantgate learn --start');
   }
+  // The same moment that `vantgate learn --start` and `vantgate doctor` name.
+  const text = policy ?? (!undo && existsSync(s.policyFile) ? readFileSync(s.policyFile, 'utf8') : undefined);
+  const learns = text === undefined ? undefined : parsePolicy(text);
+  if (learns?.default === 'deny' && (learns.learnUntil ?? 0) > Date.now()) facts.policy = { ...(facts.policy ?? { file: s.policyFile, fresh: false, next: false, env: [], notes: [] }), learnUntil: learns.learnUntil };
   if (!write) {
     lines.push(jobs.length || policy !== undefined ? `Nothing was changed. ${missing ? 'Install it first (npm install -g vantgate), close' : 'Close'} your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : servers || undo ? 'Nothing to change.' : `These files have no MCP servers yet. ${NO_SERVERS}`);
-    return { lines, changed: false, failed: 0 };
+    return { lines, facts, changed: false, failed: 0 };
   }
   makeStateDir(s.dir);
+  if (program) {
+    mkdirSync(dirname(program), { recursive: true, mode: 0o700 });
+    put(program, starter!, 0o700);
+  }
   if (policy !== undefined) put(existsSync(s.policyFile) ? realpathSync(s.policyFile) : s.policyFile, policy, 0o600);
   let done = 0;
   for (const { file, before, after } of jobs) {
     try {
-      lines.push(`old file kept: ${replaceConfig(file, before, after, undo ? '-undo' : '')}`);
+      const kept = replaceConfig(file, before, after, undo ? '-undo' : '');
+      facts.backups.push(kept);
+      lines.push(`old file kept: ${kept}`);
       done++;
     } catch (e) {
       lines.push(`NOT changed: ${file}: ${(e as Error).message}`);
+      const seen = facts.files.find((x) => x.file === file)!;
+      seen.problem = `not changed: ${(e as Error).message}`;
+      seen.left.push(...seen.put.map((name) => ({ name, reason: 'its file was not changed' })));
+      seen.put = [];
     }
   }
   if (done) {
     lines.push('Restart your MCP clients.');
     if (!undo) {
-      for (const url of new Set(logins)) lines.push(`If ${new URL(url).host} needs a login: vantgate login --url ${new URL(url).search ? '<its address>' : url}`); // a query may hold a key
+      facts.logins = [...new Set(logins)].map((url) => (new URL(url).search ? '<its address>' : url)); // a query may hold a key
+      for (const url of new Set(logins)) lines.push(`If ${new URL(url).host} needs a login: vantgate login --url ${new URL(url).search ? '<its address>' : url}`);
       lines.push('To check that every server starts behind vantgate: vantgate doctor');
       lines.push(`After a few days of normal use: vantgate learn, then vantgate learn --write. To go back: vantgate setup --undo --write`);
     }
   }
-  return { lines, changed: done > 0 || policy !== undefined, failed: jobs.length - done, event: { event: 'policy-change', via: 'setup', undo: undo || undefined, files: done, env: [...envNames].sort() } };
+  return { lines, facts, changed: done > 0 || policy !== undefined, failed: jobs.length - done, event: { event: 'policy-change', via: 'setup', undo: undo || undefined, files: done, env: [...envNames].sort() } };
 }

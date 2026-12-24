@@ -8,7 +8,7 @@ export function explain(policy: Policy, tool: string, args: unknown, options: Pi
   const gate = createGate({
     ...options,
     policy,
-    pins: { check: () => 'same', checkInstructions: () => 'same', batch: (fn) => fn(), checkServer: () => 'same', startSize: 0, startSkills: false, sawSkills: () => {}, digest: () => '', pending: () => new Map(), changes: () => [], accept: () => false },
+    pins: { check: () => 'same', elsewhere: () => false, checkInstructions: () => 'same', batch: (fn) => fn(), checkServer: () => 'same', unlisted: false, sawList: () => {}, serverText: () => undefined, startSize: 0, startSkills: false, sawSkills: () => {}, digest: () => '', pending: () => new Map(), changes: () => [], accept: () => false },
     audit: (e) => {
       if (e.decision === 'warn' && typeof e.reason === 'string') warned = e.reason;
     },

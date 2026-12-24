@@ -11,7 +11,7 @@
 
 ## Reporting a vulnerability
 
-If you found a way around Vantgate, tell us privately before you open a public issue. A way around means one of these:
+Found a way around Vantgate? Tell us privately before you open a public issue. That means one of these:
 
 - a call that should be blocked reaches the server
 - text that should be hidden reaches the model
@@ -20,13 +20,13 @@ If you found a way around Vantgate, tell us privately before you open a public i
 
 Report it with GitHub's private security reporting: https://github.com/vantgatehq/vantgate/security/advisories/new
 
-It helps if the report has:
+Helpful in a report:
 
 - the Vantgate version and the policy file, with secrets removed
 - how to reproduce it, if possible in a form that fits `ATTACKS` in `test/attacks.test.ts`
 - the effect: what leaks or what is bypassed
 
-What Vantgate stores and what leaves your computer is listed in [PRIVACY.md](https://github.com/vantgatehq/vantgate/blob/main/PRIVACY.md).
+[PRIVACY.md](https://github.com/vantgatehq/vantgate/blob/main/PRIVACY.md) lists what Vantgate stores and sends.
 
 ## Out of scope
 

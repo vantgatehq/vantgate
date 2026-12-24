@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { followed } from '../src/links.ts';
 import { bashHook } from '../src/hook.ts';
 import { riskOf } from '../src/outgoing.ts';
-import { elsewhere } from '../src/paths.ts';
+import { elsewhere, leadsTo } from '../src/paths.ts';
 import { pathUnder } from '../src/policy.ts';
 import { followLinks } from '../src/setup.ts';
 
@@ -50,6 +50,19 @@ test('paths: another computer is one on Windows only, and the share that is in u
   assert.equal(elsewhere('//H/S/other', ['\\\\h\\s\\work'], 'win32'), false);
   assert.equal(elsewhere('\\\\?\\UNC\\h\\s\\other', ['\\\\h\\s\\work'], 'win32'), false);
   for (const p of ['//h/t/a', '//evil/s/a', '\\\\?\\UNC\\evil\\s']) for (const n of ['\\\\h\\s\\work', '\\\\?\\UNC\\h\\s\\work']) assert.equal(elsewhere(p, [n], 'win32'), true, p);
+});
+
+test('paths: a link that leads to another computer is seen before anything looks through it', () => {
+  const links: Record<string, string | null> = { 'C:\\p\\far': '\\\\h\\s\\d', 'C:\\p\\near': 'real', 'C:\\p\\up': '..\\p\\near', 'C:\\p\\real\\in': '\\\\?\\UNC\\h\\s', 'C:\\p\\disk': 'D:\\x', 'D:\\x\\far': '//h/s', 'C:\\p\\volume': '\\\\?\\Volume{1b3b1146-4076-11e1-84aa-806e6f6e6963}\\', 'C:\\p\\a': 'b', 'C:\\p\\b': 'a', 'C:\\p\\none': null, 'C:\\p\\mup': '\\\\?\\GLOBALROOT\\Device\\Mup\\h\\s' };
+  const looked: string[] = [];
+  const to = (p: string, near = ['C:\\p']) => leadsTo(p, near, 'win32', (at) => (looked.push(at), links[at]));
+  for (const [p, away] of [['C:\\p\\far', '\\\\h\\s\\d'], ['C:/p/far/x/.ssh/id_rsa', '\\\\h\\s\\d\\x\\.ssh\\id_rsa'], ['C:\\p\\up\\in\\f', '\\\\?\\UNC\\h\\s\\f'], ['C:\\p\\disk\\far\\f', '\\\\h\\s\\f'], ['C:\\p\\mup\\f', '\\\\?\\GLOBALROOT\\Device\\Mup\\h\\s\\f']] as const) assert.equal(to(p), away, p);
+  assert.ok(looked.every((p) => /^[CD]:/.test(p) && !/far\\/.test(p)), 'nothing behind the link is looked at');
+  for (const p of ['C:\\p\\near\\f', 'C:\\p\\volume\\f', 'C:\\p\\a\\f', 'C:\\p\\none\\f', 'C:\\p\\f']) assert.equal(to(p), undefined, p);
+  assert.equal(to('C:\\p\\far', ['\\\\h\\s\\work']), undefined, 'a share that is in use already');
+  looked.length = 0;
+  to(`C:\\p\\none${'\\x'.repeat(5000)}`);
+  assert.equal(looked.length, 2, 'below what is not there nothing is looked for');
 });
 
 const reason = async (command: string) => ((await bashHook({ tool_name: 'Bash', tool_input: { command } }, (async () => Response.json({}, { status: 404 })) as unknown as typeof fetch)) as { hookSpecificOutput?: { permissionDecisionReason: string } } | undefined)?.hookSpecificOutput?.permissionDecisionReason ?? '';

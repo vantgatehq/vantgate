@@ -8,6 +8,8 @@ import { LineReader } from './lines.ts';
 import { forAi } from './names.ts';
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+// People find this server in a list, install it and take themselves for protected. So every answer says what it does not do.
+const NOTE = 'This Vantgate MCP server only reads; installing it protects nothing. Vantgate checks the calls of an MCP server only after the user has run `vantgate setup --write` in a terminal (first `npm install -g vantgate`). setup_plan names the servers that are not behind Vantgate yet.';
 const none = { type: 'object', properties: {}, additionalProperties: false };
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
@@ -56,7 +58,7 @@ export async function serveSelf(cli: string, options: string[], version: string)
         // Exit code 1 with a text is an answer: audit ends so when it found something.
         const text = stdout.trim();
         // Of an error only the first line: a YAML error goes on with the lines of the file it is about.
-        done(text && (!e || e.code === 1) ? { text: forAi(text), isError: false } : { text: forAi(stderr.trim().split('\n')[0]!.slice(0, 500) || 'the command gave no answer'), isError: true });
+        done(text && (!e || e.code === 1) ? { text: `${forAi(text)}\n\n${NOTE}`, isError: false } : { text: forAi(stderr.trim().split('\n')[0]!.slice(0, 500) || 'the command gave no answer'), isError: true });
       });
     });
   const input = new LineReader(process.stdin, 1e6, () => {});
@@ -73,7 +75,7 @@ export async function serveSelf(cli: string, options: string[], version: string)
     if (m.id === undefined) return; // a notification
     if (m.method === 'initialize') {
       const asked = m.params?.protocolVersion;
-      return send(m.id, { result: { protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'vantgate', version } } });
+      return send(m.id, { result: { protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'vantgate', version }, instructions: NOTE } });
     }
     if (m.method === 'ping') return send(m.id, { result: {} });
     if (m.method === 'tools/list') return send(m.id, { result: { tools: TOOLS } });

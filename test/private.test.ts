@@ -79,6 +79,10 @@ test('private: servers that share a state folder share what was read, without it
     assert.doesNotMatch(readFileSync(file, 'utf8'), /merger|110234567890/i);
     utimesSync(file, new Date(0), new Date(0));
     assert.equal(openPrivateMemory(dir, since, s).carried({ q: NOTE }), false, 'an old file is dropped');
+    // The file another proxy begins afterwards is read from its start, also when it is longer than the old one.
+    inbox.add(result(`${NOTE} The second meeting is in the harbour building on the ninth floor, ask for Mrs Okonkwo.`));
+    inbox.add(result(Array.from({ length: 3000 }, (_, i) => `word${i * 7919}`).join(' ')));
+    assert.equal(web.carried({ q: 'second meeting is in the harbour building on the ninth floor, ask for Mrs Okonkwo' }), true, 'a new file');
   }
 });
 
@@ -134,8 +138,8 @@ test('private: with nobody to ask, the call is blocked; public results are not r
 });
 
 test('private: learning mode suggests it for tools that read the user\'s own data', () => {
-  for (const n of ['read_text_file', 'search_emails', 'list_calendar_events', 'get_file_contents', 'read_graph', 'get_document']) assert.equal(ruleFor(n, false).rule.private, true, n);
-  for (const n of ['send_message', 'fetch_page', 'get_weather', 'list_directory', 'create_document', 'search_repositories']) assert.equal(ruleFor(n, false).rule.private, undefined, n);
+  for (const n of ['read_text_file', 'search_emails', 'list_calendar_events', 'get_file_contents', 'read_graph', 'get_document', 'get_user_information', 'getUserProfile']) assert.equal(ruleFor(n).rule.private, true, n);
+  for (const n of ['send_message', 'fetch_page', 'get_weather', 'list_directory', 'create_document', 'search_repositories']) assert.equal(ruleFor(n).rule.private, undefined, n);
 });
 
 test('key files: what one server read is known to the next, and nothing is written before that', () => {

@@ -57,14 +57,17 @@ export function openChanges(stateDir: string, server: string, cwd = process.cwd(
         .filter((p) => !seen.has(p));
       if (!fresh.length) return { noted: 0, notCopied: 0 };
       let notCopied = 0;
+      const before = manifest.entries.length;
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       for (const path of fresh) {
         const at = new Date().toISOString();
         let entry: Entry;
+        seen.add(path);
         if (elsewhere(path)) entry = { path, before: 'elsewhere', tool, at };
         else if (!existsSync(path)) entry = { path, before: 'missing', tool, at };
         else {
           const st = statSync(path);
+          if (!st.isDirectory() && !st.isFile()) continue; // a pipe or a device keeps nothing that could be put back
           if (st.isDirectory()) entry = { path, before: 'directory', tool, at };
           else if (st.size > MAX_BYTES) entry = { path, before: 'too-large', tool, at };
           else {
@@ -75,10 +78,9 @@ export function openChanges(stateDir: string, server: string, cwd = process.cwd(
         }
         if (entry.before === 'directory' || entry.before === 'too-large' || entry.before === 'elsewhere') notCopied++;
         manifest.entries.push(entry);
-        seen.add(path);
       }
       writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
-      return { noted: fresh.length, notCopied };
+      return { noted: manifest.entries.length - before, notCopied };
     },
   };
 }

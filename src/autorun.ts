@@ -9,6 +9,7 @@ import { parseText } from './jsontext.ts';
 import { codeSigns, plainCode } from './localcode.ts';
 import { hidesCommand } from './outgoing.ts';
 import { plain } from './names.ts';
+import { elsewhere, isObj, NOT_ORDINARY, ordinary } from './paths.ts';
 import { maskPersonal } from './privacy.ts';
 import { auditInstructions, instructionFiles } from './skills.ts';
 import { parseToml } from './toml.ts';
@@ -39,7 +40,6 @@ const CODE = /\.([cm]?[jt]sx?|pyw?)$/i;
 const SHELL = /\.(sh|bash|zsh|ps1|cmd|bat)$/i;
 
 type Json = Record<string, unknown>;
-const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const spoken = (v: unknown): string => (typeof v === 'string' ? v : Array.isArray(v) ? v.map(spoken).join(' ') : isObj(v) ? spoken(v.value ?? v.command ?? '') : '');
 
 /** The commands in one of these files, and when each runs. */
@@ -123,7 +123,7 @@ function size(path: string): number | undefined {
   if (!sizes.has(path)) {
     let s;
     try {
-      s = statSync(path, { throwIfNoEntry: false });
+      s = elsewhere(path) ? undefined : statSync(path, { throwIfNoEntry: false });
     } catch {
       // a folder that may not be read, or a name that is too long
     }
@@ -185,7 +185,7 @@ export function auditAutoRuns(root: string): { files: string[]; findings: Findin
   const findings: Finding[] = [];
   const programs = new Map<string, boolean>(); // whether it runs by itself
   const add = (p: string, byItself = false) => programs.set(p, byItself || programs.get(p) === true);
-  const inside = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir)) : []);
+  const inside = (dir: string) => (!elsewhere(join(root, dir)) && existsSync(join(root, dir)) ? readdirSync(join(root, dir)) : []);
   const inFolders = [
     ...Object.entries(FOLDERS).flatMap(([dir, by]) => inside(dir).filter((f) => f.endsWith('.json')).map((f) => [`${dir}/${f}`, by] as const)),
     ...inside('.devcontainer').map((d) => [`.devcontainer/${d}/devcontainer.json`, 'the dev container tool'] as const),
@@ -193,7 +193,12 @@ export function auditAutoRuns(root: string): { files: string[]; findings: Findin
   for (const [name, by] of [...Object.entries(FILES), ...inFolders]) {
     const file = join(root, name);
     const bytes = size(file);
-    if (bytes === undefined) continue;
+    if (bytes === undefined) {
+      if (ordinary(file) === undefined) continue;
+      files.push(file);
+      findings.push({ file, level: 'warn', text: NOT_ORDINARY });
+      continue;
+    }
     let runs: { when: string; command: string }[];
     try {
       if (bytes > MAX_BYTES) throw new Error('too large');
@@ -228,11 +233,11 @@ export function auditAutoRuns(root: string): { files: string[]; findings: Findin
     if (/\.(md|mdc|cursorrules|windsurfrules)$/i.test(f) && size(f)! < MAX_BYTES)
       for (const [, command] of readFileSync(f, 'utf8').matchAll(/((?:\bnode|\bbun|\bdeno run|\bpython3?|\btsx|\bbash|\bsh)\s[^\n`"']{1,200})/g)) programsOf(command!, root, resolve(f, '..')).forEach((p) => add(p));
   // Every program of a skill: an AI starts them when the skill says so.
-  for (const f of instructions) if (CODE.test(f)) add(f);
+  for (const f of instructions) if (CODE.test(f) && size(f) !== undefined) add(f);
   // A skill that brings its own node_modules: no registry gave them, and nobody looks there.
   for (const f of instructions.filter((f) => /[\\/]SKILL\.md$/i.test(f))) {
     const own = join(f, '..', 'node_modules');
-    if (!existsSync(own)) continue;
+    if (elsewhere(own) || !existsSync(own)) continue;
     findings.push({ file: f, level: 'warn', text: 'the skill brings its own node_modules, code that does not come from a registry; look at it before you use the skill' });
     files.push(f);
     for (const e of readdirSync(own, { recursive: true }).slice(0, 5000)) if (CODE.test(String(e)) && !/\.d\.[cm]?ts$/.test(String(e)) && size(join(own, String(e))) !== undefined) add(join(own, String(e)));

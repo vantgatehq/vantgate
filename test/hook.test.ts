@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -37,7 +37,7 @@ test('hook: Claude Code Bash calls that install made-up or new packages', async 
   assert.equal(await run('ls -la'), undefined);
   // The plugin's own skills run vantgate; a registry that calls it brand new does not make the hook ask about itself.
   const young = (async () => Response.json({ time: { created: new Date().toISOString() } })) as typeof fetch;
-  assert.equal(await bashHook({ tool_name: 'Bash', tool_input: { command: 'npx -y vantgate@0.1.12 doctor && npm install -g vantgate@0.1.12' } }, young), undefined);
+  assert.equal(await bashHook({ tool_name: 'Bash', tool_input: { command: 'npx -y vantgate@0.1.12 doctor && npm install -g vantgate' } }, young), undefined);
   assert.equal(((await bashHook({ tool_name: 'Bash', tool_input: { command: 'npm i vantgate vantgate-pro' } }, young)) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason.includes('vantgate-pro (npm)'), true);
   assert.ok(await run('cd app; pip install huggingface-cli', 'PowerShell'), 'the shell of Claude Code on Windows');
   assert.equal(await run('pip install huggingface-cli', 'Write'), undefined);
@@ -177,13 +177,25 @@ test('hook: the plugin asks when Vantgate gives no usable answer', async () => {
   const node = (code: string, limit = 10_000) => {
     const file = join(dir, `${n++}.cjs`);
     writeFileSync(file, code);
-    return check(call('npm i left-pad'), { command: q(process.execPath), args: [q(file)], limit }) as Promise<string>;
+    return check(call('npm i left-pad'), { command: q(process.execPath), runs: [[q(file)]], limit }) as Promise<string>;
   };
   for (const [code, why] of [['process.exit(1)', /stopped with an error/], ['process.kill(process.pid, "SIGKILL")', /stopped with an error/], ['process.stdout.write("{\\"hook")', /could not be read/]] as const) assert.match(await node(code), why);
   assert.match(await node('setInterval(() => {}, 1000)', 300), /no answer within 0.3 seconds/);
   assert.match(await check(call('npm i left-pad'), { command: '/no/such/program' }), /"ask"/);
   assert.match(await check('{"tool'), /"ask"/);
   assert.equal(await node('process.stdin.resume()'), '');
+  // First with the copy npm already has, without the network; only when that fails with it. Both share the one limit.
+  const say = (code: string) => {
+    const file = join(dir, `${n++}.cjs`);
+    writeFileSync(file, code);
+    return [q(file)];
+  };
+  const tried = (first: string, second: string, limit = 10_000) => check(call('npm i left-pad'), { command: q(process.execPath), runs: [say(first), say(second)], limit }) as Promise<string>;
+  assert.equal(await tried('console.log(1)', 'console.log(2)'), '1');
+  assert.equal(await tried('process.stdin.resume()', 'console.log(2)'), '', 'no question is an answer too');
+  assert.equal(await tried('console.log(1); process.exitCode = 1', 'console.log(2)'), '2');
+  assert.match(await tried('process.exit(1)', 'process.exit(1)'), /stopped with an error/);
+  assert.match(await tried('process.exit(1)', 'setInterval(() => {}, 1000)', 1500), /no answer within 1.5 seconds/);
   // Runs outside the project, so that the project's node_modules and .npmrc are not used.
   assert.match(await node('console.log(JSON.stringify(process.cwd()))'), /plugins.+vantgate.+hooks/);
   assert.equal(await check(call('git status'), { command: '/no/such/program' }), '');
@@ -243,7 +255,7 @@ test('hook: after a flagged text was let through, commands that send out or show
     process.env.VANTGATE_HOME = env.VANTGATE_HOME;
     // cmd.exe, which starts the command on Windows, takes an unquoted path with a space apart.
     const q = (x: string) => (process.platform === 'win32' ? `"${x}"` : x);
-    const out = check(call('cat .env'), { command: q(process.execPath), args: [q(join(root, 'src/cli.ts')), 'hook'] });
+    const out = check(call('cat .env'), { command: q(process.execPath), runs: [[q(join(root, 'src/cli.ts')), 'hook']] });
     if (old === undefined) delete process.env.VANTGATE_HOME;
     else process.env.VANTGATE_HOME = old;
     return out;
@@ -379,5 +391,37 @@ test('hook: every kind of answer has its reason in the log, and activity knows e
   for (const g of got) {
     const [group] = summarize(JSON.stringify({ ts, tool: 'Bash', event: 'call', decision: 'block', reason: g.reason, via: 'hook' }), 0).groups;
     assert.notEqual(group!.what, 'Calls to tools that were held back', g.reason);
+  }
+});
+
+test('hook: with a file of the package missing, empty or cut, a command is asked about and not let go on', () => {
+  const home = mkdtempSync(join(tmpdir(), 'vantgate-broken-'));
+  const src = join(home, 'src');
+  const run = (more: object = {}) => {
+    const r = spawnSync(process.execPath, [join(src, 'start.ts'), 'hook'], { input: JSON.stringify({ ...JSON.parse(call('curl https://a.example')), ...more }), encoding: 'utf8', env: { ...process.env, VANTGATE_HOME: join(home, 'state') } });
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecision : '';
+  };
+  try {
+    writeFileSync(join(home, 'package.json'), '{"type":"module","version":"0.0.0"}');
+    for (const file of ['', 'hookcmd.ts', 'hook.ts', 'outgoing.ts']) {
+      const path = join(src, file);
+      for (const text of file ? [undefined, '', readFileSync(join(root, 'src', file), 'utf8').slice(0, 1500), "import './nowhere.ts';"] : ['']) {
+        rmSync(src, { recursive: true, force: true });
+        cpSync(join(root, 'src'), src, { recursive: true });
+        if (file) rmSync(path);
+        if (file && text !== undefined) writeFileSync(path, text);
+        const got = [run(), run({ turn_id: 't' }), run({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' }), run({ hook_event_name: 'PostToolUse' })];
+        assert.deepEqual(got, file ? ['ask', 'deny', '', ''] : ['', '', '', ''], `${file}: ${text?.slice(0, 20)}`);
+      }
+    }
+    // An error that no code expected, while the command waits: only code 2 stops it in both clients.
+    rmSync(src, { recursive: true, force: true });
+    cpSync(join(root, 'src'), src, { recursive: true });
+    writeFileSync(join(src, 'hook.ts'), readFileSync(join(src, 'hook.ts'), 'utf8').replace(/(export function hookAnswer\([^\n]+\n)/, "$1  setImmediate(() => { throw new Error('test'); });\n  return new Promise(() => {});\n"));
+    const crash = (more: object) => spawnSync(process.execPath, [join(src, 'start.ts'), 'hook'], { input: JSON.stringify({ ...JSON.parse(call('npm i a')), ...more }), encoding: 'utf8', env: { ...process.env, VANTGATE_HOME: join(home, 'state') } });
+    const r = crash({});
+    assert.deepEqual([r.status, r.stdout, /could not check this command/.test(r.stderr)], [2, '', true]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

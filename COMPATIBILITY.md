@@ -35,6 +35,7 @@ Otherwise the proxy ends with the exit code of the server.
 | `list` | A tool, or another list entry, was held back or warned about | `tool`, `method`, `decision`, `reason`, `rules` |
 | `call` | A tool call was let through, warned about or blocked | `tool`, `method`, `decision`, `reason`, `learning`, `via` (`hook`: a shell command the hook of the Claude Code plugin looked at) |
 | `confirm` | The user was asked about a call, or answered | `tool`, `decision`, `reason`, `via` |
+| `project` | The user let a tool change the other files of a project until the app closes | `tool`, `decision` |
 | `result` | An answer set off detection | `tool`, `method`, `decision`, `rules` |
 | `redact` | Secrets or personal data were masked in an answer | `from`, `kind`, `count` |
 | `timeout` | The server did not answer in time | `tool`, `method` |

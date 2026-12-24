@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 // Loaded at the start: what the proxy needs. A module that one command needs is loaded by that command, so a server starts sooner.
-import { openAudit, readAudit, verifyAudit } from './audit.ts';
+import { openAudit, readAudit, startedServers, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
 import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { loaderSigns, localCode } from './localcode.ts';
@@ -16,6 +15,7 @@ import { parseStrict } from './json.ts';
 import { LineReader } from './lines.ts';
 import type { Receipt } from './receipt.ts';
 import { learningNotice } from './learn.ts';
+import { replaceFile } from './lock.ts';
 import { markWarned } from './warned.ts';
 import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, openToOthers, planRollback, rollback } from './changes.ts';
@@ -25,25 +25,24 @@ import { crashReport, feedbackUrl, isMistake, linkNote, openCrashNotes } from '.
 import { createGate, NoRecordError, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { netFetch } from './netproxy.ts';
-import { checkedStart, checkPackages } from './packages.ts';
-import { defaultStateDir, elsewhere, homeDir, protectPaths } from './paths.ts';
-import { openAddressMemory, openKeyMemory, openPrivateMemory } from './private.ts';
+import { checkedStart, checkPackages, cutOff } from './packages.ts';
+import { elsewhere, homeDir, protectPaths } from './paths.ts';
+import { openAddressMemory, openKeyMemory, openPrivateMemory, OwnFileError } from './private.ts';
 import { plantDecoys } from './decoy.ts';
-import { openAnswers, openAsked, packageFacts } from './listed.ts';
+import { fromProject, openAnswers, openAsked, packageFacts, waitFor } from './listed.ts';
 import { installCode } from './installcode.ts';
 import { changedSettings, keepUsed, short } from './used.ts';
 import { openPins, otherServersTools, printable } from './pins.ts';
 import { loadPolicy, noPolicy, parsePolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
-import { rootProblem } from './held.ts';
-import { childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
+import { batchHint, childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
 const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code, GitHub Copilot, Cline and Codex configs behind vantgate; without --write it only shows what it would do)
   vantgate [--policy <file>] [--dir <state dir>] [--unattended] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] [--unattended] --url <https url of a remote MCP server>
-  vantgate doctor [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate)
-  vantgate activity [--days <n>] [--lang <code>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong; in a terminal also in ko, ja, zh-Hans, es or pt-BR)
+  vantgate doctor [--all] [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate and says in short what it comes to; --all shows each check)
+  vantgate activity [--days <n>] [--all] [--lang <code>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong; in a terminal also in ko, ja, zh-Hans, es or pt-BR)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
   vantgate audit [--user] [--sarif | --badge] [<project folder>]   (checks the MCP servers in client config files, what a project runs by itself, and skills and rule files for hidden instructions)
@@ -123,58 +122,17 @@ process.on('uncaughtException', (e) => crashed(e, 'uncaughtException'));
 process.on('unhandledRejection', (e) => crashed(e, 'unhandledRejection'));
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, all: { type: 'boolean' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message, true);
 }
-if (sub === 'hook') {
-  // Claude Code hook (see plugins/vantgate): reads the call from stdin.
-  const parts: Buffer[] = [];
-  let size = 0;
-  // What is longer than any command is cut off, so it cannot be read and the user is asked.
-  for await (const c of process.stdin) if ((size += c.length) <= 32e6) parts.push(c);
-  const text = Buffer.concat(parts).toString();
-  const state = defaultStateDir({ cwd: process.cwd(), home: homeDir(), platform: process.platform, env: process.env });
-  // Where root would write through a link of another account, the answer is given without the folder.
-  const dir = rootProblem(state) ? undefined : state;
-  const { hookAnswer, logged, typed } = await import('./hook.ts');
-  let prompt = false;
-  let ran = false;
-  let input: any;
-  // For `vantgate activity`. A log that cannot be written changes nothing about the answer.
-  const log = (entry: Record<string, unknown>) => {
-    if (dir === undefined) return;
-    try {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      // The id is the client's own text, so only a hash of it is kept.
-      const ask = entry.event === 'confirm' ? createHash('sha256').update(String(input.tool_use_id)).digest('hex').slice(0, 12) : undefined;
-      openAudit(join(dir, 'audit.jsonl'))({ tool: input.tool_name, ...entry, ask, via: 'hook' });
-    } catch {}
-  };
-  try {
-    input = JSON.parse(text);
-    if (input?.hook_event_name === 'UserPromptSubmit') prompt = true;
-    ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
-    const shell = /^(Bash|PowerShell)$/.test(input?.tool_name);
-    // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
-    if (ran && shell && input.is_interrupt !== true) log({ event: dir !== undefined && openAsked(dir, input)?.ran() ? 'confirm' : 'call', decision: 'allow' });
-    // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
-    const own = prompt ? typed(input) : undefined;
-    if (own && dir !== undefined) openAddressMemory(dir, 0).trust?.(own);
-  } catch {
-    // an address not remembered is asked about; a call that cannot be read is answered below
-  }
-  const out = !prompt && !ran ? await hookAnswer(text, undefined, dir) : undefined;
-  // Half an answer would let the call go on, so exit only when all of it is written.
-  await new Promise<void>((done) => process.stdout.write(out ? JSON.stringify(out) + '\n' : '', () => done()));
-  if (out && input) {
-    const entry = logged(out);
-    // Also what was asked for want of an answer in time, so that the user's yes to it is known.
-    if (entry.decision === 'ask' && dir !== undefined) openAsked(dir, input)?.asked([]);
-    log(entry);
-  }
-  process.exit(0);
-}
+/** --days, or `usual` without it. */
+const daysAsked = (usual: number, most: number): number => {
+  const days = args.values.days === undefined ? usual : Number(args.values.days);
+  if (!Number.isInteger(days) || days < 1 || days > most) fail(`--days must be a whole number from 1 to ${most}`);
+  return days;
+};
+if (sub === 'hook') await (await import('./hookcmd.ts')).hookCommand();
 if (sub === 'probe') {
   // A remote server checked from outside; needs no policy or state folder.
   const url = args.values.url ?? args.positionals[0];
@@ -270,13 +228,14 @@ if (sub === 'init') {
   process.stdout.write(await bugReport(setup, version));
   process.stderr.write('\nCopy the text above into a new issue: https://github.com/vantgatehq/vantgate/issues/new/choose\n');
 } else if (sub === 'setup') {
-  const days = args.values.days === undefined ? 7 : Number(args.values.days);
-  if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');
+  const days = daysAsked(7, 90);
   try {
     const { onboard } = await import('./onboard.ts');
     const r = onboard(setup, { write: Boolean(args.values.write), undo: Boolean(args.values.undo), days });
     if (r.changed) openAudit(setup.auditFile)(r.event!);
-    process.stdout.write(r.lines.join('\n') + '\n');
+    const { isTerminal } = await import('./term.ts');
+    // A script, or the AI through `vantgate mcp`, reads the lines as they always were.
+    process.stdout.write(isTerminal() && !args.values.all ? (await import('./summary.ts')).setupView(r.facts, homeDir()) : r.lines.join('\n') + '\n');
     if (r.failed) process.exitCode = 1;
   } catch (e) {
     if (isMistake(e)) crashed(e, 'caught');
@@ -319,17 +278,22 @@ if (sub === 'init') {
   const { doctor, otherOnPath } = await import('./doctor.ts');
   const { doctorView, isTerminal } = await import('./term.ts');
   // In a terminal the same lines are aligned and coloured; piped output is unchanged.
-  const view = isTerminal() ? doctorView() : undefined;
-  const out = (line: string) => (view ? view.line(line) : void process.stdout.write(`${line}\n`));
+  // Without a server command it says in short what it comes to; --all shows each check.
+  const brief = isTerminal() && !args.values.all && !setup.command && !setup.url ? (await import('./summary.ts')).doctorSummary() : undefined;
+  const view = isTerminal() && !brief ? doctorView() : undefined;
+  const out = (line: string) => (brief ? brief.line(line) : view ? view.line(line) : void process.stdout.write(`${line}\n`));
   const other = otherOnPath(version);
   if (other) out(`[warn] your client configs start vantgate from PATH, which is release ${other}; this is ${version}. Update it with: npm install -g vantgate@latest`);
   let code = await doctor(setup, out);
   if (!setup.command && !setup.url) {
     // Without a server it goes on to every server that setup put behind vantgate.
-    const { behind, outside } = clientServers(homeDir(), process.platform, process.env);
+    const { behind, outside, gone } = clientServers(homeDir(), process.platform, process.env);
+    const started = brief && startedServers(readAudit(setup.auditFile));
     if (!behind.length) out('[info] no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to check one server');
     const here = process.cwd();
-    for (const w of behind) {
+    for (const file of gone) out(`[FAIL] your client configs start ${file}, which is not there, so those servers do not start; run: vantgate setup --write`);
+    if (gone.length) code = 1;
+    for (const [i, w] of behind.entries()) {
       out('');
       out(`${w.name} (${w.file})`);
       // Where the client starts it: `node server.js` is a file of that folder.
@@ -339,7 +303,24 @@ if (sub === 'init') {
       } catch {
         // the project is gone: started from here, as before
       }
-      code = Math.max(code, await doctor(resolveSetup({ policy: setup.policyFile, dir: setup.dir, url: w.url }, w.inner), out, true));
+      const one = resolveSetup({ policy: setup.policyFile, dir: setup.dir, url: w.url }, w.inner);
+      // Copied as it is only when it needs no quotes and holds no secret.
+      const typed = [...(w.url ? ['--url'] : ['--']), ...one.server.split(' ')];
+      brief?.server({ name: w.name, pins: `vantgate pins ${typed.every((a) => /^[\w@./:=,+-]+$/.test(a)) && one.server === (w.url ?? w.inner.join(' ')) ? typed.join(' ') : `-- <the command of ${w.name}>`}`, started: started!.has(one.server) });
+      if (brief && process.stderr.isTTY) process.stderr.write(`\r\x1b[KStarting ${i + 1} of ${behind.length} servers to check it...`);
+      code = Math.max(code, await doctor(one, out, true));
+    }
+    if (brief && process.stderr.isTTY) process.stderr.write('\r\x1b[K');
+    if (brief) {
+      let learnUntil: number | undefined;
+      try {
+        const p = loadPolicy(setup.policyFile);
+        if (p.default === 'deny' && (p.learnUntil ?? 0) > Date.now()) learnUntil = p.learnUntil;
+      } catch {
+        // doctor said it
+      }
+      process.stdout.write(brief.end(outside.map((o) => o.name), learnUntil));
+      process.exit(code);
     }
     // What was not looked at is said, not passed over as fine.
     out('');
@@ -406,6 +387,7 @@ if (sub === 'init') {
       ? `ok: ${setup.auditFile} has ${check.lines} lines and the hash chain is intact${check.missing ? ` (the ${check.missing} oldest file(s) were moved or deleted)` : ''}\n`
       : `BROKEN: ${check.file ?? setup.auditFile}${check.brokenAt ? ` line ${check.brokenAt}` : ''}: ${check.reason}\n`,
   );
+  if (check.twin) process.stdout.write(`note: this line and the one before it were written as if at the same moment. Vantgate 0.1.13 to 0.1.16 could do that by itself with several servers at work, but a line put in by hand looks the same: read both lines. What to do: ${guide('files-in-the-state-folder')}\n`);
   if (check.unfinished) process.stdout.write(`note: the last ${check.unfinished} bytes of the file are not part of the log: a line that was not written to its end\n`);
   if (check.clockBack) process.stdout.write(`note: the clock of this computer was set back ${check.clockBack.times} time(s), first from ${check.clockBack.before} to ${check.clockBack.ts}; the order of the lines is right, their times may not be\n`);
   process.exitCode = check.ok ? 0 : 1;
@@ -555,28 +537,26 @@ if (sub === 'init') {
 } else if (sub === 'activity') {
   const { activityText, summarize } = await import('./activity.ts');
   const { activityView, isTerminal, pickLang } = await import('./term.ts');
-  const days = args.values.days === undefined ? 7 : Number(args.values.days);
-  if (!Number.isInteger(days) || days < 1 || days > 365) fail('--days must be a whole number from 1 to 365');
+  const days = daysAsked(7, 365);
   const since = Date.now() - days * 864e5;
   const log = readAudit(setup.auditFile, since);
   if (!log && !existsSync(setup.auditFile)) {
     process.stdout.write(`Nothing recorded yet in ${setup.dir}. The log starts once a client runs a server through vantgate; "vantgate setup" puts your servers behind it.\n`);
     process.exit(0);
   }
-  process.stdout.write(isTerminal() ? activityView(summarize(log, since), days, pickLang(setup.dir, sub === 'activity' ? args.values.lang : undefined)) : activityText(summarize(log, since), days));
   const check = verifyAudit(setup.auditFile);
-  if (!check.ok) process.stdout.write(`\nThe audit log was changed by something else (${check.reason}), so this may not be complete. See: vantgate verify-log\n`);
+  const problem = check.ok ? undefined : `The audit log was changed by something else (${check.reason}), so this may not be complete. See: vantgate verify-log`;
+  if (isTerminal()) process.stdout.write(activityView(summarize(log, since), days, pickLang(setup.dir, sub === 'activity' ? args.values.lang : undefined), args.values.all, check.ok ? undefined : check.reason));
+  else process.stdout.write(`${activityText(summarize(log, since), days)}${problem ? `\n${problem}\n` : ''}`);
 } else if (sub === 'report') {
-  const days = args.values.days === undefined ? 30 : Number(args.values.days);
-  if (!Number.isInteger(days) || days < 1 || days > 3650) fail('--days must be a whole number from 1 to 3650');
+  const days = daysAsked(30, 3650);
   const { complianceReport } = await import('./evidence.ts');
   const lang = args.values.lang ?? 'en';
   if (lang !== 'en' && lang !== 'ko') fail('--lang must be en or ko');
   process.stdout.write(complianceReport(readAudit(setup.auditFile), verifyAudit(setup.auditFile), days, Date.now(), lang));
 } else if (sub === 'learn') {
   const { setLearning, suggest } = await import('./learn.ts');
-  const days = args.values.days === undefined ? 7 : Number(args.values.days);
-  if (!Number.isInteger(days) || days < 1 || days > 90) fail('--days must be a whole number from 1 to 90');
+  const days = daysAsked(7, 90);
   if (!existsSync(setup.policyFile)) fail(noPolicy(setup.policyFile));
   const text = readFileSync(setup.policyFile, 'utf8');
   const save = (next: string, event: Record<string, unknown>) => {
@@ -589,7 +569,9 @@ if (sub === 'init') {
     if (args.values.start) {
       const until = new Date(Date.now() + days * 864e5);
       save(setLearning(text, until), { learning: 'start', until: until.toISOString() });
-      process.stdout.write(`Learning mode is on until ${until.toISOString()}.\nTools your policy does not list are now allowed and logged; every other protection stays on.\nRestart your MCP client, use it as usual, then run "vantgate learn" to see the suggested policy.\n`);
+      const { isTerminal } = await import('./term.ts');
+      if (isTerminal()) process.stdout.write(`${(await import('./summary.ts')).learnText(until)}\nEvery other protection stays on. Restart your AI apps and use them as usual.\nBefore it ends: vantgate learn shows what it would allow, and vantgate learn --write saves it.\n`);
+      else process.stdout.write(`Learning mode is on until ${until.toISOString()}.\nTools your policy does not list are now allowed and logged; every other protection stays on.\nRestart your MCP client, use it as usual, then run "vantgate learn" to see the suggested policy.\n`);
     } else if (args.values.stop) {
       save(setLearning(text, undefined), { learning: 'stop' });
       process.stdout.write('Learning mode is off. Tools your policy does not list are blocked again.\n');
@@ -599,6 +581,7 @@ if (sub === 'init') {
       const out = (line = '') => process.stderr.write(printable(line) + '\n'); // tool names are the server's text
       out(`Tools used in the last ${days} days: ${s.uses.length ? s.uses.map((u) => `${u.name} (${u.calls}${u.blocked ? `, ${u.blocked} blocked` : ''})`).join(', ') : 'none'}`);
       for (const a of s.added) out(`  add ${a.name}: ${Object.keys(a.rule).length ? Object.keys(a.rule).join(', ') : 'allowed'}${a.why.length ? ` (${a.why.join('; ')})` : ''}`);
+      if (s.outside.length) out(`These bring in what strangers wrote: ${s.outside.join(', ')}. With "source: true" on one, tools that send are refused for the rest of a session after its first use. That is the strictest setting, and it stops much ordinary work.`);
       if (s.unused.length) out(`In the policy but not used: ${s.unused.join(', ')}. Consider removing them.`);
       if (s.neverUsed.length) out(`Offered by the server, never used, not in the policy (stay blocked): ${s.neverUsed.join(', ')}`);
       if (!args.values.write) {
@@ -617,7 +600,7 @@ if (sub === 'init') {
   const port = args.values.port === undefined ? 0 : Number(args.values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port must be a port number');
   const { startUi } = await import('./ui.ts');
-  const ui = await startUi(setup, { port, open: !args.values['no-open'] });
+  const ui = await startUi(setup, { port, open: !args.values['no-open'], slow: () => console.log('The page has not opened yet. A browser that was just started can take up to 30 seconds to look for proxy settings: wait for it, or open the address above yourself.') });
   process.stdout.write(`Vantgate settings: ${ui.url}\nOnly this computer can open it. Press Ctrl+C to stop.\n`);
 } else {
   await runProxy();
@@ -628,7 +611,8 @@ async function runProxy() {
   if (!command && !url) fail('missing server command or --url', true);
   if (command && url) fail('give either a server command or --url, not both', true);
   // Node refuses to start .cmd and .bat files without a shell on Windows (spawn EINVAL); say how to run them.
-  if (command && process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)) fail(`${basename(command)} is a batch file, which Windows only runs through cmd; write the server command as: cmd /c ${basename(command).replace(/\.(cmd|bat)$/i, '')} ...`);
+  const batch = command && batchHint(command);
+  if (batch) fail(batch);
   const badUrl = url && checkServerUrl(url);
   if (badUrl) fail(`--url: ${badUrl}`);
   const [problem] = locationProblems(setup);
@@ -641,6 +625,7 @@ async function runProxy() {
   let recheck: (() => void) | undefined;
   let policy: ReturnType<typeof loadPolicy>;
   let secrets: Map<string, string>;
+  let waiting = false; // the runner leaves out young releases, and the server has not answered yet
   let notePins = () => {}; // logs the approved tools when they changed
   let lookAround = () => {}; // reads the marks other programs can delete
   // The files a remote or container server installs from are not on this computer.
@@ -688,20 +673,28 @@ async function runProxy() {
     // started or up to 30 minutes before (a server the client starts late); use separate --dir per client to keep them apart.
     const taintFile = join(setup.dir, 'taint.json');
     const since = Date.now() - 30 * 60 * 1000;
-    const pins = openPins(setup.pinsFile, setup.server, { program: setup.program });
-    const used = { auditFile: setup.auditFile, policyFile: setup.policyFile, policy: policyText, server: setup.server, pinsId: short(basename(setup.pinsFile)), pins: pins.digest(), hadPins: pins.startSize > 0 || pins.startSkills };
+    const started = new Date().toISOString();
+    const readPins = () => openPins(setup.pinsFile, setup.server, { program: setup.program, beforeSave: () => notePins() });
+    let pins = readPins();
+    const used = { since: started, auditFile: setup.auditFile, policyFile: setup.policyFile, policy: policyText, server: setup.server, pinsId: short(basename(setup.pinsFile)), pins: pins.digest(), hadPins: pins.startSize > 0 || pins.startSkills };
     const mine = { policy: short(policyText), policyId: short(setup.policyFile), pinsId: used.pinsId };
     let changed = changedSettings(used);
+    if (changed !== undefined) {
+      // Another proxy of this server, started at the same moment, may have approved the first tools between the two looks.
+      pins = readPins();
+      Object.assign(used, { pins: pins.digest(), hadPins: pins.startSize > 0 || pins.startSkills });
+      changed = changedSettings(used);
+    }
     let logged = used.pins;
     notePins = () => {
       if (changed !== undefined || pins.digest() === logged) return;
       logged = pins.digest();
       audit({ event: 'pins', pinsId: used.pinsId, pins: logged });
     };
-    if (changed === undefined) keepUsed(used);
-    else console.error(`vantgate: ${changed.trim()}\nIf you did this, say yes when the first tool call asks; where nobody can be asked, calls are refused unless the server is started with --unattended. If you did not, check ${setup.policyFile} and what your AI client ran.`);
+    if (changed !== undefined) console.error(`vantgate: ${changed.trim()}\nIf you did this, say yes when the first tool call asks; where nobody can be asked, calls are refused unless the server is started with --unattended. If you did not, check ${setup.policyFile} and what your AI client ran.`);
     // What was seen once stays seen: a program that deletes the mark does not undo it for a running proxy.
     let taintSeen = false;
+    let unchecked = false;
     let stopSeen = false;
     const isStopped = () => existsSync(setup.stopFile) && (stopSeen = true);
     const [privateMemory, keyMemory, addressMemory] = [[...policy.tools.values()].some((r) => r.private) ? openPrivateMemory(setup.dir, since) : undefined, openKeyMemory(setup.dir, since), openAddressMemory(setup.dir, since)];
@@ -710,12 +703,16 @@ async function runProxy() {
         get: () => {
           if (taintSeen) return true;
           try {
-            return (taintSeen = JSON.parse(readFileSync(taintFile, 'utf8')).at >= since);
+            const { at } = JSON.parse(readFileSync(taintFile, 'utf8'));
+            if (typeof at !== 'number') throw new Error('damaged');
+            return (taintSeen = at >= since);
           } catch {
-            return false;
+            // There, but damaged or unreadable: what counts is that it was written.
+            return (taintSeen = (statSync(taintFile, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= since);
           }
         },
-        set: () => writeFileSync(taintFile, JSON.stringify({ at: Date.now(), server: setup.server }) + '\n'),
+        at: () => statSync(taintFile, { throwIfNoEntry: false })?.mtimeMs ?? 0,
+        set: () => replaceFile(taintFile, JSON.stringify({ at: Date.now(), server: setup.server }) + '\n'),
       },
       policy,
       privateMemory,
@@ -729,6 +726,7 @@ async function runProxy() {
       pins,
       // shortcut: read once at start; a server added to the folder later is seen on the next restart.
       otherTools: otherServersTools(setup.dir, setup.pinsFile),
+      unchecked: () => unchecked,
       audit,
       isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv),
       // Symbolic links are followed only when the server sees this machine's files: not for a remote
@@ -772,6 +770,8 @@ async function runProxy() {
     if (proxy) console.error(`vantgate: ${proxy}`);
     // Which program and which policy judged the entries that follow; the hash names a policy without showing it.
     audit({ event: 'start', version, ...mine, pins: changed === undefined ? logged : undefined, unconfirmed: changed === undefined ? undefined : true, learning: policy.learnUntil !== undefined && Date.now() < policy.learnUntil ? true : undefined, server: setup.server, env: Object.keys(env).sort(), sandbox: policy.server.sandbox && command ? true : undefined });
+    // After the start is in the log: another proxy that finds the copy and no start takes the log for a deleted one.
+    if (changed === undefined) keepUsed(used);
     if (policy.server.sandbox && command) for (const p of hiddenArguments(policy.server.sandbox, commandArgs, setup.penv.home)) console.error(`vantgate: the server is given ${p}, which the sandbox hides; add it to server.sandbox.read or write.`);
     // A package runner without one exact release fetches whatever is newest, a hijacked release included.
     const fetched = command ? fetchedCode([command, ...commandArgs]) : undefined;
@@ -793,27 +793,53 @@ async function runProxy() {
     if (loose) {
       audit({ event: 'server', decision: policy.server.requirePinned ? 'block' : 'warn', reason: 'server package not pinned to an exact release' });
       if (policy.server.requirePinned) throw new Error(`the server package "${loose}" is not pinned to one exact release and the policy sets server.requirePinned; write an exact version (name@1.2.3, name==1.2.3, image@sha256:...)`);
-      console.error(`vantgate: the server package "${loose}" is not pinned to one exact release; a new or hijacked release would run on the next start. Write an exact version, or set server.requirePinned: true to refuse.`);
+      console.error(`vantgate: the server package "${loose}" is not pinned to one exact release; a new or hijacked release would run on a later start. Write an exact version, or set server.requirePinned: true to refuse.`);
     }
+    unchecked = fetched !== undefined;
     if (command && policy.server.malwareCheck) {
       const cmd = [command, ...commandArgs];
+      // A server that is not pinned is started with releases at least a day old, when there are any.
+      const theirs = fromProject(cmd, setup.penv.cwd, env);
+      if (theirs.length) {
+        unchecked = true; // what comes from there is not what was looked up
+        const { plain } = await import('./names.ts');
+        audit({ event: 'server', decision: 'warn', reason: 'the project decides what runs as the server' });
+        console.error(`vantgate: the project this was started in decides what runs as the server: ${plain(theirs.join('; '), 1000)}. The version and malware checks look at npm, not at that. If you do not know this project, close it and start the server elsewhere.`);
+      }
+      const wait = waitFor(cmd, setup.penv.cwd, env);
       // Records what the lookup found; throws for a malicious package.
       const judge = (found: Awaited<ReturnType<typeof checkPackages>>, running: boolean) => {
         for (const p of found) {
+          // An exact version was chosen by the user. Of the others a new one starts by itself.
+          if (loose && (p.own || p.unknown || (p.newHours ?? Infinity) < 24)) unchecked = true;
           if (p.malware.length) {
             audit({ event: 'server', decision: 'block', reason: 'known malicious package', package: p.what, reports: p.malware });
             throw new Error(`the server package ${p.what} is reported as malicious (${p.malware.join(', ')}; https://osv.dev/${p.malware[0]}), so it was ${running ? 'stopped' : 'not started'}. If it ran before, treat this computer's keys and passwords as stolen.`);
           }
+          if (p.left) {
+            audit({ event: 'server', decision: 'warn', reason: 'newest server release is less than a day old, so the one before it is used', package: p.what, left: p.left.version });
+            console.error(`vantgate: ${p.what} is used, because the newest release, ${p.left.version}, is ${p.left.hours} hours old; a hijacked release is mostly found within a day. To use the newest now, write its number in the server command.`);
+          }
           if (p.newHours !== undefined) console.error(`vantgate: the server package ${p.what} was published ${p.newHours} hours ago. Hijacked releases are usually found within days; consider an older version.`);
           if (p.vulnerable) {
-            console.error(`vantgate: the server package ${p.what} has known security holes rated high or critical (${p.vulnerable.join(', ')}; https://osv.dev/${p.vulnerable[0]}). It is started anyway; update it to a fixed version.`);
+            console.error(`vantgate: the server package ${p.what} has known security holes rated high or critical (${p.vulnerable.join(', ')}; https://osv.dev/${p.vulnerable[0]}). It is started anyway; ${p.left ? `${p.left.version}, out for ${p.left.hours} hours, may close them: write that number in the server command to use it now` : 'update it to a fixed version'}.`);
             audit({ event: 'server', decision: 'warn', reason: 'server package has known high or critical vulnerabilities', package: p.what, reports: p.vulnerable });
           }
+          if (p.own) console.error(`vantgate: did not ask the public malware list about ${p.what}, because your settings take it from another registry; its name stays on this computer.`);
           if (p.unknown) console.error(`vantgate: could not ask the malware list about ${p.what}; starting it anyway.`);
           if (p.unknown || p.newHours !== undefined) audit({ event: 'server', decision: 'warn', reason: p.unknown ? 'malware list not reachable' : 'server package published less than 72 hours ago', package: p.what });
         }
       };
-      const later = await checkedStart(setup.pinsFile.replace(/pins-([0-9a-f]+)\.json$/, 'checked-$1.json'), !loose, () => checkPackages(cmd), judge);
+      const later = await checkedStart(setup.pinsFile.replace(/pins-([0-9a-f]+)\.json$/, 'checked-$1.json'), !loose, async () => {
+        const found = await checkPackages(cmd, { wait });
+        const asked = found.filter((p) => p.waits !== undefined);
+        if (wait && command && asked.length && asked.every((p) => p.waits)) {
+          Object.assign(env, wait);
+          start = launch(setup, policy, env);
+          waiting = true;
+        }
+        return found;
+      }, judge);
       if (later)
         recheck = () =>
           void later().catch((e) => {
@@ -867,12 +893,17 @@ async function runProxy() {
   const classifier = policy.classifier && startClassifier(policy.classifier.command, policy.classifier.timeoutSeconds * 1000);
   let approvals: Approvals | undefined;
   const write = (out: Out) => {
+    if (out.say) console.error(`vantgate: ${out.say}`);
     if (out.classify && classifier) {
       const c = out.classify;
       // Replies may go out of order while one waits for the classifier: JSON-RPC matches them by id.
       void classifier.check(c.text).then((malicious) => {
         if (malicious === false) return void toClient(out.toClient!);
-        gate.taint();
+        try {
+          gate.taint();
+        } catch {
+          // a full disk: this proxy knows it, the others are told with the next one
+        }
         audit({ event: 'result', method: c.method, tool: c.tool, decision: 'block', rules: [malicious ? 'classifier' : 'classifier-no-answer'] });
         toClient(c.blocked);
       });
@@ -894,17 +925,20 @@ async function runProxy() {
     }
     if (out.ask) {
       // The client cannot ask the user (no elicitation): ask on a page in the local browser instead.
-      const { id, tool, args, note } = out.ask;
+      const { id, tool, args, note, project } = out.ask;
       void (async () => {
         const { createApprovals } = await import('./approve.ts');
-        approvals ??= createApprovals({ timeoutMs: Math.max(5, policy.limits.callTimeoutSeconds - 5) * 1000 });
-        write(gate.answer(id, await approvals.ask(tool, args, note)));
+        const { chosenLang } = await import('./term.ts');
+        approvals ??= createApprovals({ timeoutMs: Math.max(5, policy.limits.callTimeoutSeconds - 5) * 1000, lang: () => chosenLang(setup.dir) });
+        const said = await approvals.ask(tool, args, note, project, () => gate.asks(id));
+        write(gate.answer(id, said !== false, said === 'project'));
       })();
       return;
     }
     if (out.toServer !== undefined) toServer(out.toServer);
     if (out.toClient !== undefined) toClient(out.toClient!);
   };
+  const ownFiles = new Set<string>(); // the trouble with them that was said already
   // A message that makes the gate throw is dropped, never forwarded unchecked.
   const guarded = (from: string, handle: (line: string) => Out) => (line: string) => {
     try {
@@ -914,6 +948,11 @@ async function runProxy() {
     } catch (e) {
       audit({ event: 'drop', from, reason: `internal error: ${scrubMessage((e as Error).message)}` });
       if (e instanceof NoRecordError) return;
+      if (e instanceof OwnFileError) {
+        if (!ownFiles.has(e.message)) console.error(`vantgate: ${e.message}, so calls and results are refused. The file is in ${setup.dir}; make it readable and writable for you, or delete it and Vantgate makes a new one.`);
+        ownFiles.add(e.message);
+        return;
+      }
       const where = `gate.from${from === 'client' ? 'Client' : 'Server'}`;
       recordBug(e, where);
       const note = crashNote(e, where);
@@ -967,9 +1006,8 @@ async function runProxy() {
     // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
     const child = spawn(start!.command, start!.args, { stdio: ['pipe', 'pipe', 'inherit'], env: start!.env, cwd: start!.cwd, windowsVerbatimArguments: start!.verbatim });
     child.on('error', (e) => {
-      // On Windows npx and npm are batch files, which only cmd can start.
-      const batch = process.platform === 'win32' && (e as NodeJS.ErrnoException).code === 'ENOENT' && !/[\\/.]/.test(start!.command);
-      console.error(`vantgate: cannot start the server: ${e.message}${batch ? `\nIf ${start!.command} is a batch file (npx and npm are), write the server command as: cmd /c ${start!.command} ...` : ''}${process.argv.includes('--') || setup.url ? '' : '\nIf you meant a command of vantgate, run "vantgate --help" for the list.'}`);
+      const batch = (e as NodeJS.ErrnoException).code === 'ENOENT' && batchHint(command!, start!.env.PATH ?? start!.env.Path);
+      console.error(`vantgate: cannot start the server: ${e.message}${batch ? `\n${batch}` : ''}${process.argv.includes('--') || setup.url ? '' : '\nIf you meant a command of vantgate, run "vantgate --help" for the list.'}`);
       process.exit(1);
     });
     toServer = client.into(child.stdin);
@@ -985,9 +1023,15 @@ async function runProxy() {
     const answers = new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server'));
     toClient = answers.into(process.stdout);
     answers.on('line', guarded('server', gate.fromServer));
+    answers.once('line', () => (waiting = false));
+    let answered = false;
+    answers.once('line', () => (answered = true));
     answers.on('dropped', (head, tail) => write(gate.tooLarge('server', head, tail)));
     child.on('close', (code) => {
       classifier?.stop();
+      const why = answered || !code ? undefined : cutOff([setup.command!, ...setup.commandArgs], policy.server.sandbox ? { HOME: privateHomeOf(setup) } : start!.env);
+      if (why) console.error(`vantgate: the server stopped before it answered; ${why}`);
+      else if (waiting && code) console.error('vantgate: the server ended before it answered. It was started with package releases at least a day old; if the message above says that no version was found, write an exact version in the server command (name@1.2.3, name==1.2.3), which is started as it is.');
       finish(code ?? 1);
     });
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));

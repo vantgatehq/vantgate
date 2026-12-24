@@ -63,7 +63,7 @@ test('through a real proxy', { skip: !certs && 'openssl is not there to make cer
   let asked: string[] = [];
   let auth: string | undefined;
   /** Where the proxy takes a name; a number is an HTTP status to refuse with. */
-  let route: { to?: number; refuse?: number; talk?: boolean } = {};
+  let route: { to?: number; refuse?: number; talk?: boolean; silent?: boolean } = {};
   const proxyServer = createServer((req, res) => {
     asked.push(`${req.method} ${req.url}`);
     res.end('the proxy itself');
@@ -72,6 +72,7 @@ test('through a real proxy', { skip: !certs && 'openssl is not there to make cer
     auth = req.headers['proxy-authorization'];
     socket.on('error', () => {});
     if (route.refuse) return void socket.end(`HTTP/1.1 ${route.refuse} No\r\nContent-Length: 0\r\n\r\n`);
+    if (route.silent) return void socket.write('HTTP/1.1 200 OK\r\n\r\n');
     const up = connect(route.to!, '127.0.0.1', () => {
       socket.write(`HTTP/1.1 200 OK\r\n\r\n${route.talk ? 'HTTP/1.1 200 OK\r\n\r\nplanted' : ''}`);
       up.pipe(socket).pipe(up);
@@ -153,6 +154,10 @@ test('through a real proxy', { skip: !certs && 'openssl is not there to make cer
     assert.match(login, /asks for a user name and password/);
     assert.ok(!login.includes('not-to-print'));
     assert.match(await run(pinned('https://mcp.test/'), { at: PUBLIC, env: { HTTPS_PROXY: 'http://127.0.0.1:1' } }), /cannot reach the network proxy 127\.0\.0\.1:1 \(ECONNREFUSED\)/, 'and it is not gone around');
+  });
+  await t.test('a time limit also holds while the tunnel is being made', async () => {
+    const said = await run(`const s = Date.now(); const e = await get(netFetch, 'https://mcp.test/', { signal: AbortSignal.timeout(300) }).catch((e) => e.name); console.log(e, Date.now() - s < 5000); process.exit()`, { how: { silent: true } });
+    assert.equal(said, 'TimeoutError true');
   });
   await t.test('redirects: refused for a server, followed over https for a registry', async () => {
     assert.match(await run(pinned('https://mcp.test/moved'), { at: PUBLIC }), /redirect refused/);

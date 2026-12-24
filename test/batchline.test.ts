@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { batchLine } from '../src/setup.ts';
+import { batchHint, batchLine } from '../src/setup.ts';
 
 test('batchLine: only cmd starting a batch file is rewritten', () => {
   const on = (hit: string) => (f: string) => f.toLowerCase().endsWith(hit);
@@ -20,6 +20,14 @@ test('batchLine: only cmd starting a batch file is rewritten', () => {
   assert.doesNotMatch(r.args[3]!.slice(1, -1), /(?<!\^)[&"|<>%]/);
   assert.ok(batchLine('cmd', ['/c', 'run.bat'], '', () => false));
   assert.throws(() => batchLine('cmd', ['/c', 'run.bat', 'a\ncalc'], '', () => false), /line break/);
+});
+
+test('batchHint: a program that only cmd can start is named with the command to write', () => {
+  const on = (hit: string) => (f: string) => f.toLowerCase() === `c:\\bin\\${hit}`;
+  const hint = (command: string, hit: string, path?: string, platform: NodeJS.Platform = 'win32') => /as: (.*)$/.exec(batchHint(command, path, on(hit), platform) ?? '')?.[1];
+  assert.equal(hint('npx', 'npx.cmd', 'C:\\bin'), 'cmd /c npx ...');
+  assert.equal(hint('C:\\a b\\npx.cmd', ''), 'cmd /c "C:\\a b\\npx.cmd" ...');
+  for (const none of [hint('npx', 'npx.exe', 'C:\\bin'), hint('nonesuch', 'npx.cmd', 'C:\\bin'), hint('npx', 'npx.cmd'), hint('npx.cmd', '', '', 'linux'), hint('npx.cmd\nx.cmd', '')]) assert.equal(none, undefined);
 });
 
 test('batchLine: arguments reach a batch-file server unchanged and none runs as a command', { skip: process.platform !== 'win32' }, () => {
