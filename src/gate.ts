@@ -495,7 +495,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     if (isResponse(msg)) {
       // The user's answer to a confirmation vantgate asked for (2025-11-25 and earlier).
       if (typeof id === 'string' && asking.has(id) && !id.startsWith(LOCAL_ASK))
-        return answer(id, isObj(msg.result) && msg.result.action === 'accept' && isObj(msg.result.content) && msg.result.content.approve === true, isObj(msg.result) && isObj(msg.result.content) && msg.result.content.project === true);
+        return answer(id, isObj(msg.result) && msg.result.action === 'accept' && isObj(msg.result.content) && msg.result.content.approve === true, isObj(msg.result) && isObj(msg.result.content) && msg.result.content.project === 'Yes');
       // A client answer is forwarded only for a request the server really sent.
       if (!isId(id) || !fromServerPending.delete(id)) {
         audit({ event: 'drop', from: 'client', reason: 'response to no pending server request' });
@@ -714,7 +714,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (!yes) return { toClient: refused(rid, uri, shown.has(fp) ? NOT_THEIRS : NOT_APPROVED) };
       approved.set(fp, t + 10 * 60_000);
       agreed(fp);
-      allowProject(name, fp, (answer.content as Json).project === true);
+      allowProject(name, fp, (answer.content as Json).project === 'Yes');
       addressMemory.trust?.(addressAsked.get(fp));
       installAsked.get(fp)?.();
       // The server never sees vantgate's own round.
@@ -738,10 +738,11 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     const shownAs = project !== undefined && project.length <= 200 && visible(project) === project;
     if (shownAs) projectAsked.set(fp, project);
     else projectAsked.delete(fp);
+    // VS Code and Codex show one field after the other: "No" comes first in the second, where a double click or key on the first "Yes" lands.
     const question = {
       mode: 'form',
       message: inTime(() => askText(name, args, why?.ask ?? note, { links, more: [why?.more, shownAs && `Second answer: ${oneLine(name, 60)} for other files in ${project} too, until this app closes.`].filter(Boolean).join('\n'), cutLines: asker === 'claude-code', markdown: typeof asker === 'string' && /^(Visual Studio Code|Code - |VSCodium)/.test(asker) })),
-      requestedSchema: { type: 'object', properties: { approve: { type: 'boolean', title: 'Allow this call', ...start }, ...(shownAs && { project: { type: 'boolean', title: 'Also other files here until this app closes', description: `${oneLine(name, 60)} in ${project}. Not .github, package.json, CLAUDE.md and others that programs run or follow by themselves.`, ...start } }) }, required: ['approve'] },
+      requestedSchema: { type: 'object', properties: { approve: { type: 'boolean', title: 'Allow this call', ...start }, ...(shownAs && { project: { type: 'string', enum: ['No', 'Yes'], title: 'Also other files here until this app closes', description: `${oneLine(name, 60)} in ${project}. Not .github, package.json, CLAUDE.md and others that programs run or follow by themselves.`, ...(asker !== 'claude-code' && { default: 'No' }) } }) }, required: ['approve'] },
     };
     if (modern && isObj(caps.elicitation)) {
       // `ask` is the same in the question and its answer, so that activity can tell two questions about one tool apart.
