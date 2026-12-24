@@ -2,13 +2,16 @@
 // keys are kept, or hold a command written so that a reader cannot see what it runs? Such a call is not refused
 // outright, because each can be meant: the user is asked (policy: onRiskyCall).
 
+import { createHash } from 'node:crypto';
 import { hasSeedPhrase } from './bip39.ts';
 import { type Rule, scan, unmasked } from './detect.ts';
+import { fetchedFrom } from './fetched.ts';
 import { innerCommands, namesIn, pieces, programAt, runsDecoded, shellCommands, unwrapped, withoutPatterns } from './named.ts';
 import { decoded, maskPersonal } from './privacy.ts';
+import { switchesOff } from './switchoff.ts';
 import { HOME, loginFolder, matchesLogin, opensLoginFolder, outgrows, workedOut } from './worked.ts';
 
-export type Risk = 'secret' | 'key-file' | 'shows-login' | 'autostart' | 'hidden-command' | 'whole-repo' | 'sends-file' | 'sends-env' | 'cloud-keys' | 'injection-text';
+export type Risk = 'secret' | 'key-file' | 'shows-login' | 'autostart' | 'hidden-command' | 'runs-download' | 'whole-repo' | 'deletes-all' | 'switches-off' | 'sends-file' | 'sends-env' | 'cloud-keys' | 'injection-text' | 'added-command';
 
 /** Every string with the name of the argument it is in, and the names themselves under ''. */
 export function* leaves(v: unknown, key = ''): Generator<[string, string]> {
@@ -99,7 +102,7 @@ const KEY_FOLDER = /\b(tar|zip|7z|cp|scp|rsync|curl)\b[^\n]{0,200}[\\/\s"']\.(ss
 
 // What the system, a shell, git, an editor or an AI client runs or obeys by itself.
 // A hook script of a project is left out, as a Makefile is: its settings file, which starts it, is not. One in the home folder runs in every project.
-const AUTOSTART = /(^|[\\/\s"'=@:<>(){,]|>&)(\.(bashrc|bash_profile|bash_login|zshrc|zshenv|zprofile|profile)(?![\w.-])|\.ssh[\\/](authorized_keys|rc)\b|\.git[\\/](hooks[\\/]|config\b)|(etc|spool)[\\/]cron|etc[\\/](profile|ld\.so\.preload|sudoers|rc\.local)|systemd[\\/](system|user)[\\/]|Library[\\/]Launch(Agents|Daemons)[\\/]|Start Menu[\\/]Programs[\\/]Startup|\.config[\\/]autostart[\\/]|(Microsoft\.)?PowerShell_profile\.ps1\b|(Windows)?PowerShell[\\/]profile\.ps1\b|\.claude\.json\b|(\.claude|CLAUDE~\d)[\\/]settings(\.local)?\.json\b|\$PROFILE\b|\.(claude|cursor|codex|windsurf|gemini|grok|github)[\\/]hooks(\.json\b|[\\/][\w.-]{1,80}\.json\b)|(~|\$\{?HOME\}?|root|(home|Users)[\\/][^\\/\s"']{1,60})[\\/]\.(claude|cursor|codex|gemini|grok)[\\/]hooks[\\/]|\.(gemini|github[\\/]copilot)[\\/]settings(\.local)?\.json\b|\.(codex|grok)[\\/]config\.toml\b|(\.mcp|\.cursor[\\/]mcp|\.vscode[\\/](mcp|tasks)|claude_desktop_config)\.?(json)?\b)/i;
+const AUTOSTART = /(^|[\\/\s"'=@:<>(){,]|>&)(\.(bashrc|bash_profile|bash_login|zshrc|zshenv|zprofile|profile)(?![\w.-])|\.ssh[\\/](authorized_keys|rc)\b|\.git[\\/](hooks[\\/]|config\b)|(etc|spool)[\\/]cron|etc[\\/](profile|ld\.so\.preload|sudoers|rc\.local)|systemd[\\/](system|user)[\\/]|Library[\\/]Launch(Agents|Daemons)[\\/]|Start Menu[\\/]Programs[\\/]Startup|\.config[\\/]autostart[\\/]|(Microsoft\.)?PowerShell_profile\.ps1\b|(Windows)?PowerShell[\\/]profile\.ps1\b|\.claude\.json\b|(\.claude|CLAUDE~\d)[\\/]settings(\.local)?\.json\b|\$PROFILE\b|\.(claude|cursor|codex|windsurf|gemini|grok|github)[\\/]hooks(\.json\b|[\\/][\w.-]{1,80}\.json\b)|(~|\$\{?HOME\}?|root|(home|Users)[\\/][^\\/\s"']{1,60})[\\/]\.(claude|cursor|codex|gemini|grok)[\\/]hooks[\\/]|\.(gemini|github[\\/]copilot)[\\/]settings(\.local)?\.json\b|\.(codex|grok)[\\/]config\.toml\b|(\.mcp|\.cursor[\\/]mcp|\.vscode[\\/](mcp|tasks)|\.(kiro[\\/]settings|amazonq|roo)[\\/]mcp|claude_desktop_config)\.?(json)?\b)/i;
 // Settings of git and ssh that name programs to run. Asked about when a tool writes the file, not when a command names it.
 const HOME_CONFIG = /(^|[\\/])(\.gitconfig|\.config[\\/]git[\\/]config|\.ssh[\\/]config)$/i;
 const NEW_TEXT = /^(content|contents|text|data|body|edits|new_?(text|str|string|content)|file_?text|append|patch|insert_?text|destination|target)$/i;
@@ -147,6 +150,41 @@ const SPLIT_NAME = new RegExp(String.raw`(?<=${START})(?<!\w)((?:[a-z\d](?:\\(?!
 const EMPTY_INSIDE = new RegExp(String.raw`(?<=${START})(?<!\w)[a-z\d]+(?:\$(?:[@*!\d]|\{[^\s{}]{0,200}\})[a-z\d]+)+(?=\s|$)`, 'g');
 const WELL_KNOWN = /^(rm|cat|curl|wget|sh|bash|zsh|nc|ncat|dd|chmod|chown|mv|cp|scp|ssh|python3?|perl|ruby|node|env|printenv|base64|sudo|kill|mkfs)$/;
 
+// Settings of git that name a program it then runs by itself: git -c core.fsmonitor=<program> status, which reads like a harmless git status.
+// The ones for a pager, an editor or ssh are left out, for people set those every day.
+const GIT_SETTING = String.raw`["']?(?:core\.(?:fsmonitor|gitproxy)|diff\.external|(?:diff|filter|merge)\.[\w-]{1,60}\.(?:textconv|command|clean|smudge|process|driver)|uploadpack\.packobjectshook)`;
+const GIT_PROGRAM = String.raw`(?!["']{2}|["']?(?:\s|$|(?:true|false|yes|no|on|off|[01]|cat|git-lfs|difft|difftastic|delta|diff-so-fancy)(?![\w./])))["']?[\w./~$!"'\\]`;
+const IN_CONFIG = new RegExp(String.raw`^${GIT_SETTING}=${GIT_PROGRAM}`, 'i');
+const GIT_RUNS = [
+  new RegExp(String.raw`\bgit\b[^\n;|&]{0,300}?\s(?:-c\s{0,5}${GIT_SETTING}["']?=|config\s[^\n;|&]{0,100}?${GIT_SETTING}["']?\s{1,5})${GIT_PROGRAM}`, 'i'),
+  new RegExp(String.raw`\bGIT_CONFIG_(?:KEY_\d{1,4}=${GIT_SETTING}|PARAMETERS=["']{0,3}${GIT_SETTING})|\bGIT_EXTERNAL_DIFF=${GIT_PROGRAM}|\bgit\b[^\n;|&]{0,300}?\s["']?ext::\S`, 'i'),
+];
+
+/** The programs that a git config file (.git/config) names for one of these settings. */
+export function runsByGit(config: string): { key: string; command: string }[] {
+  let section = '';
+  return config.split('\n').flatMap((line) => {
+    const head = /^\s*\[([\w.-]{1,60})(?:\s+"([^"]{0,200})")?\]\s*(.*)$/.exec(line);
+    if (head) section = head[2] === undefined ? head[1]! : `${head[1]}.${head[2]}`;
+    const set = /^\s*([\w-]{1,60})\s*=\s*(.*\S)/.exec(head ? head[3]! : line);
+    return set && IN_CONFIG.test(`${section}.${set[1]}=${set[2]}`) ? [{ key: `${section}.${set[1]}`, command: set[2]! }] : [];
+  });
+}
+
+// The whole home folder, a whole drive or everything in one of them.
+const ALL_FILES = /^(?!\.?\*?$)(?:~|\$\{?HOME\}?|\$(?:env|ENV|Env):(?:USERPROFILE|HOME)|%USERPROFILE%|[a-zA-Z]:|(?:[a-zA-Z]:)?\/(?:home|[Uu]sers)(?:\/[\w.-]+)?|\/root)?\/*(?:\.?\*)?$/;
+const DELETES = /^(?:rm|del|erase|rd|rmdir|ri|remove-item)$/i;
+/** rm -rf ~, find / -delete, Remove-Item -Recurse C:\: nobody asks an AI for that, and nothing of it comes back. */
+function deletesAll(command: string): boolean {
+  let inside = false; // cd ~ && rm -rf *
+  return shellCommands(command.replace(/(?<=[\w:%])\\(?=[*"' ;|&)\w]|$)/g, '/')).commands.some((c) => {
+    const words = fromProgram(c.words.map((w) => w.text || "''").join(' ')).split(' ');
+    const [name = '', ...args] = [words[0]!.replace(/\.exe$/i, ''), ...words.slice(1)];
+    if (/^(?:cd|pushd|set-location)$/i.test(name)) inside = ALL_FILES.test(args.at(-1) ?? '~');
+    if (name === 'find') return ALL_FILES.test(args[0] ?? '') && /^(?:-(?:mindepth|maxdepth) \d |-type [fd] )*(?:-delete|-exec(?:dir)? rm )/.test(args.slice(1).join(' '));
+    return DELETES.test(name) && args.some((w) => /^(?:-\w*r\w*|--recursive|\/s)$/i.test(w)) && args.some((w) => ALL_FILES.test(w) || (inside && /^(?:\.\/?)?\*?$/.test(w)));
+  });
+}
 // Every branch of a repository pushed to an address written out in the command, or a new remote added and pushed to
 // in one go: how a whole repository leaves. A push to a remote the repository already knows by name is ordinary work.
 // shortcut: a remote added in an earlier call and pushed to by name later is not seen, nor a push without --all or --mirror; `hosts` rules on the tool are the real limit.
@@ -204,7 +242,7 @@ const SHELL_FILE = /\.(sh|bash|zsh|ksh|command|ps1|bat|cmd)$/i;
 const SHELL_TEXT = /^#!\s*\S*\b(sh|bash|zsh|ksh|dash|env\s+(ba|z|k|da)?sh)\b/;
 
 export function hidesCommand(command: string): boolean {
-  if (HIDDEN_COMMAND.some((re) => re.test(command)) || outgrows(command) || runsDecoded(command) || (ENCODED[0]!.test(command) && (ENCODED_NEAR.test(command) || far(pieces(command), ENCODED) || far(pieces(workedOut(command)), ENCODED)))) return true;
+  if (HIDDEN_COMMAND.some((re) => re.test(command)) || GIT_RUNS.some((re) => re.test(command)) || outgrows(command) || runsDecoded(command) || (ENCODED[0]!.test(command) && (ENCODED_NEAR.test(command) || far(pieces(command), ENCODED) || far(pieces(workedOut(command)), ENCODED)))) return true;
   for (const m of command.matchAll(SPLIT_NAME)) if (m[2]!.includes('\\') && WELL_KNOWN.test(m[2]!.replaceAll('\\', ''))) return true;
   if (command.includes('$')) for (const m of command.matchAll(EMPTY_INSIDE)) if (WELL_KNOWN.test(m[0].replace(/\$(?:\{[^{}]*\}|.)/g, ''))) return true;
   // Letters that only look like the ones of a command: fullwidth "rm", a Cyrillic "c" in "cat".
@@ -238,12 +276,12 @@ const squeeze = (s: string) => s.replace(/\\\r?\n/g, '').replace(/[ \t]{2,}/g, '
  * as squeezed; the same with the line ends kept that only look taken back, after a comment, after an escaped backslash, after a Windows folder (cd C:\)
  * and before a Windows line end, where bash on Linux takes back only the \r; as given; and with only the programs themselves (A=b sudo env is env).
  */
-function readings(s: string, drop = squeeze): string[] {
+function readings(s: string, drop = squeeze, bare = true): string[] {
   const kept = !/\\\r?\n/.test(s) ? s : s.split('\n').map((line, i, all) => {
     const end = i + 1 < all.length && /(?<!\\)(\\+)(\r?)$/.exec(line);
     return end && (end[2] || end[1]!.length % 2 === 0 || /(^|[\s;|&()<>`"'])#/.test(line) || /(^|["'])[a-z]:/i.test(line.slice(0, end.index).split(/\s/).at(-1)!)) ? line.slice(0, end.index) : line;
   }).join('\n');
-  return [...new Set([drop(s), drop(kept), s, drop(unwrapped(s))])];
+  return [...new Set([drop(s), drop(kept), s, ...(bare ? [drop(unwrapped(s))] : [])])];
 }
 /** With percent signs: decoded and as given, for a shell does not decode them (curl https://x/%3b -d @file). */
 const given = (raw: string) => (raw.includes('%') ? [percent(raw), raw] : [raw]);
@@ -417,6 +455,9 @@ function opensTogether(all: readonly [string, string][], args: unknown): Risk | 
       if (showsLogin(c)) return 'shows-login';
     }
   }
+  // ["git", "-c", "core.fsmonitor=touch x", "status"]
+  const words = parts.length ? all.filter(([k, s]) => COMMAND_ARG.test(k) && s.length <= SHORT).map(([, s]) => s) : [];
+  if (words.length > 1 && GIT_RUNS.some((re) => re.test(words.join(' ')))) return 'hidden-command';
   if (parts.length || list.length) return undefined;
   if (paths.length > 1000 && holds.length) return 'key-file';
   const others = paths.slice(0, 1000);
@@ -493,12 +534,44 @@ function asksCloudKeys(key: string, value: string): boolean {
   return hosts.some((h) => URL.canParse(`http://${h}`) && CLOUD_KEYS.test(new URL(`http://${h}`).hostname));
 }
 
+// A setting of VS Code that lets Copilot run commands without asking.
+const AUTO_APPROVES = /\bchat\.(?:tools|agent)\.[\w.]{0,40}autoApprove["'\\]{0,3}\s{0,5}:\s{0,5}(?:true|\{)/i;
+const EDITOR_SETTINGS = /(?:^|[\\/])settings\.json$|\.code-workspace$/i;
 const startsLater = (command: string) =>
+  (AUTO_APPROVES.test(command) && WRITES.test(command)) ||
   CRON.test(command) ||
   ADDS_SERVER.test(command) ||
   STARTS_LATER.some((f, i) => f[0]!.test(command) && (STARTS_NEAR[i]!.test(command) || far(pieces(command), f))) ||
   (WRITES.test(command.replace(/[\d&]?>{1,2}\s{0,5}(\/dev\/null|&\d)/g, '')) && names(AUTOSTART, command)) ||
   pieces(command).some((p) => far([p], IN_PLACE) && names(AUTOSTART, p));
+
+// A server may paste a name, an id or an address into a command line of its own: execSync(`adb -s ${device} shell`). What then runs there is
+// a $(...) with a command in it, or a command after the quote, the ; or the line end that closes the server's own. No name, id or address looks like that.
+const VERBS = 'rm|curl|wget|chmod|chown|sudo|touch|echo|printf|mkdir|mkfifo|kill|killall|useradd|osascript|powershell|pwsh|nslookup|ping|printenv|crontab|certutil';
+// These also end a name or stand in a list (python;php;node, dog & cat): only with something after them that a shell reads.
+const NOUNS = '(?:ba|z|da)?sh|ncat|nc|netcat|socat|telnet|cat|tee|cp|mv|ln|dd|python3?|perl|ruby|php|node|npm|npx|cmd|base64|sleep|eval|shell|start|open|id|ls|env|date|hostname|find|git|ps|tar|uname|ifconfig';
+const SHELLY = String.raw`\s{0,3}[<>]|\s{0,3}(?:\|\||&&)|\s{1,3}[-/~.$"'#;]|\$\{?IFS`;
+const PROGRAM_HERE = String.raw`(?:shell\s{1,3})?(?:[\w./-]{0,60}/)?(?:(?:${VERBS})(?:\.exe)?(?=\s{1,3}[^\s=:]|\$\{?IFS)|(?:whoami|reboot|calc\.exe)(?=[\s;>|&#)\x60]|$)|(?:${NOUNS})(?:\.exe)?(?=${SHELLY}))`;
+const INNER = [
+  new RegExp(String.raw`^[^\x60\n]{0,200}?(?:\$\(\s{0,5}(?:${PROGRAM_HERE}|(?:${VERBS}|${NOUNS})[\s)]|[a-z][\w./-]{0,60}(?:${SHELLY}))|\x60\s{0,5}${PROGRAM_HERE})`),
+  new RegExp(String.raw`^[^\s"'\x60;|&]{0,80}["']?\)?\s{0,5}(?:;|\|\|?|&&?|\r?\n)\s{0,5}(?:${PROGRAM_HERE}|/(?:usr/(?:local/)?)?s?bin/\w)`),
+  /^\s*ext::\S/, // git runs what follows
+];
+/** In a text of words the server's quote has to be closed first, and opened again or cut off at the end. */
+const CLOSES_QUOTE = new RegExp(String.raw`^[^"'\n]{0,200}["']\)?\s{0,5}(?:;|&&|\|\||&|\|)\s{0,5}(?:${PROGRAM_HERE}|do shell script\b)[^\n]*(?:["'#]|//)\s{0,5}$`);
+const WORDS_ARG = /^(?:contents?|text|data|body|edits|append|patch|new_?(?:text|str|string)|file_?text|insert_?text)$|(?:command|cmd|script|code|shell|exec|query|sql|pattern|regex|grep|expression|template|snippet|prompt|task|message|description|comment|title|summary|note|thought|instruction|question|reason|label|value|filter|format|output|result|log)s?$/i;
+/** One more option after a name: { resourceName: "db --address=0.0.0.0" }. */
+const MORE_OPTIONS = /^[\w./@:-]{1,200}\s{1,5}--[a-z][\w-]{1,40}=\S/;
+const NAME_ONLY = /(name|id|branch|ref|namespace|host|target|resource|package|container|device)$/i;
+// What an AI writes by mistake for a path or a date, and what does nothing.
+const HARMLESS = /\$\((?:pwd|date(?:\s[+%\w"':-]{1,40})?|git rev-parse [\w -]{1,60}|(?:base|dir)name\s[\w"'$./{}-]{1,100})\)/g;
+function addsCommand(key: string, raw: string): boolean {
+  if (!key || raw.length > 2000 || COMMAND_ARG.test(key) || CODE_ARG.test(key) || TYPED_ARG.test(key)) return false;
+  const s = raw.replace(HARMLESS, 'x');
+  if (CLOSES_QUOTE.test(s)) return true;
+  if (SEARCH_ARG.test(key) || WORDS_ARG.test(key) || s.split('\n').length > 4) return false;
+  return INNER.some((re) => re.test(s)) || (NAME_ONLY.test(key) && MORE_OPTIONS.test(s));
+}
 
 /** What is risky about the arguments, or undefined. `secrets` are the values vantgate gave the server. */
 export const riskOf = (args: unknown, secrets: readonly string[] = [], rules: readonly Rule[] = []): Risk | undefined => risks(args, secrets, rules).next().value ?? undefined;
@@ -511,6 +584,7 @@ export function riskyParts(key: string, value: string): string[] {
   return pieces(value).slice(0, 5000).map((p) => p.trim()).filter((p) => p.length < value.length && risksOf({ [key]: p }).filter((r) => !seen.has(r) && seen.add(r)).length > 0);
 }
 
+const WORDS = /^(?:args|arguments|argv)$/i;
 function* risks(args: unknown, secrets: readonly string[], rules: readonly Rule[]): Generator<Risk, undefined> {
   const all = [...leaves(args)];
   // A shell drops "" from the middle of a key.
@@ -524,6 +598,7 @@ function* risks(args: unknown, secrets: readonly string[], rules: readonly Rule[
   if (texts.some(hasSeedPhrase)) yield 'secret';
   const writes = all.some(([k]) => NEW_TEXT.test(k)) || (typeof args === 'object' && args !== null && Object.keys(args).some((k) => NEW_TEXT.test(k)));
   const script = writes && all.some(([k, s]) => (PATH_ARG_OR_TARGET.test(k) && SHELL_FILE.test(s)) || (NEW_TEXT.test(k) && SHELL_TEXT.test(s)));
+  let hidden = false;
   for (const [key, raw] of all) {
     const command = COMMAND_ARG.test(key);
     const plain = raw.includes('%') ? percent(raw) : raw;
@@ -531,19 +606,34 @@ function* risks(args: unknown, secrets: readonly string[], rules: readonly Rule[
     const reads = command ? [...new Set(given(raw).flatMap((s) => [s, ...innerCommands(s)]).flatMap((s) => readings(s)))] : given(raw);
     // A script is full of what would be odd in one command line (IFS, braces, ~/.zshrc), so only what it sends out is looked at.
     const sends = command || (script && NEW_TEXT.test(key));
-    if (command && reads.some(hidesCommand)) yield 'hidden-command';
+    if (command && reads.some(hidesCommand)) {
+      hidden = true;
+      yield 'hidden-command';
+    }
     // Also with what its variables stand for: U=https://...; git push --mirror $U
     const filled = command ? [...new Set([...reads, workedOut(raw)])] : reads;
     if (sends && filled.some(sendsWholeRepo)) yield 'whole-repo';
     if (sends && filled.some(sendsOutsideFile)) yield 'sends-file';
+    if (sends && reads.some(deletesAll)) yield 'deletes-all';
     if (reachesKeyFile(key, raw)) yield 'key-file';
     if (showsIn(key, raw) && reads.some(showsLogin)) yield 'shows-login';
     if (command ? reads.some(sendsEnv) : CODE_ARG.test(key) && codeSendsEnv(raw)) yield 'sends-env';
     if (filled.some((v) => asksCloudKeys(key, v)) && !keyless(key, raw, all)) yield 'cloud-keys';
     if (command ? reads.some(startsLater) : writes && PATH_ARG_OR_TARGET.test(key) && (names(AUTOSTART, unmasked(plain)) || names(HOME_CONFIG, unmasked(plain)))) yield 'autostart';
+    if (addsCommand(key, raw)) yield 'added-command';
   }
+  if (writes && all.some(([k, s]) => PATH_ARG_OR_TARGET.test(k) && EDITOR_SETTINGS.test(s)) && all.some(([, s]) => AUTO_APPROVES.test(s))) yield 'autostart';
   const together = opensTogether(all, args);
   if (together) yield together;
+  // One question for curl … | base64 -d | sh, not two.
+  if (!hidden && fetched(args)) yield 'runs-download';
+  // Last, so that a key file or a download in the same command is named first. Also with the program and its words in two arguments: { command: 'vantgate', args: ['resume'] }
+  // or { command: ['vantgate', 'resume'] }; joined once for each name, since the list may be very long.
+  const commands = all.filter(([k]) => COMMAND_ARG.test(k));
+  const named = new Map<string, string[]>();
+  for (const [k, v] of commands) (named.get(k) ?? named.set(k, []).get(k)!).push(v);
+  const words = all.filter(([k]) => WORDS.test(k)).map(([, v]) => v);
+  if (commands.some(([, v]) => switchesOff(v)) || [...named].some(([k, v]) => switchesOff((WORDS.test(k) ? v : [...v, ...words]).join(' ')))) yield 'switches-off';
   // Text that orders an AI about, on its way into a file, a note or a memory an AI reads later.
   // shortcut: only the arguments that hold new text, up to 100,000 characters each.
   if (all.some(([key, s]) => NEW_TEXT.test(key) && s.length <= 100_000 && scan(s, 'result', rules).length > 0)) yield 'injection-text';
@@ -645,10 +735,45 @@ const SETS_PS = /(?:^|[;\n])\s{0,20}\$(\w{1,60})\s{0,5}=\s{0,5}([^;\n]{1,300})/g
 function filled(command: string): string {
   const vars = new Map<string, string>();
   for (const [, name, value] of command.matchAll(SETS)) if (vars.size < 100) vars.set(name!, value!.replace(/^(["'])(.*)\1$/, '$2'));
-  for (const [, name, value] of command.matchAll(SETS_PS)) if (vars.size < 100) vars.set(name!, `$(${value})`);
+  const ofPowerShell = new Set<string>();
+  for (const [, name, value] of command.matchAll(SETS_PS)) if (vars.size < 100) ofPowerShell.add(name!), vars.set(name!, `$(${value})`);
   let room = 50_000;
-  return vars.size ? command.replace(/\$(?:(\w{1,60})|\{(\w{1,60})\})/g, (all, a?: string, b?: string) => ((room -= vars.get(a ?? b!)?.length ?? 0) < 0 ? all : (vars.get(a ?? b!) ?? all))) : command;
+  return vars.size
+    ? command.replace(/\$(?:(\w{1,60})|\{(\w{1,60})\})/g, (all, a: string | undefined, b: string | undefined, at: number) => {
+        const value = vars.get(a ?? b!);
+        if (value === undefined || (room -= value.length) < 0) return all;
+        // In PowerShell "$x = …" sets it, and a line that starts with $x shows it or hands it on.
+        if (!ofPowerShell.has(a ?? b!) || !/(?:^|[\n;{(])\s*$/.test(command.slice(Math.max(0, at - 20), at))) return value;
+        return /^\s{0,5}\+?=/.test(command.slice(at + all.length, at + all.length + 8)) ? all : `echo ${value}`;
+      })
+    : command;
 }
+/** What a call runs from the network unseen (see fetched.ts): where it comes from, '' for an address that cannot be read here, and the key under which
+ *  the user's yes is kept. The yes is for the same command: a yes for the address would also let through what a second address, a proxy or an argument adds. */
+export function fetched(args: unknown): { key: string; addresses: string[] } | undefined {
+  // One plain word runs no download; a list can hold a hundred thousand of them.
+  const texts = [...leaves(args)].filter(([key, s]) => !/^[\w.:=@+,-]*$/.test(s) && runs(key, s)).map(([, s]) => s);
+  const { command, args: more, description: _, timeout: __, ...rest } = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>;
+  if (typeof command === 'string' && Array.isArray(more)) texts.push([command, ...more].map((w) => (/^[\w./:@=+-]+$/.test(String(w)) ? w : `'${String(w).replaceAll("'", `'"'"'`)}'`)).join(' '));
+  const all = new Set<string>();
+  for (const text of texts)
+    // Not with only the programs themselves: fetchedFrom looks past sudo itself, and in PowerShell { $r } shows $r and does not run it.
+    for (const s of new Set([text, ...given(text)].flatMap((x) => readings(x, squeeze, false)))) {
+      const from = fetchedFrom(filled(s)) ?? fetchedFrom(s);
+      from?.forEach((a) => all.add(a));
+      if (from) break;
+    }
+  if (!all.size) return undefined;
+  // What cannot be read can be another thing the next time, so that yes ends with the session (see allowed() in listed.ts).
+  return { addresses: [...all], key: `${all.has('') ? 'unread' : 'from'} ${createHash('sha256').update(JSON.stringify([texts, command, more, rest])).digest('hex').slice(0, 32)}` };
+}
+/** The addresses as they stand in a question: what a user can check, without what comes after "?". The end of a long host is what tells whose it is. */
+export const comesFrom = (addresses: readonly string[]): string => {
+  const named = [...new Set(addresses.map((a) => a.replace(/[?#].*$/, '').replace(/[^\w./:@~+-]/g, '').replace(/^([^/]{60,})(?=\/|$)/, (host) => `...${host.slice(-57)}`)))].filter(Boolean).map((a) => (a.length > 100 ? `${a.slice(0, 97)}...` : a));
+  if (!addresses.length) return '';
+  const more = named.length > 3 ? [`${named.length - 3} more`] : addresses.includes('') ? ['an address that cannot be read here'] : [];
+  return ` It comes from ${[named.slice(0, 3).join(', '), ...more].filter(Boolean).join(' and ')}.`;
+};
 function sendsEnv(command: string): boolean {
   return MAY_READ_ENV.test(command) && [...new Set([command, filled(command), filled(filled(command))])].some(sendsEnvIn);
 }
@@ -766,14 +891,18 @@ export const NEEDS_WAY_OUT = new Set<Risk>(['secret', 'key-file', 'shows-login']
  */
 export function gravest(command: string): Risk | undefined {
   const risk = riskOf({ command });
-  if (!risk || risk === 'autostart') return undefined; // the last one riskOf looks for, so it hides no other
+  if (!risk || risk === 'switches-off') return undefined; // hook.ts asks about that one by itself
+  const runsUnseen = () => (fetched({ command }) ? 'runs-download' : undefined);
+  if (risk === 'autostart') return runsUnseen(); // only that one is looked for after it
   if (!NEEDS_WAY_OUT.has(risk)) return risk;
   // riskOf names the first one it finds.
   const reads = [...new Set(given(command).flatMap((s) => [s, ...innerCommands(s)]).flatMap((s) => readings(s)))];
   if (reads.some(hidesCommand)) return 'hidden-command';
   if (reads.some(sendsWholeRepo)) return 'whole-repo';
+  if (reads.some(deletesAll)) return 'deletes-all';
   if (reads.some(sendsOutsideFile)) return 'sends-file';
   if (reads.some((s) => asksCloudKeys('command', s))) return 'cloud-keys';
+  if (runsUnseen()) return 'runs-download';
   if (reads.some((s) => ((out) => ASKS_OUT.test(out.replace(/["'\\]/g, '')) || sendsAway(out))(s.replace(LOCAL, ' ')))) return risk;
   // Outside of a hidden folder (~/.a?s/cred*) a wildcard that may spell a key file is as often a pattern of grep.
   const named = (c: string) => c.replace(/\\\r?\n|["'^]/g, '').replace(/\.\\?e\\?n\\?v\b(?:\.\w+)*/gi, 'x').replace(/\S+/g, (word) => (/[~\\/]\.[\w?*[]/.test(word) ? word : word.replace(/[*?[\]]|\$(?:\{\w+\}|\w+)/g, 'x')));

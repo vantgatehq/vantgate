@@ -70,6 +70,8 @@ test('learn: suggestions come from the tools really used, with kinds guessed fro
   // Names written getComments are read like get_comments: a tool that reads is not marked as one that sends, and one that sends still is.
   for (const name of ['getComments', 'listEmails', 'searchEmails', 'getEmailDetail', 'listJobRequests', 'API-post-search', 'API-post-database-query', 'post_search']) assert.equal(ruleFor(name).rule.sink, undefined, name);
   for (const name of ['sendEmail', 'postComment', 'createIssue', 'getAndSendEmail', 'addComment', 'uploadFile', 'send_message', 'getThenPostMessage', 'HTTPRequest', 'emailReport', 'API-post-page', 'http_query', 'post_search_result']) assert.equal(ruleFor(name).rule.sink, true, name);
+  for (const name of ['slack_reply_to_thread', 'reply_to_review', 'add_reply', 'whatsapp_reply', 'replyToEvent', 'respond_to_review', 'widget_reply', 'get_thread_and_reply']) assert.equal(ruleFor(name).rule.sink, true, name);
+  for (const name of ['slack_get_thread_replies', 'slackGetThreadReplies', 'g8_get_reply', 'getReply', 'delete_reply', 'draft_reply', 'create_reply_draft', 'calendar_respond_to_event']) assert.equal(ruleFor(name).rule.sink, undefined, name);
   assert.deepEqual(ruleFor('readFile').rule, ruleFor('read_file').rule);
 });
 

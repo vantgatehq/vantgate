@@ -188,7 +188,9 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
     add(result) {
       const values = [...new Set([...strings(result)].flatMap(valuesOf))];
       const prints = values.map(print);
-      for (const v of values) own.add(quick(v));
+      if (!others) for (const v of values) own.add(quick(v));
+      // It cannot forget the oldest, as `known` does: then a word still known would not be looked up. When full it is given up, and every word is hashed in full.
+      if (own.size > MAX_PRINTS) (own.clear(), (others = true));
       if (inPieces)
         for (const [i, v] of values.entries()) {
           // Backwards and in rot13 too, so that a long argument need not be read three times.
@@ -267,14 +269,16 @@ function memory(kind: string, key: Buffer, share: PrintStore | undefined, values
 export const createKeyMemory = (key: Buffer = randomBytes(32), share?: PrintStore): KeyMemory =>
   memory('key', key, share, readValues, tokens, undefined, true);
 
-// An e-mail address, the host of a link, a bank account (IBAN).
+// An e-mail address, the host of a link, a bank account (IBAN), which people write in groups of four.
 const HOST_OR_ACCOUNT = String.raw`(?<=\bhttps?:\/\/|(?<![\w.@-])www\.)[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}|\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b`;
 const ADDRESS = new RegExp(String.raw`[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}|${HOST_OR_ACCOUNT}`, 'g');
 // The part for e-mail reads up to 64 characters at every place in a long run of letters: half the time the gate spent on 1.5 MB of base64. Without an @ it finds nothing.
 const NO_MAIL = new RegExp(HOST_OR_ACCOUNT, 'g');
-const addresses = (text: string) => (text.match(text.includes('@') ? ADDRESS : NO_MAIL) ?? []).map((a) => a.toLowerCase()).slice(0, 2000);
+const GROUPED = /\b[A-Z]{2}\d{2}(?:[ \xa0-][A-Z0-9]{4}){2,7}(?:[ \xa0-][A-Z0-9]{1,3})?(?![A-Z0-9])/g;
+const grouped = (text: string) => (text.match(GROUPED) ?? []).map((a) => a.replace(/[^A-Z0-9]/g, ''));
+const addresses = (text: string) => [...(text.match(text.includes('@') ? ADDRESS : NO_MAIL) ?? []), ...grouped(text)].map((a) => a.toLowerCase()).slice(0, 2000);
 /** The address an argument is, when it is nothing else: "a@b.example", "https://b.example/path". A text that mentions one is not. */
-const addressOnly = (arg: string) => (/^\s*(mailto:)?\S{4,2000}\s*$/.test(arg) ? addresses(arg).slice(0, 1) : []);
+const addressOnly = (arg: string) => (/^\s*(mailto:)?\S{4,2000}\s*$/.test(arg) || (arg.length < 50 && arg.trim().replace(GROUPED, '') === '') ? addresses(arg).slice(0, 1) : []);
 
 /**
  * Remembers the addresses that stood in tool results, so that a tool that sends things out is asked about when it sends to one:

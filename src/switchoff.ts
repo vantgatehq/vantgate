@@ -34,6 +34,8 @@ const REMOVES = /^(?:uninstall|un|unlink|remove|rm|r)$/;
 const RUNS_PACKAGE = /^(?:npx|bunx|pnpx|npm|pnpm|yarn|bun|deno|node|exec|dlx|x|run|--|-.*)$/;
 const PROGRAM = /\b(?:node|deno|bun|python[\d.]*|perl|ruby|php)\b/;
 const IN_CODE = /(?:node_modules|state|bin|cache|marketplaces|Application Support)["'\s,/\\]{1,8}vantgate\b/;
+// subprocess.run(['vantgate', 'pins', '--accept', …])
+const CODE_LOOSENS = /["'\/\s]vantgate(?:\.cmd)?["'\s,]{1,8}(?:resume\b|(?:pins|learn|setup)\b[^\n;]{0,200}--(?:accept|write|start|undo))/;
 const CODE_CHANGES = /\b(?:unlink|rm|rmtree|rmdir|rename|remove|write|write_?text|writeFile|appendFile|truncate|chmod|move|copyfile|symlink)(?:Sync)?\s?\(|open\([^)\n]{0,200}["'][wa]b?["']|\brm -r/i;
 
 const base = (w: string) => w.split('/').at(-1)!;
@@ -60,7 +62,7 @@ function off(text: string, depth: number): boolean {
   let s = text.replace(/\$\([^()]{1,200}\)/g, (m) => m.replace(/["'\\]/g, '').replace(/\s{2,}/g, ' ')).replace(/(?:\$\(|`)\s{0,9}(?:which|command\s{1,9}-v|type\s{1,9}-[pP]|whereis\s{1,9}-b)\s{1,9}["']?vantgate["']?\s{0,9}[)`]/g, '/usr/bin/vantgate');
   s = s.replace(/(?:\$\(|`)\s{0,9}(?:npm|pnpm)\s{1,9}(?:root\s{1,9}-g|-g\s{1,9}root|root\s{1,9}--global)\s{0,9}[)`]/g, '/usr/lib/node_modules').replace(/(?:\$\(|`)\s{0,9}npm\s{1,9}(?:prefix\s{1,9}-g|config\s{1,9}get\s{1,9}prefix)\s{0,9}[)`]/g, '/usr');
   s = s.replace(/(?:\$\(|`)\s{0,9}(?:readlink\s{1,9}-f|realpath|dirname)\s{1,9}["']?(\/[\w./-]{1,200})["']?\s{0,9}[)`]/g, '$1');
-  if (PROGRAM.test(s) && IN_CODE.test(s) && CODE_CHANGES.test(s)) return true;
+  if (PROGRAM.test(s) && ((IN_CODE.test(s) && CODE_CHANGES.test(s)) || (/\s-(?:c|e|-eval)\b/.test(s) && CODE_LOOSENS.test(s)))) return true;
   const hooks = HOOK_WORDS.test(s);
   let dir = '';
   const path = (w: string) => (/^(?:[~/$%]|[a-z]:)/i.test(w) || !dir ? w : `${dir}/${w}`).replace(/\/(?:\.?\/)+/g, '/').replace(/(?<=.)\/\*?$/, '');
@@ -73,7 +75,7 @@ function off(text: string, depth: number): boolean {
     const args = all.slice(i + 1);
     if (/^(?:cd|pushd|set-location)$/i.test(name) && args.length) dir = path(args.find((w) => !w.startsWith('-')) ?? '').slice(-1000);
     if (depth < 3 && SHELLS.test(name) && args.some((w) => /\s/.test(w) && NAMED.test(w) && off(w, depth + 1))) return true;
-    const at = all.findIndex((w) => /^(?:.*\/)?vantgate(?:@[\w.^~-]{1,40})?$/.test(w));
+    const at = all.findIndex((w) => /^(?:.*\/)?vantgate(?:@[\w.^~-]{1,40}|\.(?:cmd|ps1|exe)|\/(?:dist|src)\/\w{1,20}\.[jt]s)?$/i.test(w));
     if (at >= 0) {
       const before = all.slice(i, at);
       if (before.every((w) => RUNS_PACKAGE.test(base(w))) && loosens(all.slice(at + 1).filter((w, k) => k || w !== '--'))) return true;
@@ -88,7 +90,16 @@ function off(text: string, depth: number): boolean {
     }
     if (args.some((w) => GIVES.test(w)) && (name === 'chmod' || (name === 'find' && args.includes('chmod') && !args.includes('-delete')))) continue;
     const files = args.filter((w) => !/^-/.test(w)).map((w) => path(w.replace(/^(?:of|if)=/, '')));
-    const touched = CHANGES_LAST.test(name) ? files.slice(-1) : CHANGES.test(name) && !(/^(?:sed|perl)$/.test(name) && !args.some((w) => /^(?:-\w*i|--in-place)/.test(w))) ? files : [];
+    // cp -t ~/.codex x: the folder it goes into stands first.
+    const into = /^(?:cp|ln|install|mv)$/.test(name) ? args.findIndex((w) => /^(?:-[a-su-zA-Z]*t|--t[a-z-]*(?:=|$))/.test(w)) : -1;
+    const target = into < 0 ? [] : [path(/^(?:-[a-zA-Z]*?t|--[a-z-]+=)(.+)$/.exec(args[into]!)?.[1] ?? args[into + 1] ?? '')];
+    // A file or folder put into ~/.codex or ~/.claude is only what its name says there; with a slash, a dot or a * at its end, its content takes the place.
+    const given = args.filter((w) => !/^-/.test(w));
+    const goes = into < 0 ? files.slice(-1) : target;
+    const inside = /^(?:cp|rsync|install|copy|copy-item)$/.test(name) && /\/\.(?:codex|claude)$/i.test(goes[0] ?? '') && !args.some((w) => /^(?:-[a-zA-Z]*T|--no-target-directory|--delete.*)$/.test(w));
+    const sources = into < 0 ? given.slice(0, -1) : given.filter((w) => path(w) !== goes[0]);
+    const last = inside && sources.length && sources.every((w) => /[\w-]$/.test(w) && !/[$`%]/.test(base(w))) ? sources.map((w) => `${goes[0]}/${base(w)}`) : goes;
+    const touched = CHANGES_LAST.test(name) ? last : CHANGES.test(name) && !(/^(?:sed|perl)$/.test(name) && !args.some((w) => /^(?:-\w*i|--in-place)/.test(w))) ? [...files, ...target] : [];
     if (touched.some((f) => OWN.test(f) || (APP_FILE.test(f) && (hooks || !/^(?:chmod|sed|perl)$/.test(name))))) return true;
     if (name === 'find' && args.some((w) => /^-delete$|^(?:rm|unlink|shred|mv|chmod)$/.test(w)) && args.some((w) => /^\*?vantgate\*?$/.test(w) || OWN.test(path(w)))) return true;
   }

@@ -6,8 +6,9 @@ import { printable } from './pins.ts';
 import { isMap, parseDocument, type Document } from 'yaml';
 import { parsePolicy } from './policy.ts';
 
+// A draft of a reply stays with the user. Most tools with "respond", such as respond_to_event, mainly say yes or no.
 // shortcut: kinds are guessed from tool names; a tool named "sync" that uploads data is missed. Review the suggestion before saving it.
-const SINK = /(send|post|publish|upload|e?mail|message|notify|webhook|http|request|push|comment|tweet|share|create_issue|create_pull)/i;
+const SINK = /(send|post|publish|upload|e?mail|message|notify|webhook|http|request|push|comment|tweet|share|create_issue|create_pull|(?<!(?:^|[_-])(?:get|delete|draft|generate|like)[_-]?)reply(?![_-]?draft)|respond_to_review)/i;
 // Tools that bring in what strangers wrote. Not marked `source` by itself: after a single use every tool that sends is refused until a restart,
 // which stopped 26 of 60 recorded GitHub tasks without an attack. The user is told instead (see Suggestion.outside).
 const OUTSIDE = /(^|[_-])(fetch|browse|scrape|crawl|web|url|download|inbox|e?mails?|issues?|comments?|messages?|page)([_-]|$)/i;
@@ -18,6 +19,9 @@ const READS = /^(get|list|search|read|find|fetch|query|check|view)[_-]/i;
 // A search that is a POST of its API (API-post-search, post_database_query).
 const POSTED_SEARCH = /^(\w+-)?post[_-](.*[_-])?(search|query)$/i;
 const DANGER = /(delete|remove|drop|destroy|exec|shell|command|kill|truncate|terminate|purge|wipe|format(?!ion))/i;
+const RUNS_SQL = /sql|quer(?:y|ies)|statement/i;
+// What else a tool may do with the query it is given: the rows it finds are exported, a table or a job is made of it.
+const USES_SQL = /schedul|materiali[sz]|export|import|unload|load|cancel|stop|abort|subscri|register|store|sync|refresh|alert|migrat|cop(?:y|ies)|creat|trigger|job|task|report|dashboard|view|model|index|(?:^|_)(?:by|from|and|then|with|to|into|as|for)(?:_|$)/i;
 const WRITE = /(write|edit|append|prepend|create|move|copy|rename|save|update|patch|replace|insert|modify|(add|put|set)_(\w+_)?(file|lines?|content)|apply_?diff|unzip|extract_(archive|files?|zip))/i;
 // Refused because the definition of the tool waits for the user (gate.ts), not because the policy lacks it.
 const HELD = /^(this tool is unavailable because|the server was updated and this tool is not in)/;
@@ -33,7 +37,7 @@ export interface ToolUse {
 export interface Suggestion {
   /** The policy with the suggested entries added and learning mode switched off. */
   text: string;
-  added: { name: string; rule: Record<string, boolean>; why: string[] }[];
+  added: { name: string; rule: Record<string, boolean | 'unless-read'>; why: string[] }[];
   /** Tools in the policy that the server offered but nobody called in the period. */
   unused: string[];
   /** Tools the server offered that were never called and are not in the policy (they stay denied). */
@@ -73,14 +77,24 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
   return { uses: [...uses.values()].sort((a, b) => b.calls - a.calls), offered };
 }
 
-export function ruleFor(name: string): { rule: Record<string, boolean>; why: string[] } {
+/** Whether a tool's name says that it runs the SQL it is given and does nothing else with it. */
+export function runsSql(name: string): boolean {
+  name = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/-/g, '_');
+  return RUNS_SQL.test(name) && ![DANGER, WRITE, SINK, USES_SQL].some((r) => r.test(name.replace(/exec(?:ute)?|command|postgres/gi, '')));
+}
+
+/** Whether a tool's name says that it reads. */
+export const readsByName = (name: string): boolean => READS.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
+
+export function ruleFor(name: string): { rule: Record<string, boolean | 'unless-read'>; why: string[] } {
   // getComments and listMessages read like get_comments and list_messages.
   name = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
-  const rule: Record<string, boolean> = {};
+  const rule: Record<string, boolean | 'unless-read'> = {};
   const why: string[] = [];
   if (name.split(/[_-](?:and|then|or)[_-]/i).some((part) => SINK.test(part) && !READS.test(part) && !POSTED_SEARCH.test(part))) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
   if (PRIVATE.test(name.slice(0, 200))) (rule.private = true), why.push('its name suggests it reads your own data, so sending a piece of it out asks you first (private)');
-  if (DANGER.test(name)) (rule.confirm = true), why.push('its name suggests it deletes or runs things, so it asks you first (confirm)');
+  if (DANGER.test(name) && runsSql(name)) (rule.confirm = 'unless-read'), why.push('its name suggests it runs SQL, so it asks you first, except for a query that only reads (confirm)');
+  else if (DANGER.test(name)) (rule.confirm = true), why.push('its name suggests it deletes or runs things, so it asks you first (confirm)');
   else if (WRITE.test(name)) (rule.backup = true), why.push('its name suggests it changes files, so they are backed up first (backup)');
   return { rule, why };
 }
@@ -96,7 +110,9 @@ export function suggest(auditText: string, policyText: string, since: number): S
     if (policy.tools.has(u.name) || u.calls + u.blocked === 0 || printable(u.name) !== u.name) continue;
     const { rule, why } = ruleFor(u.name);
     if (!isMap(doc.get('tools'))) doc.set('tools', doc.createNode({}));
-    doc.setIn(['tools', u.name], doc.createNode(rule, { flow: true }));
+    const node = doc.createNode(rule.confirm === 'unless-read' ? { ...rule, confirm: true } : rule, { flow: true });
+    if (rule.confirm === 'unless-read') node.comment = ' unless-read';
+    doc.setIn(['tools', u.name], node);
     added.push({ name: u.name, rule, why });
   }
   doc.delete('learnUntil');

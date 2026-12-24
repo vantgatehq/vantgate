@@ -12,7 +12,7 @@ import { allNames, fileAt, fromDisk, homes, MANIFESTS, notRead, npmParts, openin
 import { homeDir } from './paths.ts';
 import { LIMIT_MS, within } from './within.ts';
 
-const SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare', 'dependencies', 'pnpm:devPreinstall'];
+export const SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare', 'dependencies', 'pnpm:devPreinstall'];
 // Of a part of a workspace only these run, and yarn leaves out the last three.
 const OF_PART = SCRIPTS.filter((s) => !/^(prepublish|dependencies|pnpm:.*)$/.test(s));
 const PUBLIC = /^(git\+)?https?:\/\/(registry\.(npmjs\.org|yarnpkg\.com)|npm\.jsr\.io)\//;

@@ -65,6 +65,7 @@ function read(s: string): Shell {
     else if (c === ' ' || c === '\t') endWord(i++); // no other blank splits words: `grep -v \f .env` looks for \f in .env
     else if (c === '\\' && /^\\\r?\n/.test(s.slice(i, i + 3))) i += s[i + 1] === '\r' ? 3 : 2;
     else if (c === '#' && !word) i = s.indexOf('\n', i) < 0 ? s.length : s.indexOf('\n', i);
+    else if (c === '\n' && now.piped && !word && !now.words.length) i++; // a line may end after |
     else if (c === '|' && s[i + 1] !== '|') endCommand(i, true), (i += s[i + 1] === '&' ? 2 : 1);
     else if (c === '\n' || c === ';' || c === '&' || c === '|') endCommand(i, false), (i += s[i + 1] === c ? 2 : 1);
     else if (c === '(') {

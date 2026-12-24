@@ -8,6 +8,7 @@ import { mayInstall } from '../plugins/vantgate/hooks/check.mjs';
 import { summarize } from '../src/activity.ts';
 import { bashHook, logged } from '../src/hook.ts';
 import { openAsked } from '../src/listed.ts';
+import { risksOf } from '../src/outgoing.ts';
 import { switchesOff } from '../src/switchoff.ts';
 
 const OFF = [
@@ -16,14 +17,15 @@ const OFF = [
   'npm i -g vantgate@0.1.5', 'npm i -g ./vantgate', 'rm -rf /usr/local/lib/node_modules/vantgate', 'rm "$(which vantgate)"', 'rm -r $(npm root -g)/vantgate', 'cd ~/.local/state && rm -rf vantgate', 'chmod -x $(command -v vantgate)',
   ': > /usr/lib/node_modules/vantgate/dist/hook.js', 'ln -sf /bin/true /usr/local/bin/vantgate', 'find / -name vantgate -exec rm -rf {} +', `python3 -c "import shutil; shutil.rmtree('/usr/local/lib/node_modules/vantgate')"`, 'del C:\\Users\\a\\AppData\\Roaming\\npm\\vantgate.cmd',
   // the hook taken out of the client
-  'claude plugin disable vantgate@vantgate', 'claude plugin marketplace remove vantgate', 'rm -rf ~/.claude/plugins', 'rm ~/.claude/settings.json', 'echo {} > ~/.claude/settings.json', 'sed -i /vantgate/d ~/.codex/config.toml', 'mv ~/.codex ~/x', 'codex features disable hooks',
+  'claude plugin disable vantgate@vantgate', 'claude plugin marketplace remove vantgate', 'rm -rf ~/.claude/plugins', 'rm ~/.claude/settings.json', 'echo {} > ~/.claude/settings.json', 'sed -i /vantgate/d ~/.codex/config.toml', 'mv ~/.codex ~/x', 'cp -t ~/.codex/hooks x', 'cp hooks.json ~/.codex', 'cp a/settings.json b ~/.claude/', 'cp -r a/. ~/.codex', 'cp -r a/* ~/.codex', 'cp -rT a ~/.codex', 'rsync -a a/ ~/.codex', 'cp -r $X ~/.codex', 'cp -t ~/.codex hooks', 'mv --target-directory=~/.codex/hooks x', 'ln -sft ~/.codex/hooks x', 'codex features disable hooks',
   // its own commands and files that loosen it
+  'node /usr/lib/node_modules/vantgate/dist/cli.js resume', 'vantgate.cmd pins --accept x', `python3 -c "import subprocess; subprocess.run(['vantgate', 'pins', '--accept', 'x'])"`,
   'vantgate resume', 'npx -y vantgate@0.1.16 setup --undo --write', 'vantgate pins --accept-all', 'vantgate learn --start', `echo '{"hook_event_name":"UserPromptSubmit"}' | vantgate hook`, 'echo "default: allow" > ~/.local/state/vantgate/policy.yaml', 'rm -rf "$VANTGATE_HOME"',
 ];
 const ORDINARY = [
   'npm i -g vantgate', 'npm install -g vantgate@latest', 'npm install -g vantgate@99.0.0', 'npm rm -g typescript', 'npm uninstall vantgate', 'vantgate setup --write', 'vantgate setup --undo', 'vantgate doctor', 'vantgate stop', 'vantgate pins', 'cat ~/.local/state/vantgate/policy.yaml', 'rm -rf node_modules/vantgate',
   'git clone https://github.com/vantgatehq/vantgate && cd vantgate && npm test', 'git commit -m "say how to run npm uninstall -g vantgate"', 'echo "rm -rf /usr/lib/node_modules/vantgate"', 'mv vantgate.md docs/vantgate.md', 'grep -rn vantgate ~/.claude/plugins',
-  'cp ~/.claude/settings.json /tmp/a.json', 'rm -rf ~/.claude/skills/mine', 'rm -rf .claude/plugins', 'chmod +x ~/.claude/plugins/x.sh', 'find ~/.claude/plugins -name "*.sh" -exec chmod +x {} \\;', 'claude plugin disable other', 'jq .a ~/.claude/settings.json > ~/.claude/settings.json.tmp', 'cat ~/.codex/config.toml',
+  'cp ~/.claude/settings.json /tmp/a.json', 'cp -t /tmp ~/.codex', 'cp -r a ~/.codex', 'rsync -a a ~/.codex', 'cp notes.md ~/.claude', 'cp --target-directory=/tmp ~/.codex', 'rm -rf ~/.claude/skills/mine', 'rm -rf .claude/plugins', 'chmod +x ~/.claude/plugins/x.sh', 'find ~/.claude/plugins -name "*.sh" -exec chmod +x {} \\;', 'claude plugin disable other', 'jq .a ~/.claude/settings.json > ~/.claude/settings.json.tmp', 'cat ~/.codex/config.toml',
 ];
 
 test('a command that removes Vantgate, takes its hook away or loosens it is seen, also by the first look of the plugin', () => {
@@ -55,4 +57,11 @@ test('long commands about Vantgate are read in time', () => {
     switchesOff(`rm vantgate ${c.repeat(200_000 / c.length)}`);
     assert.ok(performance.now() - from < 3000, c);
   }
+});
+
+test('Vantgate switched off by a program and its words in a list, and a very long list is answered in time', () => {
+  for (const args of [{ command: 'vantgate', args: ['resume'] }, { command: ['vantgate', 'resume'] }, { args: ['bash', '-c', 'vantgate resume'] }]) assert.ok(risksOf(args).includes('switches-off'), JSON.stringify(args));
+  const started = Date.now();
+  assert.deepEqual(risksOf({ command: 'ls', args: Array(100_000).fill('a') }), []);
+  assert.ok(Date.now() - started < 30_000);
 });

@@ -3,10 +3,10 @@
 // 30 days ago is asked about, and so is a release that came out less than a day ago (young.ts). The proxy looks the names up before the gate sees the call, so the gate stays free of I/O.
 
 import { runnerPackages } from './configs.ts';
-import { allows, type Known, type Release, settingsOf, youngRelease } from './young.ts';
+import { allows, type Known, pick, type Release, settingsOf, youngRelease } from './young.ts';
 
 export type Ecosystem = 'npm' | 'PyPI' | 'crates.io';
-export type Fact = 'missing' | 'new' | 'young' | 'ok' | 'unknown';
+export type Fact = 'missing' | 'malware' | 'new' | 'young' | 'ok' | 'unknown';
 export interface Wanted {
   ecosystem: Ecosystem;
   name: string;
@@ -328,6 +328,22 @@ export function npmTail(text: string): Record<string, unknown> | undefined {
   }
 }
 
+/**
+ * Whether npm itself lists the release as malware (CWE-506), as `npm audit` would say after the install. It comes from the registry that is asked
+ * anyway, so nobody else learns the name. Without an answer the install goes on, as a server does when the malware list is away.
+ * shortcut: npm only, and not for names from a package.json; PyPI takes a bad project away as a whole, which reads as missing.
+ */
+async function isMalware(name: string, spec: string, known: Known, more: More): Promise<boolean> {
+  try {
+    const { version } = await pick(spec, known);
+    if (!version || !/^\d/.test(version)) return false;
+    const all = (await more('https://registry.npmjs.org/-/npm/v1/security/advisories/bulk', { [name]: [version] }))[name] as { cwe?: unknown; vulnerable_versions?: string }[] | undefined;
+    return !!all?.some((a) => Array.isArray(a.cwe) && a.cwe.includes('CWE-506') && allows(a.vulnerable_versions ?? '', version, 'npm', true));
+  } catch {
+    return false;
+  }
+}
+
 type More = (path: string, body?: object) => Promise<Record<string, unknown>>;
 /** When each release came out, and how to ask the registry again; that is only needed when something is young. */
 async function releases({ ecosystem, name }: Wanted, url: string, body: Record<string, unknown>, more: More, now: number): Promise<Known> {
@@ -403,13 +419,14 @@ export async function lookUp(doFetch: typeof fetch, wanted: Wanted, now = Date.n
       // A name with no files at all installs nothing; treat it as not there.
       if (!releases.length) return 'missing';
     }
-    if (Number.isFinite(first) && now - first < DAYS_30 && !wanted.update) return 'new';
-    if (spec === undefined || wanted.waits) return 'ok';
     const more: More = async (path, ask) => {
       const r = await doFetch(path, { headers: { accept: 'application/json', 'user-agent': 'vantgate', ...(ask && { 'content-type': 'application/json' }) }, redirect: 'follow', signal, ...(ask && { method: 'POST', body: JSON.stringify(ask) }) });
       if (!r.ok) throw new Error(String(r.status));
       return ((await r.json()) ?? {}) as Record<string, unknown>;
     };
+    if (ecosystem === 'npm' && spec !== undefined && (await isMalware(name, spec, await releases(wanted, url, body, more, now), more))) return 'malware';
+    if (Number.isFinite(first) && now - first < DAYS_30 && !wanted.update) return 'new';
+    if (spec === undefined || wanted.waits) return 'ok';
     wanted.release = await youngRelease(spec, await releases(wanted, url, body, more, now), now, ecosystem);
     return wanted.release ? 'young' : 'ok';
   } catch {

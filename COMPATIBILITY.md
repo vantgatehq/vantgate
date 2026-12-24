@@ -10,7 +10,7 @@ These do not change in a way that breaks you without a new major version (2.0.0)
 - **The stable commands and their options**: the proxy itself (`vantgate -- <server command>` and `vantgate --url <url>`), `setup`, `doctor`, `learn`, `ui`, `activity`, `pins`, `audit`, `stop` and `resume`. `vantgate` alone prints the list, with the stable ones first.
 - **Files in the state folder.** A newer 1.x version reads the pins, logins and audit log an older 1.x version wrote. You do not have to approve your tools again after an update. A test reads the pins and the audit log that release 0.1.10 wrote, on every run; stored logins are not covered by it, because they are encrypted for one computer.
 - **The audit log.** Events and fields are added, never removed or given a new meaning; the table below lists them. Skip an event or a field you do not know. The text in `reason` is for people and may be reworded. `vantgate verify-log` checks logs written by any 1.x version.
-- **What programs read on stdout**: `vantgate --version` (the version alone), `vantgate audit --sarif` (SARIF 2.1.0, with the rule ids `vantgate/dangerous` and `vantgate/risky`), `vantgate audit --badge` (a shields.io endpoint badge) and `vantgate learn` (a policy file; what it says to you goes to stderr).
+- **What programs read on stdout**: `vantgate --version` (the version alone), `vantgate audit --sarif` (SARIF 2.1.0, with the rule ids `vantgate/dangerous`, `vantgate/risky` and, since 0.1.19 and only as a note, `vantgate/runs-by-itself`), `vantgate audit --badge` (a shields.io endpoint badge) and `vantgate learn` (a policy file; what it says to you goes to stderr).
 - **Exit codes of the stable commands**, in the table below.
 
 | Exit code | When |

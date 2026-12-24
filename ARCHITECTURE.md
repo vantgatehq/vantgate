@@ -121,8 +121,9 @@ Every message that is passed on is the checked object, serialized again. If the 
 - `server.env`, `server.secrets`, `server.requests`: environment variables for the server, its secrets, and extra requests the server may send
 - `server.bearer`: the name of the secret sent to a remote server (`--url`) as `Authorization: Bearer` (it must be in `server.secrets`)
 - Login (`vantgate login`, `src/oauth.ts`): without `server.bearer`, the token in `login-<hash of the server address>.json` in the state folder is sent. It goes to exactly that address, and is renewed once when it expires or a 401 comes back. The file is encrypted with AES-256-GCM and the operating system keeps the key (`src/keystore.ts`)
-- `server.sandbox`: run the server in the operating system's sandbox, with the folders it may read and write and whether it may use the network (`src/sandbox.ts`)
+- `server.sandbox`: run the server in the operating system's sandbox, with the folders it may read and write and whether it may use the network (`src/sandbox.ts`). `server.sandboxes`: the same for one program each, by the name in the audit log (`npm:@playwright/mcp`); `vantgate doctor --sandbox` (`src/shutin.ts`) tries which lines work and prints them
 - `server.requirePinned`, `server.malwareCheck`: refuse a package without one exact version; look packages up on the public malware list before a package runner starts, and read the code of a server in a local folder for signs of a malware loader
+- No setting: `npx` installs a server without the install scripts of its packages (`noScripts` and `leftOut` in `src/packages.ts`), except in the sandbox
 - `classifier.command`, `classifier.timeoutSeconds`: an outside program that judges results the rules let through (an argument list, no shell) and how long to wait (10 seconds by default). One line `{"id","text"}` on standard input, one line `{"id","malicious"}` on standard output. A verdict of malicious, or no answer in time, blocks
 - `learnUntil`: when learning mode ends (for example `2026-12-23T09:00:00Z`). Until then tools the policy does not name are allowed and recorded with `learning: true`. After that they are blocked again
 - `tools.<name>.backup`: before the call, the files named in the arguments (top-level ones such as `path`, `source`, `destination`) are copied to `changes/<session>/` in the state folder. If the copy fails, the call is blocked
@@ -169,7 +170,7 @@ What each part answers for, and what to run after changing it. Run the whole sui
 | `detect.ts` | The built-in injection rules | `test/corpus.test.ts` (its floors only go up), `scripts/measure-docs.ts` for false alarms | The numbers in VERIFICATION.md |
 | `oauth.ts`, `keystore.ts`, `http.ts`, `netproxy.ts` | Logins to remote servers and where the token goes | `test/oauth.test.ts`, `test/http.test.ts`, `test/netproxy.test.ts` | All three systems in CI: each has its own keystore |
 | `audit.ts`, `evidence.ts`, `receipt.ts` | The audit log, its hash chain and the report | `test/evidence.test.ts`, `test/receipt.test.ts`, the state test in `test/gate.test.ts` | A log written by the previous release is still read and verified |
-| `sandbox.ts`, `winbox.ts` | Running the server with less access | `test/sandbox.test.ts` | Linux and macOS run only in CI; Windows needs a real Windows machine |
+| `sandbox.ts`, `winbox.ts`, `shutin.ts` | Running the server with less access, and finding out what it needs | `test/sandbox.test.ts`, `test/shutin.test.ts` | Linux and macOS run only in CI; Windows needs a real Windows machine |
 | `configs.ts`, `onboard.ts`, `setup.ts` | Reading and rewriting client configs, names of state files | `test/onboard.test.ts`, `test/configs.test.ts` | State files keep their names; `setup --undo` restores every file |
 | `cli.ts`, `doctor.ts` | Commands, and that stdout carries only protocol messages | `test/e2e.test.ts`, `npm run test:dist` | The command list in USAGE.md |
 

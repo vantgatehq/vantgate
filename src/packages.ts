@@ -201,6 +201,52 @@ export function cutOff(cmd: string[], env: NodeJS.ProcessEnv, missing = false, p
   return `its download was cut off, and npx does not repair that by itself. Close your AI apps, delete the folder ${folder} and start again`;
 }
 
+const LEAVES_SCRIPTS = /^npm_config_ignore_scripts$/i;
+/**
+ * Tells npx (and older pnpm and Yarn; the other runners do so by themselves) to install a server without running the install
+ * scripts of its packages: many malicious packages do their harm there. Nothing when the user has set this, or when
+ * the code does not come by name from a registry: a git repository or a folder may have to be built first.
+ */
+export function noScripts(cmd: string[], env: NodeJS.ProcessEnv): Record<string, string> {
+  const packages = runnerPackages(cmd);
+  if (!packages.length || !packages.every((p) => p.ecosystem === 'npm' && NAME.npm.test(p.name))) return {};
+  // npm takes an empty variable for one that is not set. Under its own name, for Windows knows only one spelling of it.
+  const unless = (re: RegExp, name: string, value: string) => (Object.keys(env).some((k) => re.test(k) && env[k]) ? {} : { [Object.keys(env).find((k) => re.test(k)) ?? name]: value });
+  return {
+    ...unless(LEAVES_SCRIPTS, 'npm_config_ignore_scripts', 'true'),
+    // npm's own default, said here so that an .npmrc inside a package cannot name another program as git.
+    ...unless(/^npm_config_git$/i, 'npm_config_git', 'git'),
+    ...(cmd.some((w) => /(^|[\\/])yarn(pkg)?(\.cmd)?$/i.test(w)) ? unless(/^yarn_enable_scripts$/i, 'YARN_ENABLE_SCRIPTS', 'false') : {}),
+  };
+}
+
+/**
+ * The packages of an npx server whose install scripts were left out: when they were installed, and a sentence that says how
+ * to run the scripts for this server only. `env`: what the server was started with. npm before 11 runs the scripts of a part
+ * from git all the same, so those are named too.
+ */
+export function leftOut(cmd: string[], env: NodeJS.ProcessEnv): { names: string[]; at: number; text: string } | undefined {
+  if (!Object.keys(env).some((k) => LEAVES_SCRIPTS.test(k) && env[k] === 'true') || /--(no-ignore-scripts|ignore-scripts[= ]false)\b/.test(cmd.join(' '))) return undefined;
+  const at = npxFolder(npmCache(env), runnerPackages(cmd).map((p) => p.spec));
+  try {
+    const installed = Object.entries(obj(obj(JSON.parse(readFileSync(lockIn(at), 'utf8'))).packages)).map(([path, entry]) => ({ name: path.split('node_modules/').at(-1)!, ...obj(entry) }) as { name: string; hasInstallScript?: unknown; resolved?: unknown }).filter((p) => NAME.npm.test(p.name));
+    const of = (which: typeof installed) => [...new Set(which.map((p) => p.name))];
+    const names = of(installed.filter((p) => p.hasInstallScript === true));
+    const git = of(installed.filter((p) => /^git\b/.test(String(p.resolved))));
+    if (!names.length && !git.length) return undefined;
+    const some = (all: string[]) => `${all.slice(0, 5).join(', ')}${all.length > 5 ? ` and ${all.length - 5} more` : ''}`;
+    // Each package by its name: when a package folder was changed since, npm without names also runs scripts that the
+    // registry did not tell of. npm 12 needs the option, which older ones pass over; --prefix keeps it to this folder.
+    const text = [
+      ...(names.length ? [`npx installed this server without running the install scripts of ${some(names)}. If the server fails over a missing file, program or browser and you trust these packages, run their scripts, for this server only, with: npm rebuild --dangerously-allow-all-scripts --prefix "${at}" ${names.join(' ')}`] : []),
+      ...(git.length ? [`this server takes ${some(git)} straight from a git address, not from the registry. npm 10 and older run the scripts of such a part all the same; npm 11 and newer do not`] : []),
+    ].join('\nvantgate: ');
+    return { names: [...new Set([...names, ...git])], at: statSync(lockIn(at)).mtimeMs, text };
+  } catch {
+    return undefined; // npx installed nothing there
+  }
+}
+
 /** The dependencies of a release, as deps.dev resolved them. */
 async function listed(doFetch: typeof fetch, ecosystem: 'npm' | 'PyPI', { name, version }: Pkg, signal: AbortSignal): Promise<Pkg[]> {
   const d = await getJson(doFetch, `https://api.deps.dev/v3/systems/${ecosystem.toLowerCase()}/packages/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}:dependencies`, undefined, signal);

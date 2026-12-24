@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { KINDS, summarize } from '../src/activity.ts';
+import { comesFrom } from '../src/outgoing.ts';
 import { ACT_TEXT, actText, NOTE_TEXT, noteText } from '../src/acttext.ts';
 import { doctorSummary, learnText, setupView, when } from '../src/summary.ts';
 import { activityView, columns, doctorView, explainView, pickLang, wrap } from '../src/term.ts';
@@ -56,6 +57,7 @@ test('approval notes: what is put together at the time of the call is translated
     own('.npmrc: names another package registry, https://npm.example.org/, so the public one was not asked whether the packages exist', 'uv.lock: holds hidden letters', 'a.json: too large for Vantgate to read', 'b: 1', 'c: 2', 'd: 3'),
     `First: Vantgate's settings changed. Say yes only if you changed them.\nThe policy file was changed: (the same lines in another order) The list of approved tools of this server was deleted.\nAbout this call: ${askYoung([pkg('axios', 23)])}`,
     'The policy file was changed:\n- a\n+ b\n(and 3 more lines)\n',
+    ...[['e.example/i.sh'], ['a.example/1', ''], [''], ['a.example/1', 'b.example/2', 'c.example/3', 'd.example/4']].map((a) => comesFrom(a).trim()),
   ];
   for (const lang of ['ko', 'ja', 'zh-Hans', 'es', 'pt-BR'])
     for (const note of notes) {

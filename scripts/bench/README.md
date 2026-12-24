@@ -30,4 +30,8 @@ for x in "mdn/translated-content fd6e6c748f9aa153dc43f74edfd9c0b51bb9b06f" "node
   git init -q $W/docs/$1 && git -C $W/docs/$1 fetch -q --depth 1 https://github.com/$1 $2 && git -C $W/docs/$1 checkout -q FETCH_HEAD; done
 node scripts/measure-docs.ts $W/docs/mdn/translated-content/files
 node scripts/measure-docs.ts $W/docs/nodejs/node/doc
+
+# 50 more repositories of documentation, blogs and courses (5 GB)
+grep -v '^#' scripts/bench/docs-repos.txt | while read group repo commit; do d=$W/$group/$repo; git init -q $d && git -C $d fetch -q --depth 1 --filter=blob:limit=1500k https://github.com/$repo $commit && git -C $d checkout -q FETCH_HEAD </dev/null; done
+node scripts/measure-docs.ts $W/A; node scripts/measure-docs.ts $W/B
 ```

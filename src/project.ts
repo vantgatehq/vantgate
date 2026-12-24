@@ -13,7 +13,7 @@ import { normalizePath, pathUnder, type Realpath } from './policy.ts';
 const DOT = /(^|[\\/])\.(?!([a-z]*ignore|editorconfig|github[\\/](ISSUE_TEMPLATE[\\/][^\\/]+|(ISSUE_TEMPLATE|PULL_REQUEST_TEMPLATE)\.md|FUNDING\.yml)|changeset[\\/][\w-]+\.md)$)/i;
 // Names without a dot that a program or an AI reads by itself, key files, and other people's code.
 const NAMED = new RegExp(String.raw`(^|[\\/])((node_modules|site-packages|gradle[\\/]wrapper|(virtual|v)?env[\\/](bin|lib|Scripts))([\\/]|$)|(${[
-  String.raw`(conftest|sitecustomize|usercustomize)\.py|[^\\/]+\.(pth|code-workspace)|build\.rs|lefthook[\w.-]*|binding\.gyp|gradlew(\.bat)?|autorun\.inf`,
+  String.raw`(conftest|sitecustomize|usercustomize|setup)\.py|[^\\/]+\.(pth|code-workspace)|build\.rs|lefthook[\w.-]*|binding\.gyp|gradlew(\.bat)?|autorun\.inf`,
   String.raw`(AGENTS?|CLAUDE|GEMINI|SKILL|QWEN|WARP|CRUSH|CONVENTIONS|replit)(\.\w+)*\.md|[^\\/]+\.(instructions|prompt|agent|chatmode)\.md|(mcp|opencode|crush|gemini-extension)\.jsonc?|hooks[\\/]hooks\.json|commands[\\/][^\\/]+\.toml`,
   '(pre|post|prepare)-(commit|commit-msg|push|merge|merge-commit|checkout|rewrite|rebase|applypatch|receive|auto-gc|index-change)|commit-msg|applypatch-msg|fsmonitor-watchman',
   String.raw`[^\\/]+\.(pem|key|p12|pfx|jks|keystore|kdbx)|id_(rsa|dsa|ecdsa|ed25519)|(service[-_]?account|credentials|secrets?)[\w.-]*\.(json|ya?ml|toml)`,
@@ -21,7 +21,7 @@ const NAMED = new RegExp(String.raw`(^|[\\/])((node_modules|site-packages|gradle
 // What the next build, test or install runs or is steered by: these names, settings at the top of a project (below), and all that is not in PLAIN.
 const BUILDS = new RegExp(String.raw`(^|[\\/])((vendor|third_party|bower_components|Pods|__pycache__)[\\/]|(${[
   String.raw`package\.(json5?|yaml)|package-lock\.json|pnpm-(lock|workspace)\.yaml|(project|nx|turbo|lerna|angular|composer|wrangler|deno|devbox)\.jsonc?|[jt]sconfig[\w.-]*\.json|[^\\/]+[.-](config|conf|workspace)\.\w+|[\w-]*(config|webpack|rollup)[\w-]*\.\w+\.[cm]?[jt]s|(gulp|grunt)file\.\w+`,
-  String.raw`(setup|noxfile|tasks|fabfile|dodo|conf)\.py|(requirements|constraints)[\w.-]*\.(txt|in)|[\w.-]*(requirements|constraints)\.txt`,
+  String.raw`(noxfile|tasks|fabfile|dodo|conf)\.py|(requirements|constraints)[\w.-]*\.(txt|in)|[\w.-]*(requirements|constraints)\.txt`,
   String.raw`(GNU)?makefile[\w.-]*|CMakeLists\.txt|[\w.-]*(Dockerfile|Containerfile)[\w.-]*|[\w.-]*compose[\w.-]*\.ya?ml|(Rake|Gem|Just|Task)file[\w.-]*|autogen\.sh|build\.(zig|xml|sh)|mix\.exs|Package\.swift|pom\.xml|[^\\/]+\.gradle(\.kts)?|_config\.yml`,
 ].join('|')})$)`, 'i');
 const TOP = /^[^\\/]+\.(json[5c]?|ya?ml|xml|properties|exs?)$/i;
@@ -42,6 +42,8 @@ const same = (a: string, b: string) => normalizePath(a) === normalizePath(b);
 const changesFiles = (tool: string) => ruleFor(tool).rule.backup === true;
 // These put a file somewhere too, but what they bring comes from outside: no yes for a whole project.
 const BRINGS = /download|push_files/i;
+/** Whether a tool changes files or brings some, going by its name. */
+export const changesByName = (tool: string) => changesFiles(tool) || BRINGS.test(tool);
 
 // A name that comes apart from its folder, and a patch that names its files.
 const NAME_ARG = /(name|file|to|target|title)$/i;
@@ -55,7 +57,7 @@ const FOLDER_ARG = /(dir|directory|folder|parent)$/i;
 const PATCH_FILES = /^(?:\*\*\* (?:Add|Update|Delete) File: |\*\*\* Move to: |(?:---|\+\+\+) (?:[ab]\/)?|(?:rename|copy) to )([^\t\r\n]{1,400})|^([^\s<>]{1,400})\r?\n<{5,9} SEARCH/gm;
 
 /** Everything in a call that may name a file it changes, also a name apart from its folder, the keys of a list and the files of a patch. */
-function mayName(args: unknown): string[] {
+export function mayName(args: unknown): string[] {
   const all = [...leaves(args)];
   const folders = all.filter(([key, s]) => FOLDER_ARG.test(key) && s.length <= LONGEST).map(([, s]) => s).slice(0, 5);
   let joined = false;
@@ -143,10 +145,10 @@ export function projectOf(tool: string, args: unknown, realpath: Realpath, home:
 
 /**
  * Whether a tool that changes files is given one that a program or an AI runs or follows by itself, also through a link.
- * Build files (package.json, Makefile) are left out: they change often, and an install asks before it runs code of the project.
+ * Build files (package.json, Makefile) are left out: they change often. For the part of them that an install runs see installhook.ts.
  * `marked`: the server itself says that the tool changes things, whatever its name.
  */
 export function steers(tool: string, args: unknown, realpath: Realpath | undefined, home: string, marked = false): boolean {
-  if (!marked && !changesFiles(tool) && !BRINGS.test(tool)) return false;
+  if (!marked && !changesByName(tool)) return false;
   return mayName(args).some((p) => (special(p, home, false) || (realpath !== undefined && isAbsolute(p) && !elsewhere(p) && special(realpath(p, false) ?? p, realpath(home, true) ?? home, false))));
 }

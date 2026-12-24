@@ -6,6 +6,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { hasSeedPhrase } from '../src/bip39.ts';
 import { scrubMessage, scrubStack } from '../src/bugs.ts';
 import { runnerPackages } from '../src/configs.ts';
@@ -15,6 +17,7 @@ import { createGate } from '../src/gate.ts';
 import { hookAnswer } from '../src/hook.ts';
 import { installCode } from '../src/installcode.ts';
 import { installNames } from '../src/invented.ts';
+import { createAddressMemory } from '../src/keymemory.ts';
 import { allNames } from '../src/listed.ts';
 import { localCode } from '../src/localcode.ts';
 import { leaks, namesKeyFiles, readsSecretEnv, riskOf } from '../src/outgoing.ts';
@@ -146,4 +149,18 @@ test('slow texts: the hook asks within its time, in the middle of a search', asy
   assert.equal(late.permissionDecision, 'ask');
   assert.match(late.permissionDecisionReason, /no result within/);
   assert.ok(performance.now() - at < 2000);
+});
+
+test('a server that names new addresses without end does not fill the memory, and the newer ones are still known', () => {
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  const memory = createAddressMemory();
+  const heap = () => (gc(), process.memoryUsage().heapUsed / 2 ** 20);
+  const before = heap();
+  for (let n = 0; n < 4_500_000; ) memory.add(Array.from({ length: 1000 }, () => `u${++n}@m${n}.example`).join(' '));
+  // 2,000,000 are kept: without a limit on every list there would be about 220 MB.
+  const grown = heap() - before;
+  assert.ok(grown < 160, `${Math.round(grown)} MB`);
+  assert.ok(memory.carried({ to: 'u2600000@m2600000.example' }) && memory.carried({ to: 'u4500000@m4500000.example' }));
+  assert.ok(!memory.carried({ to: 'u4500001@m4500001.example' }));
 });

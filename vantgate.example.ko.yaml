@@ -63,6 +63,9 @@ server:
   #   read: [/home/me/project]
   #   write: [/home/me/project/out]
   #   network: false
+  # 서버 하나에만 쓸 때. 어떤 줄을 적을지는 vantgate doctor --sandbox 가 켜 보고 알려 줍니다.
+  # sandboxes:
+  #   "npm:@modelcontextprotocol/server-filesystem": { write: ["/home/me/project"], network: true }
 
 limits:
   maxMessageBytes: 4194304   # 이보다 큰 메시지는 버림 (기본 4 MiB)
@@ -120,6 +123,7 @@ tools:
     # perMinuteBy: project_id
     # 부를 때마다 사용자에게 인자를 보여 주고 허락을 받음(클라이언트의 elicitation 사용).
     # 거절하면 차단, 사용자에게 물을 수 없는 클라이언트면 차단.
+    # SQL을 실행하는 도구에는 `confirm: true # unless-read`: 읽기만 하는 것이 확실한 질의는 묻지 않음.
     confirm: true
 
   # 부르기 전에 인자에 적힌 파일을 복사해 둠. vantgate rollback으로 되돌릴 수 있습니다.

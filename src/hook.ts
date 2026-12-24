@@ -12,7 +12,7 @@ import { runs, type Fact, type Wanted } from './invented.ts';
 import { allNames, askRegistries, fileAt, factKey, fromDisk, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
 import { mayRisk } from './mayrisk.ts';
 import { netFetch } from './netproxy.ts';
-import { gravest, leaks, NEEDS_WAY_OUT, readsSecretEnv, type Risk } from './outgoing.ts';
+import { comesFrom, fetched, gravest, leaks, NEEDS_WAY_OUT, readsSecretEnv, type Risk } from './outgoing.ts';
 import { elsewhere } from './paths.ts';
 import { switchesOff } from './switchoff.ts';
 import { runsNewSender, warnedSince } from './warned.ts';
@@ -52,13 +52,15 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   // The user's yes counts for what was asked: a name allowed while no registry answered is still refused when one says it does not exist.
   const code = inTime(() => installCode(args, cwd));
   const risk = inTime(() => (mayRisk(args.command) ? gravest(args.command) : undefined));
-  const risky = risk && inTime(() => riskKey(risk, args.command));
+  const from = risk === 'runs-download' ? inTime(() => fetched(args)) : undefined;
+  const risky = from ? from.key : risk && inTime(() => riskKey(risk, args.command));
   const ends = inTime(() => switchesOff(args.command)) ? `off ${createHash('sha256').update(args.command).digest('hex').slice(0, 32)}` : undefined;
-  const allowed = code || ends || risky || facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
+  const allowed = code || ends || risk || facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
   facts.forEach((f, k) => allowed?.has(factKey(f, wanted[k]!)) && (facts[k] = 'ok'));
   const list = (ws: Wanted[]) => ws.slice(0, 20).map((w) => `${w.name} (${w.ecosystem})`).join(', ') + (ws.length > 20 ? ` and ${ws.length - 20} more` : '');
   const named = (f: Fact) => list(wanted.filter((_, k) => facts[k] === f));
   if (facts.includes('missing')) return answer('deny', `Vantgate: ${named('missing')} does not exist in its registry. AI tools make up package names, and attackers register them. Check the right name before installing.`);
+  if (facts.includes('malware')) return answer('deny', `Vantgate: npm lists the release of ${named('malware')} that this installs as malware. Do not install it; look for a release that is not listed, or for another package.`);
   const young = wanted.filter((_, k) => facts[k] === 'young');
   if (young.some((w) => w.release?.older)) return answer('deny', `Vantgate: ${stopYoung(young.filter((w) => w.release?.older))}.`);
   const why: string[] = [];
@@ -69,7 +71,7 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   const newCode = code && !allowed?.has(`code ${code.key}`) ? code : undefined;
   if (newCode) why.push(`Vantgate: ${runs(newCode)}`);
   const newRisk = risky && !allowed?.has(risky) ? risky : undefined;
-  const does = newRisk && `Vantgate: this command ${(await import('./gate.ts')).RISKS[risk!].reason}.`;
+  const does = newRisk && `Vantgate: this command ${(await import('./gate.ts')).RISKS[risk!].reason}.${comesFrom(from?.addresses ?? [])}`;
   if (does) why.push(`${does} Allow it only if you asked for it.`);
   const newEnd = ends && !allowed?.has(ends) ? ends : undefined;
   if (newEnd) why.push('Vantgate: this command removes Vantgate, changes its files or loosens what it checks. Allow it only if you asked for that.');
@@ -83,7 +85,7 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
     asked?.ran();
     return { systemMessage: `${does} It was not stopped. If you did not ask for it, replace that key or login.` };
   }
-  return refused(why.join('\n'), newCode?.what.some((w) => /package\.json: \S+ runs /.test(w)) ? ' With --ignore-scripts no script runs.' : '');
+  return refused(why.join('\n'), newCode?.what.some((w) => /package\.json: \S+ runs /.test(w)) ? ' With --ignore-scripts no script runs.' : newRisk && from ? ' Or download it to a file, read it, and run that file with another command.' : '');
 }
 
 /**

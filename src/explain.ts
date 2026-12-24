@@ -16,7 +16,7 @@ export function explain(policy: Policy, tool: string, args: unknown, options: Pi
   });
   const out = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }));
   const rule = policy.tools.get(tool);
-  if (out.ask) return { verdict: 'ASKS YOU', why: out.ask.note ?? 'the policy sets confirm: true for this tool.' };
+  if (out.ask) return { verdict: 'ASKS YOU', why: out.ask.note ?? 'the policy sets confirm for this tool.' };
   if (out.toServer) {
     const learning = !rule && policy.default === 'deny';
     return { verdict: 'ALLOWED', why: `${rule ? 'the policy allows this tool with these arguments' : learning ? 'learning mode is on; without it this tool would be blocked, because the policy does not list it' : 'the policy allows tools it does not list (default: allow)'}${warned ? `; it would be recorded, because the call ${warned}` : ''}.` };

@@ -8,9 +8,9 @@ import type { AuditCheck } from './audit.ts';
 /** [risk, group titles from activity.ts that belong to it]; a group may count for more than one risk. */
 const RISKS: [string, RegExp][] = [
   ['ASI01 Agent goal hijack', /hidden instructions|Sending data out|look like an attack/],
-  ['ASI02 Tool misuse', /not in your policy|your policy blocks|outside what your policy|change things|Too many calls|would take as an option/],
+  ['ASI02 Tool misuse', /not in your policy|your policy blocks|outside what your policy|looked dangerous|change things|Too many calls|would take as an option/],
   ['ASI03 Identity and privilege abuse', /carry a key|decoy key|own files/],
-  ['ASI04 Supply chain', /server packages|Malicious|looks like malware|fetch their code|new or changed|copy another|same name|name or version changed|were updated|left out for a day|Malware list|Installs (of packages|that could not)/i],
+  ['ASI04 Supply chain', /server packages|Malicious|looks like malware|fetch their code|new or changed|copy another|same name|name or version changed|were updated|left out for a day|Malware list|Installs (of (packages|releases)|that could not)/i],
   ['ASI05 Unexpected code execution', /carry a key|would take as an option/],
   ['ASI06 Memory and context poisoning', /Answers with hidden|Notices with hidden/],
   ['ASI08 Cascading failures', /Too many calls|did not answer in time|vantgate stop|over the size limit/],

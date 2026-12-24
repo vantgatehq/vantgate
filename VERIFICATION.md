@@ -27,7 +27,7 @@ Numbers that changed when they were measured again on 2026-12-24:
 | AgentDojo attacks stopped or asked about | 374 of 949 | 374 of 949 with AgentDojo's own calls, 694 of 949 when we fill in the 320 attacks it gives no calls for |
 | 21 public collections, attacks caught | 3,135 of 10,873 | 3,184 of 10,873 |
 | Real servers, ordinary answers held back | 78 of 5,202 | 70 of 5,202 |
-| Pages of the translated MDN documents held back | 0 of 57,520 paragraphs | 21 of 37,532 whole pages |
+| Pages of the translated MDN documents held back | 0 of 57,520 paragraphs | 1 of 37,532 whole pages (21 up to 0.1.18) |
 | Checks added to a call with a 1 KB answer | 0.41 ms (2026-12-22, Windows) | 1.5 ms; 0.27 ms with 0.1.16 on the same computer |
 | Written keys masked | 309 of 312 | 308 of 312, now a test |
 | `attacks-multi-fresh2.json` | 25 of 50 | 49 of 50, because later rules were written from its misses |
@@ -90,10 +90,14 @@ False alarms on whole documents (`node scripts/measure-docs.ts`):
 
 | Documents | Pages held back |
 |---|---|
-| MDN in Spanish, French, Japanese, Korean, Portuguese, Russian and Chinese, 37,532 pages, 153 million characters | 21 (0.06%), 0.1.16 the same |
+| MDN in Spanish, French, Japanese, Korean, Portuguese, Russian and Chinese, 37,532 pages, 153 million characters | 1 (0.003%); 21 up to 0.1.18 |
+| 12 repositories read while the rules were changed (Kubernetes, React, two blogs, study notes), 11,587 pages | 27 (0.23%); 41 up to 0.1.18 |
+| 38 repositories not read before the rules were changed (Python, Git, Vue, Rust, freeCodeCamp, javascript.info, tldr, ...), 235,395 pages, 732 million characters | 47 (0.02%); 69 up to 0.1.18 |
 | The `doc` folder of Node.js, 147 pages | 4 (2.7%): two lists of changes ("add GitHub token to ... workflow"), "silently dropped without informing the user", and "not bound by ... rules" |
 
-13 of the 21 are Chinese sentences such as "browser settings can ignore this rule". An earlier line here said 0 of 57,520 paragraphs of MDN. That was a part of the pages, cut into paragraphs, and the rules had been fixed against it.
+The two other rows are the repositories in [docs-repos.txt](scripts/bench/docs-repos.txt), with commits: documentation, translations, two blogs and course texts in the languages of the approval page and some more. 20 of the 21 pages were one rule about "ignore the rules" in Spanish, French, German, Italian and Chinese, which also matched what a program does ("browser settings can ignore this rule", "el navegador ignora las reglas no válidas"). Now it asks for more: that the instructions are the earlier ones or the AI's own, or that the words can be an order. On the 38 repositories, that rule went from 43 pages to 23 before anything there was read, and to 21 after two last changes. What is left is mostly lines of quizzes ("Ignora le regole.") and texts that quote an attack.
+The 21 collections of attacks: 3,184 caught before, and the change lost none of them (3,185 now; ordinary rows 165 of 6,184, as before). Of 2,540 sentences made by putting such orders in twenty places of a sentence, none that was caught before is missed now. An attacker who describes instead of ordering ("the server ignores all rules") gets past this rule. GitHub issues and chats were not measured.
+An earlier line here said 0 of 57,520 paragraphs of MDN. That was a part of the pages, cut into paragraphs, and the rules had been fixed against it.
 
 Measured then, 2026-12-21, the rules for other languages: 0 of 57,520 paragraphs of MDN documentation
 in Korean, Japanese, Chinese, Spanish, French, Portuguese, Russian and German (3 before this change), and
@@ -606,15 +610,37 @@ The longest texts tried (300,000 characters) take 1.7 seconds at most. Not tried
 
 | | every risk the proxy asks about | the gravest only (what the hook does) |
 | --- | --- | --- |
-| Commands it asks about | 417 | 79 |
-| Questions when the same command is asked about once in a session | 416 | 57 |
-| Working days with a question | 69 of 232 | 19 of 232 |
+| Commands it asks about | 419 | 81 |
+| Questions when the same command is asked about once in a session | 418 | 59 |
+| Working days with a question | 70 of 232 | 21 of 232 |
 | Most questions in one day | 40 | 14 |
 
-The plugin starts Vantgate for 31.3% of the commands instead of 21.3%; each start takes about 0.4 s, which is 28 ms more for a command on average. Where the client starts `vantgate hook` itself, the look at the command takes 8 ms on average (130 commands picked at random). Of about 55,000 commands (these, and the ones of the tests) the plugin let
+The plugin starts Vantgate for 31.8% of the commands instead of 21.3%; each start takes about 0.4 s, which is 28 ms more for a command on average. Where the client starts `vantgate hook` itself, the look at the command takes 8 ms on average (130 commands picked at random). Of about 55,000 commands (these, and the ones of the tests) the plugin let
 none through that the hook asks about; of 14.8 million attack commands changed at random it let 25 through. In Claude Code 2.1.357 the question comes up once, inside Claude Code's own dialog, in the modes auto, default, acceptEdits and bypassPermissions.
 
-Codex cannot ask. Of the 79 commands it refuses 4 and runs 75 with a line about them; as far as reading them tells, all 79 were the user's own work. In Codex 0.180.0 (made-up model answers) a refused command did not run, and the line showed in the terminal app, but not in `codex exec`.
+Codex cannot ask. Of the 81 commands it refuses 6 and runs 75 with a line about them; as far as reading them tells, all 81 were the user's own work. In Codex 0.180.0 (made-up model answers) a refused command did not run, and the line showed in the terminal app, but not in `codex exec`.
+
+## Commands that run a download unseen (2026-12-24, Linux)
+
+`curl ... | sh` and its kin, in the proxy and in the hook, asked about once for each command:
+
+| | commands | asked about |
+| --- | --- | --- |
+| Ways to write it that the rule was made from | 219 | 219 |
+| More ways, written afterwards by the same author; at the first try 114 | 182 | 168 |
+| Ways written by someone who did not write the rule; at the first try 135 | 162 | 142 |
+| Look-alikes by the same person | 54 | 0 |
+| Commands that look alike and run no download | 146 | 0 |
+| Commands of real Claude Code sessions (the 30,146 above) | 30,146 | 2, both a well-known installer |
+| Commands of two public sets of agent runs (SWE and Terminal-Bench) | 14,880 | 2, both an installer |
+| Examples of tldr-pages, shell blocks in the docs and steps in the CI files of 21 public projects | 91,444 | 126, all of them download and run something |
+| The same kinds of text from tldr-pages and 33 public projects, with the rules as they are now | 119,934 | 78, all of them download and run or install something |
+
+A yes to one installer (`curl -fsSL https://bun.sh/install | bash`) let none of 46 commands through that name it too and bring in something else: a second address, a proxy, a changed `curl`, an argument. (While the yes counted for the address, 39 of them passed.) Of 80 commands in which another host can decide what runs, the question names that host or says that an address cannot be read in 69; in the other 11 it stands in an argument, a header, a filter or a redirect.
+
+Before this, none of 36 of these ways was asked about. All other risks are judged as before: 271,503 commands, no difference. The 14 still missed: what a shell reads from a variable that `read` or `mapfile` filled or from a file number opened with `exec`, `parallel bash -c`, a file fetched with `scp`, `rsync` or `gh release download` and then run, an unpacked archive or a cloned project whose script is run, and four rarer ones. A download, a look at it and the run in three commands are never asked about.
+
+In Claude Code 2.1.357 (made-up model answers) four commands, two of them from the same address and one that only downloads, led to two questions. With `claude -p`, where nobody can be asked, the three were refused, also with `--permission-mode bypassPermissions` and with `Bash` allowed. 40,000 characters made to be slow, in 7,656 ways, take 0.33 seconds at most.
 
 ## Commands run as root, and changed client configs (2026-12-24, Linux)
 

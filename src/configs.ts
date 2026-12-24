@@ -3,7 +3,7 @@
 // A project's own config matters most: several IDEs start the servers it names as soon as the
 // folder is opened, so a cloned repository can run code on the developer's machine.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkServerUrl } from './http.ts';
@@ -26,6 +26,8 @@ export interface Finding {
   text: string;
   /** Counted from 1. */
   line?: number;
+  /** An `info` that a reviewer of a change wants to see: it goes into the SARIF file as a note. */
+  note?: true;
 }
 
 /** Config files that live in a project and are read when it is opened. */
@@ -201,13 +203,17 @@ function wrappedIn(spec: Json): { inner: string[]; url?: string } | undefined {
   return { inner: dash >= 0 ? rest.slice(dash + 1) : [] };
 }
 
+/** The variables a client gives a server, with those of the user's own environment that the config names filled in. */
+const envOf = (spec: Json) =>
+  Object.fromEntries(Object.entries(isObj(spec.env) ? spec.env : {}).flatMap(([k, v]) => (typeof v === 'string' ? [[k, v.replace(/\$\{(?:env:)?(\w{1,200})(?::-([^}]*))?\}/g, (all, name, other) => process.env[name] ?? other ?? all)]] : [])));
+
 /**
  * The servers in the user's own client configs: those behind vantgate, each command once, and the names of those that are not.
  * shortcut: a --policy or --dir written in the config is not carried over, doctor checks them with its own.
  */
-export function clientServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { behind: { name: string; file: string; inner: string[]; url?: string; cwd?: string }[]; outside: { name: string; file: string }[]; gone: string[] } {
+export function clientServers(home: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { behind: { name: string; file: string; inner: string[]; url?: string; cwd?: string; env?: Record<string, string> }[]; outside: { name: string; file: string }[]; gone: string[] } {
   const gone = new Set<string>();
-  const found = new Map<string, { name: string; file: string; inner: string[]; url?: string; cwd?: string }>();
+  const found = new Map<string, { name: string; file: string; inner: string[]; url?: string; cwd?: string; env?: Record<string, string> }>();
   const outside: { name: string; file: string }[] = [];
   for (const file of userFiles(home, platform, env)) {
     let data: unknown;
@@ -221,7 +227,7 @@ export function clientServers(home: string, platform: NodeJS.Platform, env: Node
       const cwd = typeof spec.cwd === 'string' ? resolve(project ?? '.', spec.cwd) : project;
       if (w && isAbsolute(String(spec.command)) && !existsSync(String(spec.command))) gone.add(String(spec.command));
       const key = w && (w.url ?? JSON.stringify(w.inner));
-      if (w && (w.url || w.inner.length)) found.set(key!, found.get(key!) ?? { name, file, ...w, cwd });
+      if (w && (w.url || w.inner.length)) found.set(key!, found.get(key!) ?? { name, file, ...w, cwd, env: envOf(spec) });
       else if (!w) outside.push({ name, file });
     }
   }
@@ -390,11 +396,16 @@ function checkCommand(cmd: string[], project: boolean, say: (level: Level, text:
   const [first, ...rest] = cmd as [string, ...string[]];
   const prog = base(first);
   // Inline code: what runs is written in the config itself, not in a package anyone reviewed.
+  // The options of the runner itself: what comes after the package is the package's.
+  const at = rest.findIndex((a, i) => !a.startsWith('-') && !(i === 0 && /^(exec|x|dlx)$/.test(a)) && !/^(-p|--package|--prefix|--registry)$/.test(rest[i - 1] ?? ''));
+  const own = at < 0 ? rest : rest.slice(0, at);
   const inline =
     (['sh', 'bash', 'zsh', 'dash'].includes(prog) && rest.includes('-c')) ||
     (['powershell', 'pwsh'].includes(prog) && rest.some((a) => /^-(c|command|e|ec|encodedcommand)$/i.test(a))) ||
     (['node', 'deno', 'bun'].includes(prog) && rest.some((a) => /^(-e|--eval|-p|--print)$/.test(a))) ||
     (['python', 'python3', 'py'].includes(prog) && rest.includes('-c')) ||
+    (['npx', 'npm', 'pnpm', 'yarn', 'bunx'].includes(prog) && own.some((a) => /^(-c|--call(=.*)?|--shell-mode)$/s.test(a))) ||
+    (/^(nc|ncat|netcat)$/.test(prog) && rest.some((a) => /^-\w*[ec]$/.test(a))) ||
     (prog === 'cmd' && rest.some((a) => /[&|<>^]/.test(a)));
   if (inline) say('fail', 'runs shell or script code written inline in the config; replace it with a named, versioned package');
   else if (project) {
@@ -410,7 +421,7 @@ function checkCommand(cmd: string[], project: boolean, say: (level: Level, text:
   if (pkg) say('warn', `the package "${pkg}" is not pinned to one exact release, so every start may fetch a newer one (a hijacked release would run too); write an exact version such as name@1.2.3, name==1.2.3, or an image@sha256:... digest`);
 }
 
-function originOf(url: string) {
+export function originOf(url: string) {
   try {
     return new URL(url).origin;
   } catch {

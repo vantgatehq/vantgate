@@ -28,7 +28,7 @@ export interface PrivateMemory {
 }
 
 /** Every string and number with the name it is under; the names themselves come with '' as theirs. */
-function* leaves(v: unknown, key = '-'): Generator<[string, string | number]> {
+export function* leaves(v: unknown, key = '-'): Generator<[string, string | number]> {
   if (typeof v === 'string' || typeof v === 'number') yield [key, v];
   else if (typeof v === 'bigint') yield [key, String(v)];
   else if (Array.isArray(v)) for (const x of v) yield* leaves(x, key);
@@ -130,6 +130,65 @@ export function createPrivateMemory(key: Buffer, share?: PrintStore): PrivateMem
       // The pieces of a text split over several arguments are looked at together too.
       for (const t of [...strings(true), strings(false).join(' ')]) for (const v of forms(t)) if (pieces(v, seed, false).some((p) => known.has(p))) return true;
       return all.some(([k, v]) => !ID_KEY.test(k) && (typeof v === 'string' ? [...forms(v)] : [v]).some((x) => numbersIn(x).some((n) => known.has(numberPrint(n)))));
+    },
+  };
+}
+
+// The arguments that say which repository or project a call is about: owner and repo of GitHub, project of Azure DevOps, project_id of GitLab.
+const PLACE_KEY = /^(?:owner|org|organization|repo|reposlug|repository|repositoryid|project|projectid|projectkey|workspace|cloudid)$/;
+type Place = ReadonlyMap<string, string>;
+/** The repository or project a call names; undefined when it names none. */
+export function placeOf(args: unknown): Place | undefined {
+  const place = new Map<string, string>();
+  if (typeof args === 'object' && args !== null)
+    for (const [k, v] of Object.entries(args)) if ((typeof v === 'string' && v) || typeof v === 'number') {
+      const key = k.toLowerCase().replace(/[_-]/g, '');
+      if (!PLACE_KEY.test(key)) continue;
+      // repo: "acme/plans" is owner acme, repo plans.
+      const [, owner, repo] = /^repo(?:sitory)?$/.test(key) ? (/^(?:https:\/\/[^/]+\/)?([^/]+)\/([^/]+?)(?:\.git)?$/.exec(String(v).toLowerCase()) ?? []) : [];
+      if (owner && repo) place.set('owner', owner);
+      place.set(key === 'repository' ? 'repo' : key, repo ?? String(v).toLowerCase());
+    }
+  return place.size ? place : undefined;
+}
+const apart = (a: Place, b: Place) => [...a].some(([k, v]) => b.has(k) && b.get(k) !== v);
+
+/**
+ * Remembers from which repository or project a text was read, and tells when a call puts it into another one: a text planted in an issue
+ * makes the AI read a private repository and write it into a public one. What was read in both of them is no news to either.
+ * shortcut: kept for this session and this server only, for the newest 300,000 pieces (some 3 MB of text); a tool that names no such place
+ * (a mail, a chat, a page) is not looked at, `private: true` on the reading tool covers those.
+ */
+export function createPlaceMemory() {
+  const known = new Map<number, Place | undefined>(); // undefined: seen in more than one
+  const allowed = new Map<number, Place[]>(); // where the user let a piece go
+  return {
+    add(result: unknown, place: Place): void {
+      for (const [, v] of leaves(result)) {
+        if (typeof v !== 'string') continue;
+        for (const p of pieces(v, 0, true)) {
+          const before = known.get(p);
+          if (!known.has(p)) known.set(p, place);
+          else if (before && apart(before, place)) known.set(p, undefined);
+        }
+      }
+      for (const p of known.keys()) if (known.size <= 300_000) break; else known.delete(p), allowed.delete(p);
+    },
+    carried(args: unknown, place: Place): boolean {
+      if (!known.size) return false;
+      for (const [k, v] of leaves(args)) {
+        if (typeof v !== 'string' || k === '') continue;
+        for (const t of forms(v)) for (const p of pieces(t, 0, false)) {
+          const from = known.get(p);
+          if (from && apart(from, place) && !allowed.get(p)?.some((a) => !apart(a, place))) return true;
+        }
+      }
+      return false;
+    },
+    /** The user said yes to a call with this text: it may go to that place again, not to another one. */
+    trust(args: unknown): void {
+      const place = placeOf(args);
+      if (place) for (const [, v] of leaves(args)) if (typeof v === 'string') for (const t of forms(v)) for (const p of pieces(t, 0, false)) if (known.get(p)) allowed.set(p, [...(allowed.get(p) ?? []), place]);
     },
   };
 }

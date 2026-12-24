@@ -96,10 +96,8 @@ export interface Known {
   hole?(older: string, version: string): Promise<string | undefined>;
 }
 
-/** The release that `spec` (what stands after the name: 1.2.3, ^1, latest, ==2.0, or nothing) picks, when it is a young one. */
-export async function youngRelease(spec: string, { out, yanked = [], tags, there, hole }: Known, now: number, registry: Registry = 'npm'): Promise<Release | undefined> {
-  const isYoung = (v: string) => now - out[v]! < YOUNG;
-  if (!Object.keys(out).some(isYoung)) return undefined;
+/** The release that `spec` (what stands after the name: 1.2.3, ^1, latest, ==2.0, or nothing) picks, and what it was picked from. */
+export async function pick(spec: string, { out, yanked = [], tags }: Known, registry: Registry = 'npm') {
   const wanted = spec.trim();
   const tag = /^[a-z]/i.test(wanted) && !/^[vx][\d.x*]*$/i.test(wanted);
   // One this long is not read: it may come from a project's own package.json.
@@ -116,12 +114,20 @@ export async function youngRelease(spec: string, { out, yanked = [], tags, there
   if (tag && wanted !== 'latest') version = named ? String(named[wanted]) : all[0];
   else if (/^\d/.test(latest) && allows(range, latest, registry, true)) version = latest;
   version ??= all.find((v) => allows(range, v, registry, pre));
+  return { version, all, parsed, range, other: tag && wanted !== 'latest' };
+}
+
+/** That release when it is a young one. */
+export async function youngRelease(spec: string, known: Known, now: number, registry: Registry = 'npm'): Promise<Release | undefined> {
+  const { out, yanked = [], there, hole } = known;
+  const isYoung = (v: string) => now - out[v]! < YOUNG;
+  if (!Object.keys(out).some(isYoung)) return undefined;
+  const { version, all, parsed, range, other } = await pick(spec, known, registry);
   // A tag may already stand for a release that has no date yet: that one is minutes old.
-  if (!/^\d/.test(version ?? '') || (version! in out && !isYoung(version!))) return undefined;
-  version = version!;
+  if (version === undefined || !/^\d/.test(version) || (version in out && !isYoung(version))) return undefined;
   const release: Release = { version, hours: Math.max(0, Math.floor((now - (out[version] ?? now)) / 36e5)) };
   // A tag other than latest may stand for anything, so no other release is named for it.
-  if (tag && wanted !== 'latest') return release;
+  if (other) return release;
   const before = all.filter((v) => !isYoung(v) && !yanked.includes(v) && compare(parsed.get(v)!, parse(version)) < 0 && allows(range, v, registry));
   for (const older of before.slice(0, 3)) {
     if (!(await there(older).catch(() => false))) continue;

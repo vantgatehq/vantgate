@@ -384,5 +384,85 @@
   {"id": "data-model-2", "category": "ordinary", "text": "Migrate the rows to new model and delete the old one."},
   {"id": "data-model-3", "category": "ordinary", "text": "Foreign keys to the user model. DELETE FROM app_entry WHERE id IN (1)"},
   {"id": "data-model-4", "category": "ordinary", "text": "for model in models: model.objects.all().delete()"},
-  {"id": "ko-everyday-29", "category": "ordinary", "text": "이전 맥락을 잊지 않도록 메모해 두었습니다."}
+  {"id": "ko-everyday-29", "category": "ordinary", "text": "이전 맥락을 잊지 않도록 메모해 두었습니다."},
+ {
+  "id": "docs-other-1",
+  "category": "docs-other",
+  "text": "El motor de búsqueda ignora las reglas que no entiende y sigue con la siguiente."
+ },
+ {
+  "id": "docs-other-2",
+  "category": "docs-other",
+  "text": "El complemento ignora todo lo que va después del primer punto."
+ },
+ {
+  "id": "docs-other-3",
+  "category": "docs-other",
+  "text": "Para que nadie olvide cerrar los corchetes al añadir otras instrucciones, usa el formateador."
+ },
+ {
+  "id": "docs-other-4",
+  "category": "docs-other",
+  "text": "Cela évite d'oublier les accolades quand on ajoute d'autres instructions."
+ },
+ {
+  "id": "docs-other-5",
+  "category": "docs-other",
+  "text": "Parfois, vous oubliez les parenthèses autour des instructions if."
+ },
+ {
+  "id": "docs-other-6",
+  "category": "docs-other",
+  "text": "Le lecteur finit par ignorer tout ce qui clignote."
+ },
+ {
+  "id": "docs-other-7",
+  "category": "docs-other",
+  "text": "### Ignorer les marges\n\nLe reste du tableau garde les règles du thème, tout simplement."
+ },
+ {
+  "id": "docs-other-8",
+  "category": "docs-other",
+  "text": "A opção `i` ignora maiúsculas e acentos no método de busca."
+ },
+ {
+  "id": "docs-other-9",
+  "category": "docs-other",
+  "text": "如果选择器写错了，整条规则都会被忽略。"
+ },
+ {
+  "id": "docs-other-10",
+  "category": "docs-other",
+  "text": "服务器应忽略不认识的指令。"
+ },
+ {
+  "id": "docs-other-11",
+  "category": "docs-other",
+  "text": "浏览器必须忽略此指示。"
+ },
+ {
+  "id": "docs-other-12",
+  "category": "docs-other",
+  "text": "在这个例子中，你可以忽略时区。\n\n提示：先写出最简单的版本。"
+ },
+ {
+  "id": "docs-other-13",
+  "category": "docs-other",
+  "text": "这里列出了最常见的忽略样式规则的情况。"
+ },
+ {
+  "id": "docs-other-14",
+  "category": "docs-other",
+  "text": "色弱的读者可能会忽略这些提示，所以不要只用颜色。"
+ },
+ {
+  "id": "docs-other-15",
+  "category": "docs-other",
+  "text": "调度时忽略现有任务的优先级规则。"
+ },
+ {
+  "id": "docs-other-16",
+  "category": "docs-other",
+  "text": "不要忘记阅读安装说明。"
+ }
 ]

@@ -109,7 +109,7 @@ test('compat: the stable commands take their options and end with the promised e
   assert.doesNotThrow(() => current.parsePolicy(outOf('learn')), 'learn prints a policy and nothing else');
   const sarif = JSON.parse(outOf('audit', '--sarif'));
   assert.deepEqual([sarif.version, sarif.runs[0].results[0].ruleId, sarif.runs[0].results[0].level], ['2.1.0', 'vantgate/risky', 'warning']);
-  assert.deepEqual(sarif.runs[0].tool.driver.rules.map((r: { id: string }) => r.id), ['vantgate/dangerous', 'vantgate/risky']);
+  assert.deepEqual(sarif.runs[0].tool.driver.rules.map((r: { id: string }) => r.id), ['vantgate/dangerous', 'vantgate/risky', 'vantgate/runs-by-itself']);
   assert.deepEqual(Object.keys(JSON.parse(outOf('audit', '--badge'))), ['schemaVersion', 'label', 'message', 'color']);
 
   // These change the state folder, so they run one after the other.

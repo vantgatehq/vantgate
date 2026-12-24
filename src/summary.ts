@@ -70,7 +70,7 @@ export function setupView(f: Facts, home: string): string {
 }
 
 // What a warning asks of the user. The others are worth knowing, and nothing breaks when they stay.
-const NEED = /which is release|can write in|can read|be read by other|open to|learning mode|held back|security holes|looks like a malware|loader|which the sandbox hides/;
+const NEED = /which is release|can write in|can read|be read by other|open to|learning mode|held back|security holes|looks like a malware|loader|which the sandbox hides|server\.sandboxes/;
 // Warnings that come once per tool or per server, said once.
 const SAME: [RegExp, string][] = [
   [/another server in this settings folder has a tool/, 'Same tool name on two servers, so a call can reach the wrong one'],
@@ -100,6 +100,7 @@ export function doctorSummary() {
   const hidden = new Map<Behind, string[]>();
   const notes = new Map<string, Set<string>>();
   let stopped = false;
+  let open = 0;
   let fresh = false;
   return {
     server(of: Behind) {
@@ -118,6 +119,7 @@ export function doctorSummary() {
       if (changed) return void here.fails.push(`its name or version changed (now ${changed}), so Vantgate blocks it until you approve that. If you updated it: ${at!.pins}`);
       if (!here && /^no policy file at/.test(text)) return void (fresh = true);
       if (mark === 'FAIL') return void (here ? here.fails : fails).push(text);
+      if (/^not in a sandbox/.test(text)) open++;
       if (mark !== 'warn') return;
       if (/^everything is stopped/.test(text)) return void (stopped = true);
       if (tool && at && /: hidden \(/.test(text)) return void hidden.set(at, [...(hidden.get(at) ?? []), tool]);
@@ -169,6 +171,7 @@ export function doctorSummary() {
         lines.slice(0, 4).forEach((l, i) => out.push(row(i ? '' : 'Notes', l, wide)));
         if (lines.length > 4) out.push(row('', `${lines.length - 4} more, see vantgate doctor --all`, wide));
       }
+      if (open) out.push(row('Sandbox', `${many(open, 'server')} can read all your files. To see which can be shut off from them: vantgate doctor --sandbox`, wide));
       out.push(row('Not seen', 'what an app does without MCP, such as its own shell, and the config files of projects (vantgate audit reads those)', wide));
       out.push('', paint('dim', 'Every check, tool by tool: vantgate doctor --all'));
       return `${out.join('\n')}\n`;

@@ -5,8 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { followed } from '../src/links.ts';
-import { leaks, namesKeyFiles, riskOf } from '../src/outgoing.ts';
+import { leaks, namesKeyFiles, risksOf } from '../src/outgoing.ts';
 import { followLinks } from '../src/setup.ts';
+
+// Only whether a login is at risk; a change to the folders that hold the hook as well is in switchoff.test.ts.
+const riskOf = (args: unknown) => risksOf(args).find((r) => r !== 'switches-off');
 
 const FILES = `.claude/.credentials.json .codex/auth.json .gemini/oauth_creds.json .gemini/mcp-oauth-tokens.json .qwen/oauth_creds.json .local/share/opencode/auth.json .local/share/opencode/mcp-auth.json
 .openclaw/openclaw.json .openclaw/secrets.json .openclaw/credentials/oauth.json .openclaw/agents/main/agent/auth-profiles.json .config/github-copilot/apps.json .config/cursor/auth.json .config/goose/secrets.yaml

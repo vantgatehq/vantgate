@@ -71,7 +71,7 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 | ASI01 Agent goal hijack | Partly | Hidden instructions in tool descriptions and results are looked for; after an untrusted read, `sink` tools are blocked. New wordings can pass. |
 | ASI02 Tool misuse | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
 | ASI03 Identity and privilege abuse | Partly | Servers get only the secrets you name; keys are masked in results and asked about in arguments. Accounts and their rights are not managed. |
-| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know (in a command or in the file it installs from), releases less than a day old (in a command), and a read of the code of a server that runs from a local folder. A bad package nobody has reported yet can pass. |
+| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know (in a command or in the file it installs from), releases less than a day old or listed as malware by npm (in a command), and a read of the code of a server that runs from a local folder. A bad package nobody has reported yet can pass. |
 | ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS, Windows), asking before hidden commands. What an allowed command does is not analysed. |
 | ASI06 Memory and context poisoning | Partly | Only what comes in through MCP results. The client's own memory is not seen. |
 | ASI07 Insecure communication between agents | No | |
@@ -92,7 +92,7 @@ npm install vantgate@0.1.18
 npm audit signatures
 ```
 
-It should end with `1 package has a verified attestation`. Report a harmful look-alike on the [security advisories page](https://github.com/vantgatehq/vantgate/security/advisories/new).
+It should end with `1 package has a verified attestation`. Every release since 0.1.4 can also be built again: check out its tag, run `npm ci --ignore-scripts` and `npm pack`, and the file has the same SHA-512 as the one on npm (`npm view vantgate@0.1.16 dist.integrity`). Report a harmful look-alike on the [security advisories page](https://github.com/vantgatehq/vantgate/security/advisories/new).
 
 ## Try the demo
 

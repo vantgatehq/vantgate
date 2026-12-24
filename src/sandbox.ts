@@ -70,20 +70,24 @@ const folders = (box: Sandbox, programs: string[]) =>
 /** The folder the client started us in, when the server may see it, else its private home: a program in a folder it cannot read fails at once. */
 const startIn = (box: Sandbox, host: Host, home: string) => ([...box.write, ...box.read].some((p) => inside(host.cwd, p)) ? host.cwd : home);
 
+/** Folders in which other people's and other programs' files lie, hidden on Linux as the home folder is. */
+const HIDDEN = ['/tmp', '/var/tmp', '/run', '/mnt', '/media', '/home', '/root'];
+/** Whether a server in the sandbox sees `p` only when the policy names it. */
+export const hidesPath = (p: string, home: string, platform: NodeJS.Platform) => platform === 'win32' || [home, ...(platform === 'darwin' ? ['/Users', '/Volumes', '/tmp', '/var', '/private'] : HIDDEN)].some((d) => inside(p, d));
+
 function bubblewrap(box: Sandbox, launch: Launch, host: Host, programs: string[]): Launch {
   const hide = (p: string) => (!existsSync(p) ? [] : statSync(p).isDirectory() ? ['--tmpfs', p] : ['--ro-bind', '/dev/null', p]);
-  const hidden = ['/tmp', '/var/tmp', '/run', '/mnt', '/media', '/home', '/root'];
   const a = ['--unshare-all', '--die-with-parent', '--new-session', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc'];
   if (box.network) a.push('--share-net');
   // /run holds the sockets of Docker, D-Bus and the desktop; /mnt and /media other disks.
-  for (const d of hidden) a.push(...hide(d));
+  for (const d of HIDDEN) a.push(...hide(d));
   // Where /etc/resolv.conf points on systems with systemd-resolved.
   if (box.network) a.push('--ro-bind-try', '/run/systemd/resolve', '/run/systemd/resolve');
   a.push('--bind', host.privateHome, host.home);
   const shown = folders(box, programs);
   for (const { path, write } of shown) a.push(write ? '--bind' : '--ro-bind', path, path);
   // Only where something above showed them again: the mount would otherwise leave an empty folder in the private home.
-  for (const p of host.own) if (shown.some(({ path }) => inside(p, path)) || ![...hidden, host.home].some((d) => inside(p, d))) a.push(...hide(p));
+  for (const p of host.own) if (shown.some(({ path }) => inside(p, path)) || ![...HIDDEN, host.home].some((d) => inside(p, d))) a.push(...hide(p));
   a.push('--chdir', startIn(box, host, host.home), '--', launch.command, ...launch.args);
   const { TMPDIR: _, ...env } = launch.env; // /tmp is empty and private in there
   return { command: 'bwrap', args: a, env };

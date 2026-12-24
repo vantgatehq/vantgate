@@ -48,6 +48,6 @@ async function answerBroken(text: string) {
   const permissionDecision = input?.turn_id === undefined ? 'ask' : 'deny';
   const next = permissionDecision === 'ask' ? 'Allow it only if you know what it installs or sends.' : 'Codex cannot ask the user about it, so it was stopped. Show the user the command: if they want it, they can run it in their own terminal.';
   const permissionDecisionReason = `Vantgate could not check this command (its own files are missing or broken; to repair it: npm install -g vantgate). ${next}`;
-  await new Promise<void>((done) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } })}\n`, () => done()));
-  process.exit(0);
+  // An answer that nobody got must not end as if it was given: with 2 a client does not run the command.
+  await new Promise<void>(() => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } })}\n`, (e) => process.exit(e ? 2 : 0)));
 }

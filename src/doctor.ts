@@ -8,9 +8,9 @@ import { loadPolicy, noPolicy, type Policy } from './policy.ts';
 import { fetchedCode, runnerPackages, unpinnedPackage } from './configs.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { waitFor } from './listed.ts';
-import { checkPackages, cutOff } from './packages.ts';
+import { checkPackages, cutOff, leftOut } from './packages.ts';
 import { LineReader } from './lines.ts';
-import { hiddenArguments } from './sandbox.ts';
+import { hiddenArguments, type Sandbox } from './sandbox.ts';
 import { openFolder } from './winacl.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { loginIsEncrypted, openTokens } from './oauth.ts';
@@ -44,8 +44,9 @@ const MARK: Record<Level, string> = { ok: '[ ok ]', warn: '[warn]', fail: '[FAIL
  * Checks a setup without changing anything: where the files are, what the policy allows, the
  * audit chain, and (when a server command is given) which of the server's tools would be
  * offered, hidden or blocked. Returns the exit code: 1 when anything failed.
+ * `trial`: start the server in this sandbox instead of the policy's.
  */
-export async function doctor(s: Setup, write: (line: string) => void = (l) => process.stdout.write(l + '\n'), serverOnly = false): Promise<number> {
+export async function doctor(s: Setup, write: (line: string) => void = (l) => process.stdout.write(l + '\n'), serverOnly = false, trial?: Sandbox): Promise<number> {
   let failed = false;
   // With serverOnly the checks of the policy and the state folder were printed by an earlier call.
   let quiet = serverOnly;
@@ -76,7 +77,8 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
   let policy: Policy | undefined;
   try {
     if (!existsSync(s.policyFile)) throw new Error(noPolicy(s.policyFile));
-    policy = loadPolicy(s.policyFile);
+    policy = loadPolicy(s.policyFile, s.program);
+    if (trial) policy.server.sandbox = trial;
     say('ok', 'policy loads without errors');
   } catch (e) {
     say('fail', (e as Error).message);
@@ -159,6 +161,7 @@ export async function doctor(s: Setup, write: (line: string) => void = (l) => pr
       if (p.newHours !== undefined) say('warn', `${p.what} was published ${p.newHours} hours ago; hijacked releases are usually found within days`);
     }
     if (policy && !malicious && !link) await probe(s, policy, say, wait); // it makes the home of a server in the sandbox
+    if (!box && !container && !failed) say('info', 'not in a sandbox, so the server can read all your files; to see whether it can be shut off from them: vantgate doctor --sandbox');
   }
   return failed ? 1 : 0;
 }
@@ -168,7 +171,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
   let secrets: Map<string, string>;
   try {
     secrets = loadSecrets(s.secretsFile, policy.server.secrets);
-    env = { ...childEnv(policy, secrets, process.env, process.platform), ...wait };
+    env = { ...childEnv(policy, secrets, { ...process.env, ...s.given }, process.platform), ...wait };
   } catch {
     return; // already reported above
   }
@@ -210,10 +213,15 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     } catch (e) {
       return say('fail', (e as Error).message);
     }
-    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'pipe'], env: start.env, cwd: start.cwd, windowsVerbatimArguments: start.verbatim });
+    const child = spawn(start.command, start.args, { stdio: ['pipe', 'pipe', 'pipe'], env: start.env, cwd: start.cwd ?? s.penv.cwd, windowsVerbatimArguments: start.verbatim });
     let missing = false; // only this is looked for: what a server prints is not shown
     child.stderr.on('data', (d) => (missing ||= /ERR_MODULE_NOT_FOUND|Cannot find (module|package)/.test(String(d))));
-    half = () => cutOff([s.command!, ...s.commandArgs], policy.server.sandbox ? { HOME: privateHomeOf(s) } : start.env, missing);
+    // A part can also be missing because an install script did not make it; `stop` says that. npm 10 marks half a download as whole, so it can be either.
+    const left = () => leftOut([s.command!, ...s.commandArgs], start.env);
+    half = () => {
+      const why = cutOff([s.command!, ...s.commandArgs], policy.server.sandbox ? { HOME: privateHomeOf(s) } : start.env, missing);
+      return why && left() ? `a part of it is missing. Run its install scripts first, as said below. If that does not help, ${why}` : why;
+    };
     child.on('error', (e: NodeJS.ErrnoException) => ((gone = e.code === 'ENOENT' ? 'not found' : 'could not be started'), wake()));
     // A little later, so that what the server printed last is read first.
     child.on('exit', (code) => setTimeout(() => ((gone = `stopped with exit code ${code}`), wake()), 300));
@@ -221,11 +229,16 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     // A server that has already stopped closes its end: without this the write error would end doctor with no message.
     child.stdin.on('error', () => {});
     sendLine = (line) => child.stdin.write(line + '\n');
-    stop = () => stopTree(child);
+    stop = () => {
+      stopTree(child);
+      const without = left();
+      if (without) say(gone && !replies.size ? 'fail' : 'info', without.text);
+    };
   }
   // Windows can only end a program at once, and npx then keeps half a download as if it were whole. So a download gets its time.
   const downloads = s.command !== undefined && runnerPackages([s.command, ...s.commandArgs]).length > 0;
-  const ask = async (id: number, method: string, params: unknown, waitMs = 20_000) => {
+  const patience = s.patience ?? 20_000;
+  const ask = async (id: number, method: string, params: unknown, waitMs = patience) => {
     const out = gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     if (out.toServer) sendLine(out.toServer);
     const deadline = Date.now() + waitMs;
@@ -243,11 +256,11 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     let info: Info | undefined = (discover?.raw as { result?: { _meta?: Record<string, Info> } })?.result?._meta?.['io.modelcontextprotocol/serverInfo'];
     if (!modern) {
       const note = downloads ? setTimeout(() => process.stderr.write(`${process.stderr.isTTY ? '\r\x1b[K' : ''}The server is still being downloaded, as at a first start. Waiting up to 3 minutes...${process.stderr.isTTY ? '' : '\n'}`), 10_000) : undefined;
-      hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate-doctor', version: '0' } }, downloads ? 180_000 : 20_000);
+      hello = await ask(2, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate-doctor', version: '0' } }, downloads ? 180_000 : patience);
       clearTimeout(note);
       if (!hello && gone === 'not found') return say('fail', batchHint(s.command!, env.PATH ?? env.Path) ?? `the program ${s.command} was not found, so the server could not be started; check that it is installed and on the PATH`);
       if (!hello && gone) return say('fail', `the server ${gone} before it answered; ${half() ?? 'run its command by hand to see what it prints'}`);
-      if (!hello) return say('fail', downloads ? 'the server did not answer within 3 minutes; the network or the package registry may be slow' : 'the server answered neither server/discover nor initialize within 20 seconds');
+      if (!hello) return say('fail', downloads ? 'the server did not answer within 3 minutes; the network or the package registry may be slow' : `the server answered neither server/discover nor initialize within ${patience / 1000} seconds`);
       info = (hello.raw as { result?: { serverInfo?: Info } }).result?.serverInfo;
     }
     const refused = (hello!.raw as { error?: { message?: unknown } }).error;
@@ -266,7 +279,7 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
     if (hello!.passed?.includes('"error"')) return; // blocked as a whole, so its tools are not asked for
     if (!modern) sendLine(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
     const list = await ask(3, 'tools/list', modern ? { _meta: meta } : {});
-    if (!list) return say('fail', 'the server did not answer tools/list within 20 seconds');
+    if (!list) return say('fail', `the server did not answer tools/list within ${patience / 1000} seconds`);
     const tools = (list.raw as { result?: { tools?: { name: string; inputSchema?: unknown }[] } }).result?.tools ?? [];
     const all = tools.map((t) => t.name);
     const kept = new Set((JSON.parse(list.passed ?? '{}').result?.tools ?? []).map((t: { name: string }) => t.name));
@@ -281,6 +294,11 @@ async function probe(s: Setup, policy: Policy, say: (level: Level, text: string)
       else if (!rule) say('warn', `tool ${name}: not in the policy, so allowed`);
       else
         say('ok', `tool ${name}: allowed${rule.args.size ? ` with rules on ${[...rule.args.keys()].join(', ')}` : ''}${rule.source ? ', untrusted source' : ''}${rule.private ? ', private data' : ''}${rule.sink ? ', sends data out' : ''}${rule.perMinute ? `, at most ${rule.perMinute} calls a minute` : ''}`);
+    }
+    const box = s.command ? policy.server.sandbox : undefined;
+    if (box && !box.read.length && !box.write.length) {
+      const take = tools.filter((t) => Object.keys((t.inputSchema as { properties?: object })?.properties ?? {}).some((a) => PATH_ARG.test(a))).map((t) => t.name);
+      if (take.length) say('warn', `${take.length} of its tools ${take.length === 1 ? 'takes' : 'take'} a path (${take.slice(0, 3).join(', ')}), and the sandbox opens no folder of yours; if they work on your files, add the folder, such as write: ["/path/to/project"]`);
     }
     const lines = suggestLimits(tools.filter((t) => kept.has(t.name)), policy, s.url ? [] : s.commandArgs);
     if (lines.length) {
@@ -318,7 +336,7 @@ export function suggestLimits(tools: { name: string; inputSchema?: unknown }[], 
     if (!conds.length) continue;
     const keep = rule ? [...rule.args].map(([a, r]) => `${a}: { ${[r.pattern && `pattern: ${JSON.stringify(r.pattern.source)}`, r.under && `under: ${JSON.stringify(r.under)}`, r.hosts && `hosts: ${JSON.stringify(r.hosts)}`].filter(Boolean).join(', ')} }`) : [];
     const flags = rule ? (['source', 'sink', 'private', 'confirm', 'backup'] as const).filter((f) => rule[f]).map((f) => `${f}: true`).concat(rule.perMinute ? [`perMinute: ${rule.perMinute}`] : []) : [];
-    out.push(`${t.name}: { ${[...flags, `args: { ${[...keep, ...conds].join(', ')} }`].join(', ')} }`);
+    out.push(`${t.name}: { ${[...flags, `args: { ${[...keep, ...conds].join(', ')} }`].join(', ')} }${rule?.confirm === 'unless-read' ? ' # unless-read' : ''}`);
   }
   return out;
 }

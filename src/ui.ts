@@ -166,7 +166,7 @@ function toolDefs(p: Policy): Def[] {
         key: 'confirm',
         label: `Ask me before ${name} runs`,
         help: 'You see the arguments and allow or deny each call. Where nobody can be asked, the call is blocked.',
-        get: (q) => q.tools.get(name)!.confirm,
+        get: (q) => q.tools.get(name)!.confirm !== false,
         set: (d, _q, on) => (on ? (ensure(d), d.setIn(at('confirm'), true)) : unset(d, 'confirm')),
       },
       ...MARKS.map(([key, label, help]): Def => ({

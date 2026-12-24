@@ -603,8 +603,8 @@ export function openAsked(dir: string, input: unknown): Asked | undefined {
         }
       });
       const ran = new Set(lines.filter((j) => j.ran).map((j) => j.call));
-      // Packages count in this session for a day; a project's own code (its key names what runs) from then on.
-      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []).filter((w) => j.here || w.startsWith('code ')) : [])));
+      // Packages count in this session for a day; a project's own code (its key names what runs) and a command that runs a download count from then on.
+      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []).filter((w) => j.here || /^(code|from) /.test(w)) : [])));
     },
   };
 }

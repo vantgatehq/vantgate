@@ -7,6 +7,7 @@ import { runnerPackages } from './configs.ts';
 import { rootOwns, rootProblem } from './held.ts';
 import { defaultStateDir, homeDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
+import { noScripts } from './packages.ts';
 import { hasCredential } from './privacy.ts';
 import { type Launch, sandboxed } from './sandbox.ts';
 import { closeNew, openFolder, untouched } from './winacl.ts';
@@ -31,6 +32,10 @@ export interface Setup {
   program: string;
   /** A remote MCP server (Streamable HTTP) instead of a command. */
   url: string | undefined;
+  /** For `doctor`: the variables that the client's config gives this server. */
+  given?: Record<string, string>;
+  /** For `doctor`: how long to wait for an answer, when the first start may have to download the server. */
+  patience?: number;
 }
 
 const SECRET_NAME = /key|token|secret|passw(or)?d|auth|credential|bearer/i;
@@ -217,7 +222,8 @@ export function batchHint(command: string, path = '', exists?: (f: string) => bo
 /** How to start the server: as given, or inside the sandbox when the policy asks for it. */
 export function launch(s: Setup, policy: Policy, env: Record<string, string>): Launch {
   const plain = { command: s.command!, args: s.commandArgs, env };
-  if (!policy.server.sandbox) return { ...plain, ...(s.penv.platform === 'win32' ? batchLine(plain.command, plain.args, env.PATH ?? env.Path ?? '') : {}) };
+  // In the sandbox the install scripts are shut in like the server itself.
+  if (!policy.server.sandbox) return { ...plain, env: { ...env, ...noScripts([plain.command, ...plain.args], env) }, ...(s.penv.platform === 'win32' ? batchLine(plain.command, plain.args, env.PATH ?? env.Path ?? '') : {}) };
   const privateHome = privateHomeOf(s);
   return sandboxed(policy.server.sandbox, plain, { platform: s.penv.platform, home: s.penv.home, cwd: s.penv.cwd, own: [s.dir, s.policyFile], privateHome });
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
-import { parse } from 'yaml';
+import { isMap, parse, parseDocument } from 'yaml';
 import { elsewhere, isObj } from './paths.ts';
 import type { Sandbox } from './sandbox.ts';
 import { PERSONAL_KINDS, type PersonalKind } from './privacy.ts';
@@ -32,8 +32,11 @@ export interface ToolRule {
   perMinute: number;
   /** Count `perMinute` separately for each value of this argument (a project, a customer). */
   perMinuteBy?: string;
-  /** Every call needs the user's yes, asked through the client (elicitation), bound to the exact arguments. */
-  confirm: boolean;
+  /**
+   * Every call needs the user's yes, asked through the client (elicitation), bound to the exact arguments.
+   * 'unless-read' (`confirm: true # unless-read`): except one whose arguments hold SQL that surely only reads (sql.ts).
+   */
+  confirm: boolean | 'unless-read';
   /** Files named in its arguments are copied before the call, so `vantgate rollback` can put them back. */
   backup: boolean;
   /** Its calls are meant to handle keys or key files: onRiskyCall does not apply. */
@@ -79,6 +82,8 @@ export interface Policy {
     packageCheck: boolean;
     /** Run the server in the system's sandbox (see sandbox.ts). */
     sandbox: Sandbox | undefined;
+    /** The same for one program each, by the name the audit log has for it (`npm:@playwright/mcp`): used in place of `sandbox`. */
+    sandboxes: Record<string, Sandbox | undefined>;
   };
   limits: { maxMessageBytes: number; maxDepth: number; callTimeoutSeconds: number };
   /** An outside program that judges tool results after the built-in rules pass them (see classifier.ts). */
@@ -142,21 +147,39 @@ function bearer(v: unknown, secrets: string[]): string | undefined {
   return v;
 }
 
-function sandbox(v: unknown): Sandbox | undefined {
+function sandbox(v: unknown, at = 'server.sandbox'): Sandbox | undefined {
   if (v === undefined || v === false) return undefined;
-  const s = rec(v === true ? {} : v, 'server.sandbox', ['read', 'write', 'network']);
+  const s = rec(v === true ? {} : v, at, ['read', 'write', 'network']);
   const folders = (list: unknown, where: string): string[] => {
     if (list === undefined) return [];
     if (!Array.isArray(list) || !list.every((d) => typeof d === 'string' && isAbsolutePath(d))) throw new Error(`policy: ${where} must be a list of absolute paths`);
     return list;
   };
-  return { read: folders(s.read, 'server.sandbox.read'), write: folders(s.write, 'server.sandbox.write'), network: bool(s.network, 'server.sandbox.network') };
+  return { read: folders(s.read, `${at}.read`), write: folders(s.write, `${at}.write`), network: bool(s.network, `${at}.network`) };
+}
+
+/**
+ * The tools with `# unless-read` behind their `confirm: true`. It is a comment because a release before 0.1.19 does not start with a value it does
+ * not know. This way it loads the file and asks about every call, and so does a file that lost its comments.
+ */
+function unlessRead(text: string): Set<string> {
+  const found = new Set<string>();
+  if (!/#[ \t]*unless-read/.test(text)) return found;
+  const tools = parseDocument(text).get('tools');
+  for (const { key, value } of isMap(tools) ? tools.items : []) {
+    if (!isMap(value)) continue;
+    // Behind `confirm: true`, or behind the braces of a tool that is written on one line.
+    const said = [(value.get('confirm', true) as { comment?: string | null } | undefined)?.comment, value.flow && value.comment];
+    if (said.some((c) => c && /^[ \t]*unless-read\b/.test(c))) found.add(String(key));
+  }
+  return found;
 }
 
 /** The policy file format this program reads. It goes up only when an older program would read a file wrongly. */
 export const POLICY_VERSION = 1;
 
-export function parsePolicy(text: string): Policy {
+/** `program`: the server it is for (Setup.program), when it has settings of its own. */
+export function parsePolicy(text: string, program = ''): Policy {
   const raw = rec(parse(text) ?? {}, 'top level', ['version', 'default', 'learnUntil', 'onInjection', 'onToolChange', 'onRiskyCall', 'onTaintedSend', 'askFor', 'redact', 'server', 'limits', 'classifier', 'tools']);
   // A file without the line is version 1. A newer file may hold settings this program would read wrongly, so it is refused.
   if (raw.version !== undefined && raw.version !== POLICY_VERSION) {
@@ -166,6 +189,7 @@ export function parsePolicy(text: string): Policy {
         : `policy: version must be ${POLICY_VERSION}`,
     );
   }
+  const exceptReads = unlessRead(text);
   const tools: Policy['tools'] = new Map();
   for (const [name, t] of Object.entries(rec(raw.tools ?? {}, 'tools', Object.keys(raw.tools ?? {})))) {
     const tool = rec(t ?? {}, `tools.${name}`, ['action', 'args', 'source', 'sink', 'private', 'perMinute', 'perMinuteBy', 'confirm', 'backup', 'risky', 'onInjection']);
@@ -204,13 +228,15 @@ export function parsePolicy(text: string): Policy {
       private: bool(tool.private, `tools.${name}.private`),
       perMinute: int(tool.perMinute, 0, 1, `tools.${name}.perMinute`),
       ...(tool.perMinuteBy !== undefined && { perMinuteBy: String(tool.perMinuteBy) }),
-      confirm: bool(tool.confirm, `tools.${name}.confirm`),
+      confirm: bool(tool.confirm, `tools.${name}.confirm`) && (exceptReads.has(name) ? 'unless-read' : true),
       backup: bool(tool.backup, `tools.${name}.backup`),
       risky: bool(tool.risky, `tools.${name}.risky`),
       ...(tool.onInjection !== undefined && { onInjection: oneOf<Mode>(tool.onInjection, ['block', 'warn'], `tools.${name}.onInjection`) }),
     });
   }
-  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck', 'packageCheck', 'sandbox']);
+  const server = rec(raw.server ?? {}, 'server', ['env', 'secrets', 'requests', 'bearer', 'allowPrivateNetwork', 'requirePinned', 'malwareCheck', 'packageCheck', 'sandbox', 'sandboxes']);
+  if (server.sandboxes !== undefined && !isObj(server.sandboxes)) throw new Error('policy: server.sandboxes must be a mapping');
+  const sandboxes = Object.fromEntries(Object.entries(server.sandboxes ?? {}).map(([name, v]) => [name, sandbox(v, `server.sandboxes.${name}`)]));
   const limits = rec(raw.limits ?? {}, 'limits', ['maxMessageBytes', 'maxDepth', 'callTimeoutSeconds']);
   return {
     default: oneOf(raw.default ?? 'deny', ['allow', 'deny'], 'default'),
@@ -231,7 +257,8 @@ export function parsePolicy(text: string): Policy {
       requirePinned: bool(server.requirePinned, 'server.requirePinned'),
       malwareCheck: bool(server.malwareCheck ?? true, 'server.malwareCheck'),
       packageCheck: bool(server.packageCheck ?? true, 'server.packageCheck'),
-      sandbox: sandbox(server.sandbox),
+      sandbox: Object.hasOwn(sandboxes, program) ? sandboxes[program] : sandbox(server.sandbox),
+      sandboxes,
     },
     limits: {
       maxMessageBytes: int(limits.maxMessageBytes, 4 * 1024 * 1024, 1024, 'limits.maxMessageBytes'),
@@ -259,7 +286,7 @@ export function deniedOutright(policy: Policy, tool: string, learning = false): 
 
 /** What to say to someone who has not set vantgate up yet. */
 export const noPolicy = (file: string): string => `no policy file at ${file}; run "vantgate setup" to put the servers of your clients behind vantgate (it writes one), or "vantgate init" to write one by hand`;
-export const loadPolicy = (file: string): Policy => parsePolicy(readFileSync(file, 'utf8'));
+export const loadPolicy = (file: string, program?: string): Policy => parsePolicy(readFileSync(file, 'utf8'), program);
 
 /** Returns the reason a call is denied, or undefined when it is allowed. */
 /**

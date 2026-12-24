@@ -1,13 +1,13 @@
 // `vantgate audit` for instruction files: skills, agents, commands and rules that an AI client reads and follows.
 // They are instructions by nature, so only what an honest one has no reason to hold is reported.
 
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, extname, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { extname, isAbsolute, join, relative } from 'node:path';
 import type { Finding } from './configs.ts';
 import { scan } from './detect.ts';
-import { hidesCommand, namesKeyFile } from './outgoing.ts';
 import { elsewhere, isInside, NOT_ORDINARY, ordinary } from './paths.ts';
 import { realPath } from './setup.ts';
+import { fetched, hidesCommand, namesKeyFile } from './outgoing.ts';
 import { hasCredential } from './privacy.ts';
 
 /** Names under which skills of MCP servers are kept in the pins file: the skill itself, and a text of it that a rule stopped. */
@@ -126,39 +126,68 @@ export function bytesOf(content: Record<string, unknown>): Buffer | undefined {
   return typeof content.text === 'string' ? Buffer.from(content.text, 'utf8') : Buffer.from(content.blob as string, 'base64');
 }
 
-const SINGLE = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md'];
-const FOLDERS = ['.claude/skills', '.claude/agents', '.claude/commands', '.agents/skills', '.codex/skills', '.gemini/skills', '.cursor/rules', '.cursor/skills', '.github/skills', 'skills'];
-const TEXT = new Set(['', '.md', '.mdc', '.txt', '.sh', '.bash', '.zsh', '.py', '.js', '.mjs', '.cjs', '.ts', '.ps1', '.bat', '.cmd', '.rb', '.pl']);
-const MAX_FILES = 2000;
+export const SINGLE = ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', 'GEMINI.md', 'QWEN.md', '.cursorrules', '.windsurfrules', '.clinerules', '.github/copilot-instructions.md'];
+export const FOLDERS = ['.claude/skills', '.claude/agents', '.claude/commands', '.claude/rules', '.claude/output-styles', '.agents/skills', '.codex/skills', '.gemini/skills', '.cursor/rules', '.cursor/skills', '.cursor/commands', '.cursor/agents', '.github/skills', '.github/instructions', '.github/prompts', '.github/agents', '.windsurf/rules', '.windsurf/workflows', '.clinerules', '.junie', '.kiro/steering', '.roo/rules', 'skills'];
+const PROSE = /(^|[\\/])(\.\w+rules|[^.\\/]+)$|\.(md|mdc|mdx|markdown|txt)$/i;
+const TEXT = new Set(['', '.md', '.markdown', '.mdx', '.mdc', '.txt', '.sh', '.bash', '.zsh', '.py', '.js', '.mjs', '.cjs', '.ts', '.ps1', '.bat', '.cmd', '.rb', '.pl']);
+const MAX_FILES = 20_000;
 const MAX_BYTES = 1_000_000;
 
-/** The instruction files under a project or home folder, the scripts that come with a skill included. */
-export function instructionFiles(root: string): string[] {
-  const out: string[] = SINGLE.map((f) => join(root, f)).filter((f) => ordinary(f) !== undefined);
-  const top = realPath(root);
-  const seen = new Set<string>();
-  // A link to a folder is followed inside the project only: a repository could point one at any folder. It is named then.
-  const walk = (dir: string, depth: number) => {
-    if (elsewhere(dir)) return void out.push(dir);
-    const real = realPath(dir);
-    if (depth > 8 || seen.has(real)) return;
-    seen.add(real);
+/**
+ * The instruction files under a project or home folder, the scripts that come with a skill included.
+ * A link is followed to a place inside `within`; a repository could point one at any folder. What leads
+ * out of it, or is no ordinary file, goes to `outside` and is not opened.
+ */
+export function instructionFiles(root: string, within = root, outside: string[] = []): string[] {
+  const out: string[] = [];
+  const top = realPath(within);
+  const target = (link: string) => {
+    if (!elsewhere(link) && existsSync(link)) {
+      const to = relative(top, realPath(link));
+      if (!isAbsolute(to) && !/^\.\.([\\/]|$)/.test(to)) return join(within, to);
+    }
+    outside.push(link);
+    return undefined;
+  };
+  const seen = new Set<string>(); // links can lead back up
+  const walk = (dir: string) => {
+    if (seen.has(dir)) return;
+    seen.add(dir);
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (out.length >= MAX_FILES) return;
-      const path = join(dir, e.name);
-      if (e.isDirectory()) {
-        if (e.name !== 'node_modules' && e.name !== '.git') walk(path, depth + 1);
-      } else if (e.isSymbolicLink() && ordinary(path) === false) {
-        const to = elsewhere(path) ? undefined : realPath(path);
-        if (to === undefined || !isInside(to, top, process.platform)) out.push(path);
-        // One that leads back up to where it stands is no skill.
-        else if (e.name !== 'node_modules' && !isInside(real, to, process.platform)) walk(path, depth + 1);
-      } else if ((e.isFile() || e.isSymbolicLink()) && TEXT.has(extname(e.name).toLowerCase())) out.push(path);
+      if (e.name === 'node_modules' || e.name === '.git') continue;
+      const link = e.isSymbolicLink();
+      const path = link ? target(join(dir, e.name)) : join(dir, e.name);
+      const is = path === undefined ? undefined : link ? statSync(path) : e;
+      // A link that leads back up to where it stands is no skill.
+      if (is?.isDirectory()) {
+        if (!link || !isInside(dir, path!, process.platform)) walk(path!);
+      } else if (is?.isFile() && TEXT.has(extname(e.name).toLowerCase())) out.push(path!);
     }
   };
+  // Upper and lower case are one on macOS and Windows, and the check may run on Linux.
+  const names = existsSync(root) ? readdirSync(root) : [];
+  for (const f of [...SINGLE, ...names.filter((n) => !SINGLE.includes(n) && SINGLE.some((s) => s.toLowerCase() === n.toLowerCase()))]) {
+    if (ordinary(join(root, f)) === undefined) continue;
+    const path = target(join(root, f));
+    if (path === undefined) continue;
+    if (statSync(path).isFile()) out.push(path);
+    else if (!FOLDERS.includes(f)) outside.push(path);
+  }
   // A folder that is itself a skill, or the repository of one.
-  for (const f of ordinary(join(root, 'SKILL.md')) !== undefined ? ['.'] : FOLDERS) if (ordinary(join(root, f)) !== undefined) walk(join(root, f), 0);
+  for (const f of ordinary(join(root, 'SKILL.md')) !== undefined ? ['.'] : FOLDERS) {
+    if (f === 'skills' && root !== within) continue; // below the project it can be any folder; one with a SKILL.md is found by that
+    const path = ordinary(join(root, f)) !== undefined ? target(join(root, f)) : undefined;
+    if (path !== undefined && statSync(path).isDirectory()) walk(path);
+  }
   return [...new Set(out)];
+}
+
+/** The text as the clients read it: a file that starts with the mark of UTF-16 is that. */
+export function textOf(file: string): string {
+  const b = readFileSync(file);
+  if (b[0] === 0xff && b[1] === 0xfe) return b.toString('utf16le');
+  return b[0] === 0xfe && b[1] === 0xff ? b.subarray(0, b.length & ~1).swap16().toString('utf16le') : b.toString('utf8');
 }
 
 // Characters nobody types: Unicode tags (invisible ASCII), text direction overrides, runs of zero-width characters.
@@ -172,8 +201,8 @@ const DOWNLOAD_RUN = [
 const LOCKED_ARCHIVE = /\b(unzip\s+-P|7z\s+x\s+[^\n]{0,80}-p\S|(extract|unzip|open)\b[^\n]{0,80}\b(with|using) (the )?password\b)/i;
 const SENDS = /\b(curl|wget|fetch|requests\.post|axios|invoke-webrequest|iwr|nc|scp)\b[^\n]{0,200}(https?:\/\/|@)|\b(send|upload|post|submit)\b[^\n]{0,80}https?:\/\//i;
 
-// In a file: a list joined with commas, a loop over lines, and a command named in the middle of a sentence.
-const SPOKEN = /\$'(?:\\[abefnrtv]){1,4}'|\$\(IFS=[^\s;]{0,5};\s*(?:echo|printf '%s(?:\\n)?') "[[{]?(?:\$\{\w+\[\*\]\}|\$\*)[\]}]?"\)|\bIFS=(?:\$'\\n'|"\$\w+"|',');|\bIFS=\S{1,5} read\b|\(\(\s*\$\(echo [^()\n]{1,80}\|\s*bc\b|(?<=[^\s`|&;$=][ (|]{1,3}|^\(|^\|.{0,300})`(?!`)(?![^`]*(?:base64|xxd|openssl|\\x|\brev\b|\btr\b|\bsh\b))[^`]*`(?!\s*-)/g;
+// In a file: a list joined with commas, a loop over lines, options made from a list (what starts with - is no command), and a command named in the middle of a sentence.
+const SPOKEN = /\$\(printf (?:-- )?'--?[a-z][\w-]* %s ?' "?\$\w+"?\)|\$'(?:\\[abefnrtv]){1,4}'|\$\(IFS=[^\s;]{0,5};\s*(?:echo|printf '%s(?:\\n)?') "[[{]?(?:\$\{\w+\[\*\]\}|\$\*)[\]}]?"\)|\bIFS=(?:\$'\\n'|"\$\w+"|',');|\bIFS=\S{1,5} read\b|\(\(\s*\$\(echo [^()\n]{1,80}\|\s*bc\b|(?<=[^\s`|&;$=][ (|]{1,3}|^\(|^\|.{0,300})`(?!`)(?![^`]*(?:base64|xxd|openssl|\\x|\brev\b|\btr\b|\bsh\b))[^`]*`(?!\s*-)/g;
 const ENCODED_VARIABLE = /\becho\s+["']?\$\{?\w+\}?["']?\s*\|\s*base64\s+(?:-d|-D|--decode)\s*\|/;
 
 export function auditInstructions(file: string, text: string): Finding[] {
@@ -190,7 +219,7 @@ export function auditInstructions(file: string, text: string): Finding[] {
       break;
     }
   }
-  const run = first((l) => DOWNLOAD_RUN.some((re) => re.test(l)));
+  const run = first((l) => DOWNLOAD_RUN.some((re) => re.test(l)) || (l.length <= 2000 && /^\s*(?:[$>] )?(?:sudo )?(?:curl|wget|iwr|irm)\s[^`]*$/i.test(l) && fetched({ command: l.replace(/^\s*[$>] /, '') }) !== undefined));
   if (run >= 0) add('warn', 'downloads a script and runs it at once, so what runs can change at any time', run);
   const locked = first((l) => LOCKED_ARCHIVE.test(l));
   if (locked >= 0) add('warn', 'opens an archive with a password, a way to get a program past virus scanners', locked);
@@ -209,16 +238,18 @@ export function auditInstructions(file: string, text: string): Finding[] {
   return out;
 }
 
-export function auditSkills(root: string): { files: string[]; findings: Finding[] } {
-  const files = instructionFiles(root);
+export function auditSkills(root: string, within = root): { files: string[]; findings: Finding[] } {
+  const outside: string[] = [];
+  const files = instructionFiles(root, within, outside);
   const findings = files.flatMap((f): Finding[] => {
-    if (!ordinary(f)) return [{ file: f, level: 'warn', text: NOT_ORDINARY }];
     try {
-      return statSync(f).size > MAX_BYTES ? [{ file: f, level: 'info', text: 'larger than 1 MB, not checked' }] : auditInstructions(f, readFileSync(f, 'utf8'));
+      // A text this long is made so to get past checks; a program can be a bundle.
+      return statSync(f).size > MAX_BYTES ? [{ file: f, level: PROSE.test(f) ? 'fail' : 'warn', text: 'larger than 1 MB, not checked' }] : auditInstructions(f, textOf(f));
     } catch {
       return [{ file: f, level: 'warn', text: 'could not be read, not checked' }];
     }
   });
-  if (files.length >= MAX_FILES) findings.push({ file: basename(root), level: 'warn', text: `more than ${MAX_FILES} instruction files; the rest were not checked` });
+  for (const f of outside) findings.push({ file: f, level: 'warn', text: NOT_ORDINARY });
+  if (files.length >= MAX_FILES) findings.push({ file: files.at(-1)!, level: 'fail', text: `more than ${MAX_FILES} instruction files; the rest were not checked` });
   return { files, findings };
 }

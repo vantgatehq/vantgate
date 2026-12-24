@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { activityText, summarize } from '../src/activity.ts';
+import { RISKS } from '../src/gate.ts';
 import { plain } from '../src/names.ts';
 import { resolveSetup } from '../src/setup.ts';
 import { startUi } from '../src/ui.ts';
@@ -144,4 +145,12 @@ test('activity: each day in local time, with what can have been a false alarm', 
   assert.equal(a.routine, 1);
   assert.match(text, /At most 4 of 9 calls \(44\.4%\) were false alarms: .* Not counted: 1 you said yes to that/);
   assert.match(text, /Asked about, and you said yes\n/);
+});
+
+test('activity: every risk that a question names has a title that says so', () => {
+  for (const { reason, refuse } of Object.values(RISKS))
+    for (const why of [reason, refuse]) {
+      const [group] = summarize(JSON.stringify({ ts: new Date().toISOString(), tool: 't', event: 'call', decision: 'block', reason: why }), 0).groups;
+      assert.match(group!.what, /looked dangerous|carry a key|own files/, why);
+    }
 });

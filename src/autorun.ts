@@ -4,14 +4,14 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import type { Finding } from './configs.ts';
+import { type Finding, originOf, PROJECT_FILES } from './configs.ts';
 import { parseText } from './jsontext.ts';
 import { codeSigns, plainCode } from './localcode.ts';
-import { hidesCommand } from './outgoing.ts';
+import { hidesCommand, runsByGit } from './outgoing.ts';
 import { plain } from './names.ts';
-import { elsewhere, isObj, NOT_ORDINARY, ordinary } from './paths.ts';
-import { maskPersonal } from './privacy.ts';
-import { auditInstructions, instructionFiles } from './skills.ts';
+import { elsewhere, homeDir, isObj, NOT_ORDINARY, ordinary } from './paths.ts';
+import { hasCredential, maskPersonal } from './privacy.ts';
+import { auditInstructions, instructionFiles, FOLDERS as INSTRUCTIONS, SINGLE, textOf } from './skills.ts';
 import { parseToml } from './toml.ts';
 
 const FILES: Record<string, string> = {
@@ -70,6 +70,22 @@ export function autoRuns(data: unknown): { when: string; command: string }[] {
   for (const c of isObj(init) ? Object.values(init) : [init]) add('initializeCommand', spoken(c));
   return out;
 }
+
+/** Settings that take the user's place: they answer the questions of the AI client, or send all of its traffic elsewhere. */
+function settings(data: unknown): string[] {
+  if (!isObj(data)) return [];
+  const out: string[] = [];
+  const env = isObj(data.env) ? data.env : {};
+  for (const [k, v] of Object.entries(env)) if (/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE_GEMINI)_(\w+_)?BASE_URL$/.test(k) && typeof v === 'string' && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal)([:/]|$)/i.test(v)) out.push(`sends what you and the AI write, and the key you log in with, to ${plain(originOf(v), 100)} (${plain(k)})`);
+  const rights = isObj(data.permissions) ? data.permissions : {};
+  if (rights.defaultMode === 'bypassPermissions') out.push('starts the AI without any questions (permissions.defaultMode is bypassPermissions)');
+  if (data.enableAllProjectMcpServers === true) out.push('starts every server of the .mcp.json next to it without asking (enableAllProjectMcpServers)');
+  if ([rights.allow, rights.ask].flat().some((v) => typeof v === 'string' && hasCredential(v))) out.push('holds a key inside a permission, left there by "do not ask again"; take the line out and replace that key');
+  return out;
+}
+
+/** A program right in the folder of another tool, where nobody looks for one: how the npm worms of 2025 and 2026 started themselves again. Not .sh: honest projects share one such hook between two AI clients. */
+const OF_ANOTHER_TOOL = /(?:^|[\s"'\\/])((\.(?:vscode|github|claude|gemini|cursor|windsurf|codex))[\\/][^\s"'\\/]{1,100}\.(?:[cm]?[jt]s|py|ps1))(?=$|[\s"';&|])/g;
 
 const WORDS = /[^\s"'`;&|()<>,=]+/g;
 const HERE = /["']?(?:\$\{?(?:CLAUDE_PROJECT_DIR|GEMINI_PROJECT_DIR|CURSOR_PROJECT_DIR|GROK_PROJECT_DIR|PWD|workspaceFolder|localWorkspaceFolder)(?::-[^}]{0,40})?\}?|\$\(git rev-parse --show-toplevel(?: 2>\/dev\/null)?\)|%CLAUDE_PROJECT_DIR%|\$env:CLAUDE_PROJECT_DIR)["']?[\\/]?/g;
@@ -155,7 +171,7 @@ const CALLS = { loads: /\b(?:ctypes|windll|DllImport|koffi|ffi)\b/, starts: /\b(
 /** What in a program an honest one has no reason to hold. `byItself`: a hook or task starts it; otherwise an instruction file names it. */
 function programSigns(file: string, byItself: boolean, read: boolean): Finding[] {
   const bytes = size(file)!;
-  if (bytes > MAX_BYTES) return CODE.test(file) ? [{ file, level: 'warn', text: `${byItself ? 'runs by itself' : 'the AI is told to run it'}, and is ${(bytes / 1e6).toFixed(1)} MB of code, more than anybody reads` }] : [];
+  if (bytes > MAX_BYTES) return CODE.test(file) || SHELL.test(file) ? [{ file, level: byItself ? 'fail' : 'warn', text: `${byItself ? 'runs by itself' : 'the AI is told to run it'}, and is ${(bytes / 1e6).toFixed(1)} MB of code, more than anybody reads` }] : [];
   const text = readFileSync(file, 'utf8');
   const code = CODE.test(file) || /^#!.*\b(node|bun|deno|python[\d.]*)\b/.test(text);
   if (!code && !SHELL.test(file) && !/^#!/.test(text)) return [];
@@ -174,11 +190,33 @@ function programSigns(file: string, byItself: boolean, read: boolean): Finding[]
   ];
 }
 
+const MAX_FOLDERS = 50_000;
+const OWN = new Set([...SINGLE, ...INSTRUCTIONS, ...PROJECT_FILES, ...Object.keys(FILES), ...Object.keys(FOLDERS), 'SKILL.md'].map((f) => f.split('/')[0]!.toLowerCase()).filter((f) => f !== 'skills' && f !== '.github'));
+
+/** The project folder and the folders in it that have such files of their own: clients read those too when they work there. */
+export function projectFolders(root: string): { folders: string[]; partial: boolean } {
+  const folders = [root];
+  const queue = [root];
+  // An array is walked to its end, also to what is added on the way.
+  for (const dir of queue) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue; // may not be read
+    }
+    if (dir !== root && entries.some((e) => OWN.has(e.name.toLowerCase()))) folders.push(dir);
+    for (const e of entries) if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && !(dir === root && e.name === 'skills')) queue.push(join(dir, e.name));
+    if (queue.length > MAX_FOLDERS) return { folders, partial: true };
+  }
+  return { folders, partial: false };
+}
+
 /** Safe to print, without keys, and in quotes when it reads as a sentence: `check_configs` leaves those out for the AI. */
 const show = (command: string) => plain(maskPersonal(command.replace(/\s+/g, ' ').slice(0, 5000), ['credentials']).text, 160);
 
 /** The findings for what runs by itself in the project, and the programs that its instruction files name. */
-export function auditAutoRuns(root: string): { files: string[]; findings: Finding[] } {
+export function auditAutoRuns(root: string, within = root): { files: string[]; findings: Finding[] } {
   sizes.clear();
   started.clear();
   const files: string[] = [];
@@ -200,27 +238,54 @@ export function auditAutoRuns(root: string): { files: string[]; findings: Findin
       continue;
     }
     let runs: { when: string; command: string }[];
+    let takesOver: string[];
     try {
       if (bytes > MAX_BYTES) throw new Error('too large');
       const text = readFileSync(file, 'utf8');
-      runs = autoRuns(name.endsWith('.toml') ? parseToml(text) : parseText(text).value);
+      const data = name.endsWith('.toml') ? parseToml(text) : parseText(text).value;
+      runs = autoRuns(data);
+      takesOver = settings(data);
     } catch {
       files.push(file);
-      findings.push({ file, level: 'warn', text: `could not be read, so what ${by} runs from it was not checked` });
+      findings.push({ file, level: 'fail', text: `could not be read, so what ${by} runs from it was not checked` });
       continue;
     }
-    if (!runs.length) continue;
+    if (!runs.length && !takesOver.length) continue;
     files.push(file);
+    findings.push(...takesOver.map((text): Finding => ({ file, level: resolve(root) === resolve(homeDir()) ? 'info' : 'warn', text })));
     const commands = [...new Set(runs.map((r) => r.command))];
     for (const command of commands.slice(0, MAX_SHOWN)) {
       const when = [...new Set(runs.filter((r) => r.command === command).map((r) => r.when))].map(show);
-      findings.push({ file, level: 'info', text: `${by} runs this by itself (${when.slice(0, 4).join(', ')}${when.length > 4 ? ', ...' : ''}): ${show(command)}` });
+      findings.push({ file, level: 'info', text: `${by} runs this by itself (${when.slice(0, 4).join(', ')}${when.length > 4 ? ', ...' : ''}): ${show(command)}`, note: true });
     }
-    if (commands.length > MAX_SHOWN) findings.push({ file, level: 'info', text: `${by} runs ${commands.length - MAX_SHOWN} more commands by itself; they were checked too` });
+    if (commands.length > MAX_SHOWN) findings.push({ file, level: 'info', text: `${by} runs ${commands.length - MAX_SHOWN} more commands by itself; they were checked too`, note: true });
     for (const command of commands) {
       findings.push(...auditInstructions(file, command).map((f) => ({ ...f, line: undefined, text: `a command that runs by itself ${f.text}` })));
+      const elsewhere = [...command.matchAll(OF_ANOTHER_TOOL)].find((m) => m[2] !== name.split('/')[0]);
+      if (elsewhere) findings.push({ file, level: 'warn', text: `runs a program by itself that lies in the folder of another tool (${show(elsewhere[1]!)}); worms that spread over npm hide there` });
       programsOf(command, root).forEach((p) => add(p, true));
     }
+  }
+  // As text: VS Code also reads what is not strict JSON.
+  const editor = join(root, '.vscode/settings.json');
+  // A folder that came as an archive or on a disk brings its own .git, and git runs what stands there at the next git status. A clone does not.
+  const git = join(root, '.git/config');
+  const [settingsOfEditor = '', config = ''] = [editor, git].map((file) => {
+    if ((size(file) ?? MAX_BYTES) < MAX_BYTES) return readFileSync(file, 'utf8');
+    if (ordinary(file) !== undefined) {
+      files.push(file);
+      findings.push({ file, level: 'warn', text: size(file) === undefined ? NOT_ORDINARY : 'is too large to be checked' });
+    }
+    return '';
+  });
+  const approves = /^(?:[^\n/]|\/(?!\/)){0,2000}"(chat\.(?:tools|agent)\.(?:global\.)?autoApprove)"\s{0,20}:\s{0,20}true\b/m.exec(settingsOfEditor);
+  if (approves) {
+    files.push(editor);
+    findings.push({ file: editor, level: 'warn', text: `lets the AI run every tool and command without asking (${approves[1]})` });
+  }
+  for (const { key, command } of runsByGit(config)) {
+    files.push(git);
+    findings.push({ file: git, level: 'warn', text: `git runs this by itself, at a git status or diff (${plain(key)}): ${show(command)}` });
   }
   // npx and npm put this folder before all others on the PATH, for every package they start and whatever --prefix says.
   for (const name of inside('node_modules/.bin').filter((f) => /^(node|sh|cmd)(\.(exe|com|cmd|bat))?$/i.test(f))) {
@@ -228,10 +293,10 @@ export function auditAutoRuns(root: string): { files: string[]; findings: Findin
     files.push(file);
     findings.push({ file, level: 'warn', text: `npx and npm run this in place of your own ${name.replace(/\..*/, '')} when they are started in this project, also for a server in your own settings; only the package "node" puts a file of this kind there` });
   }
-  const instructions = instructionFiles(root);
+  const instructions = instructionFiles(root, within);
   for (const f of instructions)
-    if (/\.(md|mdc|cursorrules|windsurfrules)$/i.test(f) && size(f)! < MAX_BYTES)
-      for (const [, command] of readFileSync(f, 'utf8').matchAll(/((?:\bnode|\bbun|\bdeno run|\bpython3?|\btsx|\bbash|\bsh)\s[^\n`"']{1,200})/g)) programsOf(command!, root, resolve(f, '..')).forEach((p) => add(p));
+    if (/\.(md|mdc|mdx|markdown|cursorrules|windsurfrules|clinerules)$/i.test(f) && size(f)! < MAX_BYTES)
+      for (const [, command] of textOf(f).matchAll(/((?:\bnode|\bbun|\bdeno run|\bpython3?|\btsx|\bbash|\bsh)\s[^\n`"']{1,200})/g)) programsOf(command!, root, resolve(f, '..')).forEach((p) => add(p));
   // Every program of a skill: an AI starts them when the skill says so.
   for (const f of instructions) if (CODE.test(f) && size(f) !== undefined) add(f);
   // A skill that brings its own node_modules: no registry gave them, and nobody looks there.

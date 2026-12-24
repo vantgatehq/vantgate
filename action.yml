@@ -20,9 +20,11 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
         node-version: '24'
+        # Otherwise the package.json of the checked repository decides about a cache.
+        package-manager-cache: false
     - shell: bash
       run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix "$ACTION_PATH"
       env:
@@ -31,12 +33,16 @@ runs:
       shell: bash
       run: |
         set +e
+        # Names from the repository are printed below, and the runner takes ##[...] in any line for a command.
+        stop=$(node -p 'crypto.randomUUID()')
+        echo "::stop-commands::$stop"
         node "$ACTION_PATH/src/cli.ts" audit "$AUDIT_PATH"
         node "$ACTION_PATH/src/cli.ts" audit --sarif "$AUDIT_PATH" > "$RUNNER_TEMP/vantgate.sarif"
         echo "code=$?" >> "$GITHUB_OUTPUT"
         node "$ACTION_PATH/src/cli.ts" audit --badge "$AUDIT_PATH" > "$RUNNER_TEMP/vantgate-badge.json"
         echo "badge=$RUNNER_TEMP/vantgate-badge.json" >> "$GITHUB_OUTPUT"
         echo "sarif=$RUNNER_TEMP/vantgate.sarif" >> "$GITHUB_OUTPUT"
+        echo "::$stop::"
       env:
         ACTION_PATH: ${{ github.action_path }}
         AUDIT_PATH: ${{ inputs.path }}

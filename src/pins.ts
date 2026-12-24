@@ -10,6 +10,8 @@ export type HeldKind = 'changed' | 'added' | 'copied';
 /** The names under which a server's instructions, and its name and version, are approved next to its tools. No tool may have them. */
 export const INSTRUCTIONS = 'server instructions';
 export const VERSION = 'server version';
+/** The approval of a tool whose definition looks like an injection: an entry of its own, because the first list is pinned without anyone reading it. */
+export const TOOL_TEXT = 'tool-text:';
 
 export interface Pins {
   /** A tool definition, pinned on first sight. */
@@ -48,11 +50,14 @@ export interface Pins {
   pending(): Map<string, HeldKind>;
   /** What differs between the approved definition of a held-back tool and the one the server sends now, as lines for a person. */
   changes(name: string): string[];
-  /** Pins the held-back definition of a tool, so it is let through from the next tools/list. */
+  /**
+   * Pins the held-back definition of a tool, so it is let through from the next tools/list. A flagged one takes the number that `changes` showed
+   * with its text, `tool-text:send#1a2b…`: a server that changes the text after it was read gets no approval for the new one.
+   */
   accept(name: string): boolean;
 }
 
-const canonical = (v: unknown): string =>
+export const canonical = (v: unknown): string =>
   JSON.stringify(v, function (this: Record<string, unknown>, key, x) {
     // Rounded, as in the pins of earlier versions: a schema with a 64-bit maximum must not look changed.
     if (typeof this[key] === 'bigint') return Number(this[key]);
@@ -68,10 +73,13 @@ interface Shape {
 // Server text ends up on a terminal: control and direction characters (escape sequences among them) become spaces.
 /** Text from a server or a config file, safe to print: no escape sequences, no characters that reorder or hide text. Line breaks stay. */
 export const printable = (s: string) => s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ');
-const shown = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
+/** Letters that no screen shows but an AI reads (tag characters), and other invisible ones that a blank would hide. */
+const visible = (s: string) =>
+  s.replace(/[\u{e0000}-\u{e007f}]+/gu, (m) => ` <invisible: ${[...m].map((c) => String.fromCharCode(c.codePointAt(0)! - 0xe0000)).join('')}> `).replace(/[\u00ad\u034f\u061c\u115f\u1160\u180e\u2060-\u2064\u206a-\u206f\u3164\ufeff\uffa0]+/g, ' <invisible> ');
+const shown = (s: string) => visible(s).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim();
 const shapeOf = (tool: { name: string; description?: unknown; inputSchema?: unknown }): Shape => {
   const props = typeof tool.inputSchema === 'object' && tool.inputSchema !== null ? (tool.inputSchema as { properties?: unknown }).properties : undefined;
-  return { text: textOf(tool.description).slice(0, tool.name === INSTRUCTIONS ? 10_000 : 600), params: typeof props === 'object' && props !== null ? Object.keys(props).sort().slice(0, 100) : [] };
+  return { text: textOf(tool.description).slice(0, tool.name === INSTRUCTIONS || tool.name.startsWith(TOOL_TEXT) ? 10_000 : 600), params: typeof props === 'object' && props !== null ? Object.keys(props).sort().slice(0, 100) : [] };
 };
 
 /** The difference between two shapes in plain lines. `before` is missing for pins made before shapes were kept. */
@@ -191,7 +199,7 @@ export function openPins(file: string, server: string, { readOnly = false, progr
   };
   // Not a tool: with the instructions alone pinned, the first tool list is still to come.
   return {
-    startSize: [...pinned.keys()].filter((n) => n !== INSTRUCTIONS && !n.startsWith(SKILL) && !n.startsWith(SKILL_TEXT)).length,
+    startSize: [...pinned.keys()].filter((n) => n !== INSTRUCTIONS && !n.startsWith(SKILL) && !n.startsWith(SKILL_TEXT) && !n.startsWith(TOOL_TEXT)).length,
     startSkills: saved.skills === true || [...pinned.keys()].some((n) => n.startsWith(SKILL)),
     sawSkills() {
       if (skills) return;
@@ -255,12 +263,14 @@ export function openPins(file: string, server: string, { readOnly = false, progr
     changes(name) {
       if (name.startsWith(SKILL_TEXT)) return ['its text looks like a prompt injection or hides something; read this file before you approve it'];
       const p = pending.get(name);
+      if (name.startsWith(TOOL_TEXT)) return ['its definition looks like a prompt injection; read all of it, and approve it only if nothing in it tells the AI to do something else', `definition: ${shown(p?.shape?.text ?? '')}`, `approve exactly this text as: ${shown(name)}#${p?.hash.slice(0, 16)}`, ...((p?.shape?.text.length ?? 0) < 10_000 ? [] : ['(cut here: read the rest in the server)'])];
       const lines = describeChange(p?.kind === 'changed' ? shapes.get(name) : undefined, p?.shape, name.startsWith(SKILL) ? 'files' : 'parameters');
       return name === VERSION ? lines.filter((l) => !l.startsWith('parameters')).map((l) => l.replace(/^description/, 'version')) : lines;
     },
-    accept(name) {
+    accept(given) {
+      const name = given.startsWith(TOOL_TEXT) ? given.replace(/#[0-9a-f]{16}$/, '') : given;
       const p = pending.get(name);
-      if (!p) return false;
+      if (!p || (name.startsWith(TOOL_TEXT) && given !== `${name}#${p.hash.slice(0, 16)}`)) return false;
       if (name === VERSION) (serverInfo = p.hash), (unlisted = true); // its tools were not compared yet
       else pinned.set(name, p.hash);
       if (p.words && name !== VERSION) words.set(name, p.words);

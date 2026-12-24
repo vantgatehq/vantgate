@@ -75,11 +75,9 @@ export async function hookCommand(given?: string) {
   waiting = !prompt && !ran;
   const out = !prompt && !ran ? await hookAnswer(text, undefined, dir) : undefined;
   // Half an answer would let the call go on, so exit only when all of it is written.
-  await new Promise<void>((done) => process.stdout.write(out ? JSON.stringify(out) + '\n' : '', () => {
-    waiting = false;
-    process.exitCode = 0; // answered, for start.ts
-    done();
-  }));
+  if (out) await new Promise<void>((done) => process.stdout.write(JSON.stringify(out) + '\n', (e) => (e ? crashed('answer')(e) : done()))); // an error: nobody got it
+  waiting = false;
+  process.exitCode = 0; // answered, for start.ts
   if (out && input) {
     const entry = logged(out);
     // Also what was asked for want of an answer in time, so that the user's yes to it is known.

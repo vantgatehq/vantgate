@@ -25,14 +25,14 @@ import { crashReport, feedbackUrl, isMistake, linkNote, openCrashNotes } from '.
 import { createGate, NoRecordError, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { netFetch } from './netproxy.ts';
-import { checkedStart, checkPackages, cutOff } from './packages.ts';
+import { checkedStart, checkPackages, cutOff, leftOut } from './packages.ts';
 import { elsewhere, homeDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory, OwnFileError } from './private.ts';
 import { plantDecoys } from './decoy.ts';
 import { fromProject, openAnswers, openAsked, packageFacts, waitFor } from './listed.ts';
 import { installCode } from './installcode.ts';
 import { changedSettings, keepUsed, short } from './used.ts';
-import { openPins, otherServersTools, printable } from './pins.ts';
+import { openPins, otherServersTools, printable, TOOL_TEXT } from './pins.ts';
 import { loadPolicy, noPolicy, parsePolicy } from './policy.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
 import { batchHint, childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
@@ -41,7 +41,7 @@ const USAGE = `usage:
   vantgate setup [--write] [--undo] [--days <n>]   (puts the servers of your Claude, Cursor, Gemini, Windsurf, VS Code, GitHub Copilot, Cline and Codex configs behind vantgate; without --write it only shows what it would do)
   vantgate [--policy <file>] [--dir <state dir>] [--unattended] -- <server command> [args...]
   vantgate [--policy <file>] [--dir <state dir>] [--unattended] --url <https url of a remote MCP server>
-  vantgate doctor [--all] [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate and says in short what it comes to; --all shows each check)
+  vantgate doctor [--all | --sandbox] [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate and says in short what it comes to; --all shows each check, --sandbox tries which servers can be shut off from your files and prints the lines for it)
   vantgate activity [--days <n>] [--all] [--lang <code>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong; in a terminal also in ko, ja, zh-Hans, es or pt-BR)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
   vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
@@ -120,9 +120,16 @@ let crashed = (error: unknown, where: string): void => {
 };
 process.on('uncaughtException', (e) => crashed(e, 'uncaughtException'));
 process.on('unhandledRejection', (e) => crashed(e, 'unhandledRejection'));
+// The reader left early (`vantgate audit | head`): the rest goes unsaid, but the work and the exit code stay what they are. Not for the hook and the
+// servers, whose reader waits for an answer: those must not end as if they had given it.
+if (sub !== undefined && sub !== 'hook' && sub !== 'mcp')
+  for (const s of [process.stdout, process.stderr])
+    s.on('error', (e: NodeJS.ErrnoException) => {
+      if (e.code !== 'EPIPE') crashed(e, 'output');
+    });
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, all: { type: 'boolean' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, sandbox: { type: 'boolean' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, all: { type: 'boolean' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message, true);
 }
@@ -132,7 +139,11 @@ const daysAsked = (usual: number, most: number): number => {
   if (!Number.isInteger(days) || days < 1 || days > most) fail(`--days must be a whole number from 1 to ${most}`);
   return days;
 };
-if (sub === 'hook') await (await import('./hookcmd.ts')).hookCommand();
+if (sub === 'hook') {
+  // It has its own, which do not let the command go on.
+  for (const e of ['uncaughtException', 'unhandledRejection']) process.removeAllListeners(e);
+  await (await import('./hookcmd.ts')).hookCommand();
+}
 if (sub === 'probe') {
   // A remote server checked from outside; needs no policy or state folder.
   const url = args.values.url ?? args.positionals[0];
@@ -276,7 +287,30 @@ if (sub === 'init') {
   }
 } else if (sub === 'doctor') {
   const { doctor, otherOnPath } = await import('./doctor.ts');
+  /** Where the client starts it: `node server.js` is a file of that folder. */
+  const at = (w: { cwd?: string; url?: string; inner: string[]; env?: Record<string, string> }, here: string) => {
+    process.chdir(here);
+    try {
+      if (w.cwd && !elsewhere(w.cwd)) process.chdir(w.cwd);
+    } catch {
+      // the project is gone: started from here, as before
+    }
+    return { ...resolveSetup({ policy: setup.policyFile, dir: setup.dir, url: w.url }, w.inner), given: w.env };
+  };
   const { doctorView, isTerminal } = await import('./term.ts');
+  if (args.values.sandbox) {
+    const { sandboxHelp } = await import('./shutin.ts');
+    const here = process.cwd();
+    const servers = setup.command || setup.url ? [{ name: 'this server', setup }] : clientServers(homeDir(), process.platform, process.env).behind.map((w) => ({ name: w.name, setup: at(w, here) }));
+    process.chdir(here);
+    if (!servers.length) fail('no server behind vantgate was found in your client configs; run "vantgate setup", or add "-- <server command>" to look at one server');
+    const bar = process.stderr.isTTY ? (text: string) => void process.stderr.write(`\r\x1b[K${text.slice(0, (process.stderr.columns || 80) - 1)}`) : () => {};
+    try {
+      process.exit(await sandboxHelp(setup, servers, (line) => void process.stdout.write(`${line}\n`), bar));
+    } catch (e) {
+      fail(e);
+    }
+  }
   // In a terminal the same lines are aligned and coloured; piped output is unchanged.
   // Without a server command it says in short what it comes to; --all shows each check.
   const brief = isTerminal() && !args.values.all && !setup.command && !setup.url ? (await import('./summary.ts')).doctorSummary() : undefined;
@@ -293,17 +327,16 @@ if (sub === 'init') {
     const here = process.cwd();
     for (const file of gone) out(`[FAIL] your client configs start ${file}, which is not there, so those servers do not start; run: vantgate setup --write`);
     if (gone.length) code = 1;
+    try {
+      const mine = behind.map((w) => resolveSetup({}, w.inner).program);
+      for (const name of Object.keys(loadPolicy(setup.policyFile).server.sandboxes)) if (!mine.includes(name)) out(`[warn] server.sandboxes in the policy names ${name}, and none of your servers is called that, so this line does nothing`);
+    } catch {
+      // doctor said what is wrong with the policy
+    }
     for (const [i, w] of behind.entries()) {
       out('');
       out(`${w.name} (${w.file})`);
-      // Where the client starts it: `node server.js` is a file of that folder.
-      process.chdir(here);
-      try {
-        if (w.cwd && !elsewhere(w.cwd)) process.chdir(w.cwd);
-      } catch {
-        // the project is gone: started from here, as before
-      }
-      const one = resolveSetup({ policy: setup.policyFile, dir: setup.dir, url: w.url }, w.inner);
+      const one = at(w, here);
       // Copied as it is only when it needs no quotes and holds no secret.
       const typed = [...(w.url ? ['--url'] : ['--']), ...one.server.split(' ')];
       brief?.server({ name: w.name, pins: `vantgate pins ${typed.every((a) => /^[\w@./:=,+-]+$/.test(a)) && one.server === (w.url ?? w.inner.join(' ')) ? typed.join(' ') : `-- <the command of ${w.name}>`}`, started: started!.has(one.server) });
@@ -339,22 +372,23 @@ if (sub === 'init') {
 } else if (sub === 'pins') {
   if (!existsSync(setup.pinsFile)) fail('no pins for this server yet; run it through vantgate first (give the same command after --)');
   const pins = openPins(setup.pinsFile, setup.server, { program: setup.program });
-  const names = args.values['accept-all'] ? [...pins.pending().keys()] : args.values.accept !== undefined ? [args.values.accept] : [];
+  const names = args.values['accept-all'] ? [...pins.pending().keys()].filter((n) => !n.startsWith(TOOL_TEXT)) : args.values.accept !== undefined ? [args.values.accept] : [];
   if (names.length) {
     for (const name of names) {
-      if (!pins.accept(name)) fail(`"${name}" is not held back`);
+      const lines = pins.changes(name); // the definition may be another one than the user read a minute ago
+      if (!pins.accept(name)) fail(name.startsWith(TOOL_TEXT) ? `"${name}" is not held back with that text. Run vantgate pins again, read it, and copy the whole name with the # and the number after it` : `"${name}" is not held back`);
       openAudit(setup.auditFile)({ event: 'policy-change', via: 'pins', tool: name, change: 'accepted' });
-      process.stdout.write(`accepted the current definition of ${name}; restart the client to see it\n`);
+      process.stdout.write(`accepted the current definition of ${name}; restart the client to see it\n${name.startsWith(TOOL_TEXT) ? '' : lines.map((l) => `    ${l}\n`).join('')}`);
     }
   } else {
     const held = pins.pending();
     if (!held.size) process.stdout.write('nothing is held back\n');
     const { SKILL_TEXT } = await import('./skills.ts');
     for (const [n, kind] of held) {
-      process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies one another server already offers' : n.startsWith(SKILL_TEXT) ? 'flagged' : 'added after the list was approved'}\n`);
+      process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies one another server already offers' : n.startsWith(SKILL_TEXT) || n.startsWith(TOOL_TEXT) ? 'flagged' : 'added after the list was approved'}\n`);
       for (const l of pins.changes(n)) process.stdout.write(`    ${l}\n`);
     }
-    if (held.size) process.stdout.write('read the change, or the tool or skill in the server, first, then approve it with: vantgate pins --accept "<name>" -- <server command>  (--accept-all approves every one listed)\n');
+    if (held.size) process.stdout.write('read the change, or the tool or skill in the server, first, then approve it with: vantgate pins --accept "<name>" -- <server command>  (--accept-all approves every one listed but flagged tools)\n');
   }
 } else if (sub === 'verify-log') {
   const { fingerprint, readReceipt, receiptText, signReceipt } = await import('./receipt.ts');
@@ -393,25 +427,36 @@ if (sub === 'init') {
   process.exitCode = check.ok ? 0 : 1;
 } else if (sub === 'audit') {
   const { toBadge, toSarif } = await import('./sarif.ts');
-  const { auditAutoRuns } = await import('./autorun.ts');
+  const { auditAutoRuns, projectFolders } = await import('./autorun.ts');
   const { auditSkills } = await import('./skills.ts');
   const { plain, plainPath } = await import('./names.ts');
   const root = resolve(args.positionals[0] ?? process.cwd());
   const { files, findings } = audit(root, args.values.user ? { home: homeDir(), platform: process.platform, env: process.env } : undefined);
+  // Folders below the project with files of their own, such as the packages of a monorepo. A home folder is not a project.
+  const below = root === resolve(homeDir()) || !existsSync(root) ? { folders: [root], partial: false } : projectFolders(root);
+  for (const dir of below.folders.slice(1)) {
+    const own = audit(dir);
+    files.push(...own.files);
+    findings.push(...own.findings);
+  }
+  if (below.partial) findings.push({ file: below.folders.at(-1)!, level: 'warn', text: 'the project has too many folders; files of their own in the rest were not looked for' });
   const configs = files.length;
   // The files an AI client takes instructions from: skills, agents, commands, rules.
-  const roots = args.values.user && resolve(homeDir()) !== root ? [root, homeDir()] : [root];
-  const skills = roots.map(auditSkills);
+  const roots = [...below.folders.map((f) => [f, root] as const), ...(args.values.user && resolve(homeDir()) !== root ? [[homeDir(), homeDir()] as const] : [])];
+  const skills = roots.map((r) => auditSkills(...r));
   for (const s of skills) {
     findings.push(...s.findings);
     files.push(...new Set(s.findings.map((f) => f.file)));
   }
   // What the project starts by itself: hooks, tasks and dev containers.
-  for (const own of roots.map(auditAutoRuns)) {
+  for (const own of roots.map((r) => auditAutoRuns(...r))) {
     findings.push(...own.findings);
     files.push(...own.files);
   }
-  const checked = skills.reduce((n, s) => n + s.files.length, 0);
+  // A skill below the project can also belong to a folder that was looked at.
+  const said = new Set<string>();
+  findings.splice(0, findings.length, ...findings.filter((f) => !said.has(JSON.stringify(f)) && said.add(JSON.stringify(f))));
+  const checked = new Set(skills.flatMap((s) => s.files)).size;
   if (args.values.badge) {
     process.stdout.write(JSON.stringify(toBadge(findings)) + '\n');
     process.exit(0);
@@ -427,7 +472,7 @@ if (sub === 'init') {
     if (!findings.some((x) => x.file === file)) process.stdout.write('  [info] no MCP servers defined\n');
     for (const f of findings.filter((x) => x.file === file)) process.stdout.write(`  ${MARK[f.level]} ${f.server === undefined ? '' : `server "${plain(f.server)}": `}${f.line ? `line ${f.line}: ` : ''}${f.text}\n`);
   }
-  if (checked) process.stdout.write(`${checked} skill, agent and rule file(s) checked, ${skills.reduce((n, s) => n + new Set(s.findings.map((f) => f.file)).size, 0)} with findings\n`);
+  if (checked) process.stdout.write(`${checked} skill, agent and rule file(s) checked, ${new Set(skills.flatMap((s) => s.findings.map((f) => f.file))).size} with findings\n`);
   process.exitCode = findings.some((f) => f.level !== 'info') ? 1 : 0;
 } else if (sub === 'wrap') {
   const file = args.positionals[0];
@@ -581,7 +626,6 @@ if (sub === 'init') {
       const out = (line = '') => process.stderr.write(printable(line) + '\n'); // tool names are the server's text
       out(`Tools used in the last ${days} days: ${s.uses.length ? s.uses.map((u) => `${u.name} (${u.calls}${u.blocked ? `, ${u.blocked} blocked` : ''})`).join(', ') : 'none'}`);
       for (const a of s.added) out(`  add ${a.name}: ${Object.keys(a.rule).length ? Object.keys(a.rule).join(', ') : 'allowed'}${a.why.length ? ` (${a.why.join('; ')})` : ''}`);
-      if (s.outside.length) out(`These bring in what strangers wrote: ${s.outside.join(', ')}. With "source: true" on one, tools that send are refused for the rest of a session after its first use. That is the strictest setting, and it stops much ordinary work.`);
       if (s.unused.length) out(`In the policy but not used: ${s.unused.join(', ')}. Consider removing them.`);
       if (s.neverUsed.length) out(`Offered by the server, never used, not in the policy (stay blocked): ${s.neverUsed.join(', ')}`);
       if (!args.values.write) {
@@ -630,23 +674,26 @@ async function runProxy() {
   let lookAround = () => {}; // reads the marks other programs can delete
   // The files a remote or container server installs from are not on this computer.
   const here = setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : setup.penv.cwd;
+  // Kept where the hook for the client's own shell keeps its answers too, so that a yes counts for both.
+  const known = (key: string) => openAsked(setup.dir, { session_id: 'proxy', tool_use_id: key })!.allowed().has(key);
+  const allow = (key: string) => {
+    const asked = openAsked(setup.dir, { session_id: 'proxy', tool_use_id: key })!;
+    asked.asked([key]);
+    asked.ran();
+  };
   const packages = packageFacts(here, undefined, openAnswers(setup.dir), {
     code(args) {
       // In the sandbox it reaches the folders the policy names and no more.
       const code = policy.server.sandbox ? undefined : installCode(args, here);
-      return code && !openAsked(setup.dir, { session_id: 'proxy', tool_use_id: code.key })!.allowed().has(`code ${code.key}`) ? code : undefined;
+      return code && !known(`code ${code.key}`) ? code : undefined;
     },
-    allow(code) {
-      const asked = openAsked(setup.dir, { session_id: 'proxy', tool_use_id: code.key })!;
-      asked.asked([`code ${code.key}`]);
-      asked.ran();
-    },
+    allow: (code) => allow(`code ${code.key}`),
   });
   try {
     // No policy file means no start: a missing policy must not turn into "allow everything".
     if (!existsSync(setup.policyFile)) throw new Error(noPolicy(setup.policyFile));
     const policyText = readFileSync(setup.policyFile, 'utf8');
-    policy = parsePolicy(policyText);
+    policy = parsePolicy(policyText, setup.program);
     secrets = loadSecrets(setup.secretsFile, policy.server.secrets);
     masked.push(...secrets.values());
     makeStateDir(setup.dir);
@@ -718,6 +765,7 @@ async function runProxy() {
       privateMemory,
       keyMemory,
       addressMemory,
+      fetchMemory: { known, allow },
       packages: policy.server.packageCheck ? packages : undefined,
       decoys: policy.server.sandbox && setup.command ? plantDecoys(privateHomeOf(setup)) : undefined,
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
@@ -1003,6 +1051,15 @@ async function runProxy() {
     client.on('close', () => void upstream.close().then(() => finish(0)));
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void upstream.close().then(() => finish(0)));
   } else {
+    const began = Date.now();
+    let answered = false;
+    // Said when the packages were installed just now, and whenever the server ends before it answered.
+    const tellLeftOut = () => {
+      const left = leftOut([command!, ...commandArgs], start!.env);
+      if (!left || (answered && left.at < began)) return;
+      console.error(`vantgate: ${left.text}`);
+      audit({ event: 'server', decision: 'warn', reason: 'install scripts of server packages were not run', packages: left.names.slice(0, 20) });
+    };
     // No shell: the command and its arguments are passed as given. Only the allowed environment goes along.
     const child = spawn(start!.command, start!.args, { stdio: ['pipe', 'pipe', 'inherit'], env: start!.env, cwd: start!.cwd, windowsVerbatimArguments: start!.verbatim });
     child.on('error', (e) => {
@@ -1023,15 +1080,17 @@ async function runProxy() {
     const answers = new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server'));
     toClient = answers.into(process.stdout);
     answers.on('line', guarded('server', gate.fromServer));
-    answers.once('line', () => (waiting = false));
-    let answered = false;
-    answers.once('line', () => (answered = true));
+    answers.once('line', () => {
+      answered = true;
+      tellLeftOut();
+    });
     answers.on('dropped', (head, tail) => write(gate.tooLarge('server', head, tail)));
     child.on('close', (code) => {
       classifier?.stop();
       const why = answered || !code ? undefined : cutOff([setup.command!, ...setup.commandArgs], policy.server.sandbox ? { HOME: privateHomeOf(setup) } : start!.env);
+      if (!answered && code && !why) tellLeftOut();
       if (why) console.error(`vantgate: the server stopped before it answered; ${why}`);
-      else if (waiting && code) console.error('vantgate: the server ended before it answered. It was started with package releases at least a day old; if the message above says that no version was found, write an exact version in the server command (name@1.2.3, name==1.2.3), which is started as it is.');
+      else if (waiting && !answered && code) console.error('vantgate: the server ended before it answered. It was started with package releases at least a day old; if the message above says that no version was found, write an exact version in the server command (name@1.2.3, name==1.2.3), which is started as it is.');
       finish(code ?? 1);
     });
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
