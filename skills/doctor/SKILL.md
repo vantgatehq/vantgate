@@ -7,14 +7,14 @@ description: Check that the MCP servers behind Vantgate start and are protected,
 Run these and report what they say. They only read; `doctor` starts each server once to look at its tools.
 
 ```
-npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.16 doctor
-npx -y --prefix "${CLAUDE_PLUGIN_ROOT}" vantgate@0.1.16 activity
+node "${CLAUDE_PLUGIN_ROOT}/run.mjs" doctor
+node "${CLAUDE_PLUGIN_ROOT}/run.mjs" activity
 vantgate --version
 ```
 
 The last one is the installed command, which the clients start; the plugin does not update it. If it prints something
-older than 0.1.16, say that the servers still run behind that older version, and that
-`npm install -g vantgate@0.1.16` and a restart of the clients update it. If the command is not found while servers are
+older than 0.1.17, say that the servers still run behind that older version, and that
+`npm install -g vantgate@0.1.17` and a restart of the clients update it. If the command is not found while servers are
 behind Vantgate, those servers cannot start: the same install fixes that.
 
 How to report:
