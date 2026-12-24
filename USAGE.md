@@ -211,12 +211,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: vantgatehq/vantgate@v0.1.18
+      - uses: vantgatehq/vantgate@v0.1.19
 ```
 
 - The job fails on a dangerous finding, and when the check itself could not run. Risky findings are shown and do not fail it. What the project runs by itself is shown as a note, so that you see when a pull request adds a hook.
 - Private repositories have code scanning only with GitHub Code Security. Without it the upload fails and so does the job: add `with: { upload: 'false' }`, take the line `security-events: write` out, and read the findings in the log.
-- A tag can be moved. To run exactly the code you looked at, write the full commit hash in place of `v0.1.18`.
+- A tag can be moved. To run exactly the code you looked at, write the full commit hash in place of `v0.1.19`.
 
 **Pull requests from people you do not know.** Nothing of the pull request is run, and it gets no secrets from this job. But GitHub takes the workflow file for `pull_request` from the pull request itself, so its author can take the check out or have a job of the same name do nothing. Look at changes under `.github/workflows` before you merge, or let GitHub hold them for you: a ruleset with "Require workflows to pass" (organizations) runs your version of the file, and "Require code scanning results" with Vantgate as the tool blocks a pull request without results. There you can also have risky findings block (security alerts: medium or higher). Do not use `pull_request_target` to get around this.
 

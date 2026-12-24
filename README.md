@@ -88,7 +88,7 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 Versions up to 0.1.6 were released under MIT, so copies are allowed and some exist. Ours are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records the repository and commit a package was built from. npm cannot check a global install, so check the same version (`vantgate --version`) in an empty folder outside any project:
 
 ```
-npm install vantgate@0.1.18
+npm install vantgate@0.1.19
 npm audit signatures
 ```
 
