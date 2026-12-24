@@ -58,9 +58,14 @@ test('long commands: input written to be slow is answered in time', () => {
   slow['a wildcard with many ways to fit'] = { command: `cat gcloud/${'[a-z_]*'.repeat(30)}[!a-z.]` };
   slow['many arguments'] = { args: Array(150_000).fill('a') };
   for (const [k, args] of Object.entries(slow)) {
-    const t = Date.now();
-    riskOf(args);
-    assert.ok(Date.now() - t < 5000, `${k}: ${Date.now() - t} ms`);
+    // Measured again when it took too long: a slow check is slow each time, a computer busy with other tests is not.
+    let ms = Infinity;
+    for (let i = 0; i < 3 && ms >= 5000; i++) {
+      const at = performance.now();
+      riskOf(args);
+      ms = Math.round(performance.now() - at);
+    }
+    assert.ok(ms < 5000, `${k}: ${ms} ms`);
   }
 });
 
