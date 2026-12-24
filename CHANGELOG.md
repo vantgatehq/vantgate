@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.17 (beta, 2026-12-24)
+## 0.1.18 (beta, 2026-12-24)
 
 After the update, quit all your AI apps and start them again: a server that is still running keeps using the old version, and old and new share the same log and key files.
 
@@ -27,7 +27,6 @@ After the update, quit all your AI apps and start them again: a server that is s
 - For a server without an exact version, the malware list was asked about the release behind `latest`, also when npm takes another one: `npx name` leaves out releases that ask for another Node.js or are deprecated. On Node.js 22 that is so for four of the official MCP servers.
 - `vantgate learn --write` no longer writes a tool into the policy that is held back because it is new or changed. When a text talked the AI into calling such a tool, the refused call counted as use, and the tool was approved with the next start.
 - A tool that a server adds later is not approved by a policy entry that may be about another server's tool of the same name. It waits for `vantgate pins`, as other new tools do. You may meet this when two servers both have a tool named `search` or `read_file`.
-- A tool that a server adds later is not approved by a policy entry that may be about another server's tool of the same name. It waits for `vantgate pins`, as other new tools do.
 - A held-back tool that went back to its approved definition stayed in the list of `vantgate pins`, and accepting it approved the definition that was gone.
 - With npm 10 (Node.js 22), packages that `npx` had already installed were not looked up on the malware list. The packages that a newer release of a server brings along are now looked up too.
 - When files of the installed package are missing or broken, `vantgate hook` asks about the command (in Codex it refuses it). Before, it stopped with an error and the client let the command run. `vantgate doctor` names those files and says how to repair the package.
@@ -72,7 +71,9 @@ After the update, quit all your AI apps and start them again: a server that is s
 - `vantgate verify-log` says so when the line it stops at was written at the same moment as the one before it, which versions 0.1.13 to 0.1.16 could do by themselves, and the guide says what to do then. It is still `BROKEN`: a line put in by hand looks the same.
 - Fewer needless questions: `grep` for a pattern such as `"\\.env.*"` or `*key*` was taken for opening a key file, and `cat\` followed by a line end for a hidden command.
 
-## 0.1.17 (beta, not released yet)
+## 0.1.17 (beta, 2026-12-24)
+
+After the update, quit all your AI apps and start them again: a server that is still running keeps using the old version, and old and new share the same log and key files.
 
 ### New
 
