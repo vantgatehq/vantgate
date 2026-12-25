@@ -27,7 +27,7 @@ If the user's argument is `undo`, do the same steps with `--undo` added to every
 3. Install the command the clients will start, then write:
 
    ```
-   npm install -g vantgate@0.1.18
+   npm install -g vantgate@0.1.19
    vantgate setup --write
    ```
 
