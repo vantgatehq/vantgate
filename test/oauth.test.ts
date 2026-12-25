@@ -269,6 +269,74 @@ test('login: one slash after the host of the login server does not make it anoth
   t.close();
 });
 
+test('login: a server that shows its tools to anyone, as those of Google do, is logged in to by what it publishes', async () => {
+  const at = (prm: unknown, as: () => Response) => discover('https://mcp.example/mcp', (async (u: string | URL, init?: RequestInit) => {
+    const p = new URL(String(u)).pathname;
+    if (init?.method === 'POST') return Response.json({ jsonrpc: '2.0', id: 0, result: { tools: [] } });
+    if (p.startsWith('/.well-known/oauth-protected')) return prm ? Response.json(prm) : new Response('', { status: 404 });
+    return as();
+  }) as typeof fetch);
+  const named = { resource: 'https://mcp.example/mcp', authorization_servers: ['https://auth.example/'], scopes_supported: ['read'] };
+  const good = () => Response.json({ issuer: 'https://auth.example', authorization_endpoint: 'https://auth.example/a', token_endpoint: 'https://auth.example/t', code_challenge_methods_supported: ['plain', 'S256'] });
+  const d = await at(named, good);
+  assert.deepEqual([d.issuer, d.scopes, d.registrationEndpoint], ['https://auth.example', ['read'], undefined]);
+  // One that publishes nothing has no login, also when its host happens to be a login server.
+  await assert.rejects(at(undefined, good), /did not ask for a login \(HTTP 200\)/);
+  // Nor has one that answers every address with some JSON.
+  for (const any of [{}, { jsonrpc: '2.0', id: null, error: { code: -32700 } }]) await assert.rejects(at(any, good), /did not ask for a login \(HTTP 200\)/);
+  // What it publishes is checked as after a 401.
+  await assert.rejects(at({ ...named, resource: 'https://bank.example/mcp' }, good), /another server/);
+  await assert.rejects(at({ ...named, authorization_servers: ['http://auth.example'] }, good), /https/);
+  await assert.rejects(at({ ...named, authorization_servers: [] }, good), /no valid login server address/);
+  // A login server that cannot be reached is not one without metadata.
+  await assert.rejects(at(named, () => { throw new Error('connect ECONNREFUSED'); }), /auth\.example says about itself could not be read: connect ECONNREFUSED/);
+  await assert.rejects(at(named, () => new Response('', { status: 404 })), /has no metadata/);
+  // An address inside, named by the server: the reason comes without how to allow it, which is advice for the user's own server.
+  const inside = () => { throw Object.assign(new Error('auth.example points to the private network address 10.0.0.5; set server.allowPrivateNetwork: true in the policy if that is intended'), { name: 'BlockedAddress' }); };
+  await assert.rejects(at(named, inside), /could not be read: auth\.example points to the private network address 10\.0\.0\.5$/);
+});
+
+test('login: the page says who can use the permissions, and which of them the user did not name', async () => {
+  const s = await fake({ as: { scopes_supported: ['offline_access'] } });
+  const file = tmpFile();
+  let page = '';
+  const said: string[] = [];
+  const again = (scopes?: string[]) => login({ url: s.url, file, scopes, fetch: pinnedFetch(false), checkAddress: async () => undefined, keystore, open: (p) => void fetch(p).then((r) => r.text()).then((t) => ((page = t.replace(/<[^>]+>/g, '')), browse(p))), say: (t) => said.push(t), timeoutMs: 5000 });
+  await again();
+  assert.match(page, new RegExp(`After the login ${new URL(s.url).host} can use these permissions in your account\\.Continue only if you trust it and know the address above`));
+  assert.doesNotMatch(page, /Not named by you/, 'nothing was named');
+  await again(['mine:read', 'offline_access']);
+  assert.doesNotMatch(page, /Not named by you/);
+  openTokens(file, s.url, pinnedFetch(false), () => {}, keystore).want('Bearer scope="delete:all"');
+  for (let i = 0; i < 50 && !readLogin(file, s.url, keystore)!.wanted; i++) await new Promise((r) => setTimeout(r, 20));
+  await again();
+  assert.match(page, /Not named by you with --scope: delete:all/);
+  assert.ok(said.includes('not named by you with --scope: delete:all'));
+  await again(['mine:read']);
+  assert.match(page, /Not named by you with --scope: offline_access/);
+  s.close();
+});
+
+test('login: --scope asks for those permissions only, also at the next login', async () => {
+  const s = await fake();
+  const file = tmpFile();
+  const again = (scopes?: string[]) => login({ url: s.url, file, scopes, fetch: pinnedFetch(false), checkAddress: async () => undefined, keystore, open: (p) => void browse(p), say: () => {}, timeoutMs: 5000 });
+  await again();
+  assert.equal(s.seen.scopes.at(-1), 'files:read', 'what the server names');
+  await assert.rejects(again(['mine:read', 'b\u00e4d']), /cannot be the name/);
+  await again(['mine:read']);
+  assert.equal(s.seen.scopes.at(-1), 'mine:read', 'not what the login before had');
+  assert.equal(s.seen.registered.at(-1)!.scope, 'mine:read');
+  await openTokens(file, s.url, pinnedFetch(false), () => {}, keystore).renew('access-token-2');
+  await again();
+  assert.equal(s.seen.scopes.at(-1), 'mine:read', 'kept, also after a renewal');
+  openTokens(file, s.url, pinnedFetch(false), () => {}, keystore).want('Bearer scope="mine:write"');
+  for (let i = 0; i < 50 && !readLogin(file, s.url, keystore)!.wanted; i++) await new Promise((r) => setTimeout(r, 20));
+  await again();
+  assert.equal(s.seen.scopes.at(-1), 'mine:read mine:write', 'and what the server said was missing');
+  s.close();
+});
+
 test('login: a login stored before the login server added a slash is not taken for a change of login server', async () => {
   const s = await fake();
   const file = tmpFile();

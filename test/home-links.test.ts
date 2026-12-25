@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { followed } from '../src/links.ts';
 import { bashHook } from '../src/hook.ts';
-import { riskOf, risksOf } from '../src/outgoing.ts';
-import { elsewhere, leadsTo } from '../src/paths.ts';
-import { normalizePath, pathUnder } from '../src/policy.ts';
+import { namesKeyFiles, riskOf, risksOf } from '../src/outgoing.ts';
+import { elsewhere, leadsTo, protectPaths, undotted } from '../src/paths.ts';
+import { decide, normalizePath, parsePolicy, pathUnder } from '../src/policy.ts';
+import { mayName } from '../src/project.ts';
 import { followLinks } from '../src/setup.ts';
 
 test('policy: "under" also follows a link to a file that is not there yet', (t) => {
@@ -73,6 +74,16 @@ test('hook: Windows is not sent to another computer by an install, and the user 
   // 192.0.2.1 answers nobody: one look there takes Windows about 21 seconds.
   for (const c of ['pip install -r //192.0.2.1/s/requirements.txt', 'pip install -r file://192.0.2.1/s/requirements.txt', 'cd //192.0.2.1/s && npm install', 'uv sync --project //192.0.2.1/s']) assert.match(await reason(c), /another computer/, c);
   assert.ok(performance.now() - start < 10_000);
+});
+
+test('hook: Windows is not sent to another computer by a program that is started there', { skip: process.platform !== 'win32' }, async () => {
+  // An address of its own for each: Windows remembers one that did not answer, and the next look there is quick.
+  const commands = ['node //H/s/x.js', 'python //H/s/x.py', 'bash //H/s/x.sh', 'make -C //H/s', 'uv sync --project //H/s', 'npm --prefix //H/s test'];
+  for (const [i, c] of commands.entries()) {
+    const start = performance.now();
+    await reason(c.replace('H', `192.0.2.${i + 101}`));
+    assert.ok(performance.now() - start < 10_000, c);
+  }
 });
 
 test('hook: elsewhere // before a path is that path, and a file: address is read', { skip: process.platform === 'win32' }, async () => {
@@ -198,4 +209,46 @@ test('policy: "under" also follows a link whose own target is not there or goes 
   const start = performance.now();
   for (const p of [`a/${'src/../'.repeat(20_000)}`, `a/${'src/'.repeat(8000)}`, 'src/../'.repeat(500)]) allowed(p);
   assert.ok(performance.now() - start < 3000);
+});
+
+test('paths: a dot that Windows drops from the end of a folder name does not hide which folder it is', (t) => {
+  const policy = parsePolicy('default: deny\ntools:\n  read_file:\n    args:\n      path: { under: ["C:\\\\Work"] }\n  match:\n    args:\n      path: { pattern: "^C:/Work/(?!own/)" }\n');
+  // On this machine C:\Work\link leads outside; a name with a dot behind it is not found, as Node answers there.
+  const real = (p: string) => (/^c:[\\/]work[\\/]link(?=[\\/]|$)/i.test(p) ? p.replace(/^c:[\\/]work[\\/]link/i, 'D:\\out') : p);
+  const ok = (path: string) => decide(policy, 'read_file', { path }, false, real) === undefined;
+  for (const path of ['C:\\Work\\link\\a', 'C:\\Work\\link.\\a', 'C:/Work/link./a', 'C:/Work/link. ./a', 'C:\\Work\\link \\a', 'C:\\Work\\.. \\a']) assert.equal(ok(path), false, path);
+  // At the very end too, where Windows itself leaves them out.
+  for (const path of ['C:\\Work\\link', 'C:\\Work\\link.', 'C:/Work/link..', 'C:\\Work\\link ', 'C:\\Work\\link. ', 'C:\\Work\\link::$DATA', `C:\\Work\\${'.\\'.repeat(3000)}link.`]) assert.equal(ok(path), false, path.slice(-30));
+  for (const path of ['C:\\Work\\a.b\\c.txt', 'C:\\Work\\v1.\\a', 'C:\\Work\\.\\a', 'C:\\Work\\my files\\a', 'C:\\Work\\...\\a']) assert.equal(ok(path), true, path);
+  assert.equal(decide(policy, 'match', { path: 'C:/Work/a./b' }), undefined);
+  assert.notEqual(decide(policy, 'match', { path: 'C:/Work/own./b' }), undefined);
+
+  for (const path of ['C:/Users/a/.aws./credentials', 'C:\\Users\\a\\.aws .\\credentials', 'C:\\Users\\a\\.aws \\credentials'])
+    for (const args of [{ path }, { path, content: 'x' }, { command: `type "${path}"` }]) if (!args.command || !path.includes(' ')) assert.equal(riskOf(args), 'key-file', JSON.stringify(args));
+  assert.equal(riskOf({ command: 'type "C:\\Users\\a\\.aws."\\credentials' }), 'key-file');
+  assert.deepEqual(risksOf({ path: 'C:/p/.git./hooks/pre-commit', content: 'x' }), ['autostart']);
+  assert.deepEqual(risksOf({ command: 'echo x > C:/p/.git./hooks/pre-commit' }), ['autostart']);
+  // Dots that stand for something else are left alone.
+  for (const s of ['../a', './a', 'a/../b', 'a/.../b', 'cp x ./a', 'cat "./a"', 'x=./a', 'a.b/c', 'It ends. /help']) assert.equal(undotted(s), s, s);
+  for (const command of ['sed -i "s/a./b/" x.txt', 'grep "done./" log.txt', 'ls v1./src', 'git diff main.../ -- a']) assert.equal(riskOf({ command }), undefined, command);
+
+  const own = protectPaths(['C:\\Users\\me\\AppData\\Roaming\\vantgate'], { cwd: 'C:\\p', home: 'C:\\Users\\me', platform: 'win32', env: { APPDATA: 'C:\\Users\\me\\AppData\\Roaming' } });
+  for (const s of ['C:\\Users\\me\\AppData\\Roaming\\vantgate.\\policy.yaml', 'type C:\\Users\\me.\\AppData\\Roaming\\vantgate\\pins.json', '%APPDATA%/vantgate./policy.yaml']) assert.equal(own(s), true, s);
+
+  for (const s of ['%APPDATA%\\vantgate.', 'rmdir /s /q %APPDATA%\\vantgate.', '"%APPDATA%\\vantgate.."', '%APPDATA%\\vantgate. ', '%APPDATA%\\x\\..\\vantgate.', `C:\\Users\\me\\AppData\\Roaming\\${'.\\'.repeat(3000)}vantgate.`]) assert.equal(own(s), true, s);
+  for (const s of ['%APPDATA%\\vantgate-old', '%APPDATA%\\vantgate.bak', '%APPDATA%\\vantgate..bak']) assert.equal(own(s), false, s);
+  for (const path of ['C:\\p\\CLAUDE.md.', 'C:\\p\\CLAUDE.md ', 'C:\\p\\conftest.py.', 'C:\\p\\node_modules.\\x\\a.js']) assert.ok(mayName({ path }).includes(undotted(path, true)), path);
+  assert.ok(namesKeyFiles({ path: 'C:\\Users\\a\\.aws.\\credentials' }));
+  assert.equal(riskOf({ source: 'x', destination: 'C:\\p\\.git .\\hooks\\pre-commit' }), 'autostart');
+
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'mw-dot-')));
+  mkdirSync(join(root, '.git', 'hooks'), { recursive: true });
+  try {
+    symlinkSync(join(root, '.git', 'hooks'), join(root, 'build'), 'junction');
+  } catch {
+    return t.skip('links cannot be made here');
+  }
+  const linked = (platform: NodeJS.Platform) => risksOf(followed({ path: 'build./pre-commit', content: 'x' }, followLinks, root, join(root, 'home'), undefined, platform));
+  assert.deepEqual(linked('win32'), ['autostart']);
+  if (process.platform === 'linux') assert.deepEqual(linked('linux'), [], 'build. is another folder there');
 });

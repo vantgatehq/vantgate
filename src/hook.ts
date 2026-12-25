@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { installCode } from './installcode.ts';
+import { ownCode } from './inrun.ts';
 import { runs, type Fact, type Wanted } from './invented.ts';
 import { allNames, askRegistries, fileAt, factKey, fromDisk, MOST, openAnswers, openAsked, upward, type Answers, type Asked } from './listed.ts';
 import { mayRisk } from './mayrisk.ts';
@@ -33,7 +33,7 @@ const refused = (text: string, more = '') => answer('deny', `Vantgate: this comm
 // gh is given its own login: export GH_TOKEN="$(gh auth token)".
 const OWN_LOGIN = /\b(?:export )?(GH_TOKEN|GITHUB_TOKEN)=(["']?)\$\(gh auth token(?: --(?:user|hostname) [\w.-]{1,100}){0,2}\)\2(?=\s|$)/g;
 /** The same command does something else the next time, when a file, the variables or the branch have changed: a yes counts for one run. */
-const EACH_TIME = new Set<Risk>(['hidden-command', 'whole-repo', 'deletes-all', 'sends-file', 'sends-env', 'rewrites-branch']);
+const EACH_TIME = new Set<Risk>(['hidden-command', 'whole-repo', 'deletes-all', 'sends-file', 'sends-env', 'rewrites-branch', 'makes-public', 'discards-work']);
 
 /**
  * What the user's yes counts for: this very command, in this folder. With gh's own login it counts for that login, as long as the rest of the command
@@ -82,7 +82,7 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   // A scoped npm name may live on a company's own registry.
   const facts: Fact[] = (await askRegistries(wanted, { answers, doFetch })).map((f, k) => (f === 'missing' && wanted[k]!.name.startsWith('@') ? 'new' : f));
   // The user's yes counts for what was asked: a name allowed while no registry answered is still refused when one says it does not exist.
-  const code = inTime(() => installCode(args, cwd));
+  const code = inTime(() => ownCode(args, cwd));
   // All of them: a key file in the command must not hide that it also overwrites main.
   const risks = inTime(() => (mayRisk(args.command) ? allGravest(args.command) : [])).filter((r) => r !== 'rewrites-branch' || !inTime(() => ownBranch(args.command, cwd)));
   const from = risks.includes('runs-download') ? inTime(() => fetched(args)) : undefined;
@@ -98,13 +98,14 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   if (young.some((w) => w.release?.older)) return answer('deny', `Vantgate: ${stopYoung(young.filter((w) => w.release?.older))}.`);
   const why: string[] = [];
   if (facts.includes('new')) why.push(`It installs ${named('new')}: less than 30 days old, or a scoped name the public registry does not know. Fake packages often are.`);
+  if (facts.includes('rare')) why.push(`It installs ${named('rare')}: hardly anyone downloaded it last week, so few people would notice if it were malicious.`);
   if (young.length) why.push(askYoung(young));
   if (facts.includes('unknown')) why.push(uncheckedText(`the registry did not answer about ${named('unknown')}`));
   if (all.length > MOST) why.push(uncheckedText(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`));
   const newCode = code && !allowed?.has(`code ${code.key}`) ? code : undefined;
-  if (newCode) why.push(runs(newCode));
+  if (newCode?.what.length) why.push(runs(newCode));
   const newRisks = risks.some((r) => EACH_TIME.has(r) || !allowed?.has(keyOf(r))) ? risks : [];
-  const riskWhy = newRisks.length || ends ? (await import('./gate.ts')).riskWhy : undefined;
+  const { riskWhy, inFiles } = newRisks.length || ends || newCode?.lines ? await import('./gate.ts') : {};
   const does = (r: Risk) => {
     const { note, reason } = inTime(() => riskWhy!(r, args));
     REASONS.set(note, reason);
@@ -112,6 +113,8 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   };
   if (ends) why.push(does('switches-off'));
   for (const r of newRisks) why.push(does(r) + (r === 'runs-download' ? comesFrom(from?.addresses ?? []) : ''));
+  // Last: the project wrote the names in it, and an app may cut a long question.
+  if (newCode?.lines) why.push(inFiles!(newCode.lines));
   if (warned && inTime(() => leaks(args.command) || runsNewSender(args.command, cwd, warned))) why.push('It sends something out or shows a key, itself or by a new script, and the AI has read a text with signs of hidden instructions. `vantgate activity` names the text; the questions stop when you restart the app.');
   if (!why.length) return undefined;
   // One question about everything, so the user's yes counts for all of it.
@@ -151,8 +154,10 @@ export function logged(out: object) {
   const [, reason] = (known ? [, known] : null) ?? (told ? /Vantgate: this command ([\w ,'-]{1,100})\./.exec(text) : null) ?? ([
     [/does not exist in its registry/, 'installs a package that its registry does not know'],
     [/less than 30 days old, or a scoped name/, 'installs a package first published less than 30 days ago'],
+    [/hardly anyone downloaded it last week/, 'installs a package that hardly anyone uses'],
     [/(?:bad release is|Bad releases are) mostly found within a day/, 'installs a release that came out less than a day ago'],
     [/could not check this command/, 'installs a package that could not be looked up'],
+    [/^It runs a project file with a risky line/m, 'runs a project file with a risky line in it'],
     [/signs of hidden instructions/, 'may send something out or show a key after the AI read untrusted content'],
   ] as const).find(([words]) => words.test(text)) ?? [, 'installs with code of the project itself'];
   if (told) return { event: 'call', decision: 'warn', reason };

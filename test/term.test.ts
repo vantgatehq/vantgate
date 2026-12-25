@@ -3,13 +3,14 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { KINDS, summarize } from '../src/activity.ts';
+import { activityText, KINDS, summarize } from '../src/activity.ts';
 import { comesFrom } from '../src/outgoing.ts';
 import { ACT_TEXT, actText, NOTE_TEXT, noteText } from '../src/acttext.ts';
 import { doctorSummary, learnText, setupView, when } from '../src/summary.ts';
 import { activityView, columns, doctorView, explainView, pickLang, wrap } from '../src/term.ts';
+import { inFiles, inFileWhy } from '../src/gate.ts';
 import { runs } from '../src/invented.ts';
-import { UI_TEXT } from '../src/uitext.ts';
+import { fill, UI_TEXT } from '../src/uitext.ts';
 import { askYoung } from '../src/young.ts';
 
 test('activity text: every title and advice has all five languages, and commands and policy keys are kept', () => {
@@ -42,7 +43,7 @@ test('approval notes: every fixed note of the gate is translated, and no transla
   // A note written another way would not be found above, and would reach the page in English.
   assert.doesNotMatch(source, /\bnote: (?:"|`(?!\$\{))/);
   // What a policy line or a project says is shown as it is, even when it looks like a replacement pattern.
-  assert.equal(noteText('ko', 'The policy file was changed:\n+ a: $& \nAbout this call: x'), '정책 파일이 바뀌었습니다:\n+ a: $& \n이 호출에 대해: x');
+  assert.equal(noteText('ko', 'The policy file was changed:\n+ a: $& \n'), '정책 파일이 바뀌었습니다:\n+ a: $& \n');
 });
 
 test('questions: wherever the hook asks from, the first line is the same and says what is allowed', () => {
@@ -51,6 +52,30 @@ test('questions: wherever the hook asks from, the first line is the same and say
     assert.ok(source.includes("Vantgate: allow this command? Say no if unsure.\\n"), f);
     assert.doesNotMatch(source, /Allow it only if/, f);
   }
+});
+
+type Lines = Parameters<typeof inFiles>[0];
+const RISKY: Lines[number]['risk'][] = ['deletes-all', 'switches-off', 'runs-download', 'hidden-code', 'hidden-command', 'sends-file', 'sends-env', 'whole-repo', 'rewrites-branch', 'makes-public', 'cloud-keys', 'shows-login', 'unread', 'wants-logins', 'key-file'];
+
+test('question about project files: the worst danger stands in the first line or the next, and every line fits in Claude Code', () => {
+  const line = (risk: Lines[number]['risk']) => ({ where: 'scripts/x.sh line 2', risk, from: [] });
+  const short = (risk: Lines[number]['risk']) => inFileWhy([line(risk)]).short.replace('starts a file that ', '');
+  // Every set of up to three, the gravest last in the files.
+  for (let set = 1; set < 2 ** RISKY.length; set++) {
+    const risks = RISKY.filter((_, i) => set & (1 << i));
+    if (risks.length > 3) continue;
+    const why = inFileWhy(risks.toReversed().map(line));
+    const shown = why.ask!.split('\n');
+    assert.ok(shown.every((l) => l.length <= 74), why.ask);
+    assert.ok(shown.slice(0, 2).join(' ').includes(short(risks[0]!)), why.ask);
+    assert.ok(shown.length <= 3, why.ask);
+    for (const r of risks) assert.ok(why.ask!.includes(short(r)), why.ask);
+    assert.ok(why.note.split('\n')[1]!.length < 120 && why.reason === 'runs a project file with a risky line in it');
+  }
+  assert.equal(inFileWhy([line('deletes-all')]).ask, 'A project file it starts deletes a whole home folder or drive.\nDo you trust it? See scripts/x.sh line 2.');
+  assert.equal(inFileWhy([line('key-file'), line('deletes-all')]).ask, 'It starts scripts/x.sh, with 2 risks:\ndeletes a whole home folder or drive; names a key file.');
+  assert.match(inFileWhy([line('key-file'), { ...line('unread'), where: 'y.sh' }]).ask!, /^A project file it starts has 2 risks: could not be read; names a key file\.$/);
+  assert.equal(inFileWhy([{ where: 'What it runs', risk: 'unread', from: [] }]).ask, 'A project file it starts could not be read.\nDo you trust it?');
 });
 
 test('approval notes: what is put together at the time of the call is translated too, and no English is left', () => {
@@ -63,8 +88,12 @@ test('approval notes: what is put together at the time of the call is translated
     askYoung([pkg('axios', 0, { closes: 'GHSA-1-2-3', unsafe: '1.1.0' }), pkg('left-pad', 1)]),
     `${young}\n${askYoung(seven)}\n${own('files that Vantgate could not read')}`,
     own('.npmrc: names another package registry, https://npm.example.org/, so the public one was not asked whether the packages exist', 'uv.lock: holds hidden letters', 'a.json: too large for Vantgate to read', 'b: 1', 'c: 2', 'd: 3'),
-    `First: Vantgate's settings changed. Say yes only if you changed them.\nThe policy file was changed: (the same lines in another order) The list of approved tools of this server was deleted.\nAbout this call: ${askYoung([pkg('axios', 23)])}`,
+    `First: Vantgate's settings changed. Say yes only if you changed them.\nThe policy file was changed: (the same lines in another order) The list of approved tools of this server was deleted.`,
+    askYoung([pkg('axios', 23)]),
     'The policy file was changed:\n- a\n+ b\n(and 3 more lines)\n',
+    `Hardly anyone downloaded this package last week. Do you know it?\nThat is a, b, c and 2 more.\n${young}\nThat is @a/b.`,
+    ...RISKY.map((risk) => inFiles([{ where: 'a/b.sh line 12', risk, from: risk === 'runs-download' ? ['e.example/i.sh'] : [] }])),
+    inFiles([...Array.from({ length: 5 }, (_, i) => ({ where: `x.sh line ${i}`, risk: 'deletes-all' as const, from: [] })), { where: 'What it runs', risk: 'unread', from: [] }]),
     ...[['e.example/i.sh'], ['a.example/1', ''], [''], ['a.example/1', 'b.example/2', 'c.example/3', 'd.example/4']].map((a) => comesFrom(a).trim()),
   ];
   for (const lang of ['ko', 'ja', 'zh-Hans', 'es', 'pt-BR'])
@@ -165,7 +194,7 @@ test('activity in short: what to look at is counted, marked and never folded awa
   const reasons = ['tool is not listed in the policy', 'tool is denied by the policy', 'called 30 times in the last minute', 'checking it took too long', 'the registry does not know it', 'could not be looked up', 'argument "x" is wrong', 'the session read untrusted content'];
   const a = summarize(reasons.map((r, i) => JSON.stringify(line(r, i))).join('\n'), now - 1000);
   const short = activityView(a, 7, 'en');
-  assert.deepEqual(two(short), ['Vantgate checked 8 tool calls in the last 7 days and stopped 8.', 'Look at 1 of the points below, marked with !.']);
+  assert.deepEqual(two(short), ['Vantgate checked 8 tool calls in the last 7 days and stopped 8.', 'Look at 1 point below, marked with !.']);
   assert.match(bare(short), /! {3}1 {2}Sending data out/);
   assert.match(short, /3 more kinds\. To see all: vantgate activity --all/);
   assert.doesNotMatch(activityView(a, 7, 'en', true), /more kinds/);
@@ -178,11 +207,40 @@ test('activity in short: what to look at is counted, marked and never folded awa
   assert.doesNotMatch(broken, /Nothing for you/);
 });
 
+test('activity: one is said as one, and more as more, in every language that tells them apart', () => {
+  const now = Date.now();
+  const of = (n: number) => {
+    const a = summarize(Array.from({ length: n }, (_, i) => JSON.stringify({ event: 'call', decision: 'block', reason: 'the session read untrusted content', tool: `t${i}`, ts: new Date(now - 1).toISOString() })).join('\n'), 0);
+    return { ...a, masked: n, flagged: n, asked: { allowed: n, denied: n, notPossible: n } };
+  };
+  const one = { en: /1 (tool )?(calls|details|days|points|were)/, es: /1 (llamadas|datos|días|puntos|bloqueadas|permitidas|denegadas)|fueron/, 'pt-BR': /1 (chamadas|dados|dias|pontos|bloqueadas|permitidas|negadas)|foram/ };
+  const more = { en: /2 (tool )?(call|detail|day)\b|was a/, es: /2 (llamada|dato|día|bloqueada|permitida|denegada)\b|fue una/, 'pt-BR': /2 (chamada|dado|dia|bloqueada|permitida|negada)\b|foi um/ };
+  for (const lang of ['en', 'es', 'pt-BR'] as const) {
+    assert.doesNotMatch(bare(activityView(of(1), 1, lang)), one[lang], lang);
+    assert.doesNotMatch(bare(activityView(of(2), 2, lang)), more[lang], lang);
+  }
+  assert.match(two(activityView(of(1), 7, 'en'))[0]!, /^Vantgate checked 1 tool call in the last 7 days and stopped 1\.$/);
+  assert.match(activityText(of(1), 1), /^Last 1 day: 1 tool call, 1 secret or personal detail masked\./);
+  assert.match(activityText(of(2), 2), /^Last 2 days: 2 tool calls, 2 secrets or personal details masked\./);
+  // No half of a pair is left on the screen, whatever the language.
+  for (const lang of Object.keys(UI_TEXT)) assert.doesNotMatch(activityView(of(1), 1, lang, true) + activityView(of(2), 7, lang, true), /[{}]/, lang);
+  // Every pair in the texts is one that fill() reads.
+  for (const [lang, words] of Object.entries(UI_TEXT)) for (const [key, text] of Object.entries(words)) {
+    const names = Object.fromEntries([...text.matchAll(/\{(\w+)/g)].map((m) => [m[1]!, 1]));
+    assert.doesNotMatch(fill(text, names), /[{}]/, `${lang} ${key}`);
+  }
+});
+
 test('setup in short: what is protected, what to do, and one moment for the end of learning', () => {
   const file = { file: '/home/u/.claude.json', put: ['a', 'b'], already: [] as string[], left: [] as { name: string; reason: string }[] };
   const facts = { undo: false, write: false, missing: false, files: [file], backups: [], logins: [], policy: { file: '/home/u/p.yaml', fresh: true, next: true, env: [], notes: [], learnUntil: Date.now() + 7 * 864e5 } };
   const look = setupView(facts, '/home/u');
   assert.deepEqual(two(look), ['Not protected yet: none of your 2 MCP servers is behind Vantgate.', 'Close your AI apps and run: vantgate setup --write']);
+  const how = `claude mcp remove ${'v'.repeat(90)} --scope user`;
+  const left = setupView({ ...facts, undo: true, files: [], stays: [{ what: 'vantgate, the entry that runs vantgate mcp', folder: '/home/u/shop', how }] }, '/home/u');
+  assert.deepEqual(two(left), ['No server is behind Vantgate.', 'What you put in without setup is still there, see below.']);
+  assert.match(left, /in ~\/shop/);
+  assert.ok(left.split('\n').some((l) => bare(l).trim() === how), 'a command to copy stays on one line');
   assert.match(look, /~\/\.claude\.json/);
   assert.equal(bare(look).split('Until ').length, 2, 'the end is said once');
   assert.match(two(setupView({ ...facts, write: true }, '/home/u'))[0]!, /^Done: 2 of 2/);

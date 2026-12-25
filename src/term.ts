@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { styleText } from 'node:util';
 import { type Activity, dayTable, LOOK_AT, nameList } from './activity.ts';
 import { actText } from './acttext.ts';
-import { matchLang, UI_TEXT } from './uitext.ts';
+import { fill, matchLang, UI_TEXT } from './uitext.ts';
 
 export const isTerminal = () => process.stdout.isTTY === true;
 
@@ -47,6 +47,24 @@ export const hang = (lead: string, text: string, indent: number, format?: Format
   wrap(text, room() - indent)
     .map((l, i) => (i ? ' '.repeat(indent) : lead) + (format ? paint(format, l) : l))
     .join('\n');
+
+/** Asks at the terminal. Anything but y, no answer in a minute, Ctrl+C and Ctrl+D are a no. */
+export async function saysYes(question: string, wait = 60_000): Promise<boolean> {
+  const { createInterface } = await import('node:readline');
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  const timer = setTimeout(() => rl.close(), wait);
+  let answer = '';
+  await new Promise<void>((done) => {
+    rl.on('close', done);
+    rl.question(`${question} `, (a) => {
+      answer = a;
+      rl.close();
+    });
+  });
+  clearTimeout(timer);
+  if (!answer) process.stderr.write('\n');
+  return /^y(es)?$/i.test(answer.trim());
+}
 
 /** VANTGATE_LANG, then the language picked on the settings page. */
 export function chosenLang(dir: string): string | undefined {
@@ -88,9 +106,9 @@ export function doctorView(out: (text: string) => void = (t) => void process.std
 
 /** `vantgate activity` for a terminal: in the user's language, wrapped, times in the local zone. */
 export function activityView(a: Activity, days: number, lang: string, all = false, changed?: string): string {
-  const t = (key: string, values: Record<string, string | number> = {}) => (UI_TEXT[lang]?.[key] ?? UI_TEXT.en![key]!).replace(/\{(\w+)\}/g, (all, k: string) => String(values[k] ?? all));
+  const t = (key: string, values: Record<string, string | number> = {}) => fill(UI_TEXT[lang]?.[key] ?? UI_TEXT.en![key]!, values);
   const sum = (stopped: boolean) => a.groups.filter((g) => g.stopped === stopped).reduce((n, g) => n + g.count, 0);
-  const stat = (n: number, key: string, format: Format) => `${paint(n ? format : 'dim', String(n))} ${paint('dim', t(key))}`;
+  const stat = (n: number, key: string, format: Format) => `${paint(n ? format : 'dim', String(n))} ${paint('dim', t(key, { n }))}`;
   // First whether it is at work, then whether the user has to look at something. The groups that count are marked "!".
   const look = a.groups.filter((g) => LOOK_AT.test(g.what)).length;
   const lines = [

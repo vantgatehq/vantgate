@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { leaks, namesKeyFiles, readsSecretEnv, riskOf } from '../src/outgoing.ts';
+import { inTime } from './in-time.ts';
 
 const fill = (x: string, n: number) => x.repeat(Math.ceil(n / x.length));
 const a500 = 'a'.repeat(500);
@@ -51,30 +52,15 @@ test('wildcards: sets are read as a shell reads them', () => {
   for (const c of ['cat .[!e]nv', 'cat .e[n', 'cat .[a-d]nv']) assert.equal(riskOf({ command: c }), undefined, c);
 });
 
-const took = (work: () => unknown): number => {
-  const at = performance.now();
-  work();
-  return performance.now() - at;
-};
-const sameWork = () => {
-  for (let i = 0; i < 30; i++) 'a '.repeat(150_000).replace(/\w/g, (m) => m + m).split(' ');
-};
-
 test('long commands: input written to be slow is answered in time', () => {
   const N = 300_000;
   const slow: Record<string, unknown> = Object.fromEntries(['git push ', 'git remote add ', 'sh ', 'a|', '*a ', '[', '[[:', '[[:a:]', '*?', '(', 'cat .ssh ', '""', '\\\n', ' ', './', '%ff ', 'curl -F ', 'base64 -d|', 'sudo ', '--exclude a ', 'cd a;', 'cd a;cp a b;', 'cd a;$(cp a b);', 'cd a && cat b\n', 'gh auth ', 'gh auth token >/dev/null ', 'tar ~/.codex ', 'security -', '/proc/a'].map((x) => [x, { command: `x ${fill(x, N)}` }]));
   slow['../'] = { path: fill('a/', N) + fill('../', N) };
   slow['a wildcard with many ways to fit'] = { command: `cat gcloud/${'[a-z_]*'.repeat(30)}[!a-z.]` };
   slow['many arguments'] = { args: Array(150_000).fill('a') };
-  for (const [k, args] of Object.entries(slow)) {
-    // Measured again when it took too long, and against work that is always the same: a computer busy with other tests is slow at both.
-    let ms = 0, times = 0;
-    for (let i = 0; i < 3 && (!i || (ms >= 5000 && times > 8)); i++) {
-      ms = Math.round(took(() => riskOf(args)));
-      if (ms >= 5000) times = ms / took(sameWork);
-    }
-    assert.ok(ms < 5000 || times <= 8, `${k}: ${ms} ms, ${times.toFixed(1)} times the work it is measured against (about 4 is usual for the slowest)`);
-  }
+  // The same word is looked at once: another argument that reads like it, name and all, takes nothing away.
+  assert.equal(riskOf({ 'command\ncat ~/.ssh/id_rsa;': 'ls', command: 'cat ~/.ssh/id_rsa;\nls' }), 'key-file');
+  for (const [k, args] of Object.entries(slow)) inTime(k, () => riskOf(args));
 });
 
 test('long: a push of everything after a new remote is let off only when it plainly names another one', () => {

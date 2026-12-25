@@ -37,6 +37,19 @@ function expand(s: string, { env, home }: PathEnv): string {
     .replace(/(^|[\s"'`=])~(?=[\/\\]|$)/g, (_, pre) => pre + home);
 }
 
+/**
+ * A path, or a text with paths in it, without the dots that Windows leaves out at the end of a folder name: C:/a./b opens C:/a/b there.
+ * Only some programs do so, and such a name can exist, so this is looked at besides the path as given. In a path by itself blanks go too, and
+ * what stands at its very end, where Windows itself leaves it out: C:/a/b.txt. and C:/a/b.txt::$DATA are C:/a/b.txt.
+ */
+export const undotted = (s: string, path = false): string => {
+  const t = s.replace(/(?<=[^\s./\\"'`=:,;|&<>(\[{])\.+(?=["'^]?[\\/])/g, '');
+  if (!path) return t;
+  // A longer text is no path that Windows opens (32,767 signs), and to end with a dot is ordinary there.
+  const u = t.length > 33_000 ? t : t.replace(/(?<=[^\s:])::\$DATA\s*$/i, '').replace(/(?<=[^\s./\\])[. ]+$/, '');
+  return u.replace(/(?<=[^\s./\\])[. ]+(?=[\\/][^\s\\/])/g, '').replace(/(?<=[\\/]\.{1,2}) +(?=[\\/])/g, '');
+};
+
 function decode(s: string): string {
   try {
     return decodeURIComponent(s);
@@ -60,16 +73,20 @@ export function protectPaths(paths: string[], penv: PathEnv): (value: string) =>
   // A bare name resolves to cwd/name. That is a protected path only as `rel` above, or when cwd itself is inside one.
   const cwdInside = roots.some((root) => isInside(penv.cwd, root, penv.platform));
 
+  // Windows leaves out the dots at the end of a name.
+  const ends = penv.platform === 'win32' ? /\.*(?![\p{L}\p{N}_.~-])/uy : /(?![\p{L}\p{N}_.~-])/uy;
   return (value) => {
     const seen = new Set<string>();
     const forms = new Set([value, decode(value)]);
     for (const f of [...forms]) forms.add(expand(f, penv));
+    if (penv.platform === 'win32') for (const f of [...forms]) forms.add(undotted(f)).add(undotted(f, true));
     for (const form of forms) {
       const flat = fold(slashes(form), penv.platform);
       // The name must end where the match ends: "/state" is in "/state/x" but not in "/state-old/x".
       for (const n of needles) {
         for (let i = flat.indexOf(n); i >= 0; i = flat.indexOf(n, i + 1)) {
-          if (!/[\p{L}\p{N}_.~-]/u.test(flat[i + n.length] ?? '')) return true;
+          ends.lastIndex = i + n.length;
+          if (ends.test(flat)) return true;
         }
       }
       // Each word on its own, resolved, so "/a/b/../c" and relative paths are caught too.
@@ -78,7 +95,7 @@ export function protectPaths(paths: string[], penv: PathEnv): (value: string) =>
         if (penv.platform === 'win32') token = token.replace(/^\/([A-Za-z]:)/, '$1');
         if (!token || seen.has(token) || (!cwdInside && !/[\\/:]|^\.\.$/.test(token))) continue;
         seen.add(token);
-        const abs = p.resolve(penv.cwd, token);
+        const abs = p.resolve(penv.cwd, penv.platform === 'win32' ? undotted(token, true) : token);
         if (roots.some((root) => isInside(abs, root, penv.platform))) return true;
       }
     }

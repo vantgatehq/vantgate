@@ -3,7 +3,7 @@
 // onRiskyCall says. The keys are random and work nowhere.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createKeyMemory, type KeyMemory } from './keymemory.ts';
 
@@ -23,6 +23,12 @@ export function plantDecoys(home: string): KeyMemory {
   const memory = createKeyMemory();
   for (const [name, make] of Object.entries(FILES)) {
     const file = join(home, name);
+    // The server writes in this folder, and we do not run in its sandbox: a link it put there would be followed out of it.
+    for (let at = home, parts = name.split('/'); parts.length; ) {
+      at = join(at, parts.shift()!);
+      const s = lstatSync(at, { throwIfNoEntry: false });
+      if (s && !(parts.length ? s.isDirectory() : s.isFile() && s.size < 1e6)) rmSync(at, { recursive: true, force: true });
+    }
     if (!existsSync(file)) {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, make(), { mode: 0o600 });

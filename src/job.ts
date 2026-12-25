@@ -3,6 +3,7 @@
 // Only ever a reason to ask: a harmless job name lifts no other check, since the AI writes it and the server decides what it means.
 import { readsByName, ruleFor } from './learn.ts';
 import { hardToUndo } from './money.ts';
+import { toolPublishes } from './publish.ts';
 
 // Not functionName, apiName or name: those are mostly names of the user's own things.
 const JOB = /^(?:action|operation|op|method|command|sub_?command|tool|(?:tool|action|operation|command|method)_?name|(?:action|operation)_?type)$/i;
@@ -35,10 +36,10 @@ function jobs(tool: string, args: unknown, depth = 0): string[] {
 const OF_MONEY = /money|fund|pay|bank|wallet|token|crypto|balance|coin/i;
 
 /** What the job named in the arguments does, going by its name. */
-export function jobOf(tool: string, args: unknown): { deletes: boolean; sends: boolean; grave: NonNullable<ReturnType<typeof hardToUndo>>[] } {
+export function jobOf(tool: string, args: unknown): { deletes: boolean; sends: boolean; grave: NonNullable<ReturnType<typeof hardToUndo>>[]; publishes: boolean } {
   const names = jobs(tool, args).filter((x) => !readsByName(x) || /and[_-]?(?:delete|remove)/i.test(x)).map((x) => x.replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
   // `manage_payment` told to `create` is create_payment.
   const thing = tool.replace(/^(?:manage|handle|run|execute|call|do)(?:[_-]|(?=[A-Z]))/, '');
   const grave = names.filter((x) => !/^(?:transfer|swap|charge|trade)$/i.test(x) || OF_MONEY.test(tool)).flatMap((x) => hardToUndo(x, args) ?? hardToUndo(`${x}_${thing}`, args) ?? []);
-  return { deletes: names.some((x) => DELETES.test(x)), sends: names.some((x) => ruleFor(x).rule.sink), grave };
+  return { deletes: names.some((x) => DELETES.test(x)), sends: names.some((x) => ruleFor(x).rule.sink), grave, publishes: names.some((x) => [x, `${x}_${thing}`].some((n) => toolPublishes(n, args))) };
 }

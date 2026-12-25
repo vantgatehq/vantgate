@@ -35,6 +35,8 @@ export interface Login {
   /** What this login asked for, and what the server has since said it lacks: the next login asks for both. */
   scopes?: string[];
   wanted?: string[];
+  /** The user named the scopes (--scope): the next login does not go back to all that the server lists. */
+  chosen?: boolean;
 }
 
 // RFC 6749 scope characters only: these are shown to the user, and stored.
@@ -42,10 +44,13 @@ const scopeNames = (list: string[]) => [...new Set(list.filter((x) => /^[\x21\x2
 /** The scopes a WWW-Authenticate header names. */
 export const challengedScopes = (challenge: string) => scopeNames(/\bscope\s*=\s*"([^"]*)"/i.exec(challenge)?.[1]?.split(' ') ?? []);
 
+/** What is wrong with an address, without how to allow it: that advice is for the server the user chose, not for one it names. */
+const noAdvice = (problem: string) => problem.split(';')[0]!;
+
 const isLocal = (u: URL) => ['localhost', '[::1]'].includes(u.hostname) || /^127\./.test(u.hostname) || u.hostname.endsWith('.localhost');
 
 /** An address the server or its login server gave us: https only, and never this machine unless the MCP server itself is local. */
-function remoteUrl(value: unknown, what: string, serverUrl: string): string {
+export function remoteUrl(value: unknown, what: string, serverUrl: string): string {
   const text = str(value);
   // Printable ASCII only: some of these are shown in the terminal.
   if (!text || !/^[\x21-\x7e]+$/.test(text) || !URL.canParse(text)) throw new Error(`the server gave no valid ${what}`);
@@ -57,8 +62,10 @@ function remoteUrl(value: unknown, what: string, serverUrl: string): string {
   return text;
 }
 
-async function getJson(doFetch: typeof fetch, url: string, init: RequestInit = {}): Promise<{ status: number; body: Json | undefined }> {
-  const res = await doFetch(url, { ...init, headers: { Accept: 'application/json', ...(init.headers as Record<string, string>) }, redirect: 'error', signal: AbortSignal.timeout(20_000) });
+export async function getJson(doFetch: typeof fetch, url: string, init: RequestInit = {}): Promise<{ status: number; body: Json | undefined }> {
+  const res = await doFetch(url, { ...init, headers: { Accept: 'application/json', ...(init.headers as Record<string, string>) }, redirect: 'error', signal: AbortSignal.timeout(20_000) }).catch((e: Error) => {
+    throw e.name === 'BlockedAddress' ? new Error(noAdvice(e.message)) : e;
+  });
   const text = res.body ? await readLimited(res.body, 1_000_000) : '';
   try {
     const body = JSON.parse(text ?? '');
@@ -68,10 +75,10 @@ async function getJson(doFetch: typeof fetch, url: string, init: RequestInit = {
   }
 }
 
-/** The first of the addresses that answers with a JSON object. */
-async function firstJson(doFetch: typeof fetch, urls: string[]): Promise<Json | undefined> {
+/** The first of the addresses that answers with a JSON object; `failed` hears why one gave no answer at all. */
+async function firstJson(doFetch: typeof fetch, urls: string[], failed?: (why: string) => void): Promise<Json | undefined> {
   for (const url of urls) {
-    const r = await getJson(doFetch, url).catch(() => undefined);
+    const r = await getJson(doFetch, url).catch((e) => failed?.((e as Error).message));
     if (r?.status === 200 && r.body) return r.body;
   }
   return undefined;
@@ -102,7 +109,7 @@ export interface Discovered {
 }
 
 /** Finds the login server for an MCP server and checks what both say. */
-export async function discover(serverUrl: string, doFetch: typeof fetch, knownIssuer?: string, more: string[] = []): Promise<Discovered> {
+export async function discover(serverUrl: string, doFetch: typeof fetch, knownIssuer?: string, more: string[] = [], only?: string[]): Promise<Discovered> {
   const ask = async (method: string, params: unknown) => {
     const r = await doFetch(serverUrl, {
       method: 'POST',
@@ -117,14 +124,17 @@ export async function discover(serverUrl: string, doFetch: typeof fetch, knownIs
   let probe = await ask('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'vantgate', version: '1' } });
   // Some servers let anyone say hello and ask for a login only when something is used.
   if (probe.status !== 401) probe = await ask('tools/list', {});
-  if (probe.status !== 401) throw new Error(`the server did not ask for a login (HTTP ${probe.status})`);
   const challenge = probe.headers.get('www-authenticate') ?? '';
   const named = /\bresource_metadata\s*=\s*"?([^"\s,]+)/i.exec(challenge)?.[1];
   const s = new URL(serverUrl);
   if (named && new URL(remoteUrl(named, 'login information address', serverUrl)).origin !== s.origin) throw new Error('the login information address is on another host than the server');
   const wellKnown = `${s.origin}/.well-known/oauth-protected-resource`;
+  let prm = await firstJson(doFetch, named ? [named] : [...(s.pathname === '/' ? [] : [wellKnown + s.pathname]), wellKnown]);
+  // Google's servers show even their tools to anyone and ask only when one is called: what they publish says where to log in.
+  // One that answers every address with some JSON publishes nothing.
+  if (probe.status !== 401 && prm?.resource === undefined && prm?.authorization_servers === undefined) throw new Error(`the server did not ask for a login (HTTP ${probe.status})`);
   // Servers from before this metadata existed (2025-03-26) are their own login server: same host, so nobody new is trusted.
-  const prm = (await firstJson(doFetch, named ? [named] : [...(s.pathname === '/' ? [] : [wellKnown + s.pathname]), wellKnown])) ?? { resource: serverUrl, authorization_servers: [s.origin] };
+  prm ??= { resource: serverUrl, authorization_servers: [s.origin] };
   const resource = str(prm.resource);
   if (!resource || !resourceCovers(resource, serverUrl)) throw new Error('the login information is for another server than this one');
 
@@ -132,16 +142,17 @@ export async function discover(serverUrl: string, doFetch: typeof fetch, knownIs
   const loginServer = remoteUrl(servers.find((x) => knownIssuer !== undefined && issuerName(x) === issuerName(knownIssuer)) ?? servers[0], 'login server address', serverUrl);
   const i = new URL(loginServer);
   const path = i.pathname.replace(/\/$/, '');
+  let why = '';
   const as = await firstJson(doFetch, [
     `${i.origin}/.well-known/oauth-authorization-server${path}`,
     `${i.origin}/.well-known/openid-configuration${path}`,
     ...(path ? [`${i.origin}${path}/.well-known/openid-configuration`] : []),
-  ]);
-  if (!as) throw new Error('the login server has no metadata');
+  ], (w) => (why ||= w));
+  if (!as) throw new Error(why ? `what the login server ${i.host} says about itself could not be read: ${why}` : 'the login server has no metadata');
   const issuer = str(as.issuer); // as the login server writes it, which is also how it signs its answer (iss)
   if (!issuer || issuerName(issuer) !== issuerName(loginServer)) throw new Error('the login server metadata names another issuer');
   if (!strings(as.code_challenge_methods_supported).includes('S256')) throw new Error('the login server does not support PKCE (S256)');
-  const scopes = scopeNames([...(/\bscope\s*=/i.test(challenge) ? challengedScopes(challenge) : strings(prm.scopes_supported)), ...more]);
+  const scopes = scopeNames([...(only ? only : /\bscope\s*=/i.test(challenge) ? challengedScopes(challenge) : strings(prm.scopes_supported)), ...more]);
   if (strings(as.scopes_supported).includes('offline_access') && !scopes.includes('offline_access')) scopes.push('offline_access');
   const optional = (v: unknown, what: string) => (v === undefined ? undefined : remoteUrl(v, what, serverUrl));
   return {
@@ -201,6 +212,8 @@ export interface LoginOptions {
   clientSecret?: string;
   /** Callback port; any free one by default. */
   port?: number;
+  /** The only scopes to ask for, instead of all that the server lists. */
+  scopes?: string[];
   /** Name this computer `localhost` in the callback address, for login servers that refuse 127.0.0.1. */
   localhost?: boolean;
   keystore?: Keystore;
@@ -212,18 +225,21 @@ export interface LoginOptions {
 }
 
 /** Runs the whole login in the user's browser and stores the token. */
-export async function login({ url, file, fetch: doFetch, checkAddress, clientId, clientSecret, port = 0, localhost = false, keystore = systemKeystore, plainFile = false, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
+export async function login({ url, file, fetch: doFetch, checkAddress, clientId, clientSecret, scopes, port = 0, localhost = false, keystore = systemKeystore, plainFile = false, open, say, timeoutMs = 300_000 }: LoginOptions): Promise<Login> {
   // Before the browser opens: a login that cannot be stored the way the user expects is not started.
   if (!plainFile && !keystoreWorks(file, keystore)) throw new Error(NO_KEYSTORE);
   const old = readLogin(file, url, keystore);
   // What the last login had and what the server said was missing since are asked for again, so nothing is lost.
-  const d = await discover(url, doFetch, old?.issuer, [...(old?.scopes ?? []), ...(old?.wanted ?? [])]);
+  if (scopes && scopeNames(scopes).length !== new Set(scopes).size) throw new Error('--scope has a name that cannot be the name of a permission');
+  const only = scopes ?? (old?.chosen ? old.scopes : undefined);
+  const d = await discover(url, doFetch, old?.issuer, scopes ? [] : [...(old?.scopes ?? []), ...(old?.wanted ?? [])], only);
   // A server that suddenly sends its users to another login page is what a takeover looks like.
   if (old && issuerName(old.issuer) !== issuerName(d.issuer)) throw new Error(`the login server changed from ${old.issuer} to ${d.issuer}; if you expected this, run "vantgate logout --url ${url}" and log in again`);
 
   const bad = await checkAddress(d.authorizationEndpoint);
-  if (bad) throw new Error(`the login page address is blocked: ${bad}`);
+  if (bad) throw new Error(`the login page address is blocked: ${noAdvice(bad)}`);
 
+  const added = only ? d.scopes.filter((x) => !only.includes(x)) : [];
   const state = randomBytes(32).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const page = `/${randomBytes(16).toString('hex')}`;
@@ -248,7 +264,8 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     if (req.method !== 'GET') return reply(405, 'Not allowed.');
     if (u.pathname === page) {
       return reply(200, `<h1>Log in to an MCP server</h1><p>The server <b>${esc(new URL(url).host)}</b> sends you to this login page:</p><p><b>${esc(new URL(authorizationUrl).host)}</b></p>${others.length ? `<p>The login itself${clientSecret ? ' and your client secret' : ''} then goes to another address: <b>${esc(others.join(', '))}</b></p>` : ''}` +
-        `<p>Permissions asked for: ${d.scopes.length ? esc(d.scopes.join(', ')) : 'none named'}</p><p>Continue only if you know ${others.length ? 'these addresses' : 'this address'}.</p><p><a href="${esc(authorizationUrl)}">Continue to ${esc(new URL(authorizationUrl).host)}</a></p>`);
+        `<p>Permissions asked for: ${d.scopes.length ? esc(d.scopes.join(', ')) : 'none named'}</p>${added.length ? `<p>Not named by you with --scope: <b>${esc(added.join(', '))}</b></p>` : ''}` +
+        `<p>After the login <b>${esc(new URL(url).host)}</b> can use these permissions in your account.</p><p>Continue only if you trust it and know the address${others.length ? 'es' : ''} above.</p><p><a href="${esc(authorizationUrl)}">Continue to ${esc(new URL(authorizationUrl).host)}</a></p>`);
     }
     if (u.pathname !== '/callback') return reply(404, 'Not found.');
     const one = (k: string) => (u.searchParams.getAll(k).length === 1 ? u.searchParams.get(k)! : undefined);
@@ -276,7 +293,7 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     if (clientId) client = { clientId, clientSecret, clientAuth: clientSecret && d.secretInBody ? 'client_secret_post' : undefined };
     else {
       // shortcut: no Client ID Metadata Document (it needs a page we host); add one when login servers drop registration.
-      if (!d.registrationEndpoint) throw new Error('this login server does not register clients itself; create a client there with the redirect address http://127.0.0.1:<port>/callback and pass --client-id and --port (if it takes only http://localhost, add --localhost); the steps for GitHub, Slack and HubSpot: https://github.com/vantgatehq/vantgate/blob/main/USAGE.md#servers-that-need-a-client-of-your-own');
+      if (!d.registrationEndpoint) throw new Error('this login server does not register clients itself; create a client there with the redirect address http://127.0.0.1:<port>/callback and pass --client-id and --port (if it takes only http://localhost, add --localhost); the steps for GitHub, Google, Slack and HubSpot: https://github.com/vantgatehq/vantgate/blob/main/USAGE.md#servers-that-need-a-client-of-your-own');
       const register = (scope: string) => getJson(doFetch, d.registrationEndpoint!, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -304,11 +321,12 @@ export async function login({ url, file, fetch: doFetch, checkAddress, clientId,
     say(`${new URL(url).host} sends you to log in at ${a.host}`);
     if (others.length) say(`the login itself${clientSecret ? ' and your client secret' : ''} then goes to another address: ${others.join(', ')}`);
     say(`permissions asked for: ${d.scopes.join(', ') || 'none named'}`);
+    if (added.length) say(`not named by you with --scope: ${added.join(', ')}`);
     // Only our own local address goes to the operating system: nothing the server wrote reaches a command line.
     open(`http://${hosts[0]}${page}`);
     const code = await answered;
     const tokens = readTokens(await form(doFetch, d.tokenEndpoint, client, { grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier, resource: d.resource }));
-    const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens, scopes: d.scopes };
+    const done: Login = { url, resource: d.resource, issuer: d.issuer, tokenEndpoint: d.tokenEndpoint, revocationEndpoint: d.revocationEndpoint, ...client, ...tokens, scopes: d.scopes, ...(only ? { chosen: true } : {}) };
     say((await locked(file, () => saveLogin(file, done, keystore, plainFile))) ? `the login is stored encrypted; its key is kept by ${keystore.name}` : 'as you chose with --plain-file, the login is stored as a plain file that only your user can read');
     return done;
   } finally {

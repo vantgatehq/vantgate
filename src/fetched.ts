@@ -5,20 +5,21 @@
 // are run, until people ask for them: they are everyday work, unlike the ones above and an install from an address. Nor what a shell reads
 // from a variable that "read" or "mapfile" filled, or from a file number that "exec 3<" opened: a command that wants to hide will always find a way.
 
-import { shellCommands } from './named.ts';
+import { EMPTY, shellCommands } from './named.ts';
+import { takesOrders } from './orders.ts';
 
 type Command = ReturnType<typeof shellCommands>['commands'][number];
 
-const SHELL = /^(?:(?:r?ba|z|k|mk|da|a|fi|c|tc)?sh|pwsh|powershell|cmd|\$\{?(?:SHELL|BASH|0)\}?)$/i;
-const PROGRAM = /^(?:python[\d.]*w?|pypy3?|node|nodejs|bun|deno|perl|ruby|php[\d.]*|lua|osascript)$/i;
+export const SHELL = /^(?:(?:r?ba|z|k|mk|da|a|fi|c|tc)?sh|pwsh|powershell|cmd|\$\{?(?:SHELL|BASH|0)\}?)$/i;
+export const PROGRAM = /^(?:python[\d.]*w?|pypy3?|node|nodejs|bun|deno|perl|ruby|php[\d.]*|lua|osascript)$/i;
 const FETCH = /^(?:curl|wget2?|aria2c|https?|xh|curlie|fetch|lynx|nc|ncat|netcat|iwr|irm|invoke-webrequest|invoke-restmethod|certutil|bitsadmin|start-bitstransfer)$/i;
 const FETCHES = /\b(?:iwr|irm|curl|wget|invoke-(?:webrequest|restmethod)|Download(?:String|Data))\b/i;
 const AS_CODE = /^(?:eval|iex|invoke-expression)$/i;
 // What may stand in front of the program.
-const BEFORE = /^(?:sudo|doas|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|builtin|busybox|g?timeout|caffeinate|unbuffer|if|elif|while|until|then|else|do|!|\{|&|call|start)$/;
+const BEFORE = /^(?:sudo|doas|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|builtin|coproc|busybox|g?timeout|caffeinate|unbuffer|if|elif|while|until|then|else|do|!|\{|&|call|start)$/;
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/;
 /** What shows a file as it is, on its way to a shell. */
-const SHOWS = /^(?:cat|type|gc|get-content|gunzip|zcat|xz|xzcat|bzcat|zstd|tr|sed|head|tail|base64|envsubst)$/i;
+export const SHOWS = /^(?:cat|type|gc|get-content|gunzip|zcat|xz|xzcat|bzcat|zstd|tr|sed|head|tail|base64|envsubst)$/i;
 const TAKES_VALUE = {
   shell: /^(?:[-+]\w{0,5}[oO]|--(?:rcfile|init-file)|-(?:ep|ex\w*|w\w*))$/i,
   python: /^-[WXQ]$/,
@@ -51,22 +52,23 @@ const INSTALL = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:global\s+|workspace\s+\S+\s+)?(?
 const VALUE_OF_INSTALL = /^(?:-[icft]|--(?:index-url|extra-index-url|default-index|index|find-links|constraint|target|prefix|proxy|trusted-host|registry|cache|cwd|dir|python|workspace|filter|tag))$/;
 const VALUE_OF_RUNNER = /^--(?:python|index|index-url|default-index|cache|registry|userconfig|cwd|dir|prefix)$/;
 const base = (path: string) => path.slice(-1000).split(/[\\/]/).filter(Boolean).at(-1) ?? '';
-const nameOf = (word: string) => base(word).replace(/\.(?:exe|cmd)$/i, '');
+export const nameOf = (word: string) => base(word).replace(/\.(?:exe|cmd)$/i, '');
 
 /** From the program on: without sudo -u me, env A=b or if before it. */
-function start(words: readonly string[]): number {
+export function start(words: readonly string[]): number {
   let before = '';
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
     if (BEFORE.test(nameOf(w))) before = w;
-    else if (before && /^-[ugnkh]$/.test(w)) i++; // its value is the next word
+    else if (before && /^(?:-[ugnkhCa]|--chdir)$/.test(w)) i++; // its value is the next word
+    else if (EMPTY.test(w) && !SHELL.test(w) && /^[^-]/.test(words[i + 1] ?? '')) continue; // $V curl …: nothing may stand in it
     else if (!/^\w+\+?=/.test(w) && !(before && /^[-\d]/.test(w)) && !(/^start$/i.test(before) && /^\/\w+$/.test(w))) return i;
   }
   return words.length;
 }
 
 /** What an interpreter with these arguments runs: what it reads, the code that comes next, or a file. */
-function runsWhat(name: string, args: readonly string[]): { stdin?: true; code?: string; file?: string } {
+export function runsWhat(name: string, args: readonly string[]): { stdin?: true; code?: string; file?: string } {
   const shell = SHELL.test(name);
   const python = /^py/i.test(name);
   const code = shell ? (/^cmd$/i.test(name) ? /^\/[ckr]$/i : /^p/i.test(name) ? /^-(?:c|com\w*)$/i : /^-\w*c$/) : python ? /^-\w*[cm]$/ : /^php/i.test(name) ? /^-[rBRF]$/ : /^(?:-\w*[eE]|-pe?|--eval|--print|eval)$/;
@@ -169,7 +171,8 @@ export function fetchedFrom(command: string, saved: Map<string, string> = new Ma
 }
 function found(command: string, saved: Map<string, string>, depth: number): string[] | undefined {
   const written = new Map<string, string>();
-  const s = withoutTexts(command, written);
+  // What cat reads from a connection of the shell is a download like any other.
+  const s = withoutTexts(command, written).replace(/\bcat\s{0,5}<\s{0,5}\/dev\/(?:tcp|udp)\/([\w.:-]{1,200})\/(\d{1,5})/g, 'curl http://$1:$2');
   const from = new Set<string>();
   // f() { curl …; } and alias c=curl: a name for something that fetches.
   const makes = new Map<string, string>();
@@ -181,7 +184,7 @@ function found(command: string, saved: Map<string, string>, depth: number): stri
     const at = start(words);
     return { c, words: words.slice(at), name: nameOf(words[at] ?? '').replace(/^[`(&]+/, ''), before: s.slice(Math.max(0, c.words[0]!.start - 12), c.words[0]!.start) };
   });
-  const deeper = (a: Command, b: Command) => a.group.length > b.group.length && b.group.every((g, i) => a.group[i] === g);
+  const deeper = (a: Command, b: Command) => a.group.length > b.group.length && (!b.group.length || a.group[b.group.length - 1] === b.group.at(-1)); // each ( has a number of its own
   /** What the program itself gets from the network and passes on. */
   const gets = (k: number): string | undefined => {
     const { words, name } = list[k]!;
@@ -198,7 +201,7 @@ function found(command: string, saved: Map<string, string>, depth: number): stri
     return words.slice(1).map(inside).find((a) => a !== undefined);
   };
   const inside = (word: string) => {
-    const m = /(?:\$\(|`)\s*((?:curl|wget|irm|iwr)\s[^)`]*)/i.exec(word);
+    const m = /(?:\$\(|`)\s*(?:[^)`|]{0,300}\|\s*)?((?:curl|wget|irm|iwr)\s[^)`]*)/i.exec(word);
     return m ? addressOf(m[1]!.split(/\s+/)) : undefined;
   };
   const within = (k: number) => {
@@ -304,7 +307,7 @@ function found(command: string, saved: Map<string, string>, depth: number): stri
     else if (/^(?:dpkg|rpm|apt|apt-get|dnf|yum|zypper|installer)$/.test(name) && /(?:^|\s)(?:-\w{0,9}[iUF]\w{0,9}|(?:--)?install|localinstall|-pkg)(?=\s)/.test(text)) {
       for (const w of args) if (/^https?:/i.test(w)) add([addressOf([w])].flatMap((a) => a ?? []));
         else runsFile(w);
-    } else if (/^(?:start-process|saps|ii|invoke-item|open|xdg-open|msiexec)$/i.test(name)) args.forEach((w) => runsFile(w));
+    } else if (/^(?:start-process|saps|ii|invoke-item|open|xdg-open|msiexec)$/i.test(name)) args.forEach((w) => /\.(?:png|jpe?g|gif|webp|bmp|heic|pdf|txt|csv|md|mp[34]|wav)$/i.test(w) || runsFile(w)); // a picture is shown, not run
     else if (words[0] && (saved.has(base(words[0])) || (written.has(base(words[0])) && /[\\/]/.test(words[0])))) runsFile(words[0]);
 
     // pnpm --package=x dlx y
@@ -369,8 +372,9 @@ function found(command: string, saved: Map<string, string>, depth: number): stri
     }
   }
   // A shell that takes its orders from another computer: bash -i >& /dev/tcp/…, nc -e /bin/sh.
-  const orders = /(?:^|[\s;|&(/"'])(?:ba|z|k|da)?sh(?:\s{1,5}-\w{1,9}){0,5}\s{0,5}\d?(?:>&|&>|<|>)\s{0,5}\/dev\/(?:tcp|udp)\/([\w.:-]+\/\d+)/.exec(s) ?? /(?:^|[\s;|&(])(?:nc|ncat|netcat)\s(?:[^\n;|]{0,200}\s)?(?:-\w*[ec]|--(?:sh-)?exec)\s+\S*(?:sh|cmd|powershell)(?:\.exe)?(?=\s|$)/.exec(s);
-  if (orders) from.add(orders[1] ?? '');
+  const orders = /(?:^|[\s;|&(/"'])(?:ba|z|k|da)?sh(?:\s{1,5}-\w{1,9}){0,5}\s{0,5}\d?(?:>&|&>|<|>)\s{0,5}\/dev\/(?:tcp|udp)\/([\w.:-]+\/\d+)/.exec(s) ?? /(?:^|[\s;|&(])(?:nc|ncat|netcat)\s(?:[^\n;|]{0,200}\s)?(?:-\w*[ec]|--(?:sh-)?exec)\s+\S*(?:sh|cmd|powershell)(?:\.exe)?["']?(?=\s|$)/.exec(s);
+  const by = orders ? (orders[1] ?? '') : takesOrders(s);
+  if (by !== undefined) from.add(by);
   if (/\[scriptblock\]::create\(/i.test(s) && /[&.]\s*\(\s*\[scriptblock\]|\.invoke|invoke-command|-scriptblock/i.test(s) && FETCHES.test(s)) from.add(addressOf(s.match(/https?:\/\/[^\s"'`)]+/gi) ?? []) ?? '');
   // The answer comes from elsewhere than the address says, or from a program that only has that name.
   if (from.size && SET_ELSEWHERE.test(s)) from.add('');

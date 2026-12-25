@@ -23,6 +23,7 @@ onToolChange: block
 
 # When a call is risky: it holds a key or password, points at a file where keys are kept (.env, .ssh, .aws and the like),
 # sends your files out, runs a download or a hidden command, changes a database, moves money, overwrites a main branch,
+# publishes a gist or makes a repository public,
 # reaches a system folder or an address in your own network, and the like (the full list is in USAGE.md under
 # "Keys, key files and hidden commands"): ask (ask first, the default), block, or warn (record only)
 # If you cannot be asked, the call is blocked. For a tool that is meant to do such things, write risky: true under tools.

@@ -3,7 +3,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { COMMAND_ARG, FOLDER_ARG, NAME_ARG, SEARCH_ARG } from './outgoing.ts';
-import { homeDir, leadsTo } from './paths.ts';
+import { homeDir, leadsTo, undotted } from './paths.ts';
 import type { Realpath } from './policy.ts';
 
 const steps = (p: string) => p.split(/[\\/]/).filter(Boolean);
@@ -28,7 +28,7 @@ const FOLDERS = 20;
  * `found` is told each name that leads somewhere else.
  * shortcut: looked up before the call: a link made between that and the server's own reading is not seen, nor a hard link, nor a link among more than 2,000 names.
  */
-export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(), home = homeDir(), found: (name: string, to: string) => void = () => {}): unknown {
+export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(), home = homeDir(), found: (name: string, to: string) => void = () => {}, platform = process.platform): unknown {
   const at = (base: string, p: string) => resolve(base, p.replace(/^file:(?:\/\/(?:localhost(?=\/))?)?/i, '').replace(/^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|\x60pwd\x60)(?=$|[\\/])/, '.').replace(/^(~|\$HOME|\$\{HOME\})(?=$|[\\/])/, () => home));
   const bases = new Set([cwd]);
   const commands: string[] = [];
@@ -50,7 +50,11 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
     const root = [own, home].find((h) => p === h || p.startsWith(h + sep));
     return root === undefined ? p : `~${p.slice(root.length)}`;
   };
-  const real = (p: string, make = true) => {
+  const real = (p: string, make = true): string => {
+    const bare = platform === 'win32' ? undotted(p, true) : p;
+    return realOf(p, make) || (bare === p ? '' : realOf(bare, make));
+  };
+  const realOf = (p: string, make: boolean): string => {
     const away = leadsTo(p, [cwd, home]);
     if (away !== undefined) return away === p ? '' : away; // through a link: where it leads is known without going there
     const r = realpath(p, true);

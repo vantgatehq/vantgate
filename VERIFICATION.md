@@ -322,7 +322,8 @@ within it, and connecting to a local port and a Unix socket. None works without 
 the port does. The same job starts a real server through npx inside the sandbox and lists its tools.
 
 What it does not do: hosts cannot be limited one by one, a Unix socket inside an allowed folder stays reachable on
-Linux, world-readable system files (/etc, /opt) can be read, and a hole in the kernel or in sandbox-exec, which Apple
+Linux, files outside the home folders (/etc, /opt, /srv) can be read when you may read them, with `network: true` the abstract
+sockets of Linux (X11, D-Bus on some systems) can be reached, and a hole in the kernel or in sandbox-exec, which Apple
 calls deprecated, is outside its reach. Whether the macOS keychain is out of reach has not been tested.
 
 ### Windows (2026-12-22)

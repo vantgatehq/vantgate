@@ -4,6 +4,7 @@
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { hidesCommand } from './outgoing.ts';
 import { elsewhere, homeDir } from './paths.ts';
 
 const INTERPRETER = /^(pythonw?[\d.]*|py|node|deno|bun|tsx|ts-node|nodemon|uvicorn|fastmcp|mcp|uv|poetry|hatch)(\.exe)?$/i;
@@ -48,6 +49,38 @@ export function codeSigns(text: string): string[] {
   const code = plainCode(text);
   return SIGNS.flatMap(([what, has]) => (has(code) ? [what] : []));
 }
+
+const UNPACKS = /\b(?:inflate(?:Raw)?|gunzip|unzip|brotliDecompress|createDecipheriv|fromCharCode|decompress|b(?:16|32|64|85)decode|unhexlify|fromhex)|['"](?:base64|hex)['"]|\bdata:text\/javascript/;
+const RUNS_JS = /\b(?:eval|Function|runInThisContext|runInNewContext|_compile)["']?\]?\s*\(|\(\s*0\s*,\s*eval\s*\)|\[\s*["'`](?:eval|Function)["'`]\s*\]|\bimport\(\s*[`'"]data:/;
+const RUNS_PY = /(?<![.\w])(?:exec|eval)\s*\(/;
+/** Text that no person wrote: 1,000 characters of base64, or 500 numbers in a row. */
+const BLOB = /[\w+/=-]{1000}|(?:\b(?:0x)?[\da-f]{1,4},\s?){500}|(?:\\x[\da-f]{2}){250}/i;
+const READS = /\.then\(\s*(?:eval|Function)\b|\b(?:eval|Function|runInThisContext)\s*\([^;\n]{0,80}\b(?:readFileSync|fetch)\s*\(/;
+
+/** What a program unpacks, reads or downloads and then runs as code, or that its names were made unreadable. */
+export function unpacks(file: string, text: string): { level: 'fail' | 'warn'; text: string }[] {
+  const code = plainCode(text);
+  const say = (level: 'fail' | 'warn', what: string) => [{ level, text: what }];
+  if (UNPACKS.test(code) && (/\.pyw?$/i.test(file) ? RUNS_PY : RUNS_JS).test(code)) return BLOB.test(code) ? say('fail', 'unpacks a block of data that nobody can read, and runs it as code') : say('warn', 'unpacks data and can run it as code; look at what it runs');
+  if (READS.test(code)) return say('warn', 'runs a text that it reads or downloads as code; look at what it runs');
+  return (code.match(/\b_0x[\da-f]{4,6}\b/g)?.length ?? 0) >= 40 ? say('fail', 'was made unreadable on purpose (names such as _0x1a2b)') : [];
+}
+
+// A check that looks for attacks names these too; only a program that can call Windows or start another one does more than name them.
+const REACHES = { loads: /\b(?:ctypes|windll|DllImport|koffi|ffi)\b/, starts: /\b(?:child_process|execa|subprocess|popen|os\.system|ShellExecute)/i };
+/** The signs of a loader in one program on its own. */
+export const loaderIn = (text: string) => codeSigns(text).filter((s) => (!s.startsWith('loads a program into memory') || REACHES.loads.test(text)) && (!s.startsWith('starts a hidden PowerShell') || REACHES.starts.test(text)));
+
+// Of 2,578 programs of 2,483 much used npm packages one names three of these and uses the network; of 250 packages that a worm got into, half do.
+const LOGINS = [/\.ssh\b|\bid_(?:rsa|ed25519)/, /\.aws\b|\bAWS_(?:SECRET|ACCESS)|\baws_secret/, /\.npmrc|\bNPM_TOKEN|_authToken/, /gh auth token|\bGITHUB_TOKEN|\.git-credentials|\bhosts\.yml/, /\bgcloud\b|\bGOOGLE_APPLICATION/, /\.azure\b|\bAZURE_/, /\.kube\b|\bKUBECONFIG/, /\.docker[\\/]+config/, /Login Data|\bkey4\.db|Local State/, /metamask|wallet\.dat|\.solana|\bExodus\b|\.electrum|nkbihfbeogaeaoehlefnkodbefgpgknn/i, /\.netrc|\.pypirc|\.pgpass/, /\.gnupg/, /\.(?:bash|zsh)_history/, /169\.254\.169\.254/];
+const NETWORK = /\bhttps?["']?\)?\s{0,9}\.\s{0,9}(?:request|get)\b|\bfetch\s{0,9}\(|\baxios\b|\burlopen\b|\brequests\.(?:post|get|put)|XMLHttpRequest|\bcurl\b|\bdns\b|\bnet\.connect|\bWebSocket\b|sendBeacon|api\.github\.com/;
+/** Whether a program knows where several kinds of logins are kept, and uses the network. */
+export const wantsLogins = (code: string) => NETWORK.test(code) && LOGINS.filter((l) => l.test(code)).length >= 3;
+/** What the usual tool that makes JavaScript unreadable starts it with: it turns a list of texts until a sum fits. */
+export const shuffled = (code: string) => /while\s{0,9}\(\s{0,9}!!\[\]\s{0,9}\)\s{0,9}\{\s{0,9}try\s{0,9}\{[^}]{0,400}parseInt/.test(code);
+const DECODES = /base64|xxd|openssl|uudecode|gunzip|zcat|\brev\b|\btr\b|\\x[\da-f]|\beval\b/i;
+/** Whether a line of a script hides what it runs. One that builds text and commands is full of $(echo ...) and $'\n'; one that decodes what it runs is not. */
+export const hidesInScript = (line: string) => DECODES.test(line) && hidesCommand(line.replace(/\(\$\(/g, ' $('));
 
 const IN_TESTS = /(?:^|[\\/])(?:tests?|__tests__)[\\/]/i;
 // What starts the tests by itself.

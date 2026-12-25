@@ -4,10 +4,11 @@
 
 import { runnerPackages } from './configs.ts';
 import { programLines } from './named.ts';
+import type { Risk } from './outgoing.ts';
 import { allows, type Known, pick, type Release, settingsOf, youngRelease } from './young.ts';
 
 export type Ecosystem = 'npm' | 'PyPI' | 'crates.io';
-export type Fact = 'missing' | 'malware' | 'new' | 'young' | 'ok' | 'unknown';
+export type Fact = 'missing' | 'malware' | 'new' | 'young' | 'rare' | 'ok' | 'unknown';
 export interface Wanted {
   ecosystem: Ecosystem;
   name: string;
@@ -25,6 +26,8 @@ export interface Wanted {
   waits?: true;
   /** The young release that would be installed; filled in with the fact 'young'. */
   release?: Release;
+  /** How many versions npm took in during the last nine days; filled in by `lookUp`. */
+  recent?: number;
 }
 
 const NPM_NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
@@ -34,7 +37,7 @@ const PY_NAME = /^[a-z0-9]([\w.-]*[a-z0-9])?$/i;
 // together by the shell from variables are not seen, nor a tool that takes its command under another name.
 // Names listed in a file (package.json, requirements.txt) are read by listed.ts.
 const COMMAND_KEY = /^(command|commands|cmd|script|shell|args|argv|run|input|code)$/i;
-const CWD_KEY = /^(cwd|workdir|working_?dir(ectory)?)$/i;
+export const CWD_KEY = /^(cwd|workdir|working_?dir(ectory)?)$/i;
 // Tools that install or run a package, under each name they go by. One is looked for anywhere in a simple command
 // (sudo -u x npm, timeout 60 pip, docker exec app yarn), except after a tool that only shows or searches its words.
 const TOOL = /^(npm|npx|pnpm|pnpx|yarn|bunx?|pip|uvx?|pipx|poetry|pdm|pipenv|rye|cargo|deno|python)$/;
@@ -50,6 +53,50 @@ const NPM_VALUE = /^(-w|-C|-F|--(workspace|prefix|registry|tag|omit|include|logl
 const CARGO_VALUE = /^(-[FjpZ]|--(features|version|vers|root|rename|target|target-dir|profile|package|manifest-path|jobs|bin|example|config|color))$/;
 const PY_VALUE = /^(-[ceitpGE]|-[a-zA-Z]*r|--(requirements?|constraints?|editable|target|prefix|root|python|python-version|platform|abi|implementation|only-binary|no-binary|progress-bar|timeout|retries|proxy|trusted-host|cache-dir|log|find-links|group|extras?|optional|source|script|project|directory|package|tag|branch|rev|index-strategy|suffix|uploaded-prior-to|exclude-newer(-package)?))$/;
 const OTHER_REGISTRY = /(^|\s)((--registry|--index-url|--extra-index-url|--index|--default-index)(\s|=)|-i[\s=]*["']?(\w+:\/\/|\$))/;
+
+// Where the command itself says to take packages from: an option, or a variable before it or set earlier in the same text.
+// An address in a variable of the user's own (--index-url $PIP_INDEX) is the user's; one that another command puts together cannot be read here.
+const FROM_VARIABLE = /^(?:npm_config_registry|(?:PIP|UV)_[A-Z_]{0,20}(?:INDEX|LINKS)[A-Z_]{0,5}|PDM_PYPI_URL|PIPENV_PYPI_MIRROR|YARN_(?:NPM_)?REGISTRY(?:_SERVER)?|BUN_CONFIG_REGISTRY)$/i;
+const FROM_OPTIONS = ['registry', 'index-url', 'extra-index-url', 'find-links', 'default-index', 'pypi-mirror', 'pypi-url'];
+const FROM_KEY = /(?:^|[.:])(?:registry|(?:npm)?RegistryServer|(?:extra-)?index-url|find-links)$/i;
+// npm, pip and uv take the start of a name for all of it, npm also with one dash or three.
+const namesFrom = (option: string) => /^-+@[\w.-]{1,100}:registry$/i.test(option) || (/^-+[a-z][\w-]+$/i.test(option) && FROM_OPTIONS.some((o) => option.length > 3 && o.startsWith(option.replace(/^-+/, '').toLowerCase())));
+/** The address that a word names: also corp=https://..., and a $ that another command fills in. */
+const addressIn = (word = '') => /^(?:[\w-]{1,60}=)?((?:[a-z][\w+.-]{0,20}:)?\/\/\S{1,500})$/i.exec(word)?.[1] ?? (word === '$' ? word : undefined);
+// These give what stands after the first word of their own to the program they start: npx openapi-ts --input https://... is not about packages.
+const HANDS_REST = /^(?:npx|pnpx|bunx|uvx)$/;
+/** What a simple command says about it, the words without that, and whether it only sets variables. */
+function fromIn(piece: string): { from: string[]; rest: string; sets: boolean } {
+  // As the shell reads them: quotes gone, also inside a word, and $'...'.
+  const raw = piece.match(/(?:"[^"]*"|'[^']*'|\\[^]|[^\s"'\\])+/g) ?? [];
+  const words = raw.map((w) => w.replace(/\$?(["'])([^]*?)\1/g, '$2').replace(/\\(?=[/:.@"'-])/g, '').trim());
+  let end = words.length;
+  const at = words.findIndex((w) => TOOL.test(toolOf(w)));
+  const tool = toolOf(words[at]);
+  const start = HANDS_REST.test(tool) ? at : at >= 0 ? words.findIndex((w, i) => i > at && i < at + 4 && (/^(?:pnpm|yarn)$/.test(tool) ? /^dlx$/ : tool === 'uv' || tool === 'pipx' ? /^run$/ : tool === 'bun' ? /^x$/ : /^(?!)/).test(w)) : -1;
+  if (start >= 0) {
+    const own = words.findIndex((w, i) => i > start && !w.startsWith('-') && !(words[i - 1]!.startsWith('-') && !words[i - 1]!.includes('=') && (addressIn(w) || /^(?:-p|--package|--with|--from|--python)$/.test(words[i - 1]!) || NPM_VALUE.test(words[i - 1]!) || PY_VALUE.test(words[i - 1]!))));
+    if (own >= 0) end = own;
+  }
+  const from: string[] = [];
+  const left: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const [, name = words[i]!, value] = /^([^=]{1,120})=([^]*)$/.exec(words[i]!) ?? [];
+    const option = i < end && (namesFrom(name) || /^-[a-z]{0,5}[if]$/i.test(name));
+    const given = (option || FROM_VARIABLE.test(name)) && value !== undefined ? addressIn(value) : option ? addressIn(words[i + 1]) : i < end ? addressIn(/^-[a-z]{0,5}[if](?=\w+:\/\/)(.+)$/i.exec(words[i]!)?.[1]) : undefined;
+    if (given === undefined) left.push(raw[i]!);
+    else from.push(given), (i += option && value === undefined ? 1 : 0);
+    // pipx install --pip-args='--index-url https://...' x
+    if (name === '--pip-args' && value) from.push(...fromIn(value).from);
+  }
+  // npm config set registry https://..., pip config set global.index-url https://...
+  if ((/^(?:npm|pnpm|yarn|pip)$/.test(tool) || (tool === 'python' && words.includes('pip'))) && words.some((w) => /^(?:set|config|c)$/.test(w)) && !words.includes('pkg')) words.forEach((w, i) => {
+    const [, key = w, value = words[i + 1]] = /^([^=]{1,120})=([^]*)$/.exec(w) ?? [];
+    const given = FROM_KEY.test(key) ? addressIn(value) : undefined;
+    if (given) from.push(`set ${given}`);
+  });
+  return { from, rest: left.join(' '), sets: /^\s*(?:(?:export|declare|typeset|set)\s|\$env:|\w+=\S*\s*$)/.test(piece) };
+}
 
 /** The public registries under their own address say nothing new. */
 const PUBLIC_REGISTRY = /(?<!\S)(?:--registry|--(?:extra-)?index-url|--index|--default-index|-i)[\s=]{1,9}["']?https:\/\/(?:registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org\/simple)\/?["']?(?!\S)/g;
@@ -223,14 +270,16 @@ function namesOf(command: string, words: string[]): Wanted[] {
 export const installNames = (args: unknown): Wanted[] => installsIn(args).names;
 
 /** The same, with the files the commands install from, files they write first, and the folder the call names. */
-export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; installs: Install[]; written: (Omit<List, 'ecosystem'> & { text: string; more?: boolean })[]; dir: string } {
+export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; installs: Install[]; written: (Omit<List, 'ecosystem'> & { text: string; more?: boolean })[]; dir: string; from: string[] } {
   const out = new Map<string, Wanted>();
   const lists: List[] = [];
   const installs: Install[] = [];
   const written: ReturnType<typeof installsIn>['written'] = [];
+  const from = new Set<string>();
   let base = '';
   const read = (whole: string, depth = 0) => {
     let dir: string[] = [];
+    const said: string[] = []; // export npm_config_registry=...; npm i x
     const wentTo = [/(?:^|[\n;&])[^\S\n]*cd\s+["']?([^\s"';&]+)/.exec(whole)?.[1] ?? ''];
     // cat > requirements.txt <<EOF: what is written to such a file is a list or a text, not commands.
     // shortcut: more than 50 are left as they are; matching each to its end would take too long.
@@ -262,14 +311,23 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
       const part = piece.replace(PUBLIC_REGISTRY, '');
       const to = /^(?:cd|pushd)\s+(?!\s)["']?([^"']+)["']?$/.exec(part.trim())?.[1];
       if (to && dir.length < 20) dir = [...dir, to];
-      installs.push(...installsOf(part, dir));
+      const own = installsOf(part, dir);
+      installs.push(...own);
+      if (from.size < 1000 && (said.length || /\/\/|\$\s*$/.test(piece.replaceAll('\\', '')))) {
+        const { from: all, rest, sets } = fromIn(piece);
+        const here = all.filter((u) => !u.startsWith('set '));
+        if (sets) said.push(...here);
+        // npm --registry https://... ci: read without the option, whose value stands where the verb is looked for.
+        else if ((here.length || said.length) && (own.length || [part, rest].some((p) => installsOf(p, dir).length || listsIn(p, dir).length || namesIn(p.trim()).length))) [...said, ...here].forEach((u) => from.add(u));
+        for (const u of all) if (u.startsWith('set ')) from.add(u.slice(4));
+      }
+      // bash -c "npm i x", cmd /c "...", eval "...", ssh host "...": a command inside quotes.
+      if (depth < 3 && !/^\s*findstr\b/i.test(part)) for (const q of part.matchAll(/(?:\s-\w*c|\s\/[ck]|\s-command|\s--run|<<<|\b(?:eval|iex|invoke-expression)|\btrap|\bconcurrently|\bssh\s[^"']{0,200}?)\s+(?:"([^"]*)"|'([^']*)')/gi)) read(q[1] ?? q[2]!, depth + 1);
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;
       lists.push(...listsIn(part, dir));
       const timed = /age|before|newer|prior/i.test(part);
       for (const w of namesIn(part.trim())) if ((w.ecosystem === 'npm' ? NPM_NAME : PY_NAME).test(w.name) && !/\.(tgz|tar\.gz|whl|zip)$/i.test(w.name)) out.set(`${w.ecosystem}:${w.name.toLowerCase()}:${w.local ?? ''}:${dir.join('/')}:${w.spec}:${timed}`, dir.length ? { ...w, dir } : w);
-      // bash -c "npm i x", cmd /c "...", eval "...", ssh host "...": a command inside quotes.
-      if (depth < 3 && !/^\s*findstr\b/i.test(part)) for (const q of part.matchAll(/(?:\s-\w*c|\s\/[ck]|\s-command|\s--run|<<<|\b(?:eval|iex|invoke-expression)|\btrap|\bconcurrently|\bssh\s[^"']{0,200}?)\s+(?:"([^"]*)"|'([^']*)')/gi)) read(q[1] ?? q[2]!, depth + 1);
     }
   };
   const visit = (v: unknown, depth: number, live: boolean) => {
@@ -285,11 +343,11 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
     }
   };
   visit(args, 0, typeof args === 'string');
-  return { names: [...out.values()], lists: lists.slice(0, 20), installs: installs.slice(0, 20), written, dir: base };
+  return { names: [...out.values()], lists: lists.slice(0, 20), installs: installs.slice(0, 20), written, dir: base, from: [...from] };
 }
 /** ["bash", "-c", "npm i x"] as the line a shell would get. */
 const asWord = (w: string) => (!/[\s;&|<>()]/.test(w) ? w : w.includes('"') ? `'${w.replaceAll("'", '"')}'` : `"${w}"`);
-const asLine = (words: string[]) => words.map(asWord).join(' ');
+export const asLine = (words: string[]) => words.map(asWord).join(' ');
 
 /** What an install runs out of the project itself (installcode.ts). */
 export interface InstallCode {
@@ -297,10 +355,14 @@ export interface InstallCode {
   key: string;
   /** For the user: what runs, from which file. */
   what: string[];
+  /** Dangerous lines in files that the command runs (inrun.ts); `from`: the addresses of a download; `sent`: the key it names may go out. */
+  lines?: { where: string; risk: Risk | 'hidden-code' | 'wants-logins' | 'unread'; from: string[]; sent?: true }[];
 }
 
+/** How a line starts about a registry that the command names. */
+export const FROM_COMMAND = 'the command says to take packages from';
 /** As one sentence in a question. */
-export const runs = ({ what }: InstallCode): string => `This install runs code or packages of the project itself. Do you trust it?\n${what.slice(0, 5).join('; ')}${what.length > 5 ? `; and ${what.length - 5} more` : ''}.`;
+export const runs = ({ what }: InstallCode): string => `${what.every((w) => w.startsWith(FROM_COMMAND)) ? 'It takes packages from a place not in your settings. Do you know it?' : 'This install runs code or packages of the project itself. Do you trust it?'}\n${what.slice(0, 5).join('; ')}${what.length > 5 ? `; and ${what.length - 5} more` : ''}.`;
 
 const DAY = 864e5;
 const DAYS_30 = 30 * DAY;
@@ -412,6 +474,7 @@ export async function lookUp(doFetch: typeof fetch, wanted: Wanted, now = Date.n
     if (ecosystem === 'npm') {
       const time = body.time as Record<string, string> | undefined;
       first = Date.parse(time?.created ?? '');
+      wanted.recent = Object.entries(time ?? {}).filter(([k, t]) => /^\d/.test(k) && now - Date.parse(t) < 9 * 864e5).length;
     } else if (ecosystem === 'crates.io') {
       first = Date.parse((body.crate as { created_at?: string } | undefined)?.created_at ?? '');
     } else {

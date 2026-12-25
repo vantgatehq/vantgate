@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 // Loaded at the start: what the proxy needs. A module that one command needs is loaded by that command, so a server starts sooner.
@@ -22,7 +22,7 @@ import { listSessions, openChanges, openToOthers, planRollback, rollback } from 
 import type { Approvals } from './approve.ts';
 import { warmUp } from './detect.ts';
 import { crashReport, feedbackUrl, isMistake, linkNote, openCrashNotes } from './feedback.ts';
-import { createGate, NoRecordError, type Out } from './gate.ts';
+import { createGate, NoRecordError, type Out, warmUpCalls } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { givenFolders } from './inside.ts';
 import { netFetch } from './netproxy.ts';
@@ -31,10 +31,11 @@ import { elsewhere, homeDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory, OwnFileError } from './private.ts';
 import { plantDecoys } from './decoy.ts';
 import { fromProject, openAnswers, openAsked, packageFacts, waitFor } from './listed.ts';
-import { installCode } from './installcode.ts';
+import { hasCommand, namedBy, ownCode, startedWith } from './inrun.ts';
 import { changedSettings, keepUsed, short } from './used.ts';
 import { openPins, otherServersTools, printable, TOOL_TEXT } from './pins.ts';
 import { loadPolicy, noPolicy, parsePolicy } from './policy.ts';
+import { oldWithoutSecrets } from './hidden.ts';
 import { hiddenArguments, type Launch } from './sandbox.ts';
 import { batchHint, childEnv, closeStateDir, CMD, followLinks, launch, loadSecrets, locationProblems, makeStateDir, privateHomeOf, proxyHint, realPath, resolveSetup, setStopped, stopTree } from './setup.ts';
 
@@ -51,7 +52,7 @@ const USAGE = `usage:
   vantgate learn [--days <n>] [--write]          (suggests policy entries from the tools used in the last n days)
   vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)
 experimental (these may change before 1.0):
-  vantgate login --url <https url> [--client-id <id>] [--port <n>] [--localhost] [--no-open] [--plain-file]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
+  vantgate login --url <https url> [--scope "<names>"] [--client-id <id>] [--port <n>] [--localhost] [--no-open] [--plain-file]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
   vantgate logout --url <https url>
   vantgate init [--preset <name>] [--policy <file>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
   vantgate feedback [--bug | --false-positive | --feature] [--no-open]   (opens a GitHub form with the version filled in; nothing is sent until you submit it)
@@ -83,6 +84,8 @@ function fail(error: unknown, wrongArguments = false): never {
 const pkgRoot = join(import.meta.dirname, '..');
 // The latest signed pack, attached to every GitHub release.
 const PACK_URL = 'https://github.com/vantgatehq/vantgate/releases/latest/download/vantgate-pack.json';
+/** Bytes that may wait for a server that does not read, beside one whole message. */
+const MAX_UNREAD = 16 * 1024 * 1024;
 const argv = process.argv.slice(2);
 if (argv[0] === '--version' || argv[0] === '-v') {
   process.stdout.write(JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')).version + '\n');
@@ -130,7 +133,7 @@ if (sub !== undefined && sub !== 'hook' && sub !== 'mcp')
     });
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, sandbox: { type: 'boolean' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, all: { type: 'boolean' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, sandbox: { type: 'boolean' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, scope: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, all: { type: 'boolean' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
   fail((e as Error).message, true);
 }
@@ -286,8 +289,10 @@ if (sub === 'init') {
       if (server?.bearer) throw new Error('the policy sets server.bearer, which is used instead of a login; remove it first');
       const port = args.values.port === undefined ? 0 : Number(args.values.port);
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('--port must be a port number');
+      const scopes = args.values.scope?.split(/\s+/).filter(Boolean);
+      if (scopes && !scopes.length) throw new Error('--scope needs the names of the permissions to ask for, with spaces between them');
       const done = await login({
-        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), checkAddress: (u) => addressProblem(u, allowPrivate), clientId: args.values['client-id'], clientSecret: process.env.VANTGATE_CLIENT_SECRET || undefined, port, localhost: args.values.localhost, plainFile: args.values['plain-file'],
+        url, file: setup.loginFile, fetch: pinnedFetch(allowPrivate), checkAddress: (u) => addressProblem(u, allowPrivate), scopes, clientId: args.values['client-id'], clientSecret: process.env.VANTGATE_CLIENT_SECRET || undefined, port, localhost: args.values.localhost, plainFile: args.values['plain-file'],
         say: (t) => console.error(`vantgate: ${t}`),
         open: (page) => {
           console.error(`vantgate: open this page to continue: ${page}`);
@@ -552,13 +557,16 @@ if (sub === 'init') {
     fail(e);
   }
 } else if (sub === 'changes' || sub === 'rollback') {
-  const sessions = listSessions(setup.dir);
+  const broken: string[] = [];
+  const sessions = listSessions(setup.dir, (s) => broken.push(s));
+  for (const s of broken) process.stderr.write(`note: the list of session ${s} cannot be read; its copies are in ${join(setup.dir, 'changes', s)}\n`);
   const wanted = args.positionals[0];
   const m = wanted ? sessions.find((s) => s.session === wanted || s.session.startsWith(wanted)) : sessions[0];
   if (sub === 'changes' && !wanted) {
     if (!sessions.length) process.stdout.write('No file changes recorded. Give a tool `backup: true` in the policy to record them.\n');
-    for (const s of sessions) process.stdout.write(`${s.session}  ${s.entries.length} file(s)  ${s.server}${s.rolledBack ? `  (rolled back ${s.rolledBack})` : ''}\n`);
-  } else if (!m) fail(wanted ? `no recorded session "${wanted}"; run "vantgate changes" to list them` : 'no file changes recorded');
+    for (const s of sessions) process.stdout.write(`${s.session}  ${s.entries.length} file(s)  ${oldWithoutSecrets(s.server)}${s.rolledBack ? `  (rolled back ${s.rolledBack})` : ''}\n`);
+  } else if (sub === 'rollback' && !wanted && broken.length) fail('name the session to roll back; run "vantgate changes" to list them');
+  else if (!m) fail(wanted ? `no recorded session "${wanted}"; run "vantgate changes" to list them` : 'no file changes recorded');
   else if (sub === 'changes') {
     for (const e of m.entries) process.stdout.write(`${e.at}  ${e.tool}  ${e.path}  (before: ${e.before})\n`);
   } else {
@@ -568,8 +576,10 @@ if (sub === 'init') {
     if (open) fail(`${open} belongs to another account or can be changed by another account, so root does not follow what is written there; run this as the account that the AI client runs as, without sudo`);
     const steps = args.values.write ? rollback(setup.dir, m) : planRollback(setup.dir, m);
     for (const s of steps) process.stdout.write(`${s.action.padEnd(13)} ${s.path}  (${s.why})\n`);
-    process.stderr.write(args.values.write ? `Rolled back session ${m.session}.\n` : `Nothing was changed. Add --write to roll back session ${m.session}.\n`);
-    if (args.values.write) openAudit(setup.auditFile)({ event: 'rollback', session: m.session, files: steps.filter((s) => s.action !== 'skip').length });
+    const failed = steps.filter((s) => s.action === 'failed').length;
+    if (failed) process.exitCode = 1;
+    process.stderr.write(failed ? `${failed} file(s) of session ${m.session} could not be put back; the rest was. Run this again once they can be written.\n` : args.values.write ? `Rolled back session ${m.session}.\n` : `Nothing was changed. Add --write to roll back session ${m.session}.\n`);
+    if (args.values.write) openAudit(setup.auditFile)({ event: 'rollback', session: m.session, files: steps.filter((s) => s.action !== 'skip' && s.action !== 'failed').length, failed: failed || undefined });
   }
 } else if (sub === 'stop' || sub === 'resume') {
   setStopped(setup, sub === 'stop', 'command');
@@ -621,14 +631,14 @@ if (sub === 'init') {
   if (lang !== 'en' && lang !== 'ko') fail('--lang must be en or ko');
   process.stdout.write(complianceReport(readAudit(setup.auditFile), verifyAudit(setup.auditFile), days, Date.now(), lang));
 } else if (sub === 'learn') {
-  const { setLearning, suggest } = await import('./learn.ts');
+  const { setLearning, suggest, tooEarly } = await import('./learn.ts');
   const days = daysAsked(7, 90);
   if (!existsSync(setup.policyFile)) fail(noPolicy(setup.policyFile));
   const text = readFileSync(setup.policyFile, 'utf8');
   const save = (next: string, event: Record<string, unknown>) => {
-    const tmp = `${setup.policyFile}.${process.pid}.tmp`;
-    writeFileSync(tmp, next, { mode: 0o600 });
-    renameSync(tmp, setup.policyFile);
+    // shortcut: a change in the moment between this check and the write is lost; take a lock here and in ui.ts if that ever happens.
+    if (readFileSync(setup.policyFile, 'utf8') !== text) throw new Error(`${setup.policyFile} was changed meanwhile, so nothing was saved; run this again`);
+    replaceFile(realpathSync(setup.policyFile), next);
     openAudit(setup.auditFile)({ event: 'policy-change', via: 'learn', ...event });
   };
   try {
@@ -643,12 +653,31 @@ if (sub === 'init') {
       process.stdout.write('Learning mode is off. Tools your policy does not list are blocked again.\n');
     } else {
       const since = Date.now() - days * 864e5;
-      const s = suggest(readAudit(setup.auditFile, since), text, since);
+      const log = readAudit(setup.auditFile, since - 864e5); // a day more, to see whether the first use is a day old
+      const s = suggest(log, text, since);
       const out = (line = '') => process.stderr.write(printable(line) + '\n'); // tool names are the server's text
       out(`Tools used in the last ${days} days: ${s.uses.length ? s.uses.map((u) => `${u.name} (${u.calls}${u.blocked ? `, ${u.blocked} blocked` : ''})`).join(', ') : 'none'}`);
       for (const a of s.added) out(`  add ${a.name}: ${Object.keys(a.rule).length ? Object.keys(a.rule).join(', ') : 'allowed'}${a.why.length ? ` (${a.why.join('; ')})` : ''}`);
       if (s.unused.length) out(`In the policy but not used: ${s.unused.join(', ')}. Consider removing them.`);
       if (s.neverUsed.length) out(`Offered by the server, never used, not in the policy (stay blocked): ${s.neverUsed.join(', ')}`);
+      // Said before saving: learning ends then, and what was not used yet is blocked.
+      const early = tooEarly(log, text, s.uses, Date.now());
+      const asks = early && args.values.write && process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY;
+      const { fill, UI_TEXT } = await import('./uitext.ts');
+      const { hang, pickLang, saysYes } = await import('./term.ts');
+      const lang = asks ? pickLang(setup.dir) : 'en';
+      const until = (await import('./summary.ts')).when(parsePolicy(text).learnUntil ?? 0, lang);
+      const say = (key: string) => fill(UI_TEXT[lang]?.[key] ?? UI_TEXT.en![key]!, { days, until });
+      if (early && !asks) out(`${say(`l.${early}`)} ${say('l.ends')}`);
+      // Only where a person can answer. A script saves as before; where a terminal is there and nobody, it ends after a minute, unsaved.
+      if (asks) {
+        out();
+        process.stderr.write(`${hang('', say(`l.${early}`), 0, 'bold')}\n${hang('', say('l.ends'), 0)}\n`);
+        if (!(await saysYes(say('l.ask')))) {
+          process.stderr.write(`${hang('', say('l.kept'), 0)}\n`);
+          process.exit(1);
+        }
+      }
       if (!args.values.write) {
         process.stdout.write(s.text);
         out(`\nNothing was changed. Review the policy above, then add --write to save it${text.includes('learnUntil') ? ' and end learning mode' : ''}.`);
@@ -704,10 +733,12 @@ async function runProxy() {
     asked.asked([mine(key)]);
     asked.ran();
   };
+  const been = new Map<string, string>(); // folders that earlier commands went to
+  let named = startedWith(setup.commandArgs);
   const packages = packageFacts(here, undefined, openAnswers(setup.dir), {
     code(args) {
       // In the sandbox it reaches the folders the policy names and no more.
-      const code = policy.server.sandbox ? undefined : installCode(args, here);
+      const code = policy.server.sandbox ? undefined : ownCode(args, here, been, named);
       return code && !known(`code ${code.key}`) ? code : undefined;
     },
     allow: (code) => allow(`code ${code.key}`),
@@ -1003,6 +1034,10 @@ async function runProxy() {
     }
     readingList = false;
   };
+  /** What the server says about the tool must be known when the call is checked: when it comes, and again when the user has said yes to it. */
+  const freshList = async (call: any) => {
+    if (call?.method === 'tools/call' && gate.unlisted(call.params?.name)) await readList(call.params);
+  };
   const write = (out: Out) => {
     if (out.say) console.error(`vantgate: ${out.say}`);
     if (out.toClient !== undefined && isOurList(out.toClient)) out = { toServer: out.toServer };
@@ -1040,7 +1075,10 @@ async function runProxy() {
       const { id, tool, args, note, project } = out.ask;
       void (async () => {
         const said = await (await pages()).ask(tool, args, note, project, () => gate.asks(id));
-        write(gate.answer(id, said !== false, said === 'project'));
+        queue = queue.then(async () => {
+          if (said !== false) await freshList(gate.held(id));
+          guarded('client', () => gate.answer(id, said !== false, said === 'project'))(''); // the call is checked again: when that fails, only this call does
+        });
       })();
       return;
     }
@@ -1077,36 +1115,43 @@ async function runProxy() {
     }
   };
 
-  // A call that installs packages waits until the registry has said whether they exist; the others keep their order behind it.
+  // A call waits until the files it starts are read and the registry has said whether its packages exist; the others keep their order behind it.
   let queue = Promise.resolve();
   const isAnswer = (line: string) => {
     try {
-      return JSON.parse(line).method === undefined;
+      const m = JSON.parse(line);
+      return m.method === undefined && !gate.held(m.id); // the user's yes waits for the list too
     } catch {
       return false;
     }
   };
   const toGate = guarded('client', gate.fromClient);
+  // An app may send several calls at once: write_file x.sh and `bash x.sh`. What the second one runs can be read when the first is done.
+  // shortcut: for 5 seconds from when that one was sent, and only calls to this server. Another one writes unseen, as a program does that was started before.
+  let waitsForWrite = false;
+  const written = async () => {
+    waitsForWrite = true;
+    while (gate.writing()) await new Promise((r) => setTimeout(r, 10));
+    waitsForWrite = false;
+  };
   const fromClient = (line: string) => {
-    // The server may ask the app something, such as its folders, before it gives the list.
-    if (readingList && isAnswer(line)) return toGate(line);
+    // The server may ask the app something, such as its folders, before it gives the list or has written a file.
+    if ((readingList || waitsForWrite) && isAnswer(line)) return toGate(line);
     queue = queue.then(async () => {
-      // Without \b: in JSON a line break before npm is the letters \nnpm.
-      if (/install|np[mx]|pn|yarn|bun|pip|uv|poetry|pdm|rye|cargo|deno/i.test(line)) {
-        try {
-          const m = JSON.parse(line);
-          if (m?.method === 'tools/call' && policy.server.packageCheck) await packages.prepare(m.params?.arguments);
-        } catch {
-          // not JSON: the gate answers it
-        }
-      }
+      // Every call, not only those that name a package manager: `make x` and `node x.js` start files of the project too (inrun.ts).
       let m;
       try {
         m = JSON.parse(line);
       } catch {
         // not JSON: the gate answers it
       }
-      if (m?.method === 'tools/call' && gate.unlisted(m.params?.name)) await readList(m.params);
+      // A failure here must not stop the queue: the gate then treats the packages as not checked.
+      if (m?.method === 'tools/call' && policy.server.packageCheck) {
+        if (here !== undefined && hasCommand(m.params?.arguments)) await written();
+        await packages.prepare(m.params?.arguments).catch(() => {});
+        if (here !== undefined) named = namedBy(m.params?.arguments, here, named);
+      }
+      await freshList(gate.held(m?.id) ?? m);
       toGate(line);
     });
   };
@@ -1133,7 +1178,7 @@ async function runProxy() {
     toServer = upstream.send;
     stopServer = () => void upstream.close();
     client.on('line', fromClient);
-    client.on('close', () => void queue.then(() => upstream.close()).then(() => finish(0)));
+    client.on('close', () => void queue.then(() => (approvals?.close(), upstream.close())).then(() => finish(0)));
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void upstream.close().then(() => finish(0)));
   } else {
     const began = Date.now();
@@ -1159,12 +1204,17 @@ async function runProxy() {
     };
     recheck?.();
     client.on('line', fromClient);
-    client.on('close', () => void queue.then(() => child.stdin.end())); // calls may still wait for the list of tools
+    client.on('close', () => void queue.then(() => (approvals?.close(), child.stdin.end()))); // calls may still wait for the list of tools; nobody waits for one that is still asked about
     // The client closing stdin while the server is already gone is a normal shutdown, not a crash.
     child.stdin.on('error', () => {});
     const answers = new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server'));
     toClient = answers.into(process.stdout);
-    answers.on('line', guarded('server', gate.fromServer));
+    // Our answers to a server that asks and asks but never reads are dropped, instead of filling memory.
+    const reads = () => child.stdin.writableLength < MAX_UNREAD + policy.limits.maxMessageBytes;
+    answers.on('line', guarded('server', (line) => {
+      const out = gate.fromServer(line);
+      return reads() ? out : { ...out, toServer: undefined };
+    }));
     answers.once('line', () => {
       answered = true;
       tellLeftOut();
@@ -1183,7 +1233,7 @@ async function runProxy() {
 
   // The patterns are made ready while the server starts, not on its first answer. The two modules are loaded now, not when
   // they are needed: an update may have replaced the files on disk by then.
-  void warmUp().then(() => Promise.all([import('./approve.ts'), import('./netrequest.ts')]));
+  void warmUp().then(warmUpCalls).then(() => Promise.all([import('./approve.ts'), import('./netrequest.ts')]));
 
   // Opt-in bug sharing: once per start, in the background, only when there is something new.
   // It never delays or fails the proxy; any error just leaves the bugs for the next start.

@@ -7,6 +7,7 @@ import { delimiter, dirname, join, parse } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { openAudit } from '../src/audit.ts';
 import { unwrapConfig, userFiles, wrapConfig } from '../src/configs.ts';
 import { launcherText } from '../src/launcher.ts';
 import { networkEnv, passEnv, replaceConfig } from '../src/onboard.ts';
@@ -252,6 +253,30 @@ test('records: a key written in the server command or URL is not copied into the
   const u = resolveSetup({ dir, url: 'https://mcp.example/mcp?api_key=abcdef123456&team=7' }, []);
   assert.equal(u.server, 'https://mcp.example/mcp?api_key=[hidden]&team=[hidden]');
   assert.equal(u.url, 'https://mcp.example/mcp?api_key=abcdef123456&team=7');
+  const key = 'q7Zk29fLmX4tRb8WvN3c';
+  const hides = (cmd: string[], shown: string) => assert.equal(resolveSetup({ dir }, cmd).server, shown);
+  for (const h of [`X-Api-Key: ${key}`, `X-Api-Key:${key}`]) hides(['npx', 'mcp-remote', '--header', h], 'npx mcp-remote --header X-Api-Key:[hidden]');
+  hides(['s', '-H', `Cookie: a=${key}; b=1`, `--header=Authorization: Basic ${key}`], 's -H Cookie:[hidden] --header=Authorization:[hidden]');
+  hides(['env', 'DB_PASS=short', 's', '--pwd', 'short', '--pat', 'x', '--token', `-${key}`, '-p', key, '-p', '8080'], 'env DB_PASS=[hidden] s --pwd [hidden] --pat [hidden] --token [hidden] -p [hidden] -p 8080');
+  hides(['s', '--config', '{"apiKey": "short", "port": 1}', 'Server=h;Password=a b;Port=1'], 's --config {"apiKey":"[hidden]","port":1} Server=h;Password=[hidden];Port=1');
+  hides(['sh', '-c', `cd "/a b" && s --api-key ${key} --header 'X-A: short' --port 1`], 'sh -c cd "/a b" && s --api-key [hidden] --header X-A:[hidden] --port 1');
+  for (const part of [key, 'ab12cd34ef56ab78cd90', '0b0f1f3e-2c4d-4e5f-8a9b-0c1d2e3f4a5b']) {
+    const r = resolveSetup({ dir, url: `https://mcp.example/s/${part}/mcp?${part}#t=${part}` }, []);
+    assert.deepEqual([r.server, r.program], ['https://mcp.example/s/[hidden]/mcp?[hidden]#[hidden]', 'https://mcp.example/s/[hidden]/mcp']);
+  }
+  for (const cmd of ['npx -y mcp-remote https://mcp.example/mcp-server-2025-11-25/v2?debug#tools', 'docker run -v /home/me/keys:/keys:ro -e API_KEY quay.io/keycloak/keycloak:26.0', 'uvx --from https://github.com/a/b/archive/0123456789abcdef0123456789abcdef01234567.zip b', 'npx -y @modelcontextprotocol/server-filesystem@2025.11.25 --title Notes: x', 'npx s --viewport-size=1280,720', 'mcp --pwd /home/me/x --author Kim', 'docker run -u 1000:1000 -v tokens:/tokens quay.io/oauth2-proxy/oauth2-proxy:v7.6.0', 'node /root/.npm/_npx/15b07286cbcc3329/s.js', 'docker run mcp/x:1.2@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 's postgresql://me@localhost:5432/db --time 10:30 --build-sha=0123456789abcdef0123456789abcdef01234567'])
+    hides(cmd.split(' '), cmd);
+  // Ways of writing that the rules above did not know, and names in other languages.
+  hides(['npx', 'supergateway', '--stdio', 'npx s --api-key short --port 1'], 'npx supergateway --stdio npx s --api-key [hidden] --port 1');
+  hides(['s', '--dbPwd=short', '--jwt', 'short', '--비밀번호', 'short', '--contraseña=short', 'пароль=short', 'ｔｏｋｅｎ=short', '/password:short'], 's --dbPwd=[hidden] --jwt [hidden] --비밀번호 [hidden] --contraseña=[hidden] пароль=[hidden] ｔｏｋｅｎ=[hidden] /password:[hidden]');
+  hides(['curl', '-u', 'me:short', '--custom-header', 'X-A: short', '--signature=short', '--headers', 'X-A', 'short', '--header', 'short'], 'curl -u me:[hidden] --custom-header X-A:[hidden] --signature=[hidden] --headers X-A [hidden] --header [hidden]');
+  hides(['s', '{"auth":{"value":"short"},"list":[{"token":"a,\\"b"}],"n":1}', 'host=h password=short dbname=d', 'root:short@tcp(h:1)/db', '--url=wss://x.example/a?x=short'], 's {"auth":{"value":"[hidden]"},"list":[{"token":"[hidden]"}],"n":1} host=h password=[hidden] root:[hidden]@tcp(h:1)/db --url=wss://x.example/a?x=[hidden]');
+  hides(['bash', '-ceu', '--', 'API_KEY="a b" s --token \\\n short --port 1'], 'bash -ceu -- API_KEY=[hidden] s --token \\\n [hidden] --port 1');
+  hides(['s', 'https://short@x.example/', 'redis://:short@h:1', "don't --token short --port 1", 'a\\ -b x'], "s https://[hidden]@x.example/ redis://:[hidden]@h:1 don't --token [hidden] --port 1 a\\ -b x");
+  hides(['s', `${'['.repeat(50_000)}`, `{"a":${'['.repeat(20_000)}${']'.repeat(20_000)}}`], `s ${'['.repeat(50_000)} [hidden]`);
+  const long = performance.now();
+  for (const s of ['a', '1', 'a-', 'key', 'key ', '"', '"a\\', 'a://', 'key=', '{"a":']) resolveSetup({ dir }, ['sh', '-c', s.repeat(20_000), s.repeat(20_000), `https://x.example/${s.repeat(20_000)}`]);
+  assert.ok(performance.now() - long < 5000, 'a long command does not hold up the start');
   // Through the real proxy: nothing of the key reaches the state folder.
   writeFileSync(join(dir, 'policy.yaml'), 'default: allow\n');
   const fake = join(import.meta.dirname, 'fake-server.ts');
@@ -262,6 +287,35 @@ test('records: a key written in the server command or URL is not copied into the
   const written = readdirSync(dir).filter((f) => f !== 'policy.yaml' && statSync(join(dir, f)).isFile());
   assert.ok(written.includes('audit.jsonl') && written.some((f) => f.startsWith('pins-')), written.join());
   for (const f of written) assert.doesNotMatch(readFileSync(join(dir, f), 'utf8'), /sk-live|SECRETTOKEN/, f);
+});
+
+test('records: a key that an older version left in them does not leave with a report, an export or a list', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-old-'));
+  const key = 'correct-horse';
+  const log = openAudit(join(dir, 'audit.jsonl'));
+  const server = `npx s --header X-Api-Key: ${key} --port 1`;
+  const url = 'https://mcp.example/s/q7Zk29fLmX4tRb8WvN3c/mcp';
+  log({ program: 'npm:s', event: 'start', version: '0.1.19', server });
+  log({ program: url, event: 'call', tool: 'x', decision: 'block', reason: 'not in the policy' });
+  log({ program: 'npm:s', event: 'start', server: 'npx s --token [hidden] /home/me' });
+  log({ program: 'npm:s', event: 'start', version: '0.1.19', server: 's --config { "password": "correct-horse -b correct-horse" } --port 2' });
+  mkdirSync(join(dir, 'changes', '1'), { recursive: true });
+  writeFileSync(join(dir, 'changes', '1', 'manifest.json'), JSON.stringify({ session: '1', server, started: '2026-12-25T00:00:00.000Z', entries: [] }));
+  const before = readFileSync(join(dir, 'audit.jsonl'), 'utf8');
+  for (const [sub, shown] of [['export-log', 'X-Api-Key:[hidden] --port 1'], ['bug-report', 'X-Api-Key:[hidden] --port 1'], ['changes', 'X-Api-Key:[hidden] --port 1'], ['activity', 'mcp.example/s/[hidden]/mcp']] as const) {
+    const out = spawnSync(process.execPath, [CLI, sub, '--dir', dir], { encoding: 'utf8', timeout: 30_000 }).stdout;
+    assert.ok(out.includes(shown), `${sub}: ${out}`);
+    assert.doesNotMatch(out, /correct-horse|q7Zk29/, sub);
+    if (sub === 'export-log' || sub === 'bug-report') assert.ok(out.includes('--token [hidden] /home/me'), 'a record of today stays as it is');
+  }
+  assert.equal(readFileSync(join(dir, 'audit.jsonl'), 'utf8'), before, 'the log itself is not touched');
+  // The complaint about a policy shows the line it stands in.
+  for (const policy of ['version: 1\nserver:\n  secrets: ["API_KEY=correct-horse"]\n', 'version: 1\ntools:\n  x: {allow, args: {k: {deny: "correct-horse"\n']) {
+    writeFileSync(join(dir, 'policy.yaml'), policy);
+    const out = spawnSync(process.execPath, [CLI, 'bug-report', '--dir', dir], { encoding: 'utf8', timeout: 30_000 }).stdout;
+    assert.match(out, /policy not loaded: /);
+    assert.doesNotMatch(out, /correct-horse/);
+  }
 });
 
 test('setup: the user files of VS Code and Cline are found on each system, and their format is wrapped', () => {
@@ -424,4 +478,40 @@ test('setup: the name alone stays in the configs where every app finds it', () =
   const node = '/usr/bin/node';
   assert.equal(launcherText({ PATH: 'C:\\npm' }, 'win32', node), undefined);
   assert.equal(launcherText({ PATH: '/nowhere' }, 'linux', node), undefined);
+});
+
+test('setup --undo: says what the user put in without setup, with the command that takes it out, and leaves it', () => {
+  const a = account();
+  const own = { command: 'vantgate', args: ['mcp'] };
+  writeFileSync(a.claude, JSON.stringify({ mcpServers: { files: { command: 'node', args: ['s.js'] }, vantgate: own }, projects: { '/work/shop': { mcpServers: { guard: { command: 'npx', args: ['-y', 'vantgate', 'mcp'] } } } } }));
+  writeFileSync(a.cursor, JSON.stringify({ mcpServers: { 'my; rm -rf x': own } }));
+  mkdirSync(join(a.home, '.codex'));
+  writeFileSync(join(a.home, '.codex', 'config.toml'), '[mcp_servers.vantgate]\ncommand = "vantgate"\nargs = ["mcp"]\n');
+  // As Claude Code 2 writes it.
+  const list = join(a.home, '.claude', 'plugins', 'installed_plugins.json');
+  mkdirSync(dirname(list), { recursive: true });
+  writeFileSync(list, JSON.stringify({ version: 2, plugins: { 'other@shop': [{ scope: 'user' }], 'vantgate@vantgate': [{ scope: 'user' }, { scope: 'project', projectPath: '/work/shop' }], 'vantgate@x; rm -rf y': [{ scope: 'user' }] } }));
+  delete a.env.CLAUDE_CONFIG_DIR;
+  assert.doesNotMatch(a.run('setup', '--write').out, /Still there/);
+  for (const args of [['setup', '--undo'], ['setup', '--undo', '--write'], ['setup', '--undo', '--write']]) {
+    const { out, code } = a.run(...args);
+    assert.equal(code, 0, out);
+    const still = out.split(/\r?\n/).filter((l) => l.startsWith('Still there')).map((l) => l.replace(/^.*To take it out/, ''));
+    assert.deepEqual(still.sort(), [
+      ': claude mcp remove vantgate --scope user',
+      ': claude plugin uninstall vantgate@vantgate --scope user',
+      ': codex mcp remove vantgate',
+      `: delete "my; rm -rf x" from ${a.cursor}`,
+      ', in /work/shop: claude mcp remove guard --scope local',
+      ', in /work/shop: claude plugin uninstall vantgate@vantgate --scope project',
+    ].sort());
+  }
+  assert.deepEqual(JSON.parse(readFileSync(a.claude, 'utf8')).mcpServers.vantgate, own);
+  // A list that is broken, or of a shape not known, is no reason to fail.
+  for (const text of ['{', '[]', '{"plugins":{"vantgate@vantgate":"1.0"}}', '{"plugins":{"vantgate@vantgate":[null]}}']) {
+    writeFileSync(list, text);
+    const r = a.run('setup', '--undo');
+    assert.equal(r.code, 0, r.out);
+    assert.doesNotMatch(r.out, /plugin uninstall/);
+  }
 });

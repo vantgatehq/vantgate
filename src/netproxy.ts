@@ -66,5 +66,5 @@ export const netFetch = (async (input: string | URL, init: RequestInit = {}) => 
     url = new URL(to, url);
     if (init.redirect === 'error' || url.protocol !== 'https:') break;
   }
-  throw new TypeError('redirect refused');
+  throw new Error('redirect refused: the server sends this on to another address');
 }) as typeof fetch;

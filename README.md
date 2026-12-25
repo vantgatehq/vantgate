@@ -81,14 +81,14 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 
 ## What's new
 
-**New in 0.1.20:** Vantgate asks about more: an address inside your computer or network, a path into a system folder or out of the tool's own one, a query that changes a database, a tool that deletes by its name, a `git push` that can overwrite main, a link with something the AI read in it, and a secret variable sent to a stranger. Searches in plain words are no longer asked about, and a server's own "Delete this file?" now reaches you. The Claude Code plugin tells you once when a project you open starts certain things without asking. Where nobody can be asked, the calls above are refused; `risky: true` under a tool turns its questions about risks off. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
+**New in 0.1.21:** Vantgate looks into the files that a command starts (`npm run setup`, `make`, `bash setup.sh`, `node setup.js`) and asks you when it finds a dangerous line there, with the file and the line. It also asks before an npm package is installed that hardly anyone downloads, before a gist or a repository becomes public, before a git command throws away the uncommitted work of a whole folder, and each time a tool is called that its server marks as one that changes things (keys and clicks in a browser aside, and unless your policy has a rule for that tool). Where nobody can be asked, these calls are refused. `vantgate login` now works for servers that ask for a login only when a tool is called, such as Google's for Drive and Gmail; those need a client of your own. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
 
 ## Genuine releases
 
 Versions up to 0.1.6 were released under MIT, so copies are allowed and some exist. Ours are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records the repository and commit a package was built from. npm cannot check a global install, so check the same version (`vantgate --version`) in an empty folder outside any project:
 
 ```
-npm install vantgate@0.1.20
+npm install vantgate@0.1.21
 npm audit signatures
 ```
 

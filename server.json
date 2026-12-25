@@ -7,12 +7,12 @@
     "url": "https://github.com/vantgatehq/vantgate",
     "source": "github"
   },
-  "version": "0.1.20",
+  "version": "0.1.21",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "vantgate",
-      "version": "0.1.20",
+      "version": "0.1.21",
       "runtimeHint": "npx",
       "runtimeArguments": [
         {

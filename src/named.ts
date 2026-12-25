@@ -12,7 +12,7 @@ interface Word {
   glob: boolean;
   open: boolean;
 }
-interface Command {
+export interface Command {
   words: Word[];
   /** Where it begins, with what it reads and writes. */
   start: number;
@@ -378,41 +378,79 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
 export function pieces(s: string): string[] {
   return [...new Set([...s.split(/[\n;|&]+/), ...shellCommands(s).commands.map((c) => c.words.map((w) => (/\s/.test(w.text) ? w.text.split(/[\n;|&]/, 1)[0] : w.text)).join(' '))])];
 }
+// Options and variables whose value another program runs as a command: GIT_EDITOR='...', git -c core.pager='...', sort --compress-program='...'.
+const OPTION_RUNS = /^(?:GIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|SSH_COMMAND|ASKPASS)|EDITOR|VISUAL|PAGER|MANPAGER|(?:core\.(?:pager|editor|sshCommand|askPass)|sequence\.editor|pager\.[\w-]{1,40})|--(?:use-)?compress-program|--checkpoint-action)=(?:exec=)?(.*\s.*)$/is;
+const RUNS_CODE = /^(?:python[\d.]*|pypy3?|node(?:js)?|bun|deno|perl|ruby|php[\d.]*|[gmn]?awk)$/;
+const CALLS_SHELL = /\b(?:system|popen|exec(?:File)?(?:Sync)?|spawn(?:Sync)?|shell_exec|subprocess\.\w+)\s*\(|`/;
+const HANDS_ON = new RegExp(String.raw`\b(?:system|popen|shell_exec)\b|child_process|subprocess|\bruby\b|\bperl\b|\balias\.|(?:EDITOR|PAGER|VISUAL|SSH_COMMAND|ASKPASS|\.(?:editor|pager|sshCommand|askPass)|\bpager\.[\w-]{1,40}|compress-program|checkpoint-action)["']?=`, 'i');
+const SIGNS = /\\(?:([nrt])|x([\da-fA-F]{2})|[ux]\{([\da-fA-F]{1,6})\}|u([\da-fA-F]{4})|U([\da-fA-F]{8})|([0-7]{1,3})|\r?\n|(["'`\\]))/g;
+/** A text in the code of a program as that program reads it: "ls\nrm x" is two commands, \162 is an r, and a line that ends with \ goes on. shortcut: not \N{LINE FEED}. */
+export const unescaped = (s: string) => s.replace(SIGNS, (_, c?: 'n' | 'r' | 't', ...of: (string | undefined)[]) => {
+  if (c) return { n: '\n', r: '\r', t: '\t' }[c];
+  const [hex, octal, sign] = [of.slice(0, 4).find((x) => x), of[4], of[5]];
+  const n = octal ? parseInt(octal, 8) : hex ? parseInt(hex, 16) : undefined;
+  return n === undefined ? (sign ?? '') : n > 0x10ffff ? '' : String.fromCodePoint(n);
+});
+/** What the code of a one-liner gives to a shell: os.system('...'), execSync("..."), subprocess.run(['rm', '-rf', 'x']). */
+const shellInCode = (code: string) => {
+  if (!CALLS_SHELL.test(code)) return [];
+  const s = code.slice(0, 20_000);
+  // The words of a list as one command, and each text for itself, also with a \" in it. One that is never closed is taken to the end and left out, so that nothing is read twice.
+  const texts = [...s.replace(/(["'])\s{0,9},\s{0,9}(["'])/g, ' ').matchAll(/"([^"]*)"|'([^']*)'|`([^`]*)`/g), ...s.matchAll(/"((?:[^"\\]|\\[^])*)(?:"|$)|'((?:[^'\\]|\\[^])*)(?:'|$)|`((?:[^`\\]|\\[^])*)(?:`|$)/g)]
+    .filter((m) => m[0].length > 1 && m[0].endsWith(m[0][0]!)).map((m) => m[1] ?? m[2] ?? m[3]!);
+  // Also as it stands: r"echo \n# ; rm x" has no second line.
+  return [...new Set(texts.flatMap((x) => (x.includes('\\') ? [x, unescaped(x)] : [x])))].filter((x) => /\s/.test(x));
+};
+/** What an alias stands for, where the same command also uses it: git -c alias.x='push --force' x, git config alias.x '!...' && git x. */
+const aliases = (words: string[], all: string) => words.flatMap((w, i) => {
+  const m = /^alias\.([\w-]{1,60})(?:=(.*))?$/is.exec(w);
+  const to = m && (m[2] ?? (all.includes(`git ${m[1]}`) ? words[i + 1] : undefined));
+  return to ? [to.startsWith('!') ? to.slice(1) : `git ${to}`] : [];
+});
 /**
  * The commands that a command gives to another shell, as that shell gets them: bash -c "find . -name '*.env' | xargs cat", eval "...". Also those inside them.
  * No limit on how deep: each one inside another needs its quotes written twice. shortcut: what a remote shell gets (ssh host "...") is not among them.
  */
 export function innerCommands(s: string): string[] {
-  if (!/\b(sh|eval)\b|[azk]sh\b/.test(s)) return [];
+  if (!/\b(sh|eval)\b|[azk]sh\b/.test(s) && !HANDS_ON.test(s)) return [];
   const own = shellCommands(s).commands.flatMap((c) => {
     let words = c.words.map((w) => w.text);
     const start = programAt(words, OR_EVAL);
     if (words.slice(0, start).includes('eval')) return [words.slice(start).join(' ')];
+    const more = words.flatMap((w) => OPTION_RUNS.exec(w)?.[1] ?? []);
     words = words.slice(start);
-    const at = /^(\S*\/)?(ba|z|k|da)?sh$/.test(words[0]!) ? words.findIndex((w, i) => i > 0 && /^-\w*c$/.test(w)) : -1;
-    return at < 0 || !words[at + 1] ? [] : [words[at + 1]!];
+    const name = words[0]?.replace(/^.*\//, '') ?? '';
+    if (name === 'find') words = words.slice(words.findIndex((w) => /^-(?:exec|ok)(?:dir)?$/.test(w)) + 1);
+    if (name === 'git') more.push(...aliases(words, s));
+    if (RUNS_CODE.test(name)) more.push(...words.slice(1).flatMap(shellInCode));
+    const at = /^(\S*\/)?(ba|z|k|da)?sh$/.test(words[0] ?? '') ? words.findIndex((w, i) => i > 0 && /^-\w*c\w*$/.test(w)) : -1;
+    // bash -oc pipefail '...': the name of the setting comes first.
+    const given = at < 0 ? undefined : words[at + (/o/.test(words[at]!) ? 2 : 1)];
+    return given ? [given, ...more] : more;
   });
   return [...new Set(own.filter((x) => x.length < s.length))].flatMap((x) => [x, ...innerCommands(x)]);
 }
 
-const STARTS_ANOTHER = /^(\S*\/)?(sudo|doas|watch|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|builtin|busybox|timeout|if|elif|while|until|then|else|do|!|\{)$/;
+const STARTS_ANOTHER = /^(\S*\/)?(sudo|doas|watch|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|builtin|busybox|timeout|coproc|if|elif|while|until|then|else|do|!|\{)$/;
 const OR_EVAL = new RegExp(`^eval$|${STARTS_ANOTHER.source}`);
 /** The options of these that take the next word. */
 const TAKES: Record<string, RegExp> = { sudo: /^-[ughpCDRrtTU]$/, doas: /^-[uC]$/, env: /^-[uC]$/, timeout: /^-[sk]$/, nice: /^-n$/, ionice: /^-[cnp]$/, stdbuf: /^-[ioe]$/, exec: /^-a$/, time: /^-[fo]$/, watch: /^-n$/ };
+/** A variable that may hold nothing: $X rm is rm then, $SUDO rm is meant to be. Not $SHELL -c. */
+export const EMPTY = /^(?!\$\{?(?:SHELL|BASH)\b)(?:\$(?:\w+|\{[^\s{}]{1,80}\}|[@*!]))+$/;
 /** Where in the words of a command its program stands: after A=b, sudo -u me, env -u X, timeout 5. */
 export function programAt(words: string[], another = STARTS_ANOTHER): number {
-  let i = 0;
+  let i = words[0] === 'function' && words[2] === '{' ? 3 : 0;
   for (let before = ''; i < words.length - 1; i++) {
     const w = words[i]!;
     if (another.test(w)) before = w.replace(/^.*\//, '');
     else if (before === 'command' && /^-v$/i.test(w)) return words.length; // only looks whether there is such a program
     else if (before && (TAKES[before] ?? /^-[ugdIo]$/).test(w)) i++;
-    else if (!/^\w+\+?=/.test(w) && !(before && /^[-\d]/.test(w)) && !(before === 'timeout' && /^\$\{?\w/.test(w) && !/^\d/.test(words[i - 1]!))) break;
+    else if (!/^\w+\+?=/.test(w) && !(before && /^[-\d]/.test(w)) && !(before === 'timeout' && /^\$\{?\w/.test(w) && !/^\d/.test(words[i - 1]!)) && !EMPTY.test(w)) break;
   }
   return Math.min(i, words.length);
 }
 /** The command without what stands before the names of its programs, and without their folders: A=b sudo -u me /usr/bin/env | x is env | x. */
-export function unwrapped(s: string): string {
+export function unwrapped(s: string, emptyVariables = true): string {
   let out = '';
   let from = 0;
   for (const { words, start } of shellCommands(s).commands) {
@@ -420,6 +458,8 @@ export function unwrapped(s: string): string {
     let i = 0;
     while (i < words.length - 1 && /[<>]&?\s*$/.test(s.slice(Math.max(0, words[i]!.start - 9), words[i]!.start))) i++;
     i += programAt(words.slice(i).map((w) => w.text), OR_EVAL);
+    // $X may be empty, or the program itself: V=find; nohup $V ~/.ssh
+    while (!emptyVariables && i && EMPTY.test(words[i - 1]!.text)) i--;
     const first = words[i];
     if (!first) continue;
     let to = first.start + (/^["']?(?:[\w.+-]*\/)+(?=[\w{$\x60\\])/.exec(s.slice(first.start, first.end))?.[0].length ?? 0);
@@ -430,15 +470,6 @@ export function unwrapped(s: string): string {
     from = to;
   }
   return out + s.slice(from);
-}
-/** Whether what a decoder writes goes to a shell: base64 -d <anything> | sh. */
-export function runsDecoded(s: string): boolean {
-  const from = new Set<number>();
-  return shellCommands(s).commands.some((c) => {
-    if (c.piped && from.has(c.line) && /^(\S*\/)?(ba|z|da)?sh$/.test(program(c).name)) return true;
-    if (c.words.some((w) => /^(\S*\/)?base64$/.test(w.text)) && c.words.some((w) => /^(-\w*[dD]|--decode)$/.test(w.text))) from.add(c.line);
-    return false;
-  });
 }
 
 const PROGRAM_ARG = /^(?:command|cmd|program|executable|binary|bin|exe|entry_?point)(?:_?(?:name|path|line))?$/i;

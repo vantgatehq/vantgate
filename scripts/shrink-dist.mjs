@@ -3,9 +3,11 @@
 // line back with its four spaces. In the end it has to give the same code back, to the byte.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { deepStrictEqual } from 'node:assert';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { brotliCompressSync, constants } from 'node:zlib';
 
 const root = join(import.meta.dirname, '..');
 const dist = join(root, 'dist');
@@ -34,6 +36,26 @@ try {
   rmSync(out, { recursive: true, force: true });
 }
 
+// The translations are a tenth of the package, and only the settings page, the approval page and the terminal output read
+// them. They go into one packed file for each module, as JSON; the code that uses them stays readable.
+const packed = [];
+for (const [module, ...names] of [['acttext', 'ACT_TEXT', 'NOTE_TEXT'], ['uitext', 'TEXT']]) {
+  const file = join(dist, `${module}.js`);
+  let text = readFileSync(file, 'utf8');
+  const all = names.map((name) => {
+    const m = new RegExp(`^((?:export )?const ${name} = )(\\{\\n[^]*?\\n\\});$`, 'm').exec(text);
+    if (!m) throw new Error(`${module}: no table ${name}`);
+    const table = new Function(`return ${m[2]}`)(); // from our own source, and fails when it uses a name from outside
+    deepStrictEqual(JSON.parse(JSON.stringify(table)), table, `${name} is more than texts`);
+    text = text.replace(m[0], () => `${m[1]}PACKED.${name};`);
+    return [name, table];
+  });
+  const to = join(dist, `${module}.br`);
+  writeFileSync(to, brotliCompressSync(JSON.stringify(Object.fromEntries(all)), { params: { [constants.BROTLI_PARAM_LGWIN]: 24 } }));
+  packed.push(to);
+  writeFileSync(file, `import { readFileSync } from 'node:fs';\nimport { brotliDecompressSync } from 'node:zlib';\n// The words in each language, packed by the build. To read them: src/${module}.ts in the repository.\nconst PACKED = JSON.parse(brotliDecompressSync(readFileSync(new URL('./${module}.br', import.meta.url))).toString());\n${text}`);
+}
+
 // What `vantgate doctor` compares the installed files with (src/files.ts).
 const sum = (f) => createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16);
-writeFileSync(join(dist, 'files.json'), JSON.stringify(Object.fromEntries(files.map((f) => [basename(f), sum(f)]))));
+writeFileSync(join(dist, 'files.json'), JSON.stringify(Object.fromEntries([...files, ...packed].map((f) => [basename(f), sum(f)]))));

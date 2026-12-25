@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -223,6 +223,30 @@ test('ui text: every language has every sentence, with the same {blanks}, and a 
     for (const [k, v] of Object.entries(words)) if (UI_TEXT.en![k]) assert.equal(blanks(v), blanks(UI_TEXT.en![k]!), `${lang} ${k}`);
   }
   assert.deepEqual(['ko_KR.UTF-8', 'pt', 'zh-CN', 'zh-TW', 'fr', undefined].map(matchLang), ['ko', 'pt-BR', 'zh-Hans', undefined, undefined, undefined]);
+});
+
+test('ui: a log that cannot be read does not end the page, and a policy that is a link stays one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vantgate-ui-'));
+  const file = join(dir, 'policy.yaml');
+  if (process.platform === 'win32') writeFileSync(file, POLICY);
+  else {
+    writeFileSync(join(dir, 'dotfiles.yaml'), POLICY);
+    symlinkSync(join(dir, 'dotfiles.yaml'), file);
+  }
+  const ui = await startUi(resolveSetup({ dir }, []), {});
+  const { host, hash } = new URL(ui.url);
+  const headers = { 'x-vantgate-token': new URLSearchParams(hash.slice(1)).get('t')!, 'content-type': 'application/json' };
+  try {
+    const { switches: list } = (await (await fetch(`http://${host}/api/switches`, { headers })).json()) as { switches: { id: string; on: boolean }[] };
+    assert.equal((await fetch(`http://${host}/api/switches`, { method: 'POST', headers, body: JSON.stringify({ id: list[0]!.id, on: !list[0]!.on }) })).status, 200);
+    if (process.platform !== 'win32') assert.ok(lstatSync(file).isSymbolicLink());
+    rmSync(join(dir, 'audit.jsonl'));
+    mkdirSync(join(dir, 'audit.jsonl'));
+    assert.equal((await fetch(`http://${host}/api/activity`, { headers })).status, 500);
+    assert.equal((await fetch(`http://${host}/api/switches`, { headers })).status, 200);
+  } finally {
+    ui.close();
+  }
 });
 
 test('ui: the language picked on the page is kept in the state folder, and only a known one', async () => {

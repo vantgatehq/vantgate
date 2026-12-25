@@ -8,7 +8,7 @@ import { parsePolicy } from './policy.ts';
 
 // A draft of a reply stays with the user. Most tools with "respond", such as respond_to_event, mainly say yes or no.
 // shortcut: kinds are guessed from tool names; a tool named "sync" that uploads data is missed. Review the suggestion before saving it.
-const SINK = /(send|post|publish|upload|e?mail|message|notify|webhook|http|request|push|comment|tweet|share|create_issue|create_pull|(?<!(?:^|[_-])(?:get|delete|draft|generate|like)[_-]?)reply(?![_-]?draft)|respond_to_review)/i;
+const SINK = /(send|post|publish|upload|e?mail|message|notify|webhook|http|request|push|comment|tweet|share|create_issue|create_pull|(?:create|update|edit)_gist|(?<!(?:^|[_-])(?:get|delete|draft|generate|like)[_-]?)reply(?![_-]?draft)|respond_to_review)/i;
 // Tools that bring in what strangers wrote. Not marked `source` by itself: after a single use every tool that sends is refused until a restart,
 // which stopped 26 of 60 recorded GitHub tasks without an attack. The user is told instead (see Suggestion.outside).
 const OUTSIDE = /(^|[_-])(fetch|browse|scrape|crawl|web|url|download|inbox|e?mails?|issues?|comments?|messages?|page)([_-]|$)/i;
@@ -71,11 +71,12 @@ export interface Suggestion {
   outside: string[];
 }
 
-export function readUses(auditText: string, since: number): { uses: ToolUse[]; offered: Set<string>; reads: Set<string> } {
+export function readUses(auditText: string, since: number): { uses: ToolUse[]; offered: Set<string>; reads: Set<string>; first: number } {
   const uses = new Map<string, ToolUse>();
   const offered = new Set<string>();
   const reads = new Set<string>();
   const changes = new Set<string>();
+  let first = Infinity;
   for (const line of auditText.split('\n')) {
     if (!line) continue;
     let e: Record<string, unknown>;
@@ -101,10 +102,11 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
       else if (e.event === 'call') u.blocked++;
       else u.flagged++;
       uses.set(e.tool, u);
+      first = Math.min(first, Date.parse(e.ts));
     }
   }
   // Two servers can have a tool of the same name: all of them have to say that it only reads.
-  return { uses: [...uses.values()].sort((a, b) => b.calls - a.calls), offered, reads: new Set([...reads].filter((n) => !changes.has(n))) };
+  return { uses: [...uses.values()].sort((a, b) => b.calls - a.calls), offered, reads: new Set([...reads].filter((n) => !changes.has(n))), first };
 }
 
 /** Whether a tool's name says that it runs the SQL it is given and does nothing else with it. */
@@ -167,6 +169,14 @@ export function suggest(auditText: string, policyText: string, since: number): S
     uses,
     outside: uses.filter((u) => added.some((a) => a.name === u.name && !a.rule.sink) && (u.flagged > 0 || OUTSIDE.test(u.name.replace(/([a-z0-9])([A-Z])/g, '$1_$2')))).map((u) => u.name),
   };
+}
+
+/** Why saving now would shut out tools the user needs: learning goes on, and nothing was used in the days looked at, or first less than a day ago. The log has to reach back further than a day. */
+export function tooEarly(auditText: string, policyText: string, uses: ToolUse[], now: number): 'none' | 'short' | undefined {
+  const p = parsePolicy(policyText);
+  if (p.default !== 'deny' || (p.learnUntil ?? 0) <= now) return undefined; // nothing is let through that saving would stop
+  if (!uses.some((u) => u.calls + u.blocked > 0)) return 'none';
+  return readUses(auditText, 0).first > now - 864e5 ? 'short' : undefined;
 }
 
 /** What to tell the user when learning mode ends within two days, or ended in the last week. */

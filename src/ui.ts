@@ -3,14 +3,15 @@
 // every request needs a per-run token, and every change is written to the audit log.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 import { openAudit, readAudit } from './audit.ts';
 import { openInBrowser } from './approve.ts';
 import { nameList, summarize } from './activity.ts';
 import { actText } from './acttext.ts';
 import { json, OTHER_USER, sameUser, tokenOk } from './peer.ts';
+import { replaceFile } from './lock.ts';
 import { noPolicy, parsePolicy, type Policy } from './policy.ts';
 import type { PersonalKind } from './privacy.ts';
 import { type Setup, setStopped } from './setup.ts';
@@ -79,7 +80,7 @@ const GENERAL: Def[] = [
     group: 'general',
     key: 'onRiskyCall',
     label: 'Ask before a risky call',
-    help: 'You are asked before a tool gets a key or opens a file where keys are kept (.env, .ssh, .aws and the like), sends your files out, runs a download or a hidden command, changes a file that later runs by itself, changes a database, moves money, changes a login, overwrites a main branch, or reaches a system folder or an address in your own network. Off only records these and similar calls.',
+    help: 'You are asked before a tool gets a key or opens a file where keys are kept (.env, .ssh, .aws and the like), sends your files out, runs a download or a hidden command, changes a file that later runs by itself, changes a database, moves money, changes a login, overwrites a main branch, publishes a gist or makes a repository public, throws away work that was not committed, or reaches a system folder or an address in your own network. Off only records these and similar calls.',
     get: (p) => p.onRiskyCall !== 'warn',
     set: (d, _p, on) => (on ? d.delete('onRiskyCall') : d.set('onRiskyCall', 'warn')),
   },
@@ -274,7 +275,7 @@ function showActivity() {
   const sum = (stopped) => a.groups.filter((g) => g.stopped === stopped).reduce((n, g) => n + g.count, 0);
   add(box, 'h2', t('activity', { days: act.days }));
   const stats = add(box, 'p', '', 'stats');
-  for (const [n, key] of [[a.calls, 'a.calls'], [sum(true), 'a.stopped'], [sum(false), 'a.warned'], [a.masked, 'a.masked']]) { const s = add(stats, 'span'); add(s, 'b', String(n)); s.append(' ' + t(key)); }
+  for (const [n, key] of [[a.calls, 'a.calls'], [sum(true), 'a.stopped'], [sum(false), 'a.warned'], [a.masked, 'a.masked']]) { const s = add(stats, 'span'); add(s, 'b', String(n)); s.append(' ' + t(key, { n })); }
   if (!a.groups.length) { add(box, 'p', t('a.none'), 'dim'); return; }
   const rows = add(box, 'div', '', 'rows');
   for (const g of a.groups) {
@@ -388,7 +389,7 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
   const savedLang = () => (existsSync(langFile) ? matchLang(readFileSync(langFile, 'utf8').trim()) : undefined) ?? null;
   const state = () => ({ file: setup.policyFile, lang: savedLang(), stopped: existsSync(setup.stopFile), switches: switches(readFileSync(setup.policyFile, 'utf8')) });
 
-  const server = createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // A page on another site that points a name at 127.0.0.1 (DNS rebinding) sends its own Host.
     if (req.headers.host !== host) return json(res, 421, { error: 'wrong host' });
     if (!sameUser(req.socket)) return json(res, 403, { error: OTHER_USER });
@@ -436,15 +437,15 @@ export async function startUi(setup: Setup, opts: { port?: number; open?: boolea
       }
       if (typeof id !== 'string' || typeof on !== 'boolean') return json(res, 400, { error: 'bad request' });
       const next = applySwitch(readFileSync(setup.policyFile, 'utf8'), id, on);
-      const tmp = `${setup.policyFile}.${process.pid}.tmp`;
-      writeFileSync(tmp, next, { mode: 0o600 });
-      renameSync(tmp, setup.policyFile);
+      replaceFile(realpathSync(setup.policyFile), next); // it may be a link into a folder with the user's other settings
       audit({ event: 'policy-change', via: 'ui', switch: id, on });
       return json(res, 200, state());
     } catch (e) {
       return json(res, 400, { error: (e as Error).message.replace(/^policy: /, 'the policy would be invalid: ') });
     }
-  });
+  };
+  // A log that cannot be read must not end the page, which also holds the stop button.
+  const server = createServer((req, res) => void handle(req, res).catch((e) => json(res, 500, { error: (e as Error).message })));
 
   await new Promise<void>((ok) => server.listen(opts.port ?? 0, '127.0.0.1', ok));
   const port = (server.address() as { port: number }).port;

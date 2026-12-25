@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { readAudit } from './audit.ts';
-import { anonymize, openBugStore } from './bugs.ts';
+import { anonymize, openBugStore, scrubMessage } from './bugs.ts';
 import { arch, release } from 'node:os';
 import { doctor } from './doctor.ts';
 import { loadPolicy } from './policy.ts';
+import { oldWithoutSecrets } from './hidden.ts';
 import type { Setup } from './setup.ts';
 
 /**
@@ -15,6 +16,7 @@ import type { Setup } from './setup.ts';
 export async function bugReport(s: Setup, version: string, lastEntries = 30): Promise<string> {
   const lines: string[] = [];
   const add = (l = '') => lines.push(l);
+  const safe = (why: string) => scrubMessage(why.split('\n')[0]!);
 
   add('### vantgate bug report');
   add();
@@ -25,7 +27,8 @@ export async function bugReport(s: Setup, version: string, lastEntries = 30): Pr
   add();
   add('#### doctor');
   add('```');
-  await doctor(s, (l) => lines.push(l));
+  // What is wrong with a policy is told with the line it stands in, which can hold a pattern or a key put in the wrong place.
+  await doctor(s, (l) => lines.push(l.replace(/^(\[FAIL\] )(policy: [^]*|[^]*\n[^]*)/, (_, mark, why) => mark + safe(why))));
   add('```');
 
   add();
@@ -39,7 +42,7 @@ export async function bugReport(s: Setup, version: string, lastEntries = 30): Pr
     for (const [name, r] of p.tools)
       add(`${name}: ${r.action}${r.args.size ? `, rules on ${[...r.args.keys()].join(', ')}` : ''}${r.source ? ', source' : ''}${r.sink ? ', sink' : ''}`);
   } catch (e) {
-    add(`(policy not loaded: ${(e as Error).message})`);
+    add(`(policy not loaded: ${safe((e as Error).message)})`);
   }
   add('```');
 
@@ -51,7 +54,7 @@ export async function bugReport(s: Setup, version: string, lastEntries = 30): Pr
     for (const line of entries) {
       try {
         const { prev: _prev, env: _env, ...rest } = JSON.parse(line);
-        add(JSON.stringify(rest));
+        add(JSON.stringify(rest, (k, v) => (/^(server|program)$/.test(k) && typeof v === 'string' ? oldWithoutSecrets(v) : v)));
       } catch {
         add('(unreadable line)');
       }

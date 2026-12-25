@@ -9,7 +9,7 @@ const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one
 const none = (n: number) => (n === 1 ? 'your MCP server is not' : `none of your ${n} MCP servers is`);
 const some = (names: string[], max = 5) => names.slice(0, max).join(', ') + (names.length > max ? ` +${names.length - max}` : '');
 /** The one way a time is written in all three commands: on this computer's clock, without a year. */
-export const when = (at: Date | number) => new Date(at).toLocaleString('en', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export const when = (at: Date | number, lang = 'en') => new Date(at).toLocaleString(lang, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 export const learnText = (until: Date | number) => `Learning until ${when(until)}: every tool works and is recorded. After that, tools that are not in your policy are blocked.`;
 
 type Tone = 'good' | 'part' | 'bad';
@@ -28,8 +28,9 @@ export function setupView(f: Facts, home: string): string {
   const say = (tone: Tone, first: string, second: string) => void out.push(...top(tone, first, second));
   const run = `${f.missing ? 'Install Vantgate first (npm install -g vantgate). Then close' : 'Close'} your AI apps and run: vantgate setup ${f.undo ? '--undo ' : ''}--write`;
   const rest = left || broken.length ? ' What setup left alone is below.' : '';
+  const stays = f.stays?.length ? 'What you put in without setup is still there, see below.' : '';
   if (f.undo) {
-    if (!put) say(broken.length ? 'part' : 'good', broken.length ? 'Not everything could be taken out of Vantgate.' : 'No server is behind Vantgate.', broken.length ? 'Look at the files below.' : 'Nothing to do.');
+    if (!put) say(broken.length ? 'part' : 'good', broken.length ? 'Not everything could be taken out of Vantgate.' : 'No server is behind Vantgate.', broken.length ? 'Look at the files below.' : stays || 'Nothing to do.');
     else if (f.write) say(broken.length ? 'part' : 'good', `Done: ${many(put, 'server')} no longer ${put === 1 ? 'goes' : 'go'} through Vantgate.`, `Restart your AI apps.${rest}`);
     else say('part', `${many(put, 'server')} would be taken out of Vantgate.`, run);
   } else if (!all && !broken.length && f.own) say('bad', 'Not protected yet: Vantgate\'s own entry guards nothing by itself.', 'Add an MCP server in your app, then run: vantgate setup --write');
@@ -58,6 +59,10 @@ export function setupView(f: Facts, home: string): string {
   if (p?.learnUntil) blocks.push(row('Learning', learnText(p.learnUntil).replace('Learning until', 'Until'), wide));
   if (f.write && f.backups.length) blocks.push(row('Old file', `kept: ${f.backups.map(short).join(', ')}`, wide));
   if (blocks.length) out.push('', ...blocks);
+  if (stays) {
+    out.push('', paint('bold', 'Take out yourself, before you uninstall Vantgate'));
+    for (const s of f.stays!) out.push(hang('  ', `${s.what}${s.folder ? `, in ${short(s.folder)}` : ''}`, 2), `    ${paint('cyan', s.how)}`); // not wrapped: a command to copy
+  }
   if (f.write && put && !f.undo) {
     out.push('', paint('bold', 'Next'));
     const steps: [string, string][] = [['vantgate doctor', 'checks that every server starts']];

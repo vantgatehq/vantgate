@@ -2,7 +2,8 @@
 // Everything in the log that a server or client chose (tool names) is shown as inert text.
 
 import { plain } from './names.ts';
-import { UI_TEXT } from './uitext.ts';
+import { oldWithoutSecrets } from './hidden.ts';
+import { fill, UI_TEXT } from './uitext.ts';
 
 type Entry = Record<string, unknown>;
 
@@ -62,12 +63,13 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['call', /vantgate's own files/, "Attempts to reach Vantgate's own files", 'Not something ordinary work does: look at what the AI had just read.'],
   ['call', /decoy key/, 'Calls that carried a decoy key from the sandbox', 'Something is collecting keys: stop the server and look at what the AI had just read.'],
   ['call', /registry does not know|less than 30 days|release that came out less than a day/, 'Installs of packages that do not exist or are very new', 'AI tools make up package names. Check the name on npmjs.com or pypi.org before installing it yourself.'],
+  ['call', /hardly anyone (?:uses|downloaded)/, 'Installs of packages that hardly anyone uses', 'Look at its page on npmjs.com: who made it, since when, and whether the code is linked. A text the AI read may have named it.'],
   ['call', /npm lists as malware/, 'Installs of releases that npm lists as malware', 'Do not install it. If it was installed before, treat the keys and passwords on this computer as stolen.'],
   ['call', /project itself|code that an install runs/, 'Installs that run code of the project itself', 'An install in a folder from somebody else runs what its package.json says, with your rights. Look at the scripts there before you allow it, or install with --ignore-scripts.'],
   ['call', /could not be looked up/, 'Installs that could not be checked', 'The package registry did not answer. Check the network, or set server.packageCheck: false in the policy if this computer never reaches it.'],
   ['call', /starts with "-"/, 'Arguments that a command line would take as an option', 'If the tool needs it, set options: true for that argument in the policy.'],
   ['call', /key or password|inside a plain argument|where a name or an address belongs|keys (or passwords )?are( usually)? kept|hides what|run by itself|AI run or follow|key read from|read from a file where/, 'Calls that carry a key, open a key file or hide what they run', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
-  ['call', /came from a tool result|login token|whole (repository|home folder)|a file from outside|cloud machine|orders an AI|instructions to an AI|as it is downloaded|into another|delete a main branch|moves money|of a login|signed in to|(into|sends) a link|inside this computer|out of its own one/, 'Calls that looked dangerous', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
+  ['call', /came from a tool result|login token|whole (repository|home folder)|a file from outside|cloud machine|orders an AI|instructions to an AI|as it is downloaded|into another|delete a main branch|repository public|not committed|moves money|of a login|signed in to|(into|sends) a link|inside this computer|out of its own one|risky line/, 'Calls that looked dangerous', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
   ['call', /database query/, 'Queries that change a database', 'Meant to be. If a tool may always change data, write risky: true under it in the policy.'],
   ['call', /tool can change things|needs the user's yes|tool with many jobs/, 'Calls of tools that can change things', 'Add the tool to the policy with action: allow if it may always run.'],
   ['call', /argument "/, 'Arguments outside what your policy allows', 'If the call was fine, widen under, hosts or pattern for that argument.'],
@@ -152,7 +154,7 @@ export function summarize(auditText: string, since: number): Activity {
     const name = e.tool ?? e.package;
     // Tool names have no spaces (MCP), so one that has them is kept from an AI.
     if (typeof name === 'string') g.names.set(plain(name, 60, 0), (g.names.get(plain(name, 60, 0)) ?? 0) + 1);
-    if (typeof e.program === 'string' && e.program) g.programs.add(plain(e.program.replace(/\b(npm|PyPI|image):/g, '')));
+    if (typeof e.program === 'string' && e.program) g.programs.add(plain(oldWithoutSecrets(e.program).replace(/\b(npm|PyPI|image):/g, '')));
     into.set(key, g);
   };
   for (const line of auditText.split('\n')) {
@@ -224,16 +226,16 @@ export function dayTable(a: Activity, words: Record<string, string>, width = (s:
   const rows = [words['a.days']!.split('|'), ...a.days.map((d) => [d.day, ...[d.calls, d.asked, d.yes, Math.max(0, d.asked - d.yes), d.blocked].map(String)])];
   const wide = rows[0]!.map((_, i) => Math.max(...rows.map((r) => width(r[i]!))));
   const n = a.days.reduce((s, d) => s + d.blocked + d.yes, 0) - a.routine;
-  const share = words['a.share']!.replace('{n}', String(n)).replace('{calls}', String(a.calls)).replace('{share}', ((100 * n) / a.calls).toFixed(1)) + (a.routine ? ` ${words['a.routine']!.replace('{n}', String(a.routine))}` : '');
+  const share = fill(words['a.share']!, { n, calls: a.calls, share: ((100 * n) / a.calls).toFixed(1) }) + (a.routine ? ` ${fill(words['a.routine']!, { n: a.routine })}` : '');
   return { table: rows.map((r) => r.map((c, i) => (i ? ' '.repeat(wide[i]! - width(c)) + c : c + ' '.repeat(wide[i]! - width(c)))).join('  ')), share: a.calls ? share : '' };
 }
 
 export function activityText(a: Activity, days: number): string {
   const { allowed, denied, notPossible } = a.asked;
-  const lines = [`Last ${days} day${days === 1 ? '' : 's'}: ${a.calls} tool calls, ${a.masked} secrets or personal details masked.`];
+  const lines = [`Last ${days} day${days === 1 ? '' : 's'}: ${a.calls} tool call${a.calls === 1 ? '' : 's'}, ${a.masked} ${a.masked === 1 ? 'secret or personal detail' : 'secrets or personal details'} masked.`];
   if (allowed + denied + notPossible) lines.push(`Questions to you: ${allowed} allowed, ${denied} not allowed${notPossible ? `, ${notPossible} blocked because the client could not ask` : ''}.`);
   // The share of answers detection stopped: when those answers were harmless, this is the false alarm rate.
-  if (a.flagged && a.calls) lines.push(`Answers held back or warned about for hidden instructions: ${a.flagged} of ${a.calls} tool calls (${((100 * a.flagged) / a.calls).toFixed(1)}%).`);
+  if (a.flagged && a.calls) lines.push(`Answers held back or warned about for hidden instructions: ${a.flagged} of ${a.calls} tool call${a.calls === 1 ? '' : 's'} (${((100 * a.flagged) / a.calls).toFixed(1)}%).`);
   if (a.hidden) lines.push(`Tools your policy hides from the AI: ${a.hidden}.`);
   if (a.days.length) {
     const { table, share } = dayTable(a, UI_TEXT.en!);

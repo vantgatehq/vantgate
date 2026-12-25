@@ -172,6 +172,7 @@ What each part answers for, and what to run after changing it. Run the whole sui
 | `audit.ts`, `evidence.ts`, `receipt.ts` | The audit log, its hash chain and the report | `test/evidence.test.ts`, `test/receipt.test.ts`, the state test in `test/gate.test.ts` | A log written by the previous release is still read and verified |
 | `sandbox.ts`, `winbox.ts`, `shutin.ts` | Running the server with less access, and finding out what it needs | `test/sandbox.test.ts`, `test/shutin.test.ts` | Linux and macOS run only in CI; Windows needs a real Windows machine |
 | `configs.ts`, `onboard.ts`, `setup.ts` | Reading and rewriting client configs, names of state files | `test/onboard.test.ts`, `test/configs.test.ts` | State files keep their names; `setup --undo` restores every file |
+| `hidden.ts` | Leaving secrets out of the server command and address in records and reports | `test/onboard.test.ts` | The program name of an ordinary command stays the same, or its line under `server.sandboxes` no longer matches; time a new pattern on 120,000 letters |
 | `cli.ts`, `doctor.ts` | Commands, and that stdout carries only protocol messages | `test/e2e.test.ts`, `npm run test:dist` | The command list in USAGE.md |
 
 To go back to an earlier version: `npm install -g vantgate@<version>`. The state folder is kept. A policy with a `version` line newer than that program reads is refused with a message, not misread; `vantgate setup --undo` puts the client configs back as they were before setup.

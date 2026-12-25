@@ -2,14 +2,15 @@
 // makes a missing one a failure instead of a skip.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { plantDecoys } from '../src/decoy.ts';
 import { parsePolicy } from '../src/policy.ts';
-import { hiddenArguments, sandboxed, which } from '../src/sandbox.ts';
+import { hiddenArguments, hidesPath, mountedAt, sandboxed, which } from '../src/sandbox.ts';
 import { planWindows, quoteArg } from '../src/winbox.ts';
 
 test('sandbox: policy', () => {
@@ -30,6 +31,92 @@ test('sandbox: no quiet fallback', () => {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-sandbox-'));
   assert.deepEqual(hiddenArguments({ read: [], write: [], network: false }, ['--x', dir], tmpdir()), [dir]);
   assert.deepEqual(hiddenArguments({ read: [dir], write: [], network: false }, [dir], tmpdir()), []);
+});
+
+test('sandbox (Linux): a home or state folder that is a link is hidden where it really is', { skip: process.platform === 'win32' && 'POSIX paths' }, () => {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'vantgate-links-')));
+  const at = (p: string) => join(base, p);
+  for (const d of ['disk/me/work/state', 'state', 'bin']) mkdirSync(at(d), { recursive: true });
+  symlinkSync(at('disk/me'), at('home'));
+  symlinkSync(at('state'), at('named'));
+  writeFileSync(at('bin/bwrap'), '');
+  const args = (own: string, read: string[]) => sandboxed({ read, write: [], network: false }, { command: 'node', args: [], env: { PATH: at('bin') } }, { platform: 'linux', home: at('home'), cwd: '/', own: [own], privateHome: at('private') }).args.join(' ');
+  const hides = (text: string, p: string) => text.includes(`--tmpfs ${p} `);
+  try {
+    assert.ok(hides(args(at('named'), []), at('disk/me')));
+    assert.ok(hides(args(at('named'), [base]), at('state')));
+    // Shown again by a folder that is named through a link: hidden there, whichever name it has itself.
+    symlinkSync(at('disk/me/work'), at('w'));
+    // Outside /tmp (macOS) the link is still there, and the folder is shown and hidden by its real name.
+    for (const own of [at('disk/me/work/state'), at('w/state')]) assert.ok(['w', 'disk/me/work'].some((d) => args(own, [at('w')]).includes(` ${at(d)} --tmpfs ${at(d)}/state `)), own);
+    // A program in the real home folder is still shown.
+    writeFileSync(at('disk/me/work/node'), '');
+    assert.match(sandboxed({ read: [], write: [], network: false }, { command: at('disk/me/work/node'), args: [], env: { PATH: at('bin') } }, { platform: 'linux', home: at('home'), cwd: '/', own: [], privateHome: at('private') }).args.join(' '), /--ro-bind (\S+\/disk\/me\/work) \1 /);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+  // Whoever may talk to LXD or Incus is root; their sockets are not in /run.
+  for (const p of ['/var/snap/lxd/common/lxd/unix.socket', '/var/lib/incus/unix.socket']) assert.ok(hidesPath(p, '/home/me', 'linux'));
+});
+
+test('sandbox: a link that the server may have put in a folder it writes in shows it nothing', { skip: process.platform === 'win32' && 'POSIX paths' }, () => {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'vantgate-swap-')));
+  const at = (p: string) => join(base, p);
+  for (const d of ['home/.ssh', 'proj/a/data', 'proj/node_modules/.bin', 'other/lib', 'bin']) mkdirSync(at(d), { recursive: true });
+  for (const f of ['bin/bwrap', 'bin/tool']) writeFileSync(at(f), '');
+  const start = (read: string[], path = '') => sandboxed({ read, write: [at('proj')], network: false }, { command: 'tool', args: [], env: { PATH: `${path}:${at('bin')}` } }, { platform: 'linux', home: base, cwd: '/', own: [], privateHome: at('private') }).args.join(' ');
+  try {
+    symlinkSync(at('proj/a/data'), at('named'));
+    symlinkSync(at('proj/a/data'), at('proj/inner'));
+    for (const p of ['proj/a/data', 'named', 'proj/inner']) assert.match(start([at(p)]), new RegExp(`--ro-bind ${at(p)} `));
+    assert.match(start([], at('proj/node_modules/.bin')), /--ro-bind \S+\/\.bin /);
+    // It could rename a folder above our own files and leave a policy of its own for the next start.
+    assert.throws(() => sandboxed({ read: [], write: [at('proj')], network: false }, { command: 'tool', args: [], env: { PATH: at('bin') } }, { platform: 'linux', home: base, cwd: '/', own: [at('named')], privateHome: at('private') }), /keeps its own settings/);
+    // What a server did in its last run: the folder above is its own to rename.
+    rmSync(at('proj/a'), { recursive: true });
+    mkdirSync(at('proj/a'));
+    symlinkSync('../../home', at('proj/a/data'));
+    rmSync(at('proj/node_modules/.bin'), { recursive: true });
+    symlinkSync('../../home/.ssh', at('proj/node_modules/.bin'));
+    for (const p of ['proj/a/data', 'named', 'proj/inner']) assert.throws(() => start([at(p)]), /out of the folders the server may write in/, p);
+    assert.ok(!/\.bin|\.ssh/.test(start([], at('proj/node_modules/.bin'))));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('sandbox (Linux): a home folder is found under every name its disk is mounted by', { skip: process.platform === 'win32' && 'POSIX paths' }, () => {
+  const info = `21 1 8:1 / / rw - ext4 /dev/a rw
+30 21 8:2 / /disk rw - ext4 /dev/b rw
+31 21 8:2 /home /home rw - ext4 /dev/b rw
+32 21 8:2 /home/me/www /srv/www rw - ext4 /dev/b rw
+33 21 8:3 /home /other rw - ext4 /dev/c rw
+34 21 8:2 /home /my\\040disk rw - ext4 /dev/b rw
+`;
+  assert.deepEqual(mountedAt('/home/me', info), ['/disk/home/me', '/my disk/me']);
+  assert.deepEqual(mountedAt('/root', info), []);
+  // Fedora Silverblue: /home is a link to var/home, and /sysroot shows the same disk.
+  assert.deepEqual(mountedAt('/var/home/me', '1 0 0:5 /root/ostree/deploy/f/deploy/x / rw - btrfs d rw\n2 1 0:5 /root/ostree/deploy/f/var /var rw - btrfs d rw\n3 1 0:5 /root /sysroot ro - btrfs d rw\n'), ['/sysroot/ostree/deploy/f/var/home/me']);
+});
+
+test('sandbox: decoy keys are not written through links that the server left in its home folder', { skip: process.platform === 'win32' && 'links need a permission' }, () => {
+  const base = mkdtempSync(join(tmpdir(), 'vantgate-decoy-'));
+  try {
+    const at = (p: string) => join(base, p);
+    for (const d of ['home', 'mine']) mkdirSync(at(d));
+    symlinkSync(at('mine/new'), at('home/.npmrc'));
+    symlinkSync(at('mine'), at('home/.aws'));
+    symlinkSync('/dev/zero', at('home/.config'));
+    plantDecoys(at('home'));
+    assert.deepEqual(readdirSync(at('mine')), []);
+    const [npm, aws] = ['.npmrc', '.aws/credentials'].map((f) => readFileSync(at(`home/${f}`), 'utf8'));
+    assert.match(npm!, /_authToken=npm_/);
+    assert.match(aws!, /AKIA/);
+    plantDecoys(at('home'));
+    assert.equal(readFileSync(at('home/.npmrc'), 'utf8'), npm, 'the same ones at every start');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
 
 const works = process.platform === 'darwin' || (process.platform === 'linux' && which('bwrap', process.env.PATH ?? '') !== undefined);

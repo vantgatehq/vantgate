@@ -1,6 +1,8 @@
 // The audit log as OpenTelemetry logs in the OTLP/JSON encoding, so it can be sent to a collector
 // (POST to /v1/logs) or loaded by any tool that reads OTLP. One log record per audit line.
 
+import { oldWithoutSecrets } from './hidden.ts';
+
 type AnyValue = { stringValue: string } | { intValue: string } | { doubleValue: number } | { boolValue: boolean } | { arrayValue: { values: AnyValue[] } };
 
 function value(v: unknown): AnyValue {
@@ -38,7 +40,7 @@ export function toOtlp(auditText: string, version: string) {
         body: { stringValue: String(e.event) },
         attributes: Object.entries(e)
           .filter(([k]) => k !== 'ts' && k !== 'event')
-          .map(([k, v]) => ({ key: `vantgate.${k}`, value: value(v) })),
+          .map(([k, v]) => ({ key: `vantgate.${k}`, value: value(/^(server|program)$/.test(k) && typeof v === 'string' ? oldWithoutSecrets(v) : v) })),
       };
     });
   return {

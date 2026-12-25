@@ -147,10 +147,10 @@ export function createApprovals({ open = true, timeoutMs, openingMs = OPENING_MS
     }
     if (req.method === 'POST' && url.pathname === '/answer') {
       let body = '';
-      for await (const c of req) if ((body += c).length > 1000) return json(res, 413, { error: 'too large' });
       let a: { id?: unknown; yes?: unknown };
       try {
-        a = JSON.parse(body);
+        for await (const c of req) if ((body += c).length > 1000) return json(res, 413, { error: 'too large' });
+        a = JSON.parse(body) ?? {};
       } catch {
         return json(res, 400, { error: 'bad request' });
       }

@@ -6,8 +6,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { type Finding, originOf, PROJECT_FILES } from './configs.ts';
 import { parseText } from './jsontext.ts';
-import { codeSigns, plainCode } from './localcode.ts';
-import { hidesCommand, runsByGit } from './outgoing.ts';
+import { hidesInScript, loaderIn, unpacks } from './localcode.ts';
+import { runsByGit } from './outgoing.ts';
 import { plain } from './names.ts';
 import { elsewhere, homeDir, isObj, NOT_ORDINARY, ordinary } from './paths.ts';
 import { hasCredential, maskPersonal } from './privacy.ts';
@@ -150,26 +150,6 @@ function size(path: string): number | undefined {
   return sizes.get(path);
 }
 
-const DECODES = /base64|xxd|openssl|uudecode|gunzip|zcat|\brev\b|\btr\b|\\x[\da-f]|\beval\b/i;
-const UNPACKS = /\b(?:inflate(?:Raw)?|gunzip|unzip|brotliDecompress|createDecipheriv|fromCharCode|decompress|b(?:16|32|64|85)decode|unhexlify|fromhex)|['"](?:base64|hex)['"]|\bdata:text\/javascript/;
-const RUNS_JS = /\b(?:eval|Function|runInThisContext|runInNewContext|_compile)["']?\]?\s*\(|\(\s*0\s*,\s*eval\s*\)|\[\s*["'`](?:eval|Function)["'`]\s*\]|\bimport\(\s*[`'"]data:/;
-const RUNS_PY = /(?<![.\w])(?:exec|eval)\s*\(/;
-/** Text that no person wrote: 1,000 characters of base64, or 500 numbers in a row. */
-const BLOB = /[\w+/=-]{1000}|(?:\b(?:0x)?[\da-f]{1,4},\s?){500}|(?:\\x[\da-f]{2}){250}/i;
-const READS = /\.then\(\s*(?:eval|Function)\b|\b(?:eval|Function|runInThisContext)\s*\([^;\n]{0,80}\b(?:readFileSync|fetch)\s*\(/;
-
-/** What a program unpacks, reads or downloads and then runs as code, or that its names were made unreadable. */
-function unpacks(file: string, text: string): Finding[] {
-  const code = plainCode(text);
-  const say = (level: Finding['level'], what: string) => [{ file, level, text: what }];
-  if (UNPACKS.test(code) && (/\.pyw?$/i.test(file) ? RUNS_PY : RUNS_JS).test(code)) return BLOB.test(code) ? say('fail', 'unpacks a block of data that nobody can read, and runs it as code') : say('warn', 'unpacks data and can run it as code; look at what it runs');
-  if (READS.test(code)) return say('warn', 'runs a text that it reads or downloads as code; look at what it runs');
-  return (code.match(/\b_0x[\da-f]{4,6}\b/g)?.length ?? 0) >= 40 ? say('fail', 'was made unreadable on purpose (names such as _0x1a2b)') : [];
-}
-
-// A check that looks for attacks names these too; only a program that can call Windows or start another one does more than name them.
-const CALLS = { loads: /\b(?:ctypes|windll|DllImport|koffi|ffi)\b/, starts: /\b(?:child_process|execa|subprocess|popen|os\.system|ShellExecute)/i };
-
 /** What in a program an honest one has no reason to hold. `byItself`: a hook or task starts it; otherwise an instruction file names it. */
 function programSigns(file: string, byItself: boolean, read: boolean): Finding[] {
   const bytes = size(file)!;
@@ -179,13 +159,12 @@ function programSigns(file: string, byItself: boolean, read: boolean): Finding[]
   if (!code && !SHELL.test(file) && !/^#!/.test(text)) return [];
   const add = (what: string, line?: number): Finding => ({ file, level: 'fail', text: what, ...(line !== undefined && { line }) });
   if (code) {
-    const signs = codeSigns(text).filter((s) => (!s.startsWith('loads a program into memory') || CALLS.loads.test(text)) && (!s.startsWith('starts a hidden PowerShell') || CALLS.starts.test(text)));
+    const signs = loaderIn(text);
     // Test programs start a Python that only waits for its input; the size of a test suite makes that common enough.
-    return signs.length ? signs.map((s): Finding => (byItself || !s.startsWith('starts a second interpreter') ? add(s) : { ...add(s), level: 'warn' })) : unpacks(file, text);
+    return signs.length ? signs.map((s): Finding => (byItself || !s.startsWith('starts a second interpreter') ? add(s) : { ...add(s), level: 'warn' })) : unpacks(file, text).map((u): Finding => ({ file, ...u }));
   }
   if (read) return []; // by auditSkills
-  // A script that builds text and commands is full of $(echo ...) and $'\n'; one that decodes what it runs is not.
-  const hidden = text.split('\n').findIndex((l) => !/^\s*#/.test(l) && DECODES.test(l) && hidesCommand(l.replace(/\(\$\(/g, ' $(')));
+  const hidden = text.split('\n').findIndex((l) => !/^\s*#/.test(l) && hidesInScript(l));
   return [
     ...auditInstructions(file, text).filter((f) => !/cannot see what it runs|holds a key/.test(f.text) && (byItself || f.level === 'fail')),
     ...(hidden < 0 ? [] : [add('holds a command written so that you cannot see what it runs', hidden + 1)]),

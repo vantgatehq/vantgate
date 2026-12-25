@@ -48,6 +48,11 @@ export const notRead = (paths: [path: string, why: string][]): InstallCode =>
     ? { key: createHash('sha256').update(JSON.stringify(paths.map(([p]) => p).sort())).digest('hex'), what: [...new Set(paths.map(([, why]) => why))].slice(0, 5) }
     : { key: `${UNREAD} ${randomUUID()}`, what: ['files that Vantgate could not read'] };
 const UNREAD = 'unread';
+/** The key of a question about files that were read in part: another one each time, but for the same call it is another question once `seen` is other than it was. */
+export const partlyRead = (seen: string): string => `${UNREAD}:${createHash('sha256').update(seen).digest('hex')} ${randomUUID()}`;
+/** One key for two questions that are asked as one. */
+export const bothKeys = (keys: string[]): string =>
+  keys.some((k) => k.startsWith(UNREAD)) ? partlyRead(keys.map((k) => k.split(' ')[0]).join()) : createHash('sha256').update(keys.join('')).digest('hex');
 /** What tells two questions about such code apart. Files that could not be read have another key each time, so that no yes to them is kept: it is still one question. */
 const askedKey = (code?: InstallCode): string | undefined => code?.key.split(' ')[0];
 
@@ -560,6 +565,9 @@ export function openAnswers(dir: string): Answers {
 
 export const keyOf = (w: Wanted) => `${w.ecosystem}:${w.ecosystem === 'PyPI' ? w.name.toLowerCase().replace(/[-_.]+/g, '-') : w.name.toLowerCase()}`;
 
+/** In the answers: npm counted enough downloads of it, or the user allowed it though there are few. */
+const usedKey = (key: string) => `used ${key}`;
+
 /** A fact as the user's yes to it is kept: a yes to a young release is for that release only. */
 export const factKey = (f: Fact, w: Wanted) => `${f} ${keyOf(w)}${f === 'young' ? `@${w.release?.version}` : ''}`;
 
@@ -606,10 +614,57 @@ export function openAsked(dir: string, input: unknown): Asked | undefined {
         }
       });
       const ran = new Set(lines.filter((j) => j.ran).map((j) => j.call));
-      // Packages and a command that runs a download count in this session for a day: the address may serve another file later. A project's own code (its key names what runs) counts from then on.
-      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []).filter((w) => j.here || /^(code|inside) /.test(w)) : [])));
+      // Packages and a command that runs a download count in this session for a day: the address may serve another file later.
+      // A little used package and a project's own code (its key names what runs) count from then on, unless what that code does can change by itself (inrun.ts).
+      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []).filter((w) => (j.here && !/^code .* once$/.test(w)) || (/^(code|inside|rare) /.test(w) && !/^code .* (once|today)$/.test(w))) : [])));
     },
   };
+}
+
+/**
+ * Below this many downloads last week next to nobody uses the package. Mirrors and scanners fetch every version that comes out, some 360 times
+ * in its first week, so each recent version adds to it, up to five: publishing again and again does not make a package look used, and one with 55 versions and
+ * 20,000 downloads is not asked about.
+ * Of 327 small MCP servers this asks about 160, a flat 500 about 294. Of 34 malicious packages that stayed up for more than 30 days,
+ * 26 had fewer than 100 in the week before they were listed, 31 fewer than 500.
+ */
+const few = (w: Wanted) => 100 + 400 * Math.min(w.recent ?? 0, 5);
+/** How long the names in one question may be together: at some 20,000 characters the counter refuses it (414), and then none of them is counted. */
+const LONGEST = 3000;
+/**
+ * How often these npm packages were downloaded last week, as far as npm's counter says.
+ * Up to 128 names without a scope fit in one question. Asked one by one, the counter stopped answering (429) after some 250.
+ * shortcut: npm only, PyPI publishes no such number; a count that cannot be had is no reason to ask, and downloads can be faked.
+ */
+async function downloads(doFetch: typeof fetch, names: string[]): Promise<Map<string, number>> {
+  const todo: string[][] = [];
+  let some: string[] = [];
+  for (const n of names) {
+    if (n.startsWith('@')) todo.push([n]);
+    else if (some.length < 100 && some.join().length + n.length < LONGEST && some.length) some.push(n);
+    else todo.push((some = [n]));
+  }
+  const out = new Map<string, number>();
+  let slow = false; // one late answer is asked for again
+  let away = false; // and no more than that: a long list would wait for it again and again
+  await Promise.all(Array.from({ length: 10 }, async () => {
+    while (todo.length && !away) {
+      const some = todo.shift()!;
+      try {
+        const r = await doFetch(`https://api.npmjs.org/downloads/point/last-week/${some.map((n) => encodeURIComponent(n).replace(/^%40/, '@').replace('%2F', '/')).join(',')}`, { headers: { accept: 'application/json', 'user-agent': 'vantgate' }, redirect: 'follow', signal: AbortSignal.timeout(2000) });
+        const said = (r.ok ? await r.json() : {}) as Record<string, unknown>;
+        for (const n of some) {
+          const count = (some.length === 1 ? said : (said[n] as Record<string, unknown> | null | undefined))?.downloads;
+          if (typeof count === 'number') out.set(n, count);
+        }
+      } catch {
+        if (slow) away = true;
+        else todo.push(some);
+        slow = true;
+      }
+    }
+  }));
+  return out;
 }
 
 /** What the registries say of these packages. When one does not answer, what is known from before counts. */
@@ -631,7 +686,17 @@ export async function askRegistries(wanted: Wanted[], { answers, doFetch = netFe
       }
     }));
   }
-  answers?.add(wanted.filter((_, i) => facts[i] === 'ok' || facts[i] === 'young').map(keyOf));
+  // Not one that was counted before, or that the user allowed. That the registry knows it is not enough: the counter may have been away then.
+  const uncounted = wanted.flatMap((w, i) => (facts[i] === 'ok' && w.ecosystem === 'npm' && !w.update && !isPopular(keyOf(w)) && !answers?.has(usedKey(keyOf(w))) ? [i] : []));
+  const counts = uncounted.length ? await downloads(doFetch, [...new Set(uncounted.map((i) => wanted[i]!.name))]) : undefined;
+  const used: string[] = [];
+  for (const i of uncounted) {
+    const count = counts!.get(wanted[i]!.name);
+    if (count === undefined) continue;
+    if (count < few(wanted[i]!)) facts[i] = 'rare';
+    else used.push(usedKey(keyOf(wanted[i]!)));
+  }
+  answers?.add([...wanted.filter((_, i) => facts[i] === 'ok' || facts[i] === 'young').map(keyOf), ...used]);
   // Not what a lock file or node_modules says: those may have come with the project.
   return facts.map((f, i) => (f === 'unknown' && answers?.has(keyOf(wanted[i]!)) ? 'ok' : f));
 }
@@ -657,6 +722,7 @@ export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, ans
         yes.add(factKey(k?.fact ?? 'unknown', k?.w ?? w));
         known.set(id(w), { fact: 'ok', w, until: k?.until ?? 0 });
       }
+      answers?.add(names.filter((w) => yes.has(factKey('rare', w))).map((w) => usedKey(keyOf(w))));
       if (own) project?.allow(own);
     },
     /** What the call just prepared runs out of the project itself, unless the user allowed that before. */
@@ -674,7 +740,7 @@ export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, ans
           const now = askedKey(project?.code(args));
           return (now !== undefined && now !== ran) || names.some((w) => !was.has(id(w)));
         } catch {
-          return ran !== UNREAD; // or the user was told so, and would be each time
+          return !ran?.startsWith(UNREAD); // or the user was told so, and would be each time
         }
       };
     },

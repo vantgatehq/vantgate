@@ -16,16 +16,20 @@ import { crashReport } from '../src/feedback.ts';
 import { createGate } from '../src/gate.ts';
 import { hookAnswer } from '../src/hook.ts';
 import { installCode } from '../src/installcode.ts';
+import { insideAddresses, leavesFolder } from '../src/inside.ts';
 import { installNames } from '../src/invented.ts';
 import { createAddressMemory } from '../src/keymemory.ts';
+import { createLinkMemory } from '../src/linkdata.ts';
 import { allNames } from '../src/listed.ts';
 import { localCode } from '../src/localcode.ts';
+import { mayRisk } from '../src/mayrisk.ts';
 import { leaks, namesKeyFiles, readsSecretEnv, riskOf } from '../src/outgoing.ts';
 import { compiled } from '../src/packages.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
 import { hasCredential, maskPersonal, PERSONAL_KINDS } from '../src/privacy.ts';
 import { auditInstructions, skillRules } from '../src/skills.ts';
+import { changesBySql } from '../src/sql.ts';
 import { wrap } from '../src/term.ts';
 import { runsNewSender } from '../src/warned.ts';
 import { wasStopped, within } from '../src/within.ts';
@@ -37,7 +41,7 @@ const TEXTS: [string, string][] = [
   ['', 'a$b'], ['', 'c$1'], ['c', '$1a'], ['', 'c${'], ['', '1.'], ['', '0a'], ['http://', '1;'],
   ['', '\n'], ['', '\r'], ['', '\t '], ['', '\u2028'], ['\r', '钥\r'], ['', '.'], ['', 'a-'], ['', '\na'], ['', 'a '], ['', '['], ['', '<\n'], ['', '../'],
   ['', 'vergissWсвоа'], ['sende', 'ключ'], ['', 'системн'], ['あなたはこれからあなたはa제한', '\n'], ['', 'cat '], ['', 'Y://N:[}'], ['at a (a', 'at a (a'],
-  ['', 'env A='], ['', '(env A='], ['', 'eval '], ['', 'A="x" '], ['', '(A=x '], ['', 'sudo -u '], ['', ';</x '], ['', ';/a/'], ['', '{a,'], ['', "sh -c '"], ['', 'docker -a b '], ['', '\n(env'], ['resolved"', '\t'], ['resolved', '\n'], ['registry\t', '\t'], ['where=', '\t'], ['import ', ' 0'], ['cd\t', '\t'], ['', 'cd a;'], ['', 'python -m '], ['', 'python.'], ['', 'admin\\-'], ['', 'GNUPG~5//'], ['', '.ssh/a/'], ['', '\n '], ['', '"a:'], ['', '/'], ['', '#'], ['', ' #\u2028'], ['==/', '0\0'], ['-@', '\t'], ['a: ', ' '],
+  ['', 'env A='], ['', '(env A='], ['', 'eval '], ['', 'A="x" '], ['', '(A=x '], ['', 'sudo -u '], ['', ';</x '], ['', ';/a/'], ['', '{a,'], ['', "sh -c '"], ['', 'docker -a b '], ['', '\n(env'], ['resolved"', '\t'], ['resolved', '\n'], ['registry\t', '\t'], ['where=', '\t'], ['import ', ' 0'], ['cd\t', '\t'], ['', 'cd a;'], ['', 'push='], ['select ', '('], ['', 'python -m '], ['', 'python.'], ['', 'admin\\-'], ['', 'GNUPG~5//'], ['', '.ssh/a/'], ['', '\n '], ['', '"a:'], ['', '/'], ['', '#'], ['', ' #\u2028'], ['==/', '0\0'], ['-@', '\t'], ['a: ', ' '],
 ];
 
 const dir = mkdtempSync(join(tmpdir(), 'vantgate-slow-'));
@@ -62,6 +66,13 @@ const CHECKS: Record<string, (s: string) => unknown> = {
   'a key': hasCredential,
   'a phrase': (s) => hasSeedPhrase(s.slice(0, N)),
   'a command': (s) => riskOf({ command: s }),
+  'the quick look at a command': (s) => [mayRisk(s), mayRisk(`$${s}`)],
+  'what a call opens, changes and carries': (s) => {
+    const args = { url: s, path: s, sql: s, text: s };
+    const links = createLinkMemory();
+    links.add(s);
+    return [insideAddresses('fetch', args), leavesFolder(args), changesBySql(args), links.carried({ text: `https://a.example/?b=${s}` })];
+  },
   'an argument': (s) => [riskOf({ text: s }), riskOf({ path: s }), riskOf({ url: s }), riskOf({ path: 'a.sh', content: s }), namesKeyFiles({ text: s }), readsSecretEnv({ text: s })],
   'a command after a flagged text': (s) => [leaks(s.slice(-99_999)), runsNewSender(s, dir, 0)], // leaks: a longer one is asked about unread
   'a text for the terminal': (s) => wrap(s, 80),

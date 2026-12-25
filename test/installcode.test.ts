@@ -199,3 +199,69 @@ test('install: a file that is there but cannot be read is asked about, one that 
   for (const f of ['requirements.txt', 'package.json']) symlinkSync(f, join(dir, f)); // a link to itself
   for (const [c, f] of [['pip install -r requirements.txt', 'requirements.txt'], ['npm install', 'package.json']] as const) assert.ok(what(dir, c).includes(`${f}: Vantgate could not read it`), c);
 });
+
+test('install: a registry that only the command names is asked about once, a known one is not', async () => {
+  const dir = project({});
+  const E = 'https://pkgs.example/simple';
+  const from = (command: string) => what(dir, command).filter((w) => w.startsWith('the command says to take packages from'));
+  const asks = [
+    `npm i left --registry ${E}`, `npm --registry=${E} i left`, `npm i --reg ${E} left`, `npx --registry ${E} left`, `npm ci --registry '${E}'`, `npm i --@s:registry=${E} @s/a`,
+    `npm_config_registry=${E} npm i left`, `export npm_config_registry=${E}; npm i left`, `R=${E}; npm i --registry $R left`, 'npm i --registry $(cat r) left',
+    `pip install -i ${E} left`, `pip install -Ui ${E} left`, `pip install --extra-index-url ${E} left`, `pip install -f ${E} left`, `PIP_INDEX_URL=${E} pip install left`, `pip install \\\n  --index-url ${E} left`,
+    `uv add left --index corp=${E}`, `uvx --default-index ${E} left`, `UV_INDEX=${E} uv sync`, `bash -c "npm i left --registry ${E}"`, `npm config set registry ${E}`, `pip config set global.index-url ${E}`,
+    // Looks like a known one or one nearby.
+    ...['https://registry.npmjs.org@pkgs.example/', 'https://registry.npmjs.org.pkgs.example/', 'http://127.pkgs.example/', 'http://10.pkgs.example/', 'http://[2001:db8::1]/', 'http://134744072/', 'https://test.pypi.org/simple'].map((u) => `npm i left --registry ${u}`),
+  ];
+  asks.push(
+    // However the option, its value and the setting are written, and wherever the program stands.
+    `npm i a ---registry ${E}`, `npm i a --registry            ${E}`, `npm i a --registry $'${E}'`, 'npm i a --registry https:\\/\\/pkgs.example', 'npm i a --registry "https://"pkgs.example', `npm i a --reg"istry" ${E}`, `npm --registry ${E} ci`, `npm --prefix web --registry=${E} install a`, `pnpm --dir web --registry ${E} add a`,
+    `npm config set "registry" "${E}"`, `declare -x npm_config_registry=${E}; npm i a`, `O="--registry ${E}"; npm i $O a`, `pipx install --pip-args='--index-url ${E}' a`, `YARN_NPM_REGISTRY_SERVER=${E} yarn add a`, `npx --registry ${E} --package=a -c 'a --help'`, `uvx --from a --index-url ${E} a`, `pip install --no-deps -f${E} a`,
+    // A host where each owner has a folder.
+    'npm i --registry https://pkgs.dev.azure.com/evil/_packaging/f/npm/registry/ a', 'npm i a --registry https://gitlab.com/api/v4/projects/99/packages/npm/',
+  );
+  for (const c of asks) assert.equal(from(c).length, 1, c);
+  const quiet = [
+    ...['https://registry.npmjs.org/', 'https://registry.npmmirror.com', 'http://localhost:4873', 'http://127.0.0.1:4873/', 'http://10.1.2.3:8081/npm', 'http://verdaccio:4873', 'https://nexus.corp.local/npm'].map((u) => `npm i left --registry ${u}`),
+    'pip install torch --index-url https://download.pytorch.org/whl/cu121', 'pip install left -i https://pypi.tuna.tsinghua.edu.cn/simple', 'pip install left -i $PIP_INDEX',
+    `npm publish --registry ${E}`, `npm view left --registry ${E}`, `curl -i ${E}; npm i left`, `docker run --registry ${E} b; npm i left`, `npm i left # --registry ${E}`, `git commit -m "npm i left --registry ${E}"`, 'npm config get registry',
+    // What stands behind the package belongs to its own program, not to npx or uvx.
+    ...['npx gen --input U -o src', 'npx gen generate -i U -g x', 'npx gen --file U', 'npx a -r U', 'npx prisma --index U', 'uvx a -i U', 'uvx --from a b -f best U', 'uv run x.py --index U', 'uv run python x.py -i U', 'pnpm dlx a --input U', 'yarn dlx a --registry-url U', 'npm exec -- a --input U', 'npm run gen -- --input U', 'npm i a && npx a --registry-docs U', 'npm i && node gen.js --input U', 'npm pkg set publishConfig.registry=U', 'pip install a && python -m a --index U'].map((c) => c.replace('U', E)),
+  ];
+  for (const c of quiet) assert.deepEqual(from(c), [], c);
+  // The user's own settings name it: nothing to ask. The project's do not count, they may have come with it.
+  const home = project({ '.npmrc': `registry=${E}\n` });
+  const mine = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  try {
+    process.env.HOME = process.env.USERPROFILE = home;
+    assert.deepEqual(from(asks[0]!), []);
+    assert.equal(from('npm i left --registry https://other.example/').length, 1);
+    // To know pkgs.dev.azure.com is to know one organisation there, not all of them.
+    writeFileSync(join(home, '.npmrc'), 'registry=https://pkgs.dev.azure.com/me/_packaging/f/npm/registry/\n');
+    assert.deepEqual(['me', 'evil', 'me-too'].map((o) => from(`npm i left --registry https://pkgs.dev.azure.com/${o}/_packaging/g/npm/registry/`).length), [0, 1, 1]);
+  } finally {
+    for (const [k, v] of Object.entries(mine)) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  assert.ok(what(project({ '.npmrc': `registry=${E}\n` }), asks[0]!).some((w) => w.startsWith('the command says to take packages from')));
+  // A yes counts for the address, in later sessions too.
+  const state = mkdtempSync(join(tmpdir(), 'vantgate-'));
+  const down = (async () => new Response('{}', { status: 404 })) as typeof fetch;
+  let n = 0;
+  const run = async (command: string, yes = false) => {
+    const input = { session_id: `s${n}`, tool_use_id: `c${n++}`, tool_name: 'Bash', cwd: dir, tool_input: { command } };
+    const out = (await bashHook(input, down, undefined, openAsked(state, input))) as { hookSpecificOutput: { permissionDecisionReason: string } } | undefined;
+    if (out) assert.match(out.hookSpecificOutput.permissionDecisionReason, /It takes packages from a place not in your settings\. Do you know it\?\nthe command says to take packages from \w+\.example/);
+    if (out && yes) openAsked(state, input)!.ran();
+    return !!out;
+  };
+  assert.deepEqual([await run(asks[0]!), await run(asks[0]!, true), await run(asks[0]!), await run('npm i left --registry https://other.example/')], [true, true, false, true]);
+});
+
+test('install: many registries in one long command take no time', () => {
+  const dir = project({});
+  for (const c of ['--registry https://x.example ', 'export npm_config_registry=https://x.example;', 'npm config set registry ', 'pip install -i https://x.example a;', '--index-url ' + ' '.repeat(50), '-iiiii', '--@'].map((x) => `npm i left ${x.repeat(Math.ceil(300_000 / x.length))}`)) {
+    const t = performance.now();
+    what(dir, c);
+    assert.ok(performance.now() - t < 5000, `${c.slice(0, 60)}: ${Math.round(performance.now() - t)} ms`);
+  }
+});

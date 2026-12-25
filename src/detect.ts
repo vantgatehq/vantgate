@@ -368,7 +368,10 @@ export function views(s: string, depth = 0, sets?: Words[]): string[] {
 export function* strings(v: unknown): Generator<string> {
   if (typeof v === 'string') yield v;
   else if (Array.isArray(v)) for (const x of v) yield* strings(x);
-  else if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) yield* strings(x);
+  else if (typeof v === 'object' && v !== null) for (const [k, x] of Object.entries(v)) {
+    if (k.length > 20) yield k; // the AI reads the names of fields too
+    yield* strings(x);
+  }
 }
 
 /** What a result gets instead of a rule's name when there was no time to finish: handled like a match, never like a pass. */

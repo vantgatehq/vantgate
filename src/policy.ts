@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { isMap, parse, parseDocument } from 'yaml';
-import { elsewhere, isObj } from './paths.ts';
+import { elsewhere, isObj, undotted } from './paths.ts';
 import type { Sandbox } from './sandbox.ts';
 import { PERSONAL_KINDS, type PersonalKind } from './privacy.ts';
 
@@ -329,6 +329,8 @@ const lexicallyUnder = (value: string, folder: string) => {
  */
 export function pathUnder(value: string, folders: readonly string[], realpath?: Realpath): boolean {
   if (!isAbsolutePath(value) || value.includes('\0')) return false;
+  const bare = isWindowsPath(value) ? undotted(value, true) : value;
+  if (bare !== value && !pathUnder(bare, folders, realpath)) return false;
   return folders.some((f) => {
     if (!lexicallyUnder(value, f)) return false;
     const realFolder = realpath?.(f, true);
@@ -409,7 +411,7 @@ export function decide(policy: Policy, tool: string, args: unknown, learning = f
     const values = typeof given === 'string' ? [given] : Array.isArray(given) && given.length && given.every((v) => typeof v === 'string') ? (given as string[]) : undefined;
     if (!values) return `argument "${key}" does not match the policy`;
     for (const value of values) {
-      if (r.pattern && (!r.pattern.test(value) || !r.pattern.test(resolvedPath(value)))) return `argument "${key}" does not match the policy`;
+      if (r.pattern && [value, ...(isWindowsPath(value) ? [undotted(value, true)] : [])].some((v) => !r.pattern!.test(v) || !r.pattern!.test(resolvedPath(v)))) return `argument "${key}" does not match the policy`;
       if (r.under && !pathUnder(value, r.under, realpath)) return `argument "${key}" is not inside the folders the policy allows`;
       if (r.hosts && !urlHostAllowed(value, r.hosts)) return `argument "${key}" is not a URL on a host the policy allows`;
     }

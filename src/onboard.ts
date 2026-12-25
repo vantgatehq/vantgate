@@ -10,7 +10,7 @@ import { linkedTo } from './held.ts';
 import { folderOnPath, launcherText } from './launcher.ts';
 import { setLearning } from './learn.ts';
 import { withFolderLock } from './lock.ts';
-import { plain } from './names.ts';
+import { plain, plainPath } from './names.ts';
 import { parsePolicy } from './policy.ts';
 import { locationProblems, makeStateDir, type Setup } from './setup.ts';
 import { parseToml } from './toml.ts';
@@ -134,6 +134,8 @@ export interface Facts {
   write: boolean;
   /** An app has `vantgate mcp`, the entry of the MCP registry, which protects nothing. */
   own?: boolean;
+  /** With `undo`: what the user put in without setup, so setup leaves it, and how to take it out. */
+  stays?: { what: string; folder?: string; how: string }[];
   /** The command "vantgate" is not installed yet. */
   missing: boolean;
   files: { file: string; put: string[]; already: string[]; left: { name: string; reason: string }[]; problem?: string }[];
@@ -152,6 +154,27 @@ export interface OnboardResult {
   event?: Record<string, unknown>;
 }
 
+/** The Claude Code plugin, from Claude Code's own list. A list that cannot be read says nothing: this is only a hint. */
+function pluginStays(home: string, env: NodeJS.ProcessEnv): NonNullable<Facts['stays']> {
+  try {
+    const { plugins } = JSON.parse(readText(join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'plugins', 'installed_plugins.json')));
+    return Object.entries(plugins as Record<string, { scope?: unknown; projectPath?: unknown }[]>).filter(([id]) => /^vantgate@[\w.-]+$/.test(id)).flatMap(([id, of]) => of.map((p) => {
+      const scope = p.scope === 'project' || p.scope === 'local' ? p.scope : 'user';
+      return { what: 'the Claude Code plugin, which goes on checking commands', folder: typeof p.projectPath === 'string' ? plainPath(p.projectPath) : undefined, how: `claude plugin uninstall ${id} --scope ${scope}` };
+    }));
+  } catch {
+    return [];
+  }
+}
+/** How to take a server out of an app's config. A name that a shell could read as more than a name is not put into a command. */
+function removal(file: string, name: string, project: string | undefined): string {
+  if (/^\w[\w.-]*$/.test(name)) {
+    if (basename(file) === '.claude.json') return `claude mcp remove ${name} --scope ${project === undefined ? 'user' : 'local'}`;
+    if (/[\\/]\.codex[\\/]config\.toml$/.test(file)) return `codex mcp remove ${name}`;
+  }
+  return `delete "${plain(name)}" from ${file}`;
+}
+
 export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo: boolean; days: number }): OnboardResult {
   const { home, platform, env } = s.penv;
   // A look without --write works before installing (npx vantgate setup); writing needs the command clients will start.
@@ -160,7 +183,9 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
   const program = starter && join(s.dir, 'bin', 'vantgate');
   if (missing && write) throw new Error('the command "vantgate" is not on your PATH, so clients could not start it; install it first: npm install -g vantgate');
   const lines: string[] = [];
-  const facts: Facts = { undo, write, missing, files: [], backups: [], logins: [] };
+  const stays = undo ? pluginStays(home, env) : [];
+  const facts: Facts = { undo, write, missing, files: [], backups: [], logins: [], stays };
+  const staysText = () => stays.map((x) => `Still there, because setup did not put it in: ${x.what}. To take it out${x.folder ? `, in ${x.folder}` : ''}: ${x.how}`);
   const envNames = new Set<string>();
   const logins: string[] = [];
   const jobs: { file: string; before: string; after: string }[] = [];
@@ -200,8 +225,14 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       seen.put = r.wrapped.map((n) => plain(n));
       seen.left = r.skipped.map((k) => ({ name: plain(k.name), reason: k.reason }));
       const alone = (w: ReturnType<typeof behindVantgate>) => w && !w.url && !w.inner.length;
-      const there = serversIn(readConfig(file, before)).map(({ name, spec }) => ({ name, w: behindVantgate(spec) }));
-      facts.own ||= there.some(({ w }) => alone(w));
+      const there = serversIn(readConfig(file, before)).map(({ name, spec, project }) => ({ name, project, w: behindVantgate(spec) }));
+      const own = there.filter(({ w }) => alone(w));
+      facts.own ||= own.length > 0;
+      if (undo) for (const { name, project } of own) {
+        const how = removal(file, name, project);
+        const folder = project === undefined ? undefined : plainPath(project);
+        if (!stays.some((x) => x.how === how && x.folder === folder)) stays.push({ what: `${plain(name)}, the entry that runs vantgate mcp`, folder, how });
+      }
       seen.already = there.filter(({ w }) => w && !alone(w)).map(({ name }) => plain(name)).filter((n) => !seen.put.includes(n) && !seen.left.some((l) => l.name === n));
       if (r.wrapped.length) jobs.push({ file, before, after: r.text });
       servers += serversIn(readConfig(file, before)).length;
@@ -220,7 +251,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       servers++; // unread, so do not say there are none
     }
   }
-  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, GitHub Copilot, Cline, Codex and Grok)', NO_SERVERS], facts, changed: false, failed: 0 };
+  if (!lines.length) return { lines: ['no MCP client configs found (looked for Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, GitHub Copilot, Cline, Codex and Grok)', ...(undo ? staysText() : [NO_SERVERS])], facts, changed: false, failed: 0 };
 
   // The policy goes first: a client that starts vantgate without one gets no server at all.
   let policy: string | undefined;
@@ -248,6 +279,7 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
   if (learns?.default === 'deny' && (learns.learnUntil ?? 0) > Date.now()) facts.policy = { ...(facts.policy ?? { file: s.policyFile, fresh: false, next: false, env: [], notes: [] }), learnUntil: learns.learnUntil };
   if (!write) {
     lines.push(jobs.length || policy !== undefined ? `Nothing was changed. ${missing ? 'Install it first (npm install -g vantgate), close' : 'Close'} your MCP clients, then run: vantgate setup ${undo ? '--undo ' : ''}--write` : servers || undo ? 'Nothing to change.' : `These files have no MCP servers yet. ${NO_SERVERS}`);
+    lines.push(...staysText());
     return { lines, facts, changed: false, failed: 0 };
   }
   makeStateDir(s.dir);
@@ -280,5 +312,6 @@ export function onboard(s: Setup, { write, undo, days }: { write: boolean; undo:
       lines.push(`After a few days of normal use: vantgate learn, then vantgate learn --write. To go back: vantgate setup --undo --write`);
     }
   }
+  lines.push(...staysText());
   return { lines, facts, changed: done > 0 || policy !== undefined, failed: jobs.length - done, event: { event: 'policy-change', via: 'setup', undo: undo || undefined, files: done, env: [...envNames].sort() } };
 }

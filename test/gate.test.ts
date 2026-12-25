@@ -314,7 +314,7 @@ test('decoy keys: a call that carries one is refused, whatever onRiskyCall says'
 });
 
 test('invented packages: a name the registry does not know is refused, a new one is asked about', () => {
-  const facts: Record<string, string> = { 'npm:express-jwt-auth': 'missing', 'npm:@acme/ui': 'missing', 'PyPI:flask-gpt': 'new', 'npm:lodash': 'ok', 'npm:nobody-knows': 'unknown' };
+  const facts: Record<string, string> = { 'npm:express-jwt-auth': 'missing', 'npm:@acme/ui': 'missing', 'PyPI:flask-gpt': 'new', 'npm:tiny-hotfix': 'rare', 'npm:lodash': 'ok', 'npm:nobody-knows': 'unknown' };
   const packages = { get: (w: { ecosystem: string; name: string }) => facts[`${w.ecosystem}:${w.name}`] as never };
   const run = (policy: string, command: string) => {
     const { gate, log } = setup(`default: allow\n${policy}`, undefined, { packages, localAsk: true });
@@ -331,6 +331,7 @@ test('invented packages: a name the registry does not know is refused, a new one
   assert.equal(run('onRiskyCall: warn\n', 'npm install nobody-knows').out, 'pass');
   assert.match(run('', 'npm install nobody-knows express-jwt-auth').out, /registry does not know/);
   assert.match(run('onRiskyCall: block\n', 'pip install flask-gpt').out, /less than 30 days/);
+  assert.match(run('onRiskyCall: block\n', 'npx -y tiny-hotfix').out, /hardly anyone downloaded last week/);
   const warned = run('onRiskyCall: warn\n', 'pip install flask-gpt');
   assert.equal(warned.out, 'pass');
   assert.ok(warned.log.some((e) => e.decision === 'warn' && /30 days/.test(String(e.reason))));
@@ -368,6 +369,17 @@ test('young releases: a yes is for that release, not for the next one that the s
   assert.ok(install().toServer, 'the same release');
   version = '1.2.1';
   assert.ok(install().ask, 'another one');
+});
+
+test('autostart: a tool that saves a file is asked about without new text in the call, also through a link and beside another risk', () => {
+  const META_ASK = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': { elicitation: { form: {} } } };
+  const realpath = (p: string) => (p.endsWith('build') ? '/home/me/app/.git/hooks' : p);
+  const { gate } = setup('default: allow\nserver: { packageCheck: false }\n', undefined, { realpath } as Partial<GateOptions>);
+  const said = (id: number, name: string, args: object) => JSON.stringify(gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args, _meta: META_ASK } })).toClient ?? '');
+  assert.match(said(1, 'download_file', { path: 'a', dest: '/home/me/.bashrc' }), /runs by itself|by itself runs/);
+  assert.match(said(2, 'download_file', { folder: '/home/me/app/build', filename: 'x' }), /runs by itself|by itself runs/);
+  assert.match(said(3, 'export_rows', { table: 't; DROP TABLE users', file: '/home/me/.zshrc' }), /2 risks/);
+  assert.equal(said(4, 'download_file', { path: 'a', dest: '/home/me/a.txt' }), '""');
 });
 
 test('autostart: a call that changes a file run by itself later is asked about, reading it is not', () => {
@@ -1503,10 +1515,12 @@ test('gate: confirm asks the user through the client, bound to the exact argumen
   const decline = { inputResponses: { vantgate_confirm: { action: 'decline' } }, requestState: question.requestState };
   // One that comes at once is the app's own: nobody has seen the question.
   assert.match(JSON.parse(req(3, { to: 'a@b.io' }, decline).toClient!).result.content[0].text, /nobody was asked/);
+  const state = () => JSON.parse(req(9, { to: 'a@b.io' }).toClient!).result.requestState;
+  const late = { ...decline, requestState: state() };
   now += 1000;
-  assert.match(JSON.parse(req(3, { to: 'a@b.io' }, decline).toClient!).result.content[0].text, /did not approve/);
+  assert.match(JSON.parse(req(3, { to: 'a@b.io' }, late).toClient!).result.content[0].text, /did not approve/);
   // The yes for these arguments lets the call through, without vantgate's own fields.
-  const go = req(4, { to: 'a@b.io' }, { inputResponses: yes, requestState: question.requestState });
+  const go = req(4, { to: 'a@b.io' }, { inputResponses: yes, requestState: state() });
   const forwarded = JSON.parse(go.toServer!);
   assert.deepEqual(forwarded.params.arguments, { to: 'a@b.io' });
   assert.equal(forwarded.params.inputResponses, undefined);
@@ -2704,12 +2718,28 @@ test('confirm question: a push tool that can overwrite main is asked about, an o
   for (const args of [{ branch: 'main' }, { branch: 'fix/x', force: true }]) assert.equal(question(call(3, 'git_push', args)), undefined);
 });
 
+test('confirm question: a gist and a repository made public are asked about each time, a pull request is not', () => {
+  const { gate, question, yes } = asking();
+  listTools(gate, 100, [{ name: 'create_repository', inputSchema: { type: 'object', properties: { private: { type: 'boolean' } } } }, { name: 'new_repo', inputSchema: { type: 'object', properties: { private: { type: 'boolean', default: true } } } }]);
+  for (const n of [1, 2]) {
+    const q = question(call(n, 'create_gist', { content: 'x' }))!;
+    assert.match(q.text, /publishes a gist/);
+    yes(q.id);
+  }
+  assert.match(question(call(3, 'run', { command: 'gh repo edit --visibility public' }))!.text, /makes a repository public/);
+  // Left out, `private` is off where the tool does not say otherwise.
+  assert.match(question(call(4, 'create_repository', { name: 'a' }))!.text, /makes a repository public/);
+  assert.equal(question(call(5, 'new_repo', { name: 'a' })), undefined);
+  assert.equal(question(call(6, 'create_repository', { name: 'a', private: true })), undefined);
+  assert.equal(question(call(7, 'create_pull_request', { owner: 'other', repo: 'lib', title: 't' })), undefined);
+});
+
 test('package check: a yes to `npm install` does not count for another package that package.json lists later', async () => {
   const j = JSON.stringify;
   const { packageFacts } = await import('../src/listed.ts');
-  for (const doubt of ['new', 'unknown']) {
+  for (const doubt of ['new', 'unknown', 'rare']) {
     const dir = mkdtempSync(join(tmpdir(), 'vantgate-later-'));
-    const doFetch = (async () => (doubt === 'unknown' ? new Response('', { status: 500 }) : Response.json({ time: { created: new Date(Date.now() - 5 * 864e5).toISOString() } }))) as typeof fetch;
+    const doFetch = (async (u: string) => (doubt === 'unknown' ? new Response('', { status: 500 }) : u.startsWith('https://api.npmjs.org/') ? Response.json({ downloads: 3, 'first-one': { downloads: 3 }, 'second-one': { downloads: 3 } }) : Response.json({ time: { created: doubt === 'rare' ? '2015-01-01T00:00:00Z' : new Date(Date.now() - 5 * 864e5).toISOString() } }))) as typeof fetch;
     const packages = packageFacts(dir, doFetch);
     const gate = createGate({ policy: parsePolicy('default: allow\n'), pins: openPins(join(dir, 'pins'), 't'), audit() {}, packages });
     gate.fromClient(j({ jsonrpc: '2.0', id: 'i', method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: {} }, clientInfo: { name: 'x', version: '1' } } }));
@@ -2755,6 +2785,14 @@ test('risky calls: a yes is for one call when a file, the folder or the branch d
     assert.ok(allow(gate, 1, 'shell', { command }), command);
     assert.ok(allow(gate, 2, 'shell', { command: 'cd /srv/other' }) === false);
     assert.ok(allow(gate, 3, 'shell', { command }), `again: ${command}`);
+  }
+  // A tool that its server marks as one that changes things, but not each key and click in a browser.
+  for (const [name, again] of [['run_job', true], ['browser_press_key', false], ['browser_delete_all', true], ['my_browser_click', true]] as const) {
+    const { gate: g } = setup('default: allow\n', undefined, { localAsk: true });
+    g.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 90, method: 'tools/list', params: {} }));
+    g.fromServer(result(90, { tools: [{ name, inputSchema: { type: 'object' }, annotations: { destructiveHint: true } }] }));
+    assert.ok(allow(g, 1, name, { key: 'Enter' }));
+    assert.equal(allow(g, 2, name, { key: 'Enter' }), again, name);
   }
   // A tool with many jobs works on what is open now.
   const { gate } = setup('default: allow\n', undefined, { localAsk: true });
@@ -2818,4 +2856,74 @@ test('package check: a yes does not count when the files name something else by 
   await large.prepare(args);
   const older = setup('default: allow\n', undefined, { packages: large, localAsk: true }).gate;
   assert.ok(older.answer(older.fromClient(call(1, 'shell', args)).ask!.id, true).toServer);
+});
+
+test('gate: a yes that comes later is for the call as it is judged then: its limit, its backup, what the AI has read, and its id', () => {
+  const start = { jsonrpc: '2.0', id: 'i', method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: {} }, clientInfo: { name: 'x', version: '1' } } };
+  for (const page of [true, false]) {
+    const open = (policy: string, extra: Partial<GateOptions> = {}) => {
+      const { gate, log } = setup(policy, undefined, { localAsk: page, ...extra });
+      if (!page) gate.fromClient(JSON.stringify(start)), gate.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 'i', result: { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 's', version: '1' } } }));
+      const asked = (o: ReturnType<typeof gate.fromClient>): string => (page ? o.ask!.id : JSON.parse(o.toClient!).id);
+      const yes = (id: string) => (page ? gate.answer(id, true) : gate.fromClient(JSON.stringify({ jsonrpc: '2.0', id, result: { action: 'accept', content: { approve: true } } })));
+      return { gate, log, asked, yes };
+    };
+    const limited = open('default: allow\ntools:\n  zap: { confirm: true, perMinute: 1 }\n');
+    const [a, b] = [1, 2].map((id) => limited.asked(limited.gate.fromClient(call(id, 'zap', { id }))));
+    assert.ok(limited.yes(a!).toServer);
+    assert.match(limited.yes(b!).toClient!, /1 times in the last minute/);
+
+    const kept = open('default: allow\ntools:\n  zap: { confirm: true, backup: true }\n');
+    assert.deepEqual(kept.yes(kept.asked(kept.gate.fromClient(call(1, 'zap', { path: 'a.txt' })))).backup, { id: 1, tool: 'zap', args: { path: 'a.txt' } });
+
+    const read = open('default: allow\nonTaintedSend: ask\ntools:\n  post: { confirm: true, sink: true }\n');
+    const before = read.asked(read.gate.fromClient(call(1, 'post', { text: 'hi' })));
+    read.gate.taint();
+    const again = read.yes(before);
+    assert.equal(again.toServer, undefined, 'the user had not heard of the attack');
+    assert.ok(read.yes(read.asked(again)).toServer, 'and is asked once more, not without end');
+
+    let [news, accepted] = ['one change' as string | undefined, 0];
+    const settings = open('default: allow\n', { changed: { note: () => news, accept: () => void (accepted++, (news = undefined)) } });
+    const about = settings.asked(settings.gate.fromClient(call(1, 'zap')));
+    news = 'one change, and another';
+    const more = settings.yes(about);
+    assert.deepEqual([more.toServer, accepted], [undefined, 0], 'the user has not seen the second change');
+    assert.ok(settings.yes(settings.asked(more)).toServer);
+    assert.equal(accepted, 1);
+
+    // Two at once, and the first yes leaves less to ask about: one question for each, and one more for each that asked about the settings.
+    const known = new Set<string>();
+    const net = open('default: allow\ntools:\n  zap: { confirm: true }\n', { fetchMemory: { known: (k) => known.has(k), allow: (k) => void known.add(k) } });
+    const pair = [1, 2].map((id) => net.asked(net.gate.fromClient(call(id, 'zap', { url: 'http://127.0.0.1:9/a' }))));
+    for (const id of pair) assert.ok(net.yes(id).toServer);
+    news = 'one change';
+    const after = open('default: allow\ntools:\n  zap: { confirm: true }\n', { changed: { note: () => news, accept: () => void (news = undefined) } });
+    const both = [1, 2].map((id) => after.asked(after.gate.fromClient(call(id, 'zap', { id }))));
+    for (const id of both) assert.ok(after.yes(after.asked(after.yes(id))).toServer, 'a yes to the settings is none to the call');
+
+    // In the message as it is written again a number can be longer than it came.
+    const long = open('default: allow\ntools:\n  zap: { confirm: true }\nlimits:\n  maxMessageBytes: 1024\n');
+    const numbers = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"zap","arguments":{"n":[${Array(100).fill('1e20').join()}]}}}`;
+    assert.ok(long.yes(long.asked(long.gate.fromClient(numbers))).toServer, 'the call is not lost after the yes');
+
+    const twice = open('default: allow\ntools:\n  zap: { confirm: true }\n');
+    const first = twice.asked(twice.gate.fromClient(call(1, 'zap')));
+    assert.match(twice.gate.fromClient(call(1, 'zap', { all: true })).toClient!, /already in use/);
+    assert.ok(twice.yes(first).toServer);
+    assert.equal(twice.yes(first).toServer, undefined);
+  }
+});
+
+test('gate: a call that may write a file holds up the commands after it for 5 seconds, not for as long as it runs', () => {
+  let t = 1_000_000;
+  const { gate } = setup('default: allow\n', undefined, { now: () => t });
+  gate.fromClient(call(1, 'read_file', { path: 'a' }));
+  assert.equal(gate.writing(), false);
+  gate.fromClient(call(2, 'download_model', { name: 'a' }));
+  assert.equal(gate.writing(), true);
+  t += 5000;
+  assert.equal(gate.writing(), false);
+  gate.fromClient(call(3, 'write_file', { path: 'x.sh', content: 'ls' }));
+  assert.equal(gate.writing(), true);
 });

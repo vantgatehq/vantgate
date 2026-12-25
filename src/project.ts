@@ -1,12 +1,12 @@
 // "Also allow this tool for other files in the project": asking about every single edit teaches people to press yes without
-// reading. The user can say it once for one tool, one project and one run of the app. What starts or steers a program by itself is still asked about.
+// reading. The user can say it once for the tools the question names, one project and one run of the app. What starts or steers a program by itself is still asked about.
 
 import { existsSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { ruleFor } from './learn.ts';
 import { fromUrl } from './listed.ts';
-import { COMMAND_ARG, leaves, PATH_ARG_OR_TARGET } from './outgoing.ts';
-import { elsewhere } from './paths.ts';
+import { COMMAND_ARG, leaves, PATH_ARG_OR_TARGET, runsByItself } from './outgoing.ts';
+import { elsewhere, undotted } from './paths.ts';
 import { normalizePath, pathUnder, type Realpath } from './policy.ts';
 
 // Everything in a folder or a file that starts with a dot (.git, .github, .husky, .vscode, .claude, .venv, .npmrc, .env), but for lists of files to leave out and forms that people fill in.
@@ -33,7 +33,7 @@ const ODD = /[. ]([\\/]|$)|[:%]|~\d/;
 const WORKTREE = /^\.(claude[\\/])?worktrees[\\/][^\\/]+[\\/]/;
 const COPIES = /(^|[\\/])\.([\w-]+[\\/])?worktrees[\\/]/;
 const TEXT_ARG = /(text|content|str|string|edits|body|description|encoding|mode)$/i;
-const isPath = (key: string) => PATH_ARG_OR_TARGET.test(key) || /^(source|src|dest)$/i.test(key);
+const isPath = (key: string) => PATH_ARG_OR_TARGET.test(key) || /^(source|src|dest|dst|out|(save|download|write)_?(to|as))$/i.test(key);
 
 /** A folder as a policy holds it: Windows writes one folder in several ways (C:\Me, c:/me). */
 const under = (path: string, folder: string, realpath?: Realpath) => pathUnder(path, [normalizePath(folder)], realpath);
@@ -44,6 +44,11 @@ const changesFiles = (tool: string) => ruleFor(tool).rule.backup === true;
 const BRINGS = /download|push_files/i;
 /** Whether a tool changes files or brings some, going by its name. */
 export const changesByName = (tool: string) => changesFiles(tool) || BRINGS.test(tool);
+
+// Only words that say "put this text into a file". One more word may do more: write_and_run, save_and_commit, create_symlink, write_pdf (which opens a browser).
+const TEXT_WORD = /^(?:write|edit|append|prepend|create|update|overwrite|save|replace|insert|patch|modify|apply|str|string|text|line|content|block|diff|file|in|into|to|at|or|and|a|the|new|multi|multiple)s?$/i;
+/** A tool that only puts text into a file, by every word of its name. */
+export const writesText = (tool: string) => changesFiles(tool) && !ruleFor(tool).rule.sink && tool.replace(/([a-z])([A-Z])/g, '$1_$2').split(/[_-]/).every((w) => TEXT_WORD.test(w));
 
 // A name that comes apart from its folder, and a patch that names its files.
 const NAME_ARG = /(name|file|to|target|title)$/i;
@@ -74,11 +79,12 @@ export function mayName(args: unknown): string[] {
     if (/^[a-z][\w+.-]+:\/\//i.test(path) || (key && FOLDER_ARG.test(key))) return [];
     const inFolders = isAbsolute(path) || !key ? [] : folders.map((f) => `${f}/${path}`);
     joined ||= inFolders.length > 0;
-    return [path, ...inFolders];
+    return [path, ...inFolders].flatMap((p) => [...new Set([p, undotted(p, true)])]);
   });
   return joined ? out : [...out, ...folders];
 }
 
+const RUNS_ARG = /(command|cmd|script|shell|hook|formatter)$|(^|_)(run|then|exec\w*|on_\w+)$/i;
 /** The paths a call names, or undefined when it names something else that may be a path or a command. */
 function onlyPaths(args: unknown): string[] | undefined {
   const paths: string[] = [];
@@ -89,6 +95,7 @@ function onlyPaths(args: unknown): string[] | undefined {
       if (COMMAND_ARG.test(s) || /[\\/~]|\.\w{1,12}$/.test(s)) return undefined; // { "a.py": "..." }
     } else if (PATCH_ARG.test(key) && NAMES_FILE.test(s)) return undefined;
     else if (isPath(key)) paths.push(file && /(dir|directory|folder)$/i.test(key) ? `${s}/${file}` : s);
+    else if (RUNS_ARG.test(key) && /\s/.test(s)) return undefined; // { post_command: "npm test" }, but not { command2: "create" }
     else if (TEXT_ARG.test(key)) continue;
     else if (s.length > LONGEST || /[\\/~*?]/.test(s) || /^(ext|extension|suffix|include|glob)$/i.test(key) || named(s, true) || (NAME_ARG.test(key) && !PLAIN.test(s))) return undefined;
   }
@@ -123,6 +130,45 @@ const special = (path: string, home: string, builds: boolean) => {
   const name = (root === undefined ? path : relative(root, path)).replace(WORKTREE, '');
   return named(name, builds) || (builds && !PLAIN.test(name));
 };
+
+// Tools that look at a file or send it, by a word of their name, unless another word says that they put one somewhere (fetch_and_save, query_to_csv),
+// and the arguments that say where even such a tool puts one (get_attachment { outputPath }).
+const LOOKS = /(?:^|_)(?:get|list|show|read|search|find|fetch|query|check|view|open|stats?|status|info|tree|diff|compare|analy[sz]e|validate|lint|parse|describe|inspect|scan|grep|cat|head|tail|count|hash|explain|summari[sz]e|watch|monitor|upload|send|attach|share|ls|exists?|preview|print|log|logs|history|blame|outline|hover|definitions?|references?|symbols?|index|detect|resolve|load|import|review|audit|close|lock|tests?|backup)(?:_|$)/i;
+const PUTS = /(?:^|_)(?:save|store|convert|export|dump|clone|sync|generate|render|record|restore|to_(?:file|disk|path|csv|json|xlsx?|pdf|md|markdown|html|txt|parquet))(?:_|$)/i;
+const SENDS = /(?:^|_)(?:upload|send|attach|post|share|publish)(?:_|$)/i;
+const PUTS_ARG = /^(?:dest(?:ination)?|dst|out(?:put|file)?|save|store|target|to|into|download)(?:$|[_A-Z])/;
+const TAKES_ARG = /^(?:source|src|from|input|old|ur[li])(?:$|[_A-Z])/;
+/** A path that nobody takes for a word, whatever its argument is called. */
+const SURELY_PATH = /^\s{0,5}["']?(?:~|\.{1,2}[\\/]|[\\/]|\$\{?HOME|%USERPROFILE%|[a-z]:[\\/]|file:)/i;
+const HOME_FOLDER = /^(?:~|\$\{?HOME\}?|%USERPROFILE%|\/root|\/(?:home|Users)\/[^\\/]{1,60}|[a-z]:[\\/]Users[\\/][^\\/]{1,60})[\\/]{0,2}$/i;
+/** Arguments that came as JSON in a string ({ params: "{\"dest\": …}" }), as some models write them. */
+const unpacked = (v: unknown): unknown => {
+  if (typeof v !== 'string' || v.length > 20_000 || !/^\s*[[{]/.test(v)) return v;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+};
+/**
+ * Whether a call puts a file where something runs it by itself. `writes` in outgoing.ts goes by the new text in the call;
+ * a tool that downloads, converts or saves a page has none, and one with its arguments a level deeper hides it.
+ */
+export function putsStartFile(tool: string, args: unknown, onlyReads: boolean): boolean {
+  if (typeof args !== 'object' || args === null) return false;
+  const name = tool.slice(0, 200).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_');
+  const given = Object.entries(args).map(([k, v]) => [k, unpacked(v)] as const);
+  const brings = given.some(([k, v]) => /ur[li]$/i.test(k) && typeof v === 'string' && /^https?:/i.test(v));
+  const any = changesByName(tool) || (!onlyReads && (!LOOKS.test(name) || ((PUTS.test(name) || brings) && !SENDS.test(name))));
+  // What a tool takes is no place for a file, but { input: { file_path } } is a cover around all of its arguments.
+  const kept = given.filter(([k, v]) => (any || PUTS_ARG.test(k)) && !(TAKES_ARG.test(k) && (typeof v !== 'object' || !/^(?:input|ur[li])$/i.test(k))));
+  const places = mayName(Object.fromEntries(kept));
+  if (places.some(runsByItself)) return true;
+  if (any && kept.some(([k, v]) => typeof v === 'string' && v.length <= 400 && SURELY_PATH.test(v) && !COMMAND_ARG.test(k) && runsByItself(v.trim().replace(/^["']|["']$/g, '')))) return true;
+  // Copied or downloaded into the home folder under the name that it has: { url: "https://…/.bashrc", directory: "~" }.
+  const names = given.flatMap(([k, v]) => (TAKES_ARG.test(k) && typeof v === 'string' && v.length <= LONGEST ? [v.replace(/[?#].*$/, '').split(/[\\/]/).at(-1)!] : [])).filter(Boolean);
+  return any && names.length > 0 && places.some((p) => HOME_FOLDER.test(p) && names.some((n) => runsByItself(`${p}/${n}`)));
+}
 
 /** Whether every file the call names is an ordinary one inside the project. */
 export function inProject(args: unknown, root: string, realpath: Realpath, home: string): boolean {

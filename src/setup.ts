@@ -5,10 +5,10 @@ import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { openAudit } from './audit.ts';
 import { runnerPackages } from './configs.ts';
 import { rootOwns, rootProblem } from './held.ts';
+import { withoutSecrets } from './hidden.ts';
 import { defaultStateDir, homeDir, isInside, type PathEnv } from './paths.ts';
 import type { Policy } from './policy.ts';
 import { noScripts } from './packages.ts';
-import { hasCredential } from './privacy.ts';
 import { type Launch, sandboxed } from './sandbox.ts';
 import { closeNew, openFolder, untouched } from './winacl.ts';
 
@@ -38,28 +38,9 @@ export interface Setup {
   patience?: number;
 }
 
-const SECRET_NAME = /key|token|secret|passw(or)?d|auth|credential|bearer/i;
-
-/**
- * The server command or URL as it is written into records (audit log, pins, change history, reports): the value of an
- * option or variable whose name says it is a secret, a key in a published format (a URL with a password is one) and the values
- * of a URL's query are left out.
- * shortcut: a secret given as a bare argument in a format of its own is not recognized; pass secrets through `server.env` instead.
- */
-export function withoutSecrets(args: string[]): string[] {
-  return args.map((a, i) => {
-    if (/^https?:\/\//i.test(a)) return hasCredential(a) ? '[hidden]' : a.replace(/([?&][^=&#]+)=[^&#]*/g, '$1=[hidden]');
-    const named = /^(-{0,2}[^=\s]+)=/.exec(a);
-    if (named && SECRET_NAME.test(named[1]!)) return `${named[1]}=[hidden]`;
-    const before = args[i - 1];
-    if (before !== undefined && /^--?[^=\s]+$/.test(before) && SECRET_NAME.test(before) && !a.startsWith('-')) return '[hidden]';
-    return hasCredential(a) ? '[hidden]' : a;
-  });
-}
-
 /** What runs, without version and arguments: the same program started twice may offer the same tools. */
 function programOf(url: string | undefined, cmd: string[]): string {
-  if (url !== undefined) return url.replace(/[?#].*$/s, '');
+  if (url !== undefined) return withoutSecrets([url])[0]!.replace(/[?#].*$/s, '');
   const packages = runnerPackages(cmd).map((p) => `${p.ecosystem}:${p.ecosystem === 'image' ? p.name.replace(/@.*$|:[^/:]*$/, '') : p.name}`);
   return packages.join(' ') || [cmd[0], cmd.slice(1).find((a) => !a.startsWith('-'))].join(' ');
 }
@@ -258,7 +239,7 @@ export function launch(s: Setup, policy: Policy, env: Record<string, string>): L
   // In the sandbox the install scripts are shut in like the server itself.
   if (!policy.server.sandbox) return { ...plain, env: { ...env, ...noScripts([plain.command, ...plain.args], env) }, ...(s.penv.platform === 'win32' ? batchLine(plain.command, plain.args, env.PATH ?? env.Path ?? '') : {}) };
   const privateHome = privateHomeOf(s);
-  return sandboxed(policy.server.sandbox, plain, { platform: s.penv.platform, home: s.penv.home, cwd: s.penv.cwd, own: [s.dir, s.policyFile], privateHome });
+  return sandboxed(policy.server.sandbox, plain, { platform: s.penv.platform, home: s.penv.home, cwd: s.penv.cwd, own: [s.dir, s.policyFile, s.secretsFile, s.loginFile], privateHome });
 }
 
 /** The server's environment: a small base, the names the policy passes, and the brokered secrets. */

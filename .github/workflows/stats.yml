@@ -8,13 +8,16 @@ on:
   schedule:
     - cron: '0 0 * * 1'
   workflow_dispatch:
-permissions:
-  contents: write
+permissions: {}
 jobs:
   record:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # the stats branch
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
@@ -27,7 +30,10 @@ jobs:
           GH_TOKEN: ${{ secrets.STATS_TOKEN || github.token }}
         run: node scripts/stats.mjs --csv out/stats.csv
       - name: Push
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh auth setup-git
           cd out
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

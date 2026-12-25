@@ -61,3 +61,32 @@ test('a hook whose answer nobody got does not end as if the command may run', as
   assert.equal((await run([join(root, 'plugins/vantgate/hooks/check.mjs')], call('ls'), true)).code, 0);
   assert.equal((await run([START, 'hook'], JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' }), true)).code, 0);
 });
+
+test('a server that asks and asks without reading our answers does not fill the memory', async () => {
+  const dir = join(home, 'flood');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'policy.yaml'), 'default: allow\nlimits: { maxMessageBytes: 4096 }\n');
+  // Reads nothing while it asks 24,000 times, then counts what waited for it.
+  writeFileSync(join(dir, 'server.cjs'), `
+let on = (d) => {
+  const m = JSON.parse(String(d).split('\\n')[0]);
+  process.stdin.pause();
+  let i = 0;
+  const go = () => {
+    while (i < 24000) if (!process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 'q'.repeat(1000) + i++, method: 'x/y' }) + '\\n')) return process.stdout.once('drain', go);
+    let n = 0, quiet;
+    on = (d) => { n += d.length; clearTimeout(quiet); quiet = setTimeout(() => console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { n } })), 1000); };
+    setTimeout(() => process.stdin.resume(), 1000);
+  };
+  go();
+};
+process.stdin.on('data', (d) => on(d));`);
+  const p = spawn(process.execPath, [join(root, 'src/cli.ts'), '--dir', dir, '--', process.execPath, join(dir, 'server.cjs')], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  let text = '';
+  p.stdout.on('data', (d) => (text += d));
+  p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+  while (!text.includes('\n')) await once(p.stdout, 'data');
+  p.kill();
+  const { n } = JSON.parse(text).result;
+  assert.ok(n > 1e6 && n < 18e6, `${n} bytes of answers waited`);
+});

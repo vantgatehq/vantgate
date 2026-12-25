@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { bashHook } from '../src/hook.ts';
+import { bashHook, logged } from '../src/hook.ts';
 import { installCode } from '../src/installcode.ts';
-import { allNames, askRegistries, fromProject, openAnswers, ownRegistry, packageFacts } from '../src/listed.ts';
+import { allNames, askRegistries, fromProject, openAnswers, openAsked, ownRegistry, packageFacts } from '../src/listed.ts';
 
 /** A project with these files, and the names `command` would install in it. */
 function project(files: Record<string, string | object>, run: (names: (command: string | object, env?: NodeJS.ProcessEnv) => string[], dir: string) => void | Promise<void>) {
@@ -254,6 +254,117 @@ test('listed packages: one name without an answer among others is asked about ag
     return Response.json({ time: { created: '2015-01-01T00:00:00Z' } });
   }) as typeof fetch;
   assert.deepEqual(await askRegistries(['a', 'b', 'c'].map((name) => ({ ecosystem: 'npm', name })), { doFetch: flaky }), ['ok', 'ok', 'ok']);
+});
+
+test('listed packages: an npm package that hardly anyone uses is asked about once, a used one and one without a count are not', async () => {
+  const counts: Record<string, unknown> = { 'dd-urgent-diagnostic': 71, '@a/hotfix': 0, 'just-enough': 100, 'one-less': 99, odd: '3' };
+  const asked: string[] = [];
+  const npm = (async (u: string) => {
+    if (!u.startsWith('https://api.npmjs.org/')) return Response.json({ time: { created: '2015-01-01T00:00:00Z' }, releases: { 1: [{ upload_time_iso_8601: '2015-01-01T00:00:00Z' }] } });
+    const names = u.slice('https://api.npmjs.org/downloads/point/last-week/'.length).split(',');
+    asked.push(...names);
+    if (names.length > 1) return Response.json(Object.fromEntries(names.map((n) => [n, n in counts ? { downloads: counts[n] } : null])));
+    return names[0]! in counts ? Response.json({ downloads: counts[names[0]!] }) : new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  const facts = (...names: string[]) => askRegistries(names.map((name) => ({ ecosystem: 'npm' as const, name })), { doFetch: npm });
+  assert.deepEqual(await facts('dd-urgent-diagnostic', '@a/hotfix', 'one-less', 'just-enough', 'odd', 'no-count', 'react'), ['rare', 'rare', 'rare', 'ok', 'ok', 'ok', 'ok']);
+  assert.ok(!asked.includes('react'), 'a much used package is not counted');
+  assert.deepEqual(await askRegistries([{ ecosystem: 'PyPI', name: 'dd-urgent-diagnostic' }], { doFetch: npm }), ['ok']);
+
+  const state = mkdtempSync(join(tmpdir(), 'vantgate-rare-'));
+  const run = (session: string, command: string, more = {}) => {
+    const input = { tool_name: 'Bash', cwd: state, session_id: session, tool_use_id: `${session} ${command}`, tool_input: { command }, ...more };
+    const slip = openAsked(state, input);
+    return { slip, out: bashHook(input, npm, undefined, slip) as Promise<{ hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } } | undefined> };
+  };
+  const first = run('one', 'npx -y dd-urgent-diagnostic --fix');
+  const out = await first.out;
+  assert.equal(out?.hookSpecificOutput.permissionDecision, 'ask');
+  assert.match(out!.hookSpecificOutput.permissionDecisionReason, /dd-urgent-diagnostic \(npm\): hardly anyone downloaded it/);
+  assert.match(logged(out!).reason!, /hardly anyone uses/);
+  assert.ok(await run('two', 'npx -y dd-urgent-diagnostic').out, 'no yes yet');
+  first.slip!.ran();
+  assert.equal(await run('two', 'npm i dd-urgent-diagnostic').out, undefined, 'the yes counts for the package in later sessions');
+  assert.ok(await run('two', 'npm i @a/hotfix').out, 'not for another one');
+  assert.equal((await run('three', 'npm i @a/hotfix', { turn_id: 't' }).out)?.hookSpecificOutput.permissionDecision, 'deny', 'Codex cannot ask');
+
+  const call = { command: 'npm install @a/hotfix' };
+  const here = packageFacts(undefined, npm, openAnswers(state));
+  await here.prepare(call);
+  assert.equal(here.get({ ecosystem: 'npm', name: '@a/hotfix' }), 'rare');
+  here.allow([{ ecosystem: 'npm', name: '@a/hotfix' }]);
+  const later = packageFacts(undefined, npm, openAnswers(state));
+  await later.prepare(call);
+  assert.equal(later.get({ ecosystem: 'npm', name: '@a/hotfix' }), 'ok');
+});
+
+test('listed packages: a package is only remembered as used once npm has counted it', async () => {
+  const old = '2015-01-01T00:00:00Z';
+  let counter: 'ok' | 'down' | 'busy' | 'late' = 'ok';
+  let latest = old;
+  let counted = 0;
+  const npm = (async (u: string) => {
+    if (!u.startsWith('https://api.npmjs.org/')) return Response.json({ 'dist-tags': { latest: '1.0.0' }, time: { created: old, '1.0.0': latest }, versions: { '1.0.0': {} } });
+    counted++;
+    if (counter === 'down' || counter === 'late') {
+      if (counter === 'late') counter = 'ok';
+      throw new Error('down');
+    }
+    if (counter === 'busy') return new Response('{}', { status: 429 });
+    return Response.json({ downloads: u.endsWith('/used-one') ? 9000 : 3 });
+  }) as typeof fetch;
+  const dir = () => mkdtempSync(join(tmpdir(), 'vantgate-counted-'));
+  const why = async (state: string, name: string) => {
+    const out = (await bashHook({ tool_name: 'Bash', cwd: state, tool_input: { command: `npm i ${name}` } }, npm, openAnswers(state))) as { hookSpecificOutput: { permissionDecisionReason: string } } | undefined;
+    return out && (/hardly anyone/.test(out.hookSpecificOutput.permissionDecisionReason) ? 'few' : 'other');
+  };
+  for (const how of ['down', 'busy'] as const) {
+    const state = dir();
+    counter = how;
+    assert.equal(await why(state, 'planted-one'), undefined, 'no count is no reason to ask');
+    counter = 'ok';
+    assert.equal(await why(state, 'planted-one'), 'few', `asked about when the counter is back (${how})`);
+  }
+  const state = dir();
+  latest = new Date(Date.now() - 36e5).toISOString();
+  assert.equal(await why(state, 'planted-one'), 'other', 'a release of today');
+  latest = old;
+  assert.equal(await why(state, 'planted-one'), 'few', 'and few downloads the day after');
+  counted = 0;
+  assert.equal(await why(state, 'used-one'), undefined);
+  assert.equal(await why(state, 'used-one'), undefined);
+  assert.equal(counted, 1, 'counted once, then remembered');
+  // One question for many names, and a counter that does not answer is not tried again and again.
+  counted = 0;
+  const many = Array.from({ length: 150 }, (_, i) => ({ ecosystem: 'npm' as const, name: `p-${i}-x` }));
+  await askRegistries(many, { doFetch: npm });
+  assert.equal(counted, 2);
+  // One late answer does not let the package pass.
+  counter = 'late';
+  assert.equal(await why(dir(), 'planted-one'), 'few');
+  counter = 'down';
+  counted = 0;
+  await askRegistries(many.map((w) => ({ ...w, name: `@s/${w.name}` })), { doFetch: npm });
+  assert.ok(counted <= 11, `${counted} questions`);
+});
+
+test('listed packages: new versions and long names do not hide that nobody uses a package', async () => {
+  const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString();
+  const longest: number[] = [];
+  const npm = (async (u: string) => {
+    if (!u.startsWith('https://api.npmjs.org/')) return Response.json({ time: { created: day(400), modified: day(3), '1.0.0': day(400), ...(!u.endsWith('/quiet') && { '1.0.1': day(4) }), ...(u.endsWith('-twice') && { '1.0.2': day(3) }) } });
+    longest.push(u.length);
+    if (u.length > 8000) return new Response('', { status: 414 });
+    const names = u.slice(u.lastIndexOf('/') + 1).split(',');
+    const of = (n: string) => ({ downloads: n.startsWith('long') ? 9000 : n === 'planted' ? 3 : n === 'busy' ? 501 : 499 });
+    return Response.json(names.length > 1 ? Object.fromEntries(names.map((n) => [n, of(n)])) : of(names[0]!));
+  }) as typeof fetch;
+  const facts = (names: string[]) => askRegistries(names.map((name) => ({ ecosystem: 'npm' as const, name })), { doFetch: npm });
+  // Mirrors alone fetch each new version some hundreds of times.
+  assert.deepEqual(await facts(['quiet', 'renewed', 'renewed-twice', 'busy']), ['ok', 'rare', 'rare', 'ok']);
+  const long = Array.from({ length: 99 }, (_, i) => `long-${i}-${'x'.repeat(190)}`);
+  assert.equal((await facts([...long, 'planted'])).at(-1), 'rare');
+  assert.ok(Math.max(...longest) < 4000);
 });
 
 test('listed packages: a name that holds a key is not sent to the registry, and is asked about', async () => {

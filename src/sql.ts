@@ -387,7 +387,9 @@ function onlyNamed(line: string): boolean {
   if (/\$\(|`|[<>]\(/.test(line)) return false;
   return shellCommands(withoutTexts(line, new Map())).commands.every((c) => {
     const words = c.words.map((w) => w.text);
-    const command = words.slice(programAt(words)).join(' ');
+    const at = programAt(words);
+    if (words.slice(0, at).some((w) => w.startsWith('$'))) return false; // $X may be a program that runs the text
+    const command = words.slice(at).join(' ');
     return TALKS.test(command) || (!c.piped && !DATABASE.test(command) && /^[\w-]+(?<!sh|eval|exec|source|xargs|parallel)(?= |$)/.test(command));
   });
 }

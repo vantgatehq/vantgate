@@ -189,3 +189,7 @@ test('sql: a command that gives a database program SQL which loses rows or table
   for (const command of ['echo "DROP TABLE users" | psql', `echo 'psql -c "DROP TABLE users"' | sh`, `echo 'psql -c "DROP TABLE users"' > a.sh; bash a.sh`, `git commit -m "$(psql -c 'DROP TABLE users')"`, 'cat <<E | mysql\nDROP TABLE users;\nE', 'grep a b; psql -c "DROP TABLE users"', 'psql -c "DR""OP TABLE users"',
     'npx wrangler d1 execute db --remote --command "DROP TABLE users"', 'bq query "DROP TABLE d.t"', 'cockroach sql -e "DROP TABLE users"', 'clickhouse client -q "DROP TABLE t"']) assert.equal(changesBySql({ command }), true, command);
 });
+
+test('sql: a variable before the program may be a shell', () => {
+  for (const command of ['D=psql; $D -c "DROP TABLE users"', `$RUN "psql -c 'DROP TABLE users'"`]) assert.ok(changesBySql({ command }), command);
+});

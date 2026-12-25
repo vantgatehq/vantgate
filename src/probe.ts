@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGate } from './gate.ts';
-import { checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
+import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
+import { getJson as readJson, remoteUrl, resourceCovers } from './oauth.ts';
 import { isObj } from './paths.ts';
 import { openPins, printable } from './pins.ts';
 import { parsePolicy } from './policy.ts';
@@ -24,22 +25,30 @@ const HELLO = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolV
 const wellKnown = (url: URL, name: string) => new URL(`/.well-known/${name}${url.pathname === '/' ? '' : url.pathname}`, url.origin).href;
 
 async function getJson(doFetch: typeof fetch, url: string): Promise<Json | undefined> {
+  const r = await readJson(doFetch, url).catch(() => undefined);
+  return r?.status === 200 ? r.body : undefined;
+}
+
+/** What is wrong with an address the server names, if anything, as `vantgate login` sees it. */
+function refused(address: string, url: URL): string | undefined {
   try {
-    const r = await doFetch(url, { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
-    const body: unknown = r.ok ? await r.json() : undefined;
-    return isObj(body) ? body : undefined;
-  } catch {
-    return undefined;
+    return void remoteUrl(address, 'address', url.href);
+  } catch (e) {
+    return (e as Error).message;
   }
 }
 
 async function login(doFetch: typeof fetch, url: URL, challenge: string | null, say: (l: Level, t: string) => void) {
   const pointed = challenge?.match(/resource_metadata="([^"]+)"/)?.[1];
   if (!challenge) say('warn', 'It refuses requests without a login but sends no `WWW-Authenticate` header, so a client cannot find out how to log in.');
-  const prm = (pointed && (await getJson(doFetch, pointed))) || (await getJson(doFetch, wellKnown(url, 'oauth-protected-resource')));
+  const own = pointed && !refused(pointed, url) && new URL(pointed).origin === url.origin;
+  if (pointed && !own) say('fail', 'Its `WWW-Authenticate` header names login information on another host or without HTTPS. Clients should refuse that, and it was not read.');
+  const prm = (own && (await getJson(doFetch, pointed))) || (await getJson(doFetch, wellKnown(url, 'oauth-protected-resource')));
   if (!prm) return say('warn', 'It publishes no protected resource metadata (RFC 9728), which MCP clients use to find the login server.');
   const servers = Array.isArray(prm.authorization_servers) ? prm.authorization_servers.filter((s): s is string => typeof s === 'string') : [];
   if (!servers.length) return say('warn', 'Its resource metadata names no authorization server.');
+  const bad = refused(servers[0]!, url);
+  if (bad) return say('fail', `Its resource metadata names a login server that clients refuse: ${bad}.`);
   say('ok', `It uses OAuth; the login server is ${servers[0]}.`);
   const issuer = new URL(servers[0]!);
   if (issuer.protocol !== 'https:') say('fail', 'The login server is not reached over HTTPS.');
@@ -53,7 +62,8 @@ async function login(doFetch: typeof fetch, url: URL, challenge: string | null, 
 }
 
 /** Returns the report and whether anything is a problem. */
-export async function probe(url: string, doFetch: typeof fetch = pinnedFetch(true)): Promise<{ markdown: string; failed: boolean }> {
+export async function probe(url: string, given?: typeof fetch): Promise<{ markdown: string; failed: boolean }> {
+  const doFetch = given ?? pinnedFetch(true);
   const findings: Finding[] = [];
   const say = (level: Level, text: string) => void findings.push({ level, text });
   const facts: string[] = [];
@@ -72,12 +82,18 @@ export async function probe(url: string, doFetch: typeof fetch = pinnedFetch(tru
     }
     if (first && (first.status === 401 || first.status === 403)) {
       facts.push('Login: required');
-      await login(doFetch, u, first.headers.get('www-authenticate'), say);
+      // Only the address the user typed may be inside their network, not one that a server outside names.
+      const inside = given ? undefined : await addressProblem(url, false);
+      await login(given ?? pinnedFetch(inside !== undefined), u, first.headers.get('www-authenticate'), say);
       say('info', 'Its tools were not checked, because that needs a login.');
     } else if (first && !first.ok) say('fail', `It answered an MCP request with HTTP ${first.status}.`);
     else if (first) {
-      facts.push('Login: none');
-      say('warn', 'It answers without any login: anyone who knows the address can use its tools.');
+      const prm = await getJson(doFetch, wellKnown(u, 'oauth-protected-resource'));
+      const named = Array.isArray(prm?.authorization_servers) ? prm.authorization_servers : [];
+      const later = typeof prm?.resource === 'string' && resourceCovers(prm.resource, url) && named.length > 0 && !refused(named[0], u);
+      facts.push(later ? 'Login: not to list its tools' : 'Login: none');
+      if (later) say('warn', 'It shows its tools without a login and names a login server. Whether it asks for the login when a tool is called was not tried: if it does not, anyone who knows the address can use its tools.');
+      else say('warn', 'It answers without any login: anyone who knows the address can use its tools.');
       await listTools(url, doFetch, say, facts, tools);
     }
   }

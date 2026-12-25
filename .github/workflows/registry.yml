@@ -3,12 +3,13 @@
 # and that the package on npm has the same name in `mcpName`. An entry can be hidden later, but not removed.
 name: registry
 on: workflow_dispatch
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 jobs:
   submit:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # shows the registry that this is the vantgatehq organization
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

@@ -6,10 +6,10 @@
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { installsIn, type Install, type InstallCode } from './invented.ts';
+import { FROM_COMMAND, installsIn, type Install, type InstallCode } from './invented.ts';
 import { pythonCode } from './installpython.ts';
-import { allNames, fileAt, fromDisk, homes, MANIFESTS, notRead, npmParts, opening, steersNpm, upward, yamlTop } from './listed.ts';
-import { homeDir } from './paths.ts';
+import { allNames, fileAt, fromDisk, homes, MANIFESTS, notRead, npmParts, opening, ownRegistry, steersNpm, upward, yamlTop } from './listed.ts';
+import { homeDir, isInside } from './paths.ts';
 import { LIMIT_MS, within } from './within.ts';
 
 export const SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare', 'dependencies', 'pnpm:devPreinstall'];
@@ -155,10 +155,43 @@ export function installCode(args: unknown, cwd: string | undefined): InstallCode
   }
 }
 
+// Registries that hold only what their owner puts there, and mirrors of the public ones. Not those where anybody can publish under a name of their own (test.pypi.org, npm.pkg.github.com).
+const WELL_KNOWN = /^(?:registry\.(?:npmjs\.org|yarnpkg\.com|npmmirror\.com)|npm\.jsr\.io|pypi\.org|files\.pythonhosted\.org|download(?:-r2)?\.pytorch\.org|pypi\.(?:ngc\.)?nvidia\.com|data\.pyg\.org|(?:pypi|mirrors)\.tuna\.tsinghua\.edu\.cn|mirrors\.(?:aliyun|cloud\.tencent)\.com|(?:pypi\.)?mirrors\.ustc\.edu\.cn)$/;
+// This computer and the network around it: a planted text cannot put a registry there.
+const AROUND = /^(?:[^.:]+|.+\.(?:local|localhost|internal|intranet|lan|corp|home|private)|(?:127|10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]+|\[::1\]|\[f[cd].+\])$/;
+// Where each owner has a folder of their own: to know the host is not to know the registry. Its folder counts there, for gitlab.com the project.
+const SHARED_HOST = /^(?:pkgs\.dev\.azure\.com|gitlab\.com|raw\.githubusercontent\.com|storage\.googleapis\.com|(?:npm|pypi)\.(?:fury\.io|pkg\.github\.com)|(?:dl|npm|python)\.cloudsmith\.io|[\w-]+\.pkg\.dev|s3[\w.-]*\.amazonaws\.com)$/;
+/** Of the registries that a command names, those that are not well known, not near and not in the user's own settings. An AI writes the option, so a planted text can too. */
+function strangers(from: string[], cwd: string): string[] {
+  const url = (u: string) => (URL.canParse(u.replace(/^\/\//, 'https://')) ? new URL(u.replace(/^\/\//, 'https://')) : undefined);
+  const named = [...new Set(from.flatMap((f) => {
+    const u = url(f);
+    return !u ? ['an address that cannot be read here'] : WELL_KNOWN.test(u.hostname) || AROUND.test(u.hostname) ? [] : [`${u.host}${u.pathname.replace(/\/$/, '')}`];
+  }))].sort();
+  if (!named.length) return [];
+  // Every settings file of npm and pip that is the user's own, not one of the project.
+  const [dirs, home] = [upward(cwd), homes()];
+  const mine = Object.entries(process.env).flatMap(([k, v]) => (/registry|index|links|mirror|pypi/i.test(k) && v ? [v] : []));
+  const read = (path: string) => {
+    const text = fromDisk(path);
+    if (text && !dirs.some((d) => !home.has(d) && isInside(path, d, process.platform))) mine.push(text);
+    return text;
+  };
+  for (const e of ['npm', 'PyPI'] as const) ownRegistry(e, dirs, read, process.env);
+  const known = new Set([...mine.join('\n').matchAll(/(?:\/\/|@)([\w.-]{1,253}(?::\d{1,5})?)(?=[/"'\s]|$)/g)].map((m) => m[1]!.toLowerCase()));
+  const texts = mine.join('\n').toLowerCase();
+  return named.filter((n) => {
+    const [host = '', ...path] = n.split('/');
+    if (!SHARED_HOST.test(host)) return !known.has(host);
+    const own = [host, ...path.slice(0, host === 'gitlab.com' ? 4 : 1)].join('/').toLowerCase();
+    return !path.length || !`${texts}\n`.replace(/["']/g, '\n').match(new RegExp(`(?:^|[/@])${own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[/\\s])`, 'm'));
+  });
+}
+
 /** What the installs of a call would run out of the project; `cwd` undefined: the files are on another computer. */
 function codeOf(args: unknown, cwd: string | undefined): InstallCode | undefined {
   if (cwd === undefined) return undefined;
-  const { installs, dir } = installsIn(args);
+  const { installs, dir, from } = installsIn(args);
   const all = installs.flatMap((i) => found(i, resolve(cwd, ...[dir, ...i.dir].map((x) => x.replace(/^~(?=$|[\\/])/, () => homeDir())))) ?? []);
   // Names that a settings file of the project kept from being looked up in the public registry. Whatever makes that check go silent must ask.
   const silent = new Set<string>();
@@ -166,6 +199,8 @@ function codeOf(args: unknown, cwd: string | undefined): InstallCode | undefined
     if (path && !all.some((c) => c.what.some((w) => w.startsWith(basename(path)) && /takes packages from|registry/i.test(w)))) silent.add(JSON.stringify([path, line(`${basename(path)}: names another package registry${url && `, ${url.slice(0, 60)}`}, so the public one was not asked whether the packages exist`)]));
   });
   if (silent.size) all.push({ key: createHash('sha256').update([...silent].sort().join()).digest('hex'), what: [...silent].map((s) => JSON.parse(s)[1]) });
+  const strange = from.length ? strangers(from, resolve(cwd, dir)) : [];
+  if (strange.length) all.push({ key: createHash('sha256').update(`from ${strange.join()}`).digest('hex'), what: strange.map((u) => line(`${FROM_COMMAND} ${u}`)) });
   // a || a || a is one question, and the same one as a.
   if (new Set(all.map((c) => c.key)).size < 2) return all[0];
   return { key: createHash('sha256').update(all.map((c) => c.key).sort().join()).digest('hex'), what: [...new Set(all.flatMap((c) => c.what))] };

@@ -486,3 +486,124 @@ test('http: a status number that no answer may have fails that call only', async
   assert.equal((await at(599)).status, 599);
   server.close();
 });
+
+test('http: a server that floods questions gets a few answers at a time, not a connection for each', async () => {
+  const held: import('node:http').ServerResponse[] = [];
+  let answers = 0;
+  let most = 0;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    const msg = JSON.parse(body);
+    if (msg.method === undefined) {
+      answers++;
+      held.push(res);
+      most = Math.max(most, held.length);
+      return void setTimeout(() => held.splice(held.indexOf(res), 1)[0]!.writeHead(202).end(), 20);
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (let i = 0; i < 300; i++) res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: `q${i}`, method: 'x/y' })}\n\n`);
+    res.end(`data: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} })}\n\n`);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  await new Promise<void>((done) => {
+    const up = createHttpUpstream({
+      url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
+      maxMessageBytes: 1e6,
+      onMessage: (t) => {
+        const m = JSON.parse(t);
+        if (m.method) up.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'no' } }));
+        else done();
+      },
+    });
+    up.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'a', arguments: {} } }));
+  });
+  while (answers < 300) await new Promise((ok) => setTimeout(ok, 5));
+  server.closeAllConnections();
+  server.close();
+  assert.ok(most <= 20, `${most} answers were open at once`);
+});
+
+test('http: a server that answers every answer with one more question gets no more connections than another, and no more once we are done', async () => {
+  let answers = 0;
+  let late = 0;
+  let closing = false;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    if (closing) late++;
+    if (JSON.parse(body).method === undefined) answers++;
+    // Two questions at once: the second one waits here when we stop.
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const n of [1, 2]) res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: `q${answers}.${n}`, method: 'x/y' })}\n\n`);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const up = createHttpUpstream({
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
+    maxMessageBytes: 1e6,
+    onMessage: (t) => up.send(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(t).id, error: { code: -32601, message: 'no' } })),
+  });
+  up.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'a', arguments: {} } }));
+  while (answers < 20) await new Promise((ok) => setTimeout(ok, 5));
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.equal(answers, 20);
+  await up.close();
+  await new Promise((ok) => setTimeout(ok, 3300));
+  closing = true;
+  await new Promise((ok) => setTimeout(ok, 200));
+  assert.equal(late, 0);
+  assert.equal(await new Promise((ok) => server.getConnections((_, n) => ok(n))), 0);
+  server.close();
+});
+
+test('http: answers to notifications are read to their end, so that one connection serves many', async () => {
+  const server = createServer(async (req, res) => {
+    for await (const _ of req);
+    res.writeHead(202, { 'content-type': 'application/json' }).end('"Accepted"');
+  });
+  let connections = 0;
+  server.on('connection', () => connections++);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const up = createHttpUpstream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, maxMessageBytes: 1e6, onMessage: () => {} });
+  for (let i = 0; i < 10; i++) {
+    up.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: 1, progress: i } }));
+    await new Promise((ok) => setTimeout(ok, 30));
+  }
+  assert.ok(connections <= 3, `${connections} connections for 10 notifications`);
+  await up.close();
+  server.closeAllConnections();
+  server.close();
+});
+
+test('http: a server that keeps every connection open does not keep vantgate running after the client left', async () => {
+  let notes = 0;
+  const server = createServer(async (req, res) => {
+    if (req.method === 'DELETE') return; // never answered
+    if (req.method === 'GET') return res.writeHead(405).end();
+    let body = '';
+    for await (const c of req) body += c;
+    const msg = JSON.parse(body);
+    if (msg.id === undefined) {
+      // An endless stream, and an answer without content that has some and never ends.
+      return void res.writeHead(notes++ % 2 ? 202 : 200, { 'content-type': 'text/event-stream' }).write(': \n\n');
+    }
+    const result = msg.method === 'initialize' ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'f', version: '1' } } : { content: [] };
+    res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's' }).end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { proxy, request } = await proxyTo(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, 'default: allow\n');
+  await request(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '0' } });
+  for (const method of ['notifications/initialized', 'notifications/roots/list_changed']) proxy.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n');
+  while (notes < 2) await new Promise((ok) => setTimeout(ok, 5));
+  proxy.stdin.end();
+  const timer = setTimeout(() => proxy.kill('SIGKILL'), 15_000);
+  const [code] = await once(proxy, 'close');
+  clearTimeout(timer);
+  server.closeAllConnections();
+  server.close();
+  assert.equal(code, 0, 'vantgate had to be killed');
+});

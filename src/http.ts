@@ -121,7 +121,7 @@ export function pinnedFetch(allowPrivate: boolean, lookup: Lookup = systemLookup
     const res = await request(url, init, checkedLookup);
     if (res.status >= 300 && res.status < 400) {
       void res.body?.cancel().catch(() => {});
-      throw new TypeError('redirect refused');
+      throw new Error('redirect refused: the server sends this on to another address');
     }
     return res;
   }) as typeof fetch;
@@ -187,6 +187,12 @@ const MAX_RESUMES = 50;
 const START_MS = 2000;
 /** How long a stream may stay open after its answer, for a last notice. */
 const ANSWERED_MS = 10_000;
+/** How long a request without an answer (a notification, our answer to a question) may stay open: the server only has to say 202. */
+const TAKEN_MS = 60_000;
+/** So many of them may be open at once, the others wait: a server that floods questions would get a connection for each. */
+const MAX_UNTAKEN = 20;
+/** How long the end of the session may take, and that of an answer without content. */
+const CLOSE_MS = 3000;
 
 /** Splits an SSE byte stream into the data of each event, and notes in `place` how to go on after a break. */
 async function* sseEvents(body: ReadableStream<Uint8Array>, max: number, place?: Place): AsyncGenerator<string> {
@@ -237,6 +243,27 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
   let renewing: Promise<boolean> | undefined;
   let legacyVersion: string | undefined; // protocol version agreed by initialize
   const open = new Map<unknown, AbortController>();
+  const running = new Set<AbortController>(); // every POST, those without an id too
+  let closed = false;
+  let places = MAX_UNTAKEN; // for notifications and answers on their way
+  const queue: (() => void)[] = []; // who waits for one, first come first served
+  const enter = () => (places > 0 ? void places-- : new Promise<void>((ok) => queue.push(ok)));
+  const leave = () => {
+    const next = queue.shift();
+    if (next) next();
+    else places++;
+  };
+  /** Waited for after each event of a stream: it is not read further while messages wait for a place, nor once it is given up. */
+  const settled = async (signal: AbortSignal) => {
+    await ready?.();
+    if (!places && !signal.aborted)
+      await new Promise<void>((ok) => {
+        const go = () => ok();
+        signal.addEventListener('abort', go, { once: true });
+        queue.push(() => (signal.removeEventListener('abort', go), go(), leave()));
+      });
+    signal.throwIfAborted();
+  };
   const mirrored = new Map<string, { header: string; path: string[] }[]>(); // tool -> parameters it wants as headers
   const learn = (answer: unknown) => {
     const tools = isObj(answer) && isObj(answer.result) && Array.isArray(answer.result.tools) ? answer.result.tools : [];
@@ -300,7 +327,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
         if (!body) return; // most servers have none and answer 405
         for await (const event of sseEvents(body, maxMessageBytes, place)) {
           onMessage(event);
-          await ready?.();
+          await settled(signal);
         }
       } catch {
         // broken off: taken up again below
@@ -365,6 +392,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
     };
 
     const abort = new AbortController();
+    running.add(abort);
     if (id !== undefined) open.set(id, abort);
     const wait = method && NAMED.has(method) ? heard : started;
     let nowStarted = () => {};
@@ -374,7 +402,10 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
       started = Promise.race([limit, new Promise<void>((ok) => (nowStarted = ok))]);
       heard = Promise.race([limit, new Promise<void>((ok) => (nowHeard = ok))]);
     }
+    let late: NodeJS.Timeout | undefined;
+    if (id === undefined) await enter();
     try {
+      if (id === undefined) late = setTimeout(() => abort.abort(), TAKEN_MS).unref();
       await wait;
       // Checked on every request for a clear message; pinnedFetch checks again the addresses it connects to.
       const bad = await addressProblem(url, allowPrivateNetwork, lookup);
@@ -402,7 +433,12 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
         void listen(nowHeard);
         nowHeard = () => {}; // the stream says so itself, not the end of this request
       }
-      if (res.status === 202 || (res.ok && !res.body)) return;
+      if (res.status === 202 || (res.ok && !res.body)) {
+        // Read to its end, so that the connection can be used again.
+        const never = setTimeout(() => abort.abort(), CLOSE_MS).unref();
+        if (res.body) await readLimited(res.body, maxMessageBytes);
+        return clearTimeout(never);
+      }
       if (type.includes('text/event-stream') && res.body) {
         let answered = false;
         const place: Place = { waitMs: RETRY_MS };
@@ -418,7 +454,7 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
                 setTimeout(() => abort.abort(), ANSWERED_MS).unref(); // a server that never closes the stream would leave one open per call
               }
               onMessage(event);
-              await ready?.();
+              await settled(abort.signal);
               // A stream taken up again may stay open after the answer.
               if (answered && resumed) break;
             }
@@ -476,20 +512,28 @@ export function createHttpUpstream({ url, headers = {}, onMessage, ready, maxMes
     } finally {
       nowStarted();
       nowHeard();
+      if (id === undefined) leave();
+      clearTimeout(late);
+      running.delete(abort);
       if (id !== undefined) open.delete(id);
     }
   }
 
   return {
     send(line) {
-      void post(line);
+      if (!closed) void post(line);
     },
     async close() {
       listening.abort();
       for (const a of open.values()) a.abort();
+      // What needs no answer may still arrive, but a server that keeps the connection open must not keep us running.
+      setTimeout(() => {
+        closed = true;
+        running.forEach((a) => a.abort());
+      }, CLOSE_MS).unref();
       if (session) {
         const token = await tokens?.get().catch(() => undefined);
-        await doFetch(url, { method: 'DELETE', headers: { ...headers, ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Mcp-Session-Id': session }, redirect: 'error' }).catch(() => {});
+        await doFetch(url, { method: 'DELETE', headers: { ...headers, ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Mcp-Session-Id': session }, redirect: 'error', signal: AbortSignal.timeout(CLOSE_MS) }).catch(() => {});
       }
     },
   };

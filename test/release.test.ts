@@ -45,9 +45,12 @@ test('workflows: actions are fixed to a commit, nothing runs for strangers with 
     const text = readFileSync(join(dir, f), 'utf8');
     for (const [, used] of text.matchAll(/\buses:\s*(\S+)/g)) assert.match(used!, /^(?:\.\/|[\w./-]+@[0-9a-f]{40}$)/, `${f}: ${used}`);
     assert.doesNotMatch(text, /pull_request_target|workflow_run|issue_comment/, f);
-    const flow = parse(text) as { permissions?: Record<string, string>; jobs: Record<string, { permissions?: Record<string, string>; steps: { uses?: string; run?: string }[] }> };
+    const flow = parse(text) as { permissions?: Record<string, string>; jobs: Record<string, { permissions?: Record<string, string>; steps: { uses?: string; run?: string; with?: Record<string, unknown> }[] }> };
     assert.ok(flow.permissions, `${f}: without this line the token gets what the repository's settings say`);
+    assert.ok(!Object.values(flow.permissions).includes('write'), `${f}: a permission to write belongs to the one job that needs it, not to jobs added later`);
     for (const [name, job] of Object.entries(flow.jobs)) {
+      // Otherwise the token stays in .git/config, where every later step can read it.
+      for (const s of job.steps) if (/checkout/.test(s.uses ?? '')) assert.equal(s.with?.['persist-credentials'], false, `${f}: ${name}`);
       if ((job.permissions ?? flow.permissions)['id-token'] !== 'write') continue;
       for (const s of job.steps) assert.doesNotMatch(s.run ?? '', /\bnpm (?:ci|install|i|test|run|pack)\b|\bnode [^-]|\bnpx\b/, `${f}: ${name}`);
       if (f === 'release.yml') assert.ok(!job.steps.some((s) => /checkout/.test(s.uses ?? '')), name);

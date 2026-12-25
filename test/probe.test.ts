@@ -38,6 +38,51 @@ test('probe: an open server, its tools and what Vantgate would hold back', async
   }
 });
 
+test('probe: a server cannot talk its way out of a finding, or send the probe elsewhere', async () => {
+  const url = 'https://mcp.example/mcp';
+  const good = { resource: url, authorization_servers: ['https://auth.example'] };
+  const report = async (status: number, prm: unknown, challenge = 'Bearer') => {
+    const went: string[] = [];
+    const { markdown } = await probe(url, (async (u: string | URL, init: RequestInit = {}) => {
+      went.push(new URL(String(u)).host);
+      if (init.method === 'POST' && status === 401) return new Response('', { status, headers: { 'www-authenticate': challenge } });
+      const m = init.method === 'POST' ? JSON.parse(String(init.body)) : {};
+      if (m.id !== undefined) return Response.json({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/list' ? { tools: [] } : { protocolVersion: '2025-11-25', capabilities: {}, serverInfo: {} } });
+      return String(u).includes('oauth-protected-resource') ? Response.json(prm) : new Response('', { status: 404 });
+    }) as typeof fetch);
+    return { markdown, went };
+  };
+  assert.match((await report(200, good)).markdown, /\| Check \| It shows its tools without a login and names a login server\. Whether .* was not tried/);
+  for (const prm of [{}, { error: 'not found' }, { ...good, authorization_servers: [] }, { ...good, authorization_servers: ['x'] }, { ...good, authorization_servers: ['http://auth.example'] }, { ...good, resource: 'https://bank.example/mcp' }])
+    assert.match((await report(200, prm)).markdown, /\| Check \| It answers without any login: anyone/, JSON.stringify(prm));
+  // An address that is none, or this machine: a finding, not the end of the report.
+  assert.match((await report(401, { ...good, authorization_servers: ['not an address'] })).markdown, /\| Problem \| Its resource metadata names a login server that clients refuse: the server gave no valid address/);
+  assert.match((await report(401, { ...good, authorization_servers: ['https://127.0.0.1'] })).markdown, /points to this machine/);
+  for (const to of ['http://192.168.0.1/reboot?now=1', 'https://evil.example/x']) {
+    const r = await report(401, good, `Bearer resource_metadata="${to}"`);
+    assert.ok(!r.went.includes(new URL(to).host), 'not read');
+    assert.match(r.markdown, /names login information on another host/);
+  }
+});
+
+test('probe: login information without an end does not fill the memory', async () => {
+  let sent = 0;
+  const server = createServer((req, res) => {
+    if (req.method === 'POST') return res.writeHead(401, { 'www-authenticate': 'Bearer' }).end();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    const more = () => {
+      while (!res.destroyed && res.write(' '.repeat(65536))) sent += 65536;
+      if (!res.destroyed) res.once('drain', more);
+    };
+    more();
+  });
+  const began = Date.now();
+  await probe((await listen(server)) + '/mcp');
+  assert.ok(Date.now() - began < 9000 && sent < 100e6, `stopped early, after ${sent} bytes`);
+  server.closeAllConnections();
+  server.close();
+});
+
 test('probe: a server behind OAuth is judged by its login metadata', async () => {
   let base = '';
   const pkce: string[] = [];
