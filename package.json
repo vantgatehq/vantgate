@@ -17,7 +17,7 @@
     "audit-log"
   ],
   "license": "FSL-1.1-MIT",
-  "author": "bider-web",
+  "author": "dotlatch",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vantgatehq/vantgate.git"

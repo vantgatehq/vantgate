@@ -6,7 +6,7 @@ FSL-1.1-MIT
 
 ## Notice
 
-Copyright 2026 bider-web
+Copyright 2026 dotlatch
 
 ## Terms and Conditions
 
