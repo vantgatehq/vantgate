@@ -101,13 +101,14 @@ test('audit: several programs write one log and are killed at any moment', { tim
   const refused: string[] = []; // on Windows a virus scanner may hold a file for a moment: the call is refused then, which is right
   const start = () => {
     const p = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
-    createInterface({ input: p.stdout }).on('line', (l) => (l.startsWith('refused') ? refused : acked).push(l));
-    return { p, closed: once(p, 'close') }; // from the start: one that ended by itself would be waited for without end
+    const lines = createInterface({ input: p.stdout }).on('line', (l) => (l.startsWith('refused') ? refused : acked).push(l));
+    return { p, wrote: once(lines, 'line'), closed: once(p, 'close') }; // from the start: one that ended by itself would be waited for without end
   };
   const running = [start(), start(), start()];
   for (let i = 0; i < 9; i++) {
     await new Promise((r) => setTimeout(r, 250));
     const old = running[i % 3]!;
+    await old.wrote; // a busy computer may need longer than that to start it
     old.p.kill('SIGKILL');
     await old.closed;
     if (i < 6) running[i % 3] = start();

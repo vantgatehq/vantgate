@@ -11,11 +11,11 @@ const sameWork = () => {
 };
 
 /** Under 5 seconds. Measured again when it took too long, and against work that is always the same: a computer busy with other tests is slow at both. */
-export function inTime(what: string, work: () => unknown): void {
+export function inTime(what: string, work: () => unknown, most = 8): void {
   let ms = 0, times = 0;
-  for (let i = 0; i < 3 && (!i || (ms >= 5000 && times > 8)); i++) {
+  for (let i = 0; i < 3 && (!i || (ms >= 5000 && times > most)); i++) {
     ms = Math.round(took(work));
     if (ms >= 5000) times = ms / took(sameWork);
   }
-  assert.ok(ms < 5000 || times <= 8, `${what}: ${ms} ms, ${times.toFixed(1)} times the work it is measured against (about 4 is usual for the slowest)`);
+  assert.ok(ms < 5000 || times <= most, `${what}: ${ms} ms, ${times.toFixed(1)} times the work it is measured against (about 4 is usual for the slowest)`);
 }

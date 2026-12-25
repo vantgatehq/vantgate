@@ -33,6 +33,7 @@ import { changesBySql } from '../src/sql.ts';
 import { wrap } from '../src/term.ts';
 import { runsNewSender } from '../src/warned.ts';
 import { wasStopped, within } from '../src/within.ts';
+import { inTime } from './in-time.ts';
 
 const N = 100_000;
 /** What comes first, and what is repeated. A letter and a quote at the end make a pattern that came so far fail there. */
@@ -101,14 +102,7 @@ for (const [name, check] of Object.entries(CHECKS))
     for (const [start, unit] of TEXTS)
       for (const end of ['x', '"', 'x.pub', ' \n', ' x \\\nls']) {
         const s = start + unit.repeat(Math.ceil(N / unit.length)) + end;
-        // A slow pattern is slow each time; a computer that stood still for some seconds, as those of CI do, is not.
-        let ms = Infinity;
-        for (let i = 0; i < 3 && ms >= 5000; i++) {
-          const at = performance.now();
-          check(s);
-          ms = Math.round(performance.now() - at);
-        }
-        assert.ok(ms < 5000, `${JSON.stringify([start, unit, end])}: ${ms} ms`);
+        inTime(JSON.stringify([start, unit, end]), () => check(s), 12); // the slowest takes 7 times that work
       }
   });
 
