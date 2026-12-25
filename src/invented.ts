@@ -3,6 +3,7 @@
 // 30 days ago is asked about, and so is a release that came out less than a day ago (young.ts). The proxy looks the names up before the gate sees the call, so the gate stays free of I/O.
 
 import { runnerPackages } from './configs.ts';
+import { programLines } from './named.ts';
 import { allows, type Known, pick, type Release, settingsOf, youngRelease } from './young.ts';
 
 export type Ecosystem = 'npm' | 'PyPI' | 'crates.io';
@@ -278,8 +279,7 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
       if (live && v.length && v.every((x) => typeof x === 'string')) read(asLine(v));
       v.forEach((x) => visit(x, depth + 1, live));
     } else if (typeof v === 'object' && v !== null) {
-      const { command, args: rest } = v as Record<string, unknown>;
-      if (typeof command === 'string' && Array.isArray(rest)) read(asLine([command, ...rest.map(String)]));
+      programLines(v, asWord).forEach((line) => read(line));
       for (const [k, x] of Object.entries(v)) if (typeof x === 'string' && CWD_KEY.test(k)) base ||= x;
       for (const [k, x] of Object.entries(v)) visit(x, depth + 1, live || COMMAND_KEY.test(k));
     }
@@ -288,7 +288,8 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
   return { names: [...out.values()], lists: lists.slice(0, 20), installs: installs.slice(0, 20), written, dir: base };
 }
 /** ["bash", "-c", "npm i x"] as the line a shell would get. */
-const asLine = (words: string[]) => words.map((w) => (!/[\s;&|<>()]/.test(w) ? w : w.includes('"') ? `'${w.replaceAll("'", '"')}'` : `"${w}"`)).join(' ');
+const asWord = (w: string) => (!/[\s;&|<>()]/.test(w) ? w : w.includes('"') ? `'${w.replaceAll("'", '"')}'` : `"${w}"`);
+const asLine = (words: string[]) => words.map(asWord).join(' ');
 
 /** What an install runs out of the project itself (installcode.ts). */
 export interface InstallCode {

@@ -46,8 +46,8 @@ async function answerBroken(text: string) {
   if ((input && !/^(Bash|PowerShell)$/.test(input.tool_name)) || /^(UserPromptSubmit|PostToolUse)/.test(input?.hook_event_name)) return;
   // Codex, whose input has a turn_id, runs the command when a hook answers "ask" (see hook.ts).
   const permissionDecision = input?.turn_id === undefined ? 'ask' : 'deny';
-  const next = permissionDecision === 'ask' ? 'Allow it only if you know what it installs or sends.' : 'Codex cannot ask the user about it, so it was stopped. Show the user the command: if they want it, they can run it in their own terminal.';
-  const permissionDecisionReason = `Vantgate could not check this command (its own files are missing or broken; to repair it: npm install -g vantgate). ${next}`;
+  const next = permissionDecision === 'ask' ? '' : ' Codex cannot ask the user about it, so it was stopped. Show the user the command: if they want it, they can run it in their own terminal.';
+  const permissionDecisionReason = `${next ? '' : 'Vantgate: allow this command? Say no if unsure.\n'}Vantgate could not check this command (its own files are missing or broken; to repair it: npm install -g vantgate).${next}`;
   // An answer that nobody got must not end as if it was given: with 2 a client does not run the command.
   await new Promise<void>(() => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } })}\n`, (e) => process.exit(e ? 2 : 0)));
 }

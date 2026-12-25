@@ -1,7 +1,7 @@
 // What a command or a program names only once it runs: a path put together from variables, a list, braces or join(), and a folder that holds
 // logins opened as a whole. The rules of outgoing.ts are tried on this reading too; it never takes the place of the text as given.
 
-import { shellCommands } from './named.ts';
+import { folders, GOES, shellCommands, slashed, steps } from './named.ts';
 
 /** How long what is filled in may get in all, and one value by itself: a=$a$a doubles each time. */
 const ROOM = 200_000;
@@ -215,7 +215,7 @@ const LISTS = /\b(iterdir|r?glob(Sync)?|listdir|scandir|readdir(Sync)?|walk|Dir\
 const PACKS = /^(tar|bsdtar|zip|7z[az]?|cp|scp|rsync|mv|ln|cpio|pax|ditto|copy|xcopy|robocopy|copy-item|move|move-item|compress-archive)$/;
 const TO_LAST = /^(cp|scp|rsync|mv|ln|ditto|copy|xcopy|robocopy|copy-item|move|move-item)$/;
 const SHOWS = /^(cat|tac|nl|head|tail|less|more|bat|awk|gawk|sed|cut|paste|sort|strings|od|xxd|hexdump|base64|jq|yq|zcat|gzip|diff|curl|type|gc|get-content)$/;
-const BEFORE = /^(while|until|sudo|doas|time|nice|nohup|command|exec|env|if|then|else|elif|do|!|\{|timeout|\d+[smh]?|\w+=.*)$/;
+const BEFORE = /^(while|until|sudo|doas|time|nice|nohup|command|builtin|exec|env|if|then|else|elif|do|!|\{|timeout|\d+[smh]?|\w+=.*)$/;
 const HARMLESS = /^(rm|rmdir|ls|stat|chmod|chown|touch|du|file|basename|dirname|echo|printf|test|mkdir|wc|realpath|sha\d*sum|md5sum|true)$/;
 const FINDS = /^(grep|egrep|fgrep|rg|ag|ack)$/;
 
@@ -223,29 +223,25 @@ const FINDS = /^(grep|egrep|fgrep|rg|ag|ack)$/;
 export function opensLoginFolder(s: string, depth = 0): boolean {
   if (!/\.(claude|codex|gemini|qwen|openclaw|copilot|cline|azure|mcp-auth|kube|docker|config|local)\b|~|HOME|USERPROFILE|\/(home|Users|root)\b/i.test(s)) return false;
   if (COPIES.test(s) || (LISTS.test(s) && /read|open|print/i.test(s))) for (const m of s.matchAll(/["']([~$%/a-z][^"'\n]{1,300})["']/gi)) if (loginFolder(m[1]!).is === 'login') return true;
-  // To a POSIX shell \ only hides the next letter; in a path of Windows it stands between folders.
-  const { commands } = shellCommands(s.replace(/(?:\b[a-z]:|~|%USERPROFILE%|\$env:USERPROFILE|\$HOME)\\[^\s"';|&]*/gi, (p) => p.replaceAll('\\', '/')));
-  let cwd = '';
-  let group: number[] = [];
+  const { commands } = shellCommands(slashed(s));
+  const where = folders();
   const goesOn = new Map<number, number>(); // of a pipeline, the last command that opens the names it reads
   for (const [n, c] of commands.entries()) {
     const at = c.words.findIndex((w) => /^(xargs|parallel|while|cpio)$/.test(w.text));
     if (c.piped && at >= 0 && !c.words.slice(at + 1).some((w) => HARMLESS.test(w.text))) goesOn.set(c.line, n);
   }
   for (const [n, c] of commands.entries()) {
-    if (!group.every((g) => c.group.includes(g))) cwd = '';
     if (depth < 3) for (const w of c.words) if (/\s/.test(w.text) && w.text.length < s.length && opensLoginFolder(w.text.replace(/\$\(|\x60/g, ';'), depth + 1)) return true;
     let i = 0;
     while (i < c.words.length - 1 && BEFORE.test(c.words[i]!.text)) i++;
     if (c.words[i]!.text === 'git' && /^(grep|diff)$/.test(c.words[i + 1]?.text ?? '') && c.words.some((w) => w.text === '--no-index')) i++;
     const name = c.words[i]!.text.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
     const args = c.words.slice(i + 1).map((w) => w.text);
-    if (name === 'cd' || name === 'pushd') {
-      const to = args.find((a) => !a.startsWith('-')) ?? '~';
-      cwd = steps(from(cwd, to));
-      group = c.group;
+    if (GOES.test(name)) {
+      where.go(c, name, args);
       continue;
     }
+    const cwd = where.at(c);
     let here = cwd;
     const folder = (a: string) => loginFolder(steps(from(here, a)));
     if (PACKS.test(name)) {
@@ -299,10 +295,3 @@ function like(glob: string, name: string): boolean {
 }
 
 const from = (cwd: string, a: string) => (!cwd || /^([\\/~$%]|[a-z]:)/i.test(a) ? a : `${cwd}/${a}`);
-/** "." and ".." worked out, with the start (~, /, $HOME) kept. */
-function steps(path: string): string {
-  if (path.length < 200 && !/(^|[\\/])\.\.?([\\/]|$)|[\\/]{2}/.test(path)) return path;
-  const out: string[] = [];
-  for (const step of path.split(/[\\/]/)) if (step === '..' && out.length > 1 && out.at(-1) !== '..') out.pop(); else if (step !== '.' && (step || !out.length)) out.push(step);
-  return out.slice(0, 100).join('/') || '/'; // no folder with logins lies that deep
-}

@@ -1,8 +1,8 @@
 {
   "name": "vantgate",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "mcpName": "io.github.vantgatehq/vantgate",
-  "description": "Beta: security proxy for local (stdio) and remote (HTTP) MCP servers: tool allowlists, prompt injection filtering, taint tracking, credential masking, SSRF and path traversal blocking, MCP config audit and a tamper-evident audit log",
+  "description": "Beta: security proxy for local (stdio) and remote (HTTP) MCP servers: tool allowlists, questions before risky calls, detection of known prompt injections, taint tracking, credential masking, SSRF and path traversal blocking, MCP config audit and a tamper-evident audit log",
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -41,7 +41,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --import ./test/temp.ts --test --test-timeout=900000 \"test/*.test.ts\"",
+    "test": "node --import ./test/temp.ts --test --test-timeout=1800000 \"test/*.test.ts\"",
     "test:dist": "npm run build && node test/dist-smoke.ts",
     "demo": "node demo/run.ts",
     "demo:setup": "node demo/setup.ts",

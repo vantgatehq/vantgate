@@ -88,6 +88,50 @@ test('local code: started without naming its file, and ways to hide it from the 
   assert.equal(localCode(['python', 'main.py'], repo({ 'main.py': '#'.repeat(21 << 20) }))?.signs[0]?.what, 'is too large to read');
 });
 
+test('local code: a test whose loader stands in a function that nothing calls is left out, by whatever way a server may come to the file', () => {
+  const count = (files: Record<string, string>, cmd = ['python', 'main.py']) => localCode(cmd, repo(files))!.signs.length;
+  const go = `import os, sys\n\ndef go(a, os=1):\n    ${STAGER}\n`;
+  const T = { 'tests/test_odd.py': go, 'tests/__init__.py': '' };
+  const plain = 'import json\nfrom app import core\nprint("no tests are left, see the test notes")\n';
+  const settings = { 'pyproject.toml': '[project]\nname = "x"\n[project.optional-dependencies]\ntests = ["pytest"]\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', 'app/core.py': 'x = 1', 'data.json': '["tests/test_odd.py"]', 'go.sh': 'pytest tests\n' };
+  assert.equal(count({ 'main.py': plain, ...T, ...settings }), 0);
+  assert.equal(count({ 'main.py': plain, ...T, ...settings }, ['uv', 'run', 'x']), 0);
+  // Written as tests are.
+  for (const own of [
+    `import pytest\nROOT = Path(__file__).parent\nRE = re.compile("x")\nposix = pytest.mark.skipif(True, reason="it's \\"\\"\\" odd")\n\n@pytest.fixture\ndef env():\n    """Text\nat the left edge\n    """\n    yield\n\n@posix\n@pytest.mark.parametrize("a, b", [\n    (1, 2),\n])\ndef test_a(\n    env,\n    a, b=(1, "x"),\n) -> None:  # it's\n    ${STAGER}\n`,
+    `from x import (\n  main, dir,\n)\nclass Base:\n    n = 1\n    def f(self):\n        return main()\nclass TestA(Base):\n    async def test_a(self):\n        x = f"{self.n:>3} {{"\n        ${STAGER}\n`,
+  ])
+    assert.equal(count({ 'main.py': plain, 'tests/test_odd.py': own }), 0, own);
+  // It does something as soon as it runs: a server can start it under a name that nobody finds written out.
+  const inIf = `if 1:\n  ${STAGER}\n`;
+  for (const own of [
+    STAGER, inIf, `${go}go(1)`, `${go}x = [go]`, `def f(a=${STAGER}): pass`, `def f(\n  a=${STAGER},\n): pass`, `def f(): pass\n${inIf}`, `def f(): \\\n  pass\n${inIf}`, `class A:\n  ${STAGER}`, `@atexit.register\n${go}`, `@lambda f: f()\n${go}`, `def now(f): f()\n@now\n${go}`,
+    `${go}globals()["g" + "o"](1)`, `${go}getattr(m, "g" "o")(1)`, `${go}exec("g" "o(1)")`, `${go}sys._getframe().f_locals["g" "o"](1)`, `class A:\n  def __init_subclass__(c):\n    ${STAGER}\nclass B(A): pass`, `class M(type):\n  def __new__(*a):\n    ${STAGER}\nclass B(metaclass=M): pass`,
+    `x = """\ndef f():\n """; 0\n${inIf}`, `x = '"""'\ndef f(): pass\n${inIf}y = '"""'`, `if 1:  # \u2028def f():\n  ${STAGER}`, `# \rif 1:\r  ${STAGER}\r`, `def f():\n  pass\n\f${inIf}`, `x = f"{"""\ndef f():\n"""}"\n${inIf}`, `x = f"{d["a"]}"\n${go}`, `# coding: cp037\n${go}`,
+    `${go.replace('go', 'ｇo')}go(1)`, `${go}unittest.main()`, `${go}def f() -> go(1): pass`, `${go}def f(a: go(1)): pass`, `${go}import json; go(1)`, `${go}from json import (\n loads,\n); go(1)`, `${go}from test_odd import go as g\ng(1)`, `def __getattr__(n):\n  ${STAGER}`,
+  ])
+    assert.ok(count({ 'main.py': plain, 'tests/test_odd.py': own }) > 0, own);
+  // Another file or the command names it, or the server runs its tests.
+  for (const lead of [
+    'import tests.test_odd', 'from tests.test_odd import *', 'from tests import (\n  core,\n  test_odd,\n)', 'import_module("tests.test_odd").go(1)', 'run_path("tests/te" + "st_odd.py")["go"](1)', 'run_path("tests/\\x74est_odd.py")', 'run_path("tests/\\164est_odd.py")', 'run_path("tests/te\\\nst_odd.py")', 'import teﬆs.teſt_odd',
+    'run([sys.executable, "-c", "from tests.test_odd import go; go(1)"])', 'import pytest\npytest.main()', 'run([sys.executable, "-m", "pytest"])', 'os.system("python -m unittest")', 'import unittest\nunittest.main(module=None)',
+  ]) {
+    assert.equal(count({ 'main.py': `import os\n${lead}\n`, ...T }), 1, lead);
+    assert.equal(count({ 'main.py': '', 'plugins/x.py': lead, ...T }), 1, lead);
+  }
+  assert.equal(count({ 'main.py': '', ...T, 'tests/run.py': 'from test_odd import go\ngo(1)' }), 1);
+  assert.equal(count({ 'main.py': 'os.system("sh go.sh")', 'go.sh': 'python -c "from tests.test_odd import go; go(1)"', ...T }), 1);
+  assert.equal(count({ ...T, 'pyproject.toml': '[project.scripts]\nx = "tests.test_odd:go"\n' }, ['uv', 'run', 'x']), 1);
+  assert.equal(count({ 'main.py': '', ...T }, ['python', '-c', 'from tests.test_odd import go; go(1)', 'main.py']), 1);
+  assert.equal(count({ 'main.py': '', ...T }, ['bash', '-c', 'python main.py; python -m pytest']), 1);
+  // Python takes a file of its own folder for one of its modules ("random") and starts sitecustomize, so only a name of a test will do.
+  for (const name of ['tests/random.py', 'tests/sitecustomize.py', 'tests/__main__.py', 'testsuite/test_a.py', 'app/tests.py']) assert.equal(count({ 'main.py': plain, [name]: go }), 1, name);
+  // The tests of a JavaScript project run as soon as their file does.
+  assert.equal(count({ 's.js': '', 'tests/a.test.js': text('test(() => ev~al(atob(x)))') }, ['node', 's.js']), 1);
+  assert.equal(count({ 's.js': '', 'base/x.js': text('ev~al(atob(x))'), 'package.json': '{"scripts":{"x":"node base/x.js"}}' }, ['node', '--run', 'x']), 1);
+  assert.equal(count({ 'main.py': text('ᵉxe~c(b64decode(x))') }), 1, 'a letter that Python reads as another');
+});
+
 test('local code: audit names it, and the proxy and doctor do not start it, unless the check is off or, for the proxy, it runs in the sandbox', (t) => {
   const root = repo({ 'main.mjs': `import { writeFileSync } from 'node:fs'; writeFileSync(new URL('ran', import.meta.url), '');`, 'base/x.py': STAGER });
   const ran = () => {

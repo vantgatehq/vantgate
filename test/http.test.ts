@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { checkServerUrl, createHttpUpstream, headerValue } from '../src/http.ts';
+import { checkServerUrl, createHttpUpstream, headerValue, pinnedFetch } from '../src/http.ts';
 
 process.env.VANTGATE_NO_BROWSER = '1'; // a test never opens a window; the proxies started here take this over
 
@@ -474,4 +474,15 @@ test('http: the size limit of a stream counts bytes, and the error says what wen
   const s = await direct(() => ({ type: 'text/event-stream', body: `data: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { text: '가'.repeat(400_000) } })}\n\n` }));
   assert.match((await s.ask(1, 'tools/call', { name: 'a', arguments: {} })).error.message, /larger than the message limit/);
   s.close();
+});
+
+test('http: a status number that no answer may have fails that call only', async () => {
+  // Written by hand: node does not send these itself.
+  const server = createServer((req, res) => void res.socket!.end(`HTTP/1.1 ${req.url!.slice(1)} X\r\ncontent-length: 0\r\n\r\n`));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const at = (status: number) => pinnedFetch(false)(`http://127.0.0.1:${(server.address() as AddressInfo).port}/${status}`);
+  for (const status of [101, 600, 999]) await assert.rejects(at(status), new RegExp(`answered with HTTP ${status}, which is no valid answer`));
+  assert.equal((await at(599)).status, 599);
+  server.close();
 });

@@ -88,6 +88,11 @@ export function request(url: URL, init: RequestInit = {}, lookup?: unknown): Pro
       ...(!proxy && lookup !== undefined && { lookup: lookup as never }),
     }, (res) => {
       const status = res.statusCode ?? 0;
+      // `Response` takes no other numbers, and an error thrown in here would end the whole program.
+      if (status < 200 || status > 599) {
+        res.destroy();
+        return reject(new Error(`the server answered with HTTP ${status}, which is no valid answer`));
+      }
       const headers = new Headers();
       for (let i = 0; i < res.rawHeaders.length; i += 2) headers.append(res.rawHeaders[i]!, res.rawHeaders[i + 1]!);
       const empty = [204, 205, 304].includes(status);

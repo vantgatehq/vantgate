@@ -46,7 +46,10 @@ export function opening<T>(work: () => T): [T, [path: string, why: string][]] {
 export const notRead = (paths: [path: string, why: string][]): InstallCode =>
   paths.length
     ? { key: createHash('sha256').update(JSON.stringify(paths.map(([p]) => p).sort())).digest('hex'), what: [...new Set(paths.map(([, why]) => why))].slice(0, 5) }
-    : { key: randomUUID(), what: ['files that Vantgate could not read'] };
+    : { key: `${UNREAD} ${randomUUID()}`, what: ['files that Vantgate could not read'] };
+const UNREAD = 'unread';
+/** What tells two questions about such code apart. Files that could not be read have another key each time, so that no yes to them is kept: it is still one question. */
+const askedKey = (code?: InstallCode): string | undefined => code?.key.split(' ')[0];
 
 /** The path in a file: address, as pip reads one; file://host/x is a path on that host. */
 export const fromUrl = (path: string) => (/^file:/i.test(path) ? decodeURIComponent(path.replace(/^file:(\/\/(localhost)?(?=\/))?/i, '').replace(/^\/(?=[A-Za-z]:)/, '')) : path);
@@ -603,8 +606,8 @@ export function openAsked(dir: string, input: unknown): Asked | undefined {
         }
       });
       const ran = new Set(lines.filter((j) => j.ran).map((j) => j.call));
-      // Packages count in this session for a day; a project's own code (its key names what runs) and a command that runs a download count from then on.
-      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []).filter((w) => j.here || /^(code|from) /.test(w)) : [])));
+      // Packages and a command that runs a download count in this session for a day: the address may serve another file later. A project's own code (its key names what runs) counts from then on.
+      return new Set(lines.flatMap((j) => (ran.has(j.call) ? (j.what ?? []).filter((w) => j.here || /^(code|inside) /.test(w)) : [])));
     },
   };
 }
@@ -658,6 +661,23 @@ export function packageFacts(cwd?: string, doFetch: typeof fetch = netFetch, ans
     },
     /** What the call just prepared runs out of the project itself, unless the user allowed that before. */
     code: (args: unknown): InstallCode | undefined => (code?.args === JSON.stringify(args) ? code.code : undefined),
+    /**
+     * Whether the files now make this call install or run something that was not there when the call was prepared, for a yes that comes later:
+     * another call can write package.json while the user reads the question.
+     * shortcut: a file that changes after the yes, before the package manager reads it, is not seen; only a sandbox helps there.
+     */
+    since(args: unknown): () => boolean {
+      const [was, ran] = [new Set((listed.get(JSON.stringify(args)) ?? []).map(id)), code?.args === JSON.stringify(args) ? askedKey(code.code) : undefined];
+      return () => {
+        try {
+          const names = opening(() => within(limit, () => allNames(args, cwd)))[0];
+          const now = askedKey(project?.code(args));
+          return (now !== undefined && now !== ran) || names.some((w) => !was.has(id(w)));
+        } catch {
+          return ran !== UNREAD; // or the user was told so, and would be each time
+        }
+      };
+    },
     async prepare(args: unknown): Promise<void> {
       code = project && { args: JSON.stringify(args), code: project.code(args) };
       listed.clear();

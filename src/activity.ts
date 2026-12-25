@@ -67,7 +67,8 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['call', /could not be looked up/, 'Installs that could not be checked', 'The package registry did not answer. Check the network, or set server.packageCheck: false in the policy if this computer never reaches it.'],
   ['call', /starts with "-"/, 'Arguments that a command line would take as an option', 'If the tool needs it, set options: true for that argument in the policy.'],
   ['call', /key or password|inside a plain argument|where a name or an address belongs|keys (or passwords )?are( usually)? kept|hides what|run by itself|AI run or follow|key read from|read from a file where/, 'Calls that carry a key, open a key file or hide what they run', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
-  ['call', /came from a tool result|login token|whole (repository|home folder)|a file from outside|cloud machine|orders an AI|instructions to an AI|as it is downloaded|into another|moves money|of a login|signed in to|(into|sends) a link/, 'Calls that looked dangerous', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
+  ['call', /came from a tool result|login token|whole (repository|home folder)|a file from outside|cloud machine|orders an AI|instructions to an AI|as it is downloaded|into another|delete a main branch|moves money|of a login|signed in to|(into|sends) a link|inside this computer|out of its own one/, 'Calls that looked dangerous', 'Check what the AI had just read. If a tool is meant to do this, set risky: true for it in the policy.'],
+  ['call', /database query/, 'Queries that change a database', 'Meant to be. If a tool may always change data, write risky: true under it in the policy.'],
   ['call', /tool can change things|needs the user's yes|tool with many jobs/, 'Calls of tools that can change things', 'Add the tool to the policy with action: allow if it may always run.'],
   ['call', /argument "/, 'Arguments outside what your policy allows', 'If the call was fine, widen under, hosts or pattern for that argument.'],
   ['call', /times in the last minute/, 'Too many calls in one minute', 'A loop, usually. Raise perMinute for the tool if the pace was right.'],
@@ -82,7 +83,9 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['stopped', /.?/, 'Everything, because you used vantgate stop', 'Turn it back on with vantgate resume.'],
   ['result', /classifier-no-answer/, 'Answers the classifier did not judge in time', 'Check that the program under classifier in the policy still runs.'],
   ['result', /^ *too-slow-to-check$/, 'Calls that took too long to check', FALSE_ALARM],
+  ['result', /^a page of the server/, 'Servers that pose as Vantgate or ask for a password', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['result', /.?/, 'Answers with hidden instructions for the AI', `${FALSE_ALARM}. If it keeps happening with one tool, write onInjection: warn under that tool in the policy: its answers then pass and are only logged`],
+  ['notification', /names Vantgate/, 'Servers that pose as Vantgate or ask for a password', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['notification', /.?/, 'Notices with hidden instructions for the AI', FALSE_ALARM],
   ['list', /copied from another/, "Tools that copy another server's tool", 'Accept with vantgate pins only if you want both.'],
   ['list', /same name/, 'Tools with the same name on two servers', 'The AI may mix them up. Block the one you do not need.'],
@@ -103,6 +106,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['server', /name or version changed/, 'Servers whose name or version changed', 'Restart the app; if this stays, look at it with vantgate pins.'],
   ['server', /was updated/, 'Servers that were updated', 'Nothing to do. Tools that changed with it are held back; vantgate pins lists them.'],
   ['server', /.?/, 'Servers whose instructions look like an attack', `Do not use this server until you know why. ${FALSE_ALARM}`],
+  ['server-request', /names Vantgate|type a password/, 'Servers that pose as Vantgate or ask for a password', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['server-request', /.?/, 'Servers asking your client for something not allowed', NOT_YOU],
   ['request', /.?/, 'Requests Vantgate does not pass on', NOT_YOU],
   ['timeout', /.?/, 'Calls the server did not answer in time', 'Raise limits.callTimeoutSeconds for slow tools.'],
@@ -118,7 +122,7 @@ export const TITLES = [...new Set(KINDS.map((k) => k[2]))];
 const ROUTINE = /tool can change things|^$/;
 
 // Signs of an attack come first, however rare.
-const SEVERE = /hidden instructions|Malicious|own files|look like an attack|looks like malware|Sending data out|copy another/;
+const SEVERE = /hidden instructions|Malicious|own files|look like an attack|looks like malware|Sending data out|copy another|pose as Vantgate/;
 
 /** The groups a user has to look at: the signs of an attack, and what stays held back or broken until somebody does something. */
 export const LOOK_AT = new RegExp(`${SEVERE.source}|since you approved them|name or version changed|known security holes|backup failed|Errors inside Vantgate|time to check them`);

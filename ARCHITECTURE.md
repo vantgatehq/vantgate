@@ -80,7 +80,7 @@ Every message first goes through common checks. A message is dropped and logged 
 | Client → server | A notification that does not start with `notifications/` | Dropped |
 | Client → server | A request whose arguments hold a path of Vantgate's own files | Blocked before the policy is looked at |
 | Client → server | An id already in use, or an id that is not a string or an integer | Answered with an error |
-| Client → server | `tools/call` | Checked in this order: hidden tool, policy, a `sink` in a tainted session, `confirm` or a `sink` that carries `private` content (the user is asked), `perMinute` (calls in the last 60 seconds). A block is answered directly as a result with `isError: true`. `confirm` asks through an `input_required` result in 2026-07-28, and through an `elicitation/create` that Vantgate sends itself in older versions. The yes is bound to an HMAC of the tool name and arguments (`requestState`; the key exists only in the process). Vantgate's own answer is removed before the call goes to the server |
+| Client → server | `tools/call` | Checked in this order: hidden tool, policy, a `sink` in a tainted session, `confirm`, a risky call (`onRiskyCall`) or a `sink` that carries `private` content (the user is asked), `perMinute` (calls in the last 60 seconds). A block is answered directly as a result with `isError: true`. `confirm` asks through an `input_required` result in 2026-07-28, and through an `elicitation/create` that Vantgate sends itself in older versions. The yes is bound to an HMAC of the tool name and arguments (`requestState`; the key exists only in the process). Vantgate's own answer is removed before the call goes to the server |
 | Client → server | An answer to a server request | Passed on only when the id is one the server really sent |
 | Server → client | Every message | Secrets are masked first |
 | Server → client | An answer to an id nobody asked | Dropped |
@@ -88,11 +88,11 @@ Every message first goes through common checks. A message is dropped and logged 
 | Server → client | A result with `resultType` | Only `complete`, `input_required` and `task` are accepted. `input_required` only for `tools/call`, `resources/read`, `prompts/get` and `tasks/get`; `task` only for `tools/call` |
 | Server → client | `instructions`, the lists of prompts and resources | Checked with the same rules as tool definitions. On a match, `instructions` is removed, or only that item is left out. Other answers and errors are checked for instructions too |
 | Client → server | An argument marked with `x-mcp-header` (remote, 2026-07-28) | Copied into an `Mcp-Param-*` header (`src/xheaders.ts`). A tool whose marks break the specification is hidden |
-| Server → client | Questions inside a result (`inputRequests`, 2026-07-28) | The server-request allowlist applies to every method inside. If one is not allowed, the whole result is blocked |
+| Server → client | Questions inside a result (`inputRequests`, 2026-07-28) | The same rules as for a server request apply to every one inside. If one may not pass, the whole result is blocked |
 | Server → client | A `tasks/get` answer | Checked like a tool result. The session is tainted when the tool that started the task is a `source`, or when the start of the task was never seen |
 | Server → client | A `tools/list` answer | A tool the policy allows with no arguments at all (`deny`, or not named under a `deny` default) is left out. Every other tool is checked for instructions and against its hash. A tool that appears after the first approved list (through its last page) is held as `onToolChange` says, unless the policy names it. A tool with a problem is left out, and later calls to it are blocked |
 | Server → client | Answers to `tools/call`, `resources/read`, `prompts/get` | Every string is checked. A suspect answer is replaced by a block notice. `source` tools, resources, prompts and answers with a detection taint the session |
-| Server → client | A server request other than `ping` and `roots/list` | Unless it is in `server.requests` in the policy, the server gets an error and the client gets nothing |
+| Server → client | A server request other than `ping` and `roots/list` | A question that the user answers with a choice is passed on, with "The server asks:" in front. Anything else that is not in `server.requests` in the policy does not reach the client: the server gets an error, or a no when it asked the user something |
 | Server → client | A notification | Dropped when instructions are seen in it |
 | Time | A request with no answer inside the time limit | The client gets a timeout answer and the server a cancel notification. A late answer is dropped. `initialize` and `subscriptions/listen` are left out, as staying open is normal for them |
 
@@ -115,8 +115,8 @@ Every message that is passed on is the checked object, serialized again. If the 
 - `default`: whether a tool the policy does not name is `allow`ed or `deny`ed
 - `onInjection`: `block` or `warn` when instructions are suspected
 - `onToolChange`: `block` or `warn` when a tool definition, or the server's name, changes
-- `onRiskyCall`: `ask` (default), `block` or `warn` when arguments hold a key, point at a key file, or run a hidden command (`src/outgoing.ts`). `risky: true` on a tool leaves it out
-- `askFor`: ask before a tool the policy does not name, going by the server's own marks (annotations): `destructive`, `changes` (every tool without a read-only mark) or `off`. Without the line, tools marked destructive are asked about
+- `onRiskyCall`: `ask` (default), `block` or `warn` when a call is risky: it holds a key, points at a key file, runs a hidden command or a download, changes a database, moves money and the like (the full list is in [USAGE.md](USAGE.md#keys-key-files-and-hidden-commands)). `risky: true` on a tool leaves it out
+- `askFor`: ask before a tool the policy does not name, going by the server's own marks (annotations): `destructive`, `changes` (every tool without a read-only mark) or `off`. Without the line, tools marked destructive are asked about, and tools whose name says that they delete, unless the server marks them as read-only
 - `redact`: what to mask in server answers (`credentials`, `email`, `phone`, `card`, `kr-rrn`). Without the line, `[credentials]`. Only values are masked; keys and ids stay
 - `server.env`, `server.secrets`, `server.requests`: environment variables for the server, its secrets, and extra requests the server may send
 - `server.bearer`: the name of the secret sent to a remote server (`--url`) as `Authorization: Bearer` (it must be in `server.secrets`)

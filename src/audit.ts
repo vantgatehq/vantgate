@@ -137,8 +137,12 @@ function linesOf(file: string): { lines: string[]; rest: string } {
   return { lines: parts.filter(Boolean), rest };
 }
 
-/** Why the log does not end where the head says, if it does not. `before` is the hash the file goes on from. */
-function endProblem(file: string, lines: string[], before: string): string | undefined {
+/**
+ * Why the log does not end where the head says, if it does not. `before` is the hash the file goes on from, `earlier`
+ * the head from just before the lines were read: when it names one of them and the head is past them all by now, the
+ * apps went on writing meanwhile. Lines that somebody took away are missing for the earlier head too.
+ */
+function endProblem(file: string, lines: string[], before: string, earlier?: Head): string | undefined {
   const head = readHead(file);
   const last = lines.length ? sha(lines.at(-1)!) : before;
   if (head?.lines === lines.length && head.last === last) return undefined;
@@ -146,6 +150,7 @@ function endProblem(file: string, lines: string[], before: string): string | und
   const one = lines.length > 1 ? sha(lines.at(-2)!) : before;
   if (lines.length && head?.last === one && (lines.length === 1 || head.lines === lines.length - 1)) return undefined;
   if (!head && !existsSync(`${file}.head`) && lines.length <= 1 && before === GENESIS) return undefined;
+  if (earlier && head && head.lines > lines.length && earlier.lines <= lines.length && earlier.last === (earlier.lines ? sha(lines[earlier.lines - 1]!) : before)) return undefined;
   return head ? `it ended after ${head.lines} lines and now has ${lines.length}${head.lines === lines.length ? ', the last of them another one' : ''}` : 'the head file is missing or unreadable';
 }
 
@@ -241,12 +246,16 @@ export interface AuditCheck {
   clockBack?: { ts: string; before: string; times: number };
 }
 
-/** With `expect`, also whether the chain runs through the line with that hash. */
-/** A proxy may be writing while the log is checked: the line is there and the head file not yet, or the head file is half written. Looked at again before it counts as broken. */
+/**
+ * With `expect`, also whether the chain runs through the line with that hash.
+ * A proxy may be writing while the log is checked: the line is there and the head file not yet, the head file is half
+ * written, or the log was just set aside and a new one begun. Looked at again before it counts as broken.
+ */
 export function verifyAudit(file: string, expect?: string): AuditCheck {
   for (let tries = 0; ; tries++) {
+    const files = older(file).length;
     const check = verifyOnce(file, expect);
-    if (check.ok || check.brokenAt !== 0 || tries === 2) return check;
+    if (check.ok || tries === 2 || (check.brokenAt !== 0 && older(file).length === files)) return check;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
 }
@@ -263,11 +272,13 @@ function verifyOnce(file: string, expect?: string): AuditCheck {
   let clockBack: AuditCheck['clockBack'];
   let current: string[] = [];
   let unfinished = 0;
+  let head: Head | undefined;
   for (const { file: f, n } of [...before, ...(existsSync(file) ? [{ file, n: (before.at(-1)?.n ?? 0) + 1 }] : [])]) {
     const where = f === file ? {} : { file: f };
+    if (f === file) head = readHead(file); // before the lines: see endProblem
     const { lines, rest } = linesOf(f);
     // Half a line at the very end is what a power cut leaves; the next write clears it away.
-    if (rest && (f !== file || endProblem(file, lines, prev ?? ''))) lines.push(rest);
+    if (rest && (f !== file || endProblem(file, lines, prev ?? '', head))) lines.push(rest);
     else unfinished = Buffer.byteLength(rest);
     // Old files may be moved away on purpose; a gap in the middle is a break.
     if (n !== next) {
@@ -300,7 +311,7 @@ function verifyOnce(file: string, expect?: string): AuditCheck {
     next = n + 1;
   }
   const missing = before.length && before[0]!.n > 1 ? { missing: before[0]!.n - 1 } : {};
-  const problem = existsSync(file) ? endProblem(file, current, start) : total || readHead(file) ? (readHead(file)?.last === prev ? undefined : 'the newest file is missing') : undefined;
+  const problem = existsSync(file) ? endProblem(file, current, start, head) : total || readHead(file) ? (readHead(file)?.last === prev ? undefined : 'the newest file is missing') : undefined;
   if (problem) return { ok: false, lines: total, brokenAt: 0, reason: `the log does not end where it did after the last write (${problem})`, ...missing };
   return { ok: true, lines: total, ...(total ? { last: prev } : {}), ...(expect === undefined ? {} : { found }), ...missing, ...(unfinished && { unfinished }), ...(clockBack && { clockBack }) };
 }

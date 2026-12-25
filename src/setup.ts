@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { openAudit } from './audit.ts';
 import { runnerPackages } from './configs.ts';
 import { rootOwns, rootProblem } from './held.ts';
@@ -95,31 +95,64 @@ const linkTarget = (p: string) => {
   }
 };
 
+const isThere = (p: string) => {
+  try {
+    lstatSync(p);
+    return true;
+  } catch (e) {
+    return !/^(?:ENOENT|ENAMETOOLONG)$/.test((e as NodeJS.ErrnoException).code ?? ''); // not ours to read, say: in doubt it is there
+  }
+};
+
 /** For `under` checks: the real path through symbolic links, via the deepest part of `p` that exists. */
 export function followLinks(p: string, mustExist: boolean): string | undefined {
-  let head = p;
+  const windows = process.platform === 'win32';
   let links = 0;
-  const rest: string[] = [];
-  for (;;) {
-    try {
-      const real = realpathSync.native(head);
-      return rest.length ? join(real, ...rest.reverse()) : real;
-    } catch {
-      if (mustExist) return undefined;
-      // A link to a file that is not there yet: writing to it makes that file, so what counts is where it points.
-      const to = links < 40 ? linkTarget(head) : undefined;
-      if (to !== undefined) {
-        links++;
-        head = resolve(realPath(dirname(head)), to);
-        continue;
+  const follow = (given: string): string | undefined => {
+    // "link/" and "link//x" name the link too: a server takes the spare "/" and "./" out before it opens it. Only Windows takes ".." out before it follows a link.
+    let head = windows ? resolve(given) : given.replace(/\/(?:\.?\/)+/g, '/').replace(/(?<=.)\/$/, '');
+    const back = !windows && /(?:^|\/)\.\.(?:\/|$)/.test(head);
+    if ((back || links > 2) && head.length > 4096) return undefined; // longer than Linux and macOS open, and slow to follow
+    const rest: string[] = [];
+    for (;;) {
+      try {
+        if (head.length > 33_000) throw new Error('too long'); // no system opens it (Windows: 32,767 characters), and asking about each of its folders takes seconds
+        const real = realpathSync.native(head);
+        return rest.length ? join(real, rest.reverse().join('/')) : real;
+      } catch {
+        if (mustExist) return undefined;
+        if (back) {
+          // The system does not open "gone/../link/../x", but Python's resolve() goes through it step by step.
+          let at: string | undefined = isAbsolute(head) ? '/' : process.cwd();
+          for (const step of head.split('/').filter(Boolean)) {
+            if (step === '..') at = dirname(at);
+            else if (linkTarget((at = join(at, step))) !== undefined) at = follow(at);
+            if (at === undefined) return undefined;
+          }
+          return at;
+        }
+        // A link to a file that is not there yet: writing to it makes that file, so what counts is where it points.
+        const to = head.length <= 33_000 ? linkTarget(head) : undefined;
+        if (to !== undefined) {
+          if (++links > 40) return undefined;
+          const folder = realPath(dirname(head));
+          return follow([windows ? resolve(folder, to) : isAbsolute(to) ? to : `${folder}/${to}`, ...rest.reverse()].join('/'));
+        }
+        const up = dirname(head);
+        if (up === head) return undefined;
+        // Below a folder that is not there is nothing either, no link: go up by half of a long path at once (on Windows each step takes some 0.4 ms).
+        const half = head.length > 1000 ? dirname(head.slice(0, Math.min(head.length / 2, 33_000))) : up;
+        if (half !== up && !isThere(half)) {
+          rest.push(head.slice(half.length));
+          head = half;
+          continue;
+        }
+        rest.push(basename(head));
+        head = up;
       }
-      if (links === 40) return undefined;
-      const up = dirname(head);
-      if (up === head) return undefined;
-      rest.push(basename(head));
-      head = up;
     }
-  }
+  };
+  return follow(p);
 }
 
 export const realPath = (p: string) => {

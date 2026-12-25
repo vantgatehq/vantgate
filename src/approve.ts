@@ -16,7 +16,7 @@ import { matchLang, UI_SCRIPT, UI_STYLE } from './uitext.ts';
 
 export interface Approvals {
   /** `note` is vantgate's own sentence on why it asks, never text from a server. */
-  ask(tool: string, args: unknown, note?: string, project?: string, /** false once nobody waits for the call anymore */ wanted?: () => boolean): Promise<boolean | 'project'>;
+  ask(tool: string, args: unknown, note?: string, project?: string, /** false once nobody waits for the call anymore */ wanted?: () => boolean, /** `args` is a question of the server, and these are its answers; none for a plain yes */ labels?: string[]): Promise<boolean | 'project' | number>;
   close(): void;
 }
 
@@ -37,7 +37,7 @@ pre{font-family:var(--mono);background:var(--soft);border:1px solid var(--line);
 </style></head><body><main>
 <h1 id="title"></h1><p id="lead"></p><p id="note"></p>
 <dl><dt id="ltool"></dt><dd class="mono" id="tool"></dd><dt id="largs"></dt><dd><pre id="args" tabindex="0" aria-labelledby="largs">…</pre><p id="more" hidden></p></dd></dl>
-<p class="buttons"><button id="no" class="primary"></button><button id="yes" disabled></button></p><p id="done" role="status"></p>
+<p class="buttons" id="answers"><button id="no" class="primary"></button><button id="yes" disabled></button></p><p id="done" role="status"></p>
 <div id="wider" hidden><p class="buttons"><button id="project" disabled></button></p><p id="folder"><span class="mono"></span> <span></span></p></div></main>
 <script>
 ${UI_SCRIPT}
@@ -50,12 +50,22 @@ document.title = 'Vantgate: ' + t('ap.title');
 const end = (text) => { document.getElementById('done').textContent = text; document.querySelectorAll('button').forEach((b) => (b.disabled = true)); };
 // No answer from vantgate: it ended, and the call with it.
 const gone = () => end(t('ap.gone'));
+let theirs = false;
+const say = (yes, key) => call('/answer', { id, yes }).then((r) => (r.gone ? gone() : end(r.error ?? t(key))), gone);
 const more = () => { const box = document.getElementById('args'); document.getElementById('more').hidden = box.scrollHeight <= box.clientHeight + 1; };
 call('/request?lang=' + lang + '&id=' + encodeURIComponent(id)).then((r) => {
   if (r.error) return r.gone ? gone() : end(r.error);
   document.getElementById('tool').textContent = r.tool;
   document.getElementById('note').textContent = r.note ?? '';
   document.getElementById('args').textContent = r.args;
+  if (r.labels) {
+    for (const [id, key] of [['title', 'ap.asks'], ['lead', 'ap.asksLead'], ['largs', 'ap.question'], ['yes', 'ap.yes'], ['no', 'ap.no']]) document.getElementById(id).textContent = t(key);
+    document.title = 'Vantgate: ' + t('ap.asks');
+    if (r.labels.length) document.getElementById('yes').remove();
+    // In quotes: these words are the server's, too.
+    r.labels.forEach((label, n) => { const b = document.createElement('button'); b.className = 'yes'; b.disabled = true; b.textContent = '\u201c' + label + '\u201d'; b.onclick = () => say(n, 'ap.answered'); document.getElementById('answers').append(b); });
+    theirs = true;
+  }
   if (r.project) {
     const [where, but] = document.querySelectorAll('#folder span');
     where.textContent = r.project;
@@ -67,11 +77,11 @@ call('/request?lang=' + lang + '&id=' + encodeURIComponent(id)).then((r) => {
   // Only now is there something to say yes to, and only once it has been in view for a second: a page that opens over another one
   // would take the click that was meant for the one below.
   let timer;
-  const arm = () => { clearTimeout(timer); const off = (v) => { for (const id of ['yes', 'project']) document.getElementById(id).disabled = v; }; off(true); if (!document.hidden) timer = setTimeout(off, 1000, false); };
+  const arm = () => { clearTimeout(timer); const off = (v) => { document.querySelectorAll('#yes,#project,.yes').forEach((b) => (b.disabled = v)); }; off(true); if (!document.hidden) timer = setTimeout(off, 1000, false); };
   document.addEventListener('visibilitychange', arm);
   arm();
 }, gone);
-for (const [b, yes] of [['yes', true], ['no', false], ['project', 'project']]) document.getElementById(b).onclick = () => call('/answer', { id, yes }).then((r) => (r.gone ? gone() : end(r.error ?? t(yes === 'project' ? 'ap.allowedProject' : yes ? 'ap.allowed' : 'ap.denied'))), gone);
+for (const [b, yes] of [['yes', true], ['no', false], ['project', 'project']]) document.getElementById(b).onclick = () => say(yes, theirs ? 'ap.answered' : yes === 'project' ? 'ap.allowedProject' : yes ? 'ap.allowed' : 'ap.denied');
 </script></body></html>`;
 
 /**
@@ -113,7 +123,7 @@ const OPENING_MS = 35_000;
  */
 export function createApprovals({ open = true, timeoutMs, openingMs = OPENING_MS, lang }: { open?: boolean | ((url: string) => void); timeoutMs: number; openingMs?: number; lang?: () => string | undefined }): Approvals {
   const token = randomBytes(24).toString('hex');
-  const waiting = new Map<string, { tool: string; args: string; note: string | undefined; project: string | undefined; seen: () => void; wanted: () => boolean; done: (yes: boolean | 'project') => void }>();
+  const waiting = new Map<string, { tool: string; args: string; note: string | undefined; project: string | undefined; labels: string[] | undefined; seen: () => void; wanted: () => boolean; done: (yes: boolean | 'project' | number) => void }>();
   let seq = 0;
   let host = '';
   let ready: Promise<void> | undefined;
@@ -133,7 +143,7 @@ export function createApprovals({ open = true, timeoutMs, openingMs = OPENING_MS
     if (req.method === 'GET' && url.pathname === '/request') {
       const w = stillOpen(url.searchParams.get('id'));
       w?.seen();
-      return w ? json(res, 200, { tool: w.tool, args: w.args, project: w.project, note: w.note && noteText(matchLang(url.searchParams.get('lang') ?? undefined) ?? 'en', w.note) }) : json(res, 404, { gone: true, error: 'This call was already answered or timed out.' });
+      return w ? json(res, 200, { tool: visible(w.tool), args: w.args, project: w.project, labels: w.labels?.map((l) => visible(l)), note: w.note && noteText(matchLang(url.searchParams.get('lang') ?? undefined) ?? 'en', w.note) }) : json(res, 404, { gone: true, error: 'This call was already answered or timed out.' });
     }
     if (req.method === 'POST' && url.pathname === '/answer') {
       let body = '';
@@ -146,7 +156,7 @@ export function createApprovals({ open = true, timeoutMs, openingMs = OPENING_MS
       }
       const w = stillOpen(typeof a.id === 'string' ? a.id : null);
       if (!w) return json(res, 404, { gone: true, error: 'This call was already answered or timed out.' });
-      w.done(a.yes === 'project' && w.project !== undefined ? 'project' : a.yes === true);
+      w.done(a.yes === 'project' && w.project !== undefined ? 'project' : typeof a.yes === 'number' && w.labels?.[a.yes] !== undefined ? a.yes : a.yes === true && !w.labels?.length);
       return json(res, 200, { ok: true });
     }
     json(res, 404, { error: 'not found' });
@@ -154,11 +164,11 @@ export function createApprovals({ open = true, timeoutMs, openingMs = OPENING_MS
   server.unref();
 
   return {
-    async ask(tool, args, note, project, wanted = () => true) {
+    async ask(tool, args, note, project, wanted = () => true, labels) {
       ready ??= new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok)).then(() => void (host = `127.0.0.1:${(server.address() as { port: number }).port}`));
       await ready;
       const id = String(++seq);
-      return new Promise<boolean | 'project'>((resolve) => {
+      return new Promise<boolean | 'project' | number>((resolve) => {
         const asked = performance.now();
         let timer = setTimeout(() => finish(false), Math.max(timeoutMs, openingMs));
         let first = true;
@@ -168,12 +178,12 @@ export function createApprovals({ open = true, timeoutMs, openingMs = OPENING_MS
           clearTimeout(timer);
           timer = setTimeout(() => finish(false), Math.min(timeoutMs, timeoutMs + openingMs - (performance.now() - asked)));
         };
-        const finish = (yes: boolean | 'project') => {
+        const finish = (yes: boolean | 'project' | number) => {
           clearTimeout(timer);
           waiting.delete(id);
           resolve(yes);
         };
-        waiting.set(id, { tool, args: showValue(shortestFirst(args)), note, project, seen, wanted, done: finish });
+        waiting.set(id, { tool, args: labels ? visible(String(args)) : showValue(shortestFirst(args)), note, project, labels, seen, wanted, done: finish });
         // The token rides in the fragment, which the browser never sends to a server or in a Referer.
         const picked = lang?.();
         const url = `http://${host}/#t=${token}&id=${id}${picked ? `&lang=${picked}` : ''}`;

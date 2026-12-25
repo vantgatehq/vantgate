@@ -62,6 +62,10 @@ function innerV4(address: string): string | undefined {
   return at === undefined ? undefined : [g[at]! >> 8, g[at]! & 255, g[at + 1]! >> 8, g[at + 1]! & 255].join('.');
 }
 
+/** Whether an IP address is this computer or in its own network, which only a call from here can reach. */
+export const insideAddress = (ip: string): boolean =>
+  (isIP(ip) === 6 ? [innerV4(ip) ?? ip, ip] : [ip]).some((a) => [LOOPBACK, PRIVATE, NOWHERE, METADATA].some((r) => r.check(a, isIP(a) === 6 ? 'ipv6' : 'ipv4')));
+
 /**
  * Where the URL's host really points. A remote URL must not reach this machine, the local network
  * or a cloud metadata service unless that is what the user wrote (localhost) or allowed (private).

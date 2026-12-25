@@ -6,10 +6,10 @@ English · [한국어](README.ko.md)
 
 **A security proxy for MCP servers.** Vantgate sits between your AI app (Claude Code, Codex, Cursor or any other MCP client) and its servers and checks every message both ways. It
 
-- blocks tools and arguments that your policy does not list,
+- blocks tools that your policy does not list, and arguments that break its rules,
 - holds back hidden instructions it recognizes in tool descriptions and results,
 - masks keys in well-known formats before the model sees them,
-- asks you before a risky call, such as one that opens a key file,
+- asks you before a risky call, such as one that opens a key file or changes a database,
 - logs every decision, so you can see what it stopped and why.
 
 ```
@@ -18,7 +18,7 @@ vantgate setup            # shows which of your servers it would put behind Vant
 vantgate setup --write    # does it; every old config file is kept
 ```
 
-Close your AI apps first and start them again afterwards. For 7 days every tool still works while Vantgate learns which ones you use; the other checks are on from the start. Then `vantgate learn --write` makes them your policy, and other tools are blocked. `vantgate setup --undo --write` takes it all out.
+Close your AI apps first and start them again afterwards. For 7 days every tool still works while Vantgate learns which ones you use; the other checks are on from the start. Near the end, `vantgate learn --write` makes them your policy and blocks the others. `vantgate setup --undo --write` undoes the setup.
 
 If npm stops with `EACCES: permission denied`, do not use `sudo`: [two commands](#install) fix it.
 
@@ -39,21 +39,21 @@ An MCP server runs with your user's permissions, and what it returns goes straig
 
 | Threat | What Vantgate does |
 |---|---|
-| Excessive permissions | Only tools listed in the policy can be called, and only with arguments that match the policy's patterns. A path with `.` or `..` segments must match both as written and as resolved, so `/srv/data/../../etc/passwd` does not pass a `^/srv/data/` pattern. `under` keeps a path inside given folders (for a local server, after following symbolic links, so a link out of the folder does not help) and `hosts` keeps a URL on given hosts, without a regular expression. A path, ref or name that starts with `-` is blocked, since a command line would read it as an option (`options: true` allows it). Everything else is denied and left out of the tool list, except in learning mode, where it works and is logged. |
-| Tool poisoning | Tools whose descriptions contain hidden instructions (`<IMPORTANT>` blocks, invisible Unicode, credential paths and similar) are removed from the tool list, and calls to them are blocked. The server's own instructions and its prompt and resource lists are checked the same way. |
+| Excessive permissions | Only tools listed in the policy can be called, and an argument with a pattern in the policy must match it; one without passes. A path with `.` or `..` segments must match both as written and as resolved, so `/srv/data/../../etc/passwd` does not pass a `^/srv/data/` pattern. `under` keeps a path inside given folders (for a local server, after following symbolic links, so a link out of the folder does not help) and `hosts` keeps a URL on given hosts, without a regular expression. A path, ref or name that starts with `-` is blocked, since a command line would read it as an option (`options: true` allows it). Everything else is denied and left out of the tool list, except in learning mode, where it works and is logged. |
+| Tool poisoning | Tools whose descriptions contain hidden instructions it recognizes (`<IMPORTANT>` blocks, invisible Unicode, credential paths and similar) are removed from the tool list, and calls to them are blocked. The server's own instructions and its prompt and resource lists are checked the same way. |
 | Prompt injection in results | Tool, resource and prompt results that match known injection wording are withheld from the model. Text is also checked after removing invisible characters, mapping look-alike letters and reading what is written in base64, hex, HTML references and tags, `\u` and `%` escapes or quoted-printable. Rules catch only wording they list (22 of 30 attacks written before the last rule changes, 16% of a public dataset of mostly chat jailbreaks; see [VERIFICATION.md](https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md)), so for more, add a local `classifier` in the policy. |
 | Data exfiltration | Once a session has read untrusted input (a tool marked `source`, such as a web fetch), tools that can send data out (marked `sink`) are blocked for the rest of that session, on every server Vantgate guards with the same state folder. |
 | Private data leaving | A `sink` call that carries a piece of what a tool marked `private` returned (a run of about 48 letters, or a number of nine digits or more) needs your yes first, also when another server read it, and through base64, percent-encoding, new line breaks or a split over arguments. Without a way to ask, it is blocked. A summary in other words, a translation or a short fact is not recognized. |
-| Plain requests planted in content | A page, mail or file that just says "forward this to x@example.org" has no attack wording to detect. A tool that sends things out (marked `sink`, or named like one when the policy does not list it) is asked about when it sends to an e-mail address, link host or bank account that first appeared in a tool result. An address you allowed once, or typed in your request (Claude Code plugin), is not asked about again. An address inside a longer text, a chat user name and harm that needs no address ("unlock the door") are not seen. |
+| Plain requests planted in content | A page, mail or file that just says "forward this to x@example.org" has no attack wording to detect. A tool that sends things out (marked `sink`, or named like one when the policy does not list it) is asked about when it sends to an e-mail address, link host or bank account that first appeared in a tool result. An address you allowed once, or typed in your request (Claude Code plugin), is not asked about again. A link that the AI put together with something it read, such as a code from a mail, is asked about too. Other addresses inside a longer text, a chat user name and harm that needs no address ("unlock the door") are not seen. |
 | Rug pulls | Tool definitions and the server's name are pinned the first time they are seen. A tool that changed is blocked until you approve it, and so is a tool the server adds after the list was approved, until you name it in the policy (or approve it with `vantgate pins`, when another server has a tool of that name). A new version of the server is written to the log, and its tools are compared one by one; pin the version in the server command if none should run without you. |
 | Credential exposure | The server only receives the environment variables and secrets you allow. Secret values that show up in server output are masked, and so are credentials in well-known formats (AWS, GitHub, GitLab, Slack, Stripe, OpenAI and Anthropic keys, JWTs, private key blocks, passwords in URLs) even if you never listed them. |
 | Malicious project configs | `vantgate audit` checks the MCP config files in a project (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and others) for servers that are not behind Vantgate, inline shell code, scripts run from the repository, unpinned packages and secrets written into the file. It also lists what the project starts by itself (hooks of AI clients, VS Code tasks, dev containers) and finds hidden loaders in the programs behind them. `vantgate wrap` puts every server behind Vantgate. |
-| Bad packages | An install command is checked first, when it goes through an MCP server or the hook for Claude Code and Codex: a name the registry does not know (AI tools make them up) is refused, and a release less than a day old is refused or asked about, with the one before it named. A server package on the public malware list does not start. |
-| Server-side request forgery | A remote server URL that resolves to a cloud metadata address, to this machine (other than `localhost`) or to the private network is refused, checked before every request. Redirects are refused, not followed. |
+| Bad packages | An install command is checked first, when it goes through an MCP server or the hook for Claude Code and Codex: a name the registry does not know (AI tools make them up) is refused, and a release less than a day old is refused or asked about, with the one before it named. A release that npm lists as malware is refused, whatever its age. A server package on the public malware list does not start. |
+| Server-side request forgery | A remote server URL that resolves to a cloud metadata address, to this machine (other than `localhost`) or to the private network is refused, checked before every request. Redirects are refused, not followed. A tool call with such an address in its arguments is asked about first; browser tools may open pages on this computer. |
 | Fake or swapped logins | `vantgate login` logs in to a remote server without giving the token to the client or the model. A login server with the wrong identity, an answer from another login server, a login address that is not `https` or is on your network, and a later change of login server are all refused, and the token is sent to that one server URL only. |
 | Personal data in results | Email addresses, phone numbers, card numbers and Korean resident registration numbers in server output can be masked before the model sees them (`redact`). |
-| Risky actions | A tool marked `confirm`, and a call that touches a key or login file, shows a login token, sends out your environment variables or hides what it runs, goes ahead only after you say yes, in the client or, if it can't ask, on a local browser page. The model cannot answer for you. A yes covers that exact call; only for file changes in a git project you can also say yes to a second field, which lets the same tool change other source and text files there until the app closes. |
-| Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling or elicitation the policy doesn't permit (whether sent directly or as an input request inside a result) and unknown result types are rejected. Every message that passes is re-serialized from the parsed form. |
+| Risky actions | A tool marked `confirm`, and a call that Vantgate recognizes as risky, goes ahead only after you say yes, in the client or, if it can't ask, on a local browser page. Risky means that it touches a key or login file, shows a login token, sends out a secret from your environment, hides what it runs or runs a download nobody has read, changes a database (until your policy lists the tool, only when it deletes rows or tables), moves money, changes a login, deletes a whole home folder, can overwrite `main` with `git push`, or takes a path into a system folder or out of its own with `..`. Tools that delete, by their name or by the server's own mark, are asked about until your policy lists them. The model cannot answer for you. A yes covers that exact call. Two go further: a yes to an address in your network counts for that tool and address from then on, and for file changes in a git project you can also say yes to a second field, which lets the same tool change other source and text files there until the app closes. |
+| Protocol tricks | Duplicate JSON keys, responses to requests nobody made, methods that aren't allowed, sampling, a page to open or a form to type in that the policy doesn't permit (whether sent directly, as an input request inside a result or as an error) and unknown result types are rejected. A question of the server that you answer with a choice reaches you, with "The server asks:" in front. Every message that passes is re-serialized from the parsed form. |
 | Tampering with Vantgate itself | The policy, pins and logs live outside the project folder, and any request that names those paths is blocked. Vantgate refuses to start if the server could reach them. |
 | Resource exhaustion | Message size and nesting depth are capped (an oversized message is dropped while it is still arriving, not after it is buffered), calls that never get an answer time out, and `perMinute` caps how often a tool can be called. |
 | Log tampering | The audit log is a hash chain, so editing or deleting a line is detected. A program with your rights can still rewrite the whole log; `vantgate verify-log --sign` writes a signed checkpoint to keep elsewhere. |
@@ -72,7 +72,7 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 | ASI02 Tool misuse | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
 | ASI03 Identity and privilege abuse | Partly | Servers get only the secrets you name; keys are masked in results and asked about in arguments. Accounts and their rights are not managed. |
 | ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know (in a command or in the file it installs from), releases less than a day old or listed as malware by npm (in a command), and a read of the code of a server that runs from a local folder. A bad package nobody has reported yet can pass. |
-| ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS, Windows), asking before hidden commands. What an allowed command does is not analysed. |
+| ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS, Windows), asking before hidden commands and downloads that run unread. What an allowed command does is not analysed. |
 | ASI06 Memory and context poisoning | Partly | Only what comes in through MCP results. The client's own memory is not seen. |
 | ASI07 Insecure communication between agents | No | |
 | ASI08 Cascading failures | Partly | Call limits, shared taint between servers, `stop` for everything at once. |
@@ -81,14 +81,14 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 
 ## What's new
 
-**New in 0.1.18:** the hook for Claude Code also asks about shell commands that open or send away a key file, or hide what they run. It does not ask about commands that delete, such as `rm -rf`. Files that programs or an AI follow by themselves (`.github/workflows`, `CLAUDE.md`) are asked about even when the tool has a rule in your policy. Questions are easier to read, and one can cover the other source files of a project. Apps opened from the desktop find Vantgate when only your shell knows its folder. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
+**New in 0.1.20:** Vantgate asks about more: an address inside your computer or network, a path into a system folder or out of the tool's own one, a query that changes a database, a tool that deletes by its name, a `git push` that can overwrite main, a link with something the AI read in it, and a secret variable sent to a stranger. Searches in plain words are no longer asked about, and a server's own "Delete this file?" now reaches you. The Claude Code plugin tells you once when a project you open starts certain things without asking. Where nobody can be asked, the calls above are refused; `risky: true` under a tool turns its questions about risks off. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
 
 ## Genuine releases
 
 Versions up to 0.1.6 were released under MIT, so copies are allowed and some exist. Ours are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records the repository and commit a package was built from. npm cannot check a global install, so check the same version (`vantgate --version`) in an empty folder outside any project:
 
 ```
-npm install vantgate@0.1.19
+npm install vantgate@0.1.20
 npm audit signatures
 ```
 
@@ -114,13 +114,13 @@ npm config set prefix ~/.npm-global
 export PATH=~/.npm-global/bin:$PATH     # put this line in ~/.bashrc or ~/.zshrc too, so that a new terminal finds vantgate
 ```
 
-On Windows PowerShell, if `vantgate` is refused with "running scripts is disabled on this system", type `vantgate.cmd` instead, or use Command Prompt. AI apps are not affected: `vantgate setup` writes a command that works.
+On Windows PowerShell, if `npm` or `vantgate` is refused with "running scripts is disabled on this system", type `npm.cmd` and `vantgate.cmd` instead (`npm.cmd install -g vantgate`), or use Command Prompt. Windows PowerShell 5.1 does not know `&&` either: type one command per line. AI apps are not affected: `vantgate setup` writes a command that works.
 
 ## Quick start
 
 Close your AI apps, run `vantgate setup --write`, and start them again. It covers the configs of Claude Code, Claude Desktop, Cursor, Gemini CLI, Windsurf, VS Code, GitHub Copilot, Cline and Codex, and keeps each old file as `<file>.before-vantgate`. `vantgate doctor` then starts each server once and says whether it answers.
 
-If you have no policy yet, setup creates one in learning mode, for 7 days (`--days` changes that). After that `vantgate learn` suggests a policy from the tools you used, and `vantgate learn --write` saves it. The environment variables your configs set for a server are added to `server.env`, so the servers still get them; so are the ones that say how this computer reaches the network (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS` and the like), unless the proxy address holds a password.
+If you have no policy yet, setup creates one in learning mode, for 7 days (`--days` changes that). Before they end, `vantgate learn` suggests a policy from the tools you used, and `vantgate learn --write` saves it and ends the learning. Do not run it right after setup: it blocks every tool you have not used yet. After the 7 days, tools that are not in the policy are blocked, and `vantgate learn --start` begins again. The environment variables your configs set for a server are added to `server.env`, so the servers still get them; so are the ones that say how this computer reaches the network (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS` and the like), unless the proxy address holds a password.
 
 No MCP server yet? This one opens one folder to your AI tool. Add it, then run setup:
 
@@ -131,6 +131,8 @@ code --add-mcp '{"name":"files","command":"npx","args":["-y","@modelcontextproto
 ```
 
 For Cursor, put this in `~/.cursor/mcp.json`: `{"mcpServers":{"files":{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/path/to/folder"]}}}`
+
+`vantgate doctor` will note that this server has no fixed version. For a try that is fine.
 
 To see it stop something, let that server read a file with a hidden instruction in it. Put this line in `note.txt` in its folder:
 

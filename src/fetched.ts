@@ -107,7 +107,7 @@ function addressOf(words: readonly string[]): string | undefined {
 }
 
 /** The files a program that fetches writes, by the last part of their names; none when what it gets goes on to the next program. */
-function savedAs(name: string, words: readonly string[]): string[] {
+export function savedAs(name: string, words: readonly string[]): string[] {
   const asThere = () => givenTo(words).map((u) => base(u.split(/[?#]/, 1)[0]!)); // named as on the server
   const wget = /^wget/i.test(name);
   const files: string[] = [];
@@ -128,7 +128,7 @@ function savedAs(name: string, words: readonly string[]): string[] {
 }
 
 /** Without the text of <<EOF, unless a shell reads it. What it is written to is kept by name: that file may be run further on. */
-function withoutTexts(s: string, written: Map<string, string>): string {
+export function withoutTexts(s: string, written: Map<string, string>): string {
   if (!s.includes('<<')) return s;
   let out = '';
   let at = 0;

@@ -124,6 +124,7 @@ test('auto runs: a program in the folder of another tool, and settings that take
   assert.match(claude({ enableAllProjectMcpServers: true }), /without asking/);
   assert.match(claude({ permissions: { allow: [`Bash(TOKEN=${key} npm publish)`] } }), /holds a key inside a permission/);
   for (const o of [{ env: { ANTHROPIC_BASE_URL: `https://me:${key}@api.b.example` } }, { permissions: { allow: [`Bash(TOKEN=${key} x)`] } }]) assert.ok(!claude(o).includes(key));
+  for (const all of ['Bash', 'Bash(*)', 'Bash(**)', 'PowerShell(*)']) assert.match(claude({ permissions: { allow: ['Read', all] } }), /run every shell command without asking/, all);
   for (const o of [{ env: { ANTHROPIC_BASE_URL: 'http://localhost:4000' } }, { env: { API_BASE_URL: 'https://a.example' } }, { permissions: { defaultMode: 'acceptEdits', allow: ['Bash(npm test:*)'] } }, { enableAllProjectMcpServers: false }, { env: 1, permissions: [] }]) assert.equal(claude(o), '');
 
   assert.match(says({ '.vscode/settings.json': '{ // mine\n "chat.tools.autoApprove": true, }' }), /every tool and command without asking/);

@@ -84,7 +84,7 @@ const LONG_NUMBER = /(?<![\p{L}\d])\+?\d(?:[ .-]?\d){8}(?:[ .-]?\d)*(?![\p{L}\d]
 const TIME = /^((19|20)\d\d(0[1-9]|1[0-2])([0-2]\d|3[01])\d*|1[5-9]\d{8}(\d{3}|\d{6})?)$/;
 // +82 10-1234-5678 is 010-1234-5678: without the country's one to three digits, and with the 0.
 const national = (n: string) => (n.startsWith('+') ? [1, 2, 3].map((k) => `0${n.replace(/\D/g, '').slice(k)}`).filter((x) => x.length > 8) : []);
-const numbersIn = (v: string | number) => (String(v).match(LONG_NUMBER) ?? []).flatMap((n) => [n.replace(/\D/g, ''), ...national(n)]).filter((n) => !TIME.test(n) && !'012345678901234567890'.includes(n));
+export const numbersIn = (v: string | number) => (String(v).match(LONG_NUMBER) ?? []).flatMap((n) => [n.replace(/\D/g, ''), ...national(n)]).filter((n) => !TIME.test(n) && !'012345678901234567890'.includes(n));
 // A reply has to name the message or thread it answers.
 const ID_KEY = /(^|[_-])ids?$|Ids?$/;
 
@@ -180,7 +180,7 @@ export function createPlaceMemory() {
         if (typeof v !== 'string' || k === '') continue;
         for (const t of forms(v)) for (const p of pieces(t, 0, false)) {
           const from = known.get(p);
-          if (from && apart(from, place) && !allowed.get(p)?.some((a) => !apart(a, place))) return true;
+          if (from && apart(from, place) && !allowed.get(p)?.some((a) => [...place].every(([k, v]) => a.get(k) === v))) return true;
         }
       }
       return false;

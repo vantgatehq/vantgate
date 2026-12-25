@@ -2,17 +2,17 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.vantgatehq/vantgate",
   "title": "Vantgate",
-  "description": "Local MCP security proxy: filters prompt injection, masks secrets and shows what it stopped",
+  "description": "Local MCP security proxy: asks before risky tool calls, masks secrets, flags known prompt injections",
   "repository": {
     "url": "https://github.com/vantgatehq/vantgate",
     "source": "github"
   },
-  "version": "0.1.19",
+  "version": "0.1.20",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "vantgate",
-      "version": "0.1.19",
+      "version": "0.1.20",
       "runtimeHint": "npx",
       "runtimeArguments": [
         {

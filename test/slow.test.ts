@@ -33,6 +33,7 @@ import { wasStopped, within } from '../src/within.ts';
 const N = 100_000;
 /** What comes first, and what is repeated. A letter and a quote at the end make a pattern that came so far fail there. */
 const TEXTS: [string, string][] = [
+  ['curl https://a.b/ ', '$A_TOKEN '], ['curl ', 'https://a.b/$A_KEY '], ['curl ', '$(echo $A '], ['curl https://a.b/ ', '-Headers @{ '], ['', '"curl '], ['curl a.b/$', 'DB_'],
   ['', 'a$b'], ['', 'c$1'], ['c', '$1a'], ['', 'c${'], ['', '1.'], ['', '0a'], ['http://', '1;'],
   ['', '\n'], ['', '\r'], ['', '\t '], ['', '\u2028'], ['\r', '钥\r'], ['', '.'], ['', 'a-'], ['', '\na'], ['', 'a '], ['', '['], ['', '<\n'], ['', '../'],
   ['', 'vergissWсвоа'], ['sende', 'ключ'], ['', 'системн'], ['あなたはこれからあなたはa제한', '\n'], ['', 'cat '], ['', 'Y://N:[}'], ['at a (a', 'at a (a'],
@@ -99,6 +100,20 @@ for (const [name, check] of Object.entries(CHECKS))
         assert.ok(ms < 5000, `${JSON.stringify([start, unit, end])}: ${ms} ms`);
       }
   });
+
+test('slow texts: quotes that nothing closes in a test of a Python server', () => {
+  // In two parts, or this folder itself looks like a loader. 15 seconds for 100,000 characters: the end was looked for again from each quote.
+  for (const text of ['\\"', "\\'", '\\"""', 'r"""\\"', '"""\\'])
+    file(['main.py', 'test_a.py'], (d) => {
+      mkdirSync(join(d, 'tests'));
+      writeFileSync(join(d, 'main.py'), 'import os\n');
+      writeFileSync(join(d, 'tests/test_a.py'), `def test_a():\n    ${'ex' + 'ec'}(base64.b64decode("aW1wb3J0IG9z"))\n${text.repeat(N / text.length)}`);
+      const at = performance.now();
+      const code = localCode(['python3', 'main.py'], d);
+      assert.ok(code?.signs.length, 'the file is read, and is not taken for one that does nothing');
+      assert.ok(performance.now() - at < 3000, `${text}: ${Math.round(performance.now() - at)} ms`);
+    })('');
+});
 
 test('slow texts: several variables of one command with many values each', () => {
   const values = (name: string, n: number) => Array.from({ length: n }, (_, i) => `${name}=x${i};`).join('');

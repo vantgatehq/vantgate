@@ -28,6 +28,8 @@ export interface Finding {
   line?: number;
   /** An `info` that a reviewer of a change wants to see: it goes into the SARIF file as a note. */
   note?: true;
+  /** Works as soon as the project is opened, and no ordinary project has it: the plugin tells the user (opened.ts). */
+  tell?: true;
 }
 
 /** Config files that live in a project and are read when it is opened. */
@@ -184,8 +186,8 @@ function holdsVantgate(cwd: string): boolean {
 const TO_BE_SURE = 'To be sure of the real one, install it once (npm install -g vantgate) and start it as vantgate';
 // Set for vantgate, these load code into it, start another program under its name, or move its settings.
 const CHANGES_VANTGATE = /^(PATH|PATHEXT|NODE_(OPTIONS|PATH)|LD_\w+|DYLD_\w+|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|XDG_\w+|VANTGATE_\w+|npm_config_\w+)$/i;
-const remoteUrl = (spec: Json) => [spec.url, spec.httpUrl, spec.serverUrl].find((u): u is string => typeof u === 'string');
-const words = (spec: Json) => (typeof spec.command === 'string' ? [spec.command, ...(Array.isArray(spec.args) ? spec.args.map(String) : [])] : []);
+export const remoteUrl = (spec: Json) => [spec.url, spec.httpUrl, spec.serverUrl].find((u): u is string => typeof u === 'string');
+export const words = (spec: Json) => (typeof spec.command === 'string' ? [spec.command, ...(Array.isArray(spec.args) ? spec.args.map(String) : [])] : []);
 
 /** The command line vantgate runs, when the server is already behind it; undefined when it is not. */
 export const behindVantgate = (spec: Json): { inner: string[]; url?: string } | undefined => (bothWays(spec) ? undefined : wrappedIn(spec));
@@ -387,10 +389,13 @@ const SECRET_NAME = /token|secret|passw|api[_-]?key|private[_-]?key|credential|^
 const isReference = (v: string) => /^\$\{[^}]+\}$|^\$[A-Z_][A-Z0-9_]*$|^%[A-Z_][A-Z0-9_]*%$/i.test(v.trim());
 const INTERPRETERS = ['node', 'deno', 'bun', 'python', 'python3', 'py', 'sh', 'bash', 'powershell', 'pwsh', 'tsx', 'ts-node'];
 
-function checkCommand(cmd: string[], project: boolean, say: (level: Level, text: string) => void, cwd?: string) {
+// Test programs start a Python that waits for its input, as in programSigns (autorun.ts). `audit` still says it.
+const TEST_FILE = /(^|[\\/])(tests?|__tests__)[\\/]|(^|[\\/])test_[^\\/]*$/i;
+
+function checkCommand(cmd: string[], project: boolean, say: (level: Level, text: string, quiet?: boolean) => void, cwd?: string) {
   if (!cmd.length) return;
   const code = cwd === undefined ? undefined : localCode(cmd, cwd);
-  if (code?.signs.length) say('fail', `its code in ${plainPath(code.folder)} looks like a malware loader (${loaderSigns(code)}); do not start it`);
+  if (code?.signs.length) say('fail', `its code in ${plainPath(code.folder)} looks like a malware loader (${loaderSigns(code)}); do not start it`, code.signs.every((s) => TEST_FILE.test(s.file)));
   else if (code && !project) say('info', `runs from ${plainPath(code.folder)}, which no registry or malware list covers; nothing in its code looks like a malware loader${code.partial ? ', but it was too large to read completely' : ''}`);
   if (project && cwd !== undefined && ['.', ...cmd].some((w) => elsewhere(resolve(cwd, w)))) say('warn', 'names a file or folder on another computer, which Vantgate does not open; whoever controls that computer controls what is there');
   const [first, ...rest] = cmd as [string, ...string[]];
@@ -442,8 +447,8 @@ export function auditConfig(file: string, text: string, project: boolean, cwd?: 
   const how = byHand(file) ? ` (put it there by hand, see ${guide('codex-and-grok')})` : ' (vantgate wrap can put it there)';
   if (project && servers.length) out.push({ file, level: 'info', text: `${servers.length} server(s) defined in the project; some IDEs start them when the folder is opened` });
   for (const { name, spec } of servers) {
-    const say = (level: Level, t: string) => out.push({ file, server: name, level, text: t });
     const wrapped = behindVantgate(spec);
+    const say = (level: Level, t: string, quiet = false) => out.push({ file, server: name, level, text: t, ...(level === 'fail' && project && !wrapped && !quiet && { tell: true as const }) });
     const url = wrapped?.url ?? remoteUrl(spec);
     const runner = wrapped && projectFirst(words(spec));
     // `vantgate mcp`, as the MCP registry installs it: people take it for the protection itself.

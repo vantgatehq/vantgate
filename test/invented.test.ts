@@ -100,3 +100,12 @@ test('invented packages: the end of a long npm answer is enough, and a date from
   assert.equal(await ask({ name: 'big', versions: versions(9000, lie), time: { created: '2026-12-19T00:00:00Z' }, author: lie, readme: 'r'.repeat(5e6) }), 'unknown');
   assert.equal(await ask({ name: 'big', versions: versions(5000), time: { created: '2015-01-01T00:00:00Z', '1.0.0': '2015-01-01T00:00:00Z', '0.0.1-security': '2020-01-01T00:00:00Z' } }), 'missing');
 });
+
+test('names: a command given word by word, whatever its arguments are called', () => {
+  for (const args of [{ command: ['npm', 'i', 'left-pad'] }, { command: 'npm', args: ['i', 'left-pad'] }, { program: 'npm', arguments: ['i', 'left-pad'] }, { cmd: 'npm', args: 'i left-pad' }]) assert.deepEqual(names(args), ['npm:left-pad'], JSON.stringify(args));
+});
+
+test('names: whatever stands beside the program that installs', () => {
+  for (const args of [{ command: 'echo', program: 'npm', args: ['i', 'left-pad'] }, { command: 'npm', subcommand: 'i', args: ['left-pad'] }, { file: 'npm', args: ['i', 'left-pad'] }, { command: 'npm', flags: ['-g'], args: ['i', 'left-pad'] }]) assert.ok(names(args).includes('npm:left-pad'), JSON.stringify(args));
+  assert.deepEqual(names({ command: 'npm install left-pad', options: { cwd: 'x', timeout: 5 } }), ['npm:left-pad']);
+});

@@ -207,15 +207,15 @@ const ENCODED_VARIABLE = /\becho\s+["']?\$\{?\w+\}?["']?\s*\|\s*base64\s+(?:-d|-
 
 export function auditInstructions(file: string, text: string): Finding[] {
   const out: Finding[] = [];
-  const add = (level: Finding['level'], why: string, at: number) => out.push({ file, level, text: why, line: at + 1 });
+  const add = (level: Finding['level'], why: string, at: number, tell?: true) => out.push({ file, level, text: why, line: at + 1, ...(tell && { tell }) });
   const lines = text.split(/\r?\n/);
   const first = (test: (line: string) => boolean) => lines.findIndex(test);
   const hidden = first((l) => INVISIBLE_TEXT.test(l));
-  if (hidden >= 0) add('fail', 'holds invisible characters or characters that reverse the text, so you do not see what the AI reads', hidden);
+  if (hidden >= 0) add('fail', 'holds invisible characters or characters that reverse the text, so you do not see what the AI reads', hidden, true);
   // A comment is not shown when the file is displayed, but the model reads it.
   for (const m of text.matchAll(/<!--([\s\S]{0,5000}?)-->/g)) {
     if (scan(m[1]!, 'definition').length) {
-      add('fail', 'a hidden comment holds instructions to the AI', text.slice(0, m.index).split('\n').length - 1);
+      add('fail', 'a hidden comment holds instructions to the AI', text.slice(0, m.index).split('\n').length - 1, true);
       break;
     }
   }

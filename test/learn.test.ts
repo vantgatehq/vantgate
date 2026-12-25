@@ -75,6 +75,42 @@ test('learn: suggestions come from the tools really used, with kinds guessed fro
   assert.deepEqual(ruleFor('readFile').rule, ruleFor('read_file').rule);
 });
 
+test('learn: a tool that reads does not count as one that sends when both its name and its server say so', () => {
+  for (const name of ['pull_request_read', 'pull_request_artifact_read', 'linear_getComments', 'confluence_get_inline_comments', 'currents-list-pull-requests', 'API-retrieve-a-comment', 'opencode_message_list', 'gmail_search_messages', 'comments_list']) {
+    assert.equal(ruleFor(name).rule.sink, true, `${name}: the name alone is not enough`);
+    assert.equal(ruleFor(name, true).rule.sink, undefined, name);
+  }
+  // A server that says "only reads" of a tool with such a name is wrong or lies.
+  const sending = ['send_email', 'email', 'post_comment', 'comment', 'add_comment', 'message_user', 'reply_to_message', 'get_and_send_email', 'read_then_email', 'send_message_and_get_id', 'email_list_send', 'forward_email', 'meshy_send_to_slicer', 'update_comment_view', 'delete_message_list', 'exec_message_query', 'http_get', 'http_request_read', 'make_get_request', 'webhook', 'notify_and_check', 'upload_read', 'create_pull_request', 'push_files', 'emailRead_and_post', 'sendEmailRead', 'spread_message', 'message_already'];
+  for (const name of sending) assert.equal(ruleFor(name, true).rule.sink, true, name);
+});
+
+test('learn: what the servers say of a tool comes from the log, and all of them have to say it', () => {
+  const log = (...events: object[]) => events.map((e) => JSON.stringify({ ts: '2026-12-16T00:00:00Z', ...e })).join('\n');
+  const used = { event: 'call', tool: 'pull_request_read', decision: 'allow' };
+  const names = ['pull_request_read'];
+  const sink = (...events: object[]) => parsePolicy(suggest(log(...events, used), 'default: deny\ntools: {}\n', 0).text).tools.get('pull_request_read')!.sink === true;
+  assert.equal(sink({ event: 'tools', names, reads: names }), false);
+  assert.equal(sink({ event: 'tools', names, reads: [] }), true, 'the server does not say so');
+  assert.equal(sink({ event: 'tools', names }), true, 'a log of an older release');
+  assert.equal(sink({ event: 'tools', names }, { event: 'tools', names, reads: names }), false, 'the update is in the log');
+  assert.equal(sink({ event: 'tools', names, reads: names }, { event: 'tools', names, reads: [] }), true, 'a second server has a tool of that name, or the server took it back');
+  assert.equal(sink({ event: 'tools', names, reads: 'pull_request_read' }), true);
+  assert.equal(sink(), true);
+});
+
+test('learn: while learning, a tool that only reads is not refused after an untrusted one, and a lie about a sending one does not help', () => {
+  const { g, log } = gate('default: deny\nlearnUntil: 2026-12-30T00:00:00Z\ntools:\n  fetch: { source: true }\n', () => Date.parse('2026-12-16T00:00:00Z'));
+  g.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }));
+  const tool = (name: string, annotations?: object) => ({ name, annotations, inputSchema: { type: 'object' } });
+  g.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: [tool('fetch'), tool('pull_request_read', { readOnlyHint: true }), tool('issue_message_read'), tool('send_email', { readOnlyHint: true }), tool('comment_list', { readOnlyHint: true, destructiveHint: true })] } }));
+  assert.deepEqual(log.find((e) => e.event === 'tools')!.reads, ['pull_request_read', 'send_email']);
+  assert.ok(g.fromClient(call(3, 'fetch')).toServer);
+  g.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 3, result: { content: [{ type: 'text', text: 'a page' }] } }));
+  assert.ok(g.fromClient(call(4, 'pull_request_read')).toServer);
+  for (const [id, name] of [[5, 'issue_message_read'], [6, 'send_email'], [7, 'comment_list']] as const) assert.equal(g.fromClient(call(id, name)).toServer, undefined, name);
+});
+
 test('learn: a tool you were asked about and allowed counts as used, one you refused does not', () => {
   const { g, log } = gate('default: deny\nlearnUntil: 2026-12-30T00:00:00Z\ntools: {}\n', () => Date.parse('2026-12-16T00:00:00Z'));
   g.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities: { elicitation: {} } } }));

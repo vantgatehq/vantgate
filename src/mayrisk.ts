@@ -24,6 +24,8 @@ export const mayRisk = (command: string) => {
   if (/\p{Cf}|\$'\\/u.test(command) || HIDES.test(plain) || KEY_NAMES.test(plain) || CLOUD.test(plain) || /[~\\/]\.([?*[$]|\w\S{0,80}[*?[$])|[a-z\d]\$([@*!\d]|\{)/i.test(joined)) return true;
   if ((LOGIN_FOLDERS.test(plain) && (HOME.test(plain) || PACKS.test(plain))) || RARE_LOGINS.test(plain) || HOME_ITSELF.test(plain) || (SENDS.test(plain) && WORTH_SENDING.test(plain))) return true;
   if (/\b(rm|del|erase|rd|rmdir|ri|remove-item|find)\b/i.test(plain) && /(^|\s)(~|\/|[a-z]:)[\\/]*\.?\*?(?=$|[\s;|&)])|\bcd\s*[&;]|\w:\\+users\b/i.test(joined)) return true;
+  const push = plain.search(/\bpush\b/i);
+  if (push >= 0 && (/[\s,](-[a-z\d]{0,9}[fd][a-z\d]{0,9}(?![\w-])|--(force|m|de|pru)|\+|:)/i.test(plain.slice(push)) || plain.split(/[\n\r\u2028\u2029;|&]/).some((c) => /\bpush\b/i.test(c.slice(0, Math.max(0, c.lastIndexOf('$'))))))) return true;
   if (FETCHES.test(plain) && (RUNS_TEXT.test(plain) || /(^|[;|&({\n])\s{0,50}(\$\(|`)/.test(joined) || (SAVES.test(plain) && RUNS_PATH.test(joined)))) return true;
   if (/\b(npx|bunx|pnpx|npm|pnpm|yarn|bun|uvx?|pip[x\d.]*|pipenv|poetry|pdm|deno)\b/i.test(plain) && /[\s=@](git|https?:|ssh:|bitbucket|gist)|\s[\w-][\w.-]*\/[\w.-]+(#\S*)?(\s|$)/i.test(plain)) return true;
   return [command, command.replace(/["'^]/g, ''), joined].some((c) => (c.match(/[a-z\d\\]+/gi) ?? []).some((w) => w.includes('\\') && SPLIT_PROGRAM.test(w.replaceAll('\\', ''))));

@@ -72,6 +72,12 @@ export async function hookCommand(given?: string) {
   } catch {
     // an address not remembered is asked about; a call that cannot be read is answered below
   }
+  if (input?.hook_event_name === 'SessionStart') {
+    // systemMessage is shown to the user and does not reach the model.
+    const systemMessage = typeof input.cwd === 'string' ? (await import('./opened.ts')).openedText(input.cwd, dir) : undefined;
+    if (systemMessage) await new Promise<void>((done) => process.stdout.write(JSON.stringify({ systemMessage }) + '\n', () => done()));
+    process.exit(0);
+  }
   waiting = !prompt && !ran;
   const out = !prompt && !ran ? await hookAnswer(text, undefined, dir) : undefined;
   // Half an answer would let the call go on, so exit only when all of it is written.

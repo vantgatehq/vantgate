@@ -18,6 +18,30 @@ const PRIVATE = /(^|[_-])(read|get|list|search|fetch|query|open|find|export|load
 const READS = /^(get|list|search|read|find|fetch|query|check|view)[_-]/i;
 // A search that is a POST of its API (API-post-search, post_database_query).
 const POSTED_SEARCH = /^(\w+-)?post[_-](.*[_-])?(search|query)$/i;
+// Where the server says that a tool only reads, the word for reading may stand anywhere (pull_request_read, linear_getComments), and these are what it reads.
+// Not `http` and `request`: a GET takes data out with its address.
+const READ_WORD = /(^|[_-])(get|list|search|read|find|fetch|query|check|view|retrieve)([_-]|$)/i;
+const THINGS = /(?:pull|merge)[_-]?requests?|e?mails?|messages?|comments?|webhooks?/gi;
+/** The search tools of an API that searches with a POST, which their servers therefore mark as if they changed something: API-post-search, API-post-database-query, API-query-data-source. */
+const SEARCHES = /^(\w+-)?(post[_-]((database[_-])?query|search)|query[_-]data[_-]source)$/i;
+const PLAIN_WORDS = /^(?!\s*(?:delete|drop|insert|update|alter|truncate|create|merge|mutation|call|exec\w*|grant|revoke|set|replace|copy|load)\b)[\p{L}\p{M}\p{N}\s.,:'"&/@#+?!_–—-]{0,1000}$/iu;
+const CODE_KEY = /^(?:.*[_-])?(?:sql|query|statement|cypher|graphql|script|code|command|pipeline|expression|query_?text)$/i;
+/** Whether a call only looks something up although its server marks the tool as one that changes things. Words to search for are plain text; a `query` that could be SQL or GraphQL is not. */
+export function onlySearches(name: string, args: unknown): boolean {
+  if (!SEARCHES.test(name) || typeof args !== 'object' || args === null || Array.isArray(args)) return false;
+  const { query, ...rest } = args as Record<string, unknown>;
+  if (query !== undefined && !(/search$/i.test(name) && typeof query === 'string' && PLAIN_WORDS.test(query))) return false;
+  const todo: unknown[] = [rest];
+  while (todo.length) {
+    const v = todo.pop();
+    if (typeof v !== 'object' || v === null) continue;
+    for (const [k, x] of Object.entries(v)) {
+      if (!Array.isArray(v) && CODE_KEY.test(k)) return false;
+      todo.push(x);
+    }
+  }
+  return true;
+}
 const DANGER = /(delete|remove|drop|destroy|exec|shell|command|kill|truncate|terminate|purge|wipe|format(?!ion))/i;
 const RUNS_SQL = /sql|quer(?:y|ies)|statement/i;
 // What else a tool may do with the query it is given: the rows it finds are exported, a table or a job is made of it.
@@ -47,9 +71,11 @@ export interface Suggestion {
   outside: string[];
 }
 
-export function readUses(auditText: string, since: number): { uses: ToolUse[]; offered: Set<string> } {
+export function readUses(auditText: string, since: number): { uses: ToolUse[]; offered: Set<string>; reads: Set<string> } {
   const uses = new Map<string, ToolUse>();
   const offered = new Set<string>();
+  const reads = new Set<string>();
+  const changes = new Set<string>();
   for (const line of auditText.split('\n')) {
     if (!line) continue;
     let e: Record<string, unknown>;
@@ -59,7 +85,10 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
       continue;
     }
     if (typeof e.ts !== 'string' || Date.parse(e.ts) < since) continue;
-    if (e.event === 'tools' && Array.isArray(e.names)) for (const n of e.names) if (typeof n === 'string') offered.add(n);
+    if (e.event === 'tools' && Array.isArray(e.names)) for (const n of e.names) if (typeof n === 'string') {
+      offered.add(n);
+      if (Array.isArray(e.reads)) (e.reads.includes(n) ? reads : changes).add(n); // not in the log of an older release
+    }
     if (e.event === 'list' && typeof e.tool === 'string') offered.add(e.tool);
     if (e.via === 'hook') continue; // the client's own shell, not a tool of a server
     // Only `vantgate pins` approves such a tool: a call that something talked the AI into would write it into the policy.
@@ -74,7 +103,8 @@ export function readUses(auditText: string, since: number): { uses: ToolUse[]; o
       uses.set(e.tool, u);
     }
   }
-  return { uses: [...uses.values()].sort((a, b) => b.calls - a.calls), offered };
+  // Two servers can have a tool of the same name: all of them have to say that it only reads.
+  return { uses: [...uses.values()].sort((a, b) => b.calls - a.calls), offered, reads: new Set([...reads].filter((n) => !changes.has(n))) };
 }
 
 /** Whether a tool's name says that it runs the SQL it is given and does nothing else with it. */
@@ -86,12 +116,22 @@ export function runsSql(name: string): boolean {
 /** Whether a tool's name says that it reads. */
 export const readsByName = (name: string): boolean => READS.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
 
-export function ruleFor(name: string): { rule: Record<string, boolean | 'unless-read'>; why: string[] } {
+/** Whether a tool's name says that it deletes for good. Not `remove`: that is mostly a label, a member or a background. */
+const DROPPED = '(?:table|database|db|schema|collection|column|index|view|user|role|trigger|function|procedure|constraint|partition|sequence|keyspace|graph|bucket|event|key|policy|materialization)(?:e?s)?';
+const DELETES = new RegExp(`(?:^|[^a-z0-9])(?:delete|destroy|purge|wipe|erase|truncate|empty_?trash|drop[^a-z0-9]?(?:[a-z0-9]+[^a-z0-9])?${DROPPED}|${DROPPED}[^a-z0-9]?drop)(?:[^a-z0-9]|$)`, 'i');
+export const deletesByName = (name: string): boolean => !readsByName(name) && DELETES.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
+
+// Neither the name nor the server is enough alone: a `send_email` that is said to only read still counts as one that sends.
+const sends = (part: string, onlyReads: boolean): boolean =>
+  SINK.test(part) && !READS.test(part) && !POSTED_SEARCH.test(part) && !(onlyReads && READ_WORD.test(part) && ![SINK, DANGER, WRITE].some((r) => r.test(part.replace(THINGS, ''))));
+
+/** `onlyReads`: the server says so of this tool (readOnlyHint). */
+export function ruleFor(name: string, onlyReads = false): { rule: Record<string, boolean | 'unless-read'>; why: string[] } {
   // getComments and listMessages read like get_comments and list_messages.
   name = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   const rule: Record<string, boolean | 'unless-read'> = {};
   const why: string[] = [];
-  if (name.split(/[_-](?:and|then|or)[_-]/i).some((part) => SINK.test(part) && !READS.test(part) && !POSTED_SEARCH.test(part))) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
+  if (name.split(/[_-](?:and|then|or)[_-]/i).some((part) => sends(part, onlyReads))) (rule.sink = true), why.push('its name suggests it sends data out (sink)');
   if (PRIVATE.test(name.slice(0, 200))) (rule.private = true), why.push('its name suggests it reads your own data, so sending a piece of it out asks you first (private)');
   if (DANGER.test(name) && runsSql(name)) (rule.confirm = 'unless-read'), why.push('its name suggests it runs SQL, so it asks you first, except for a query that only reads (confirm)');
   else if (DANGER.test(name)) (rule.confirm = true), why.push('its name suggests it deletes or runs things, so it asks you first (confirm)');
@@ -101,14 +141,14 @@ export function ruleFor(name: string): { rule: Record<string, boolean | 'unless-
 
 export function suggest(auditText: string, policyText: string, since: number): Suggestion {
   const policy = parsePolicy(policyText);
-  const { uses, offered } = readUses(auditText, since);
+  const { uses, offered, reads } = readUses(auditText, since);
   const doc = parseDocument(policyText);
   if (!isMap(doc.contents)) doc.contents = doc.createNode({}) as never;
   const added: Suggestion['added'] = [];
   for (const u of uses) {
     // A name with control or direction characters is not written into the policy: nobody could review that line.
     if (policy.tools.has(u.name) || u.calls + u.blocked === 0 || printable(u.name) !== u.name) continue;
-    const { rule, why } = ruleFor(u.name);
+    const { rule, why } = ruleFor(u.name, reads.has(u.name));
     if (!isMap(doc.get('tools'))) doc.set('tools', doc.createNode({}));
     const node = doc.createNode(rule.confirm === 'unless-read' ? { ...rule, confirm: true } : rule, { flow: true });
     if (rule.confirm === 'unless-read') node.comment = ' unless-read';

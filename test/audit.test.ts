@@ -71,6 +71,20 @@ test('audit: a lock left behind is taken over, also when the clock is set back m
   assert.equal(verifyAudit(a.file).lines, 2);
 });
 
+test('audit: a log that is written to while it is checked is not taken for a changed one, also when a new file is begun', { timeout: 60_000 }, async (t) => {
+  const a = make(8000);
+  const writer = spawn(process.execPath, ['--input-type=module', '-e', `import { openAudit } from ${JSON.stringify(new URL('../src/audit.ts', import.meta.url).href)}; const write = openAudit(${JSON.stringify(a.file)}, 2_000_000); console.log('on'); for (;;) write({ event: 'call', tool: 'x' });`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => writer.kill('SIGKILL'));
+  await once(writer.stdout, 'data');
+  const seen = new Set<number>();
+  for (let i = 0; i < 25; i++) {
+    const check = verifyAudit(a.file);
+    assert.equal(check.ok, true, check.reason);
+    seen.add(check.lines);
+  }
+  assert.ok(seen.size > 5, 'the log grew meanwhile');
+});
+
 test('audit: a clock set back is said', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-05-02T00:00:00Z') });
   const a = make(2);

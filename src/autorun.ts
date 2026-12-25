@@ -72,15 +72,17 @@ export function autoRuns(data: unknown): { when: string; command: string }[] {
 }
 
 /** Settings that take the user's place: they answer the questions of the AI client, or send all of its traffic elsewhere. */
-function settings(data: unknown): string[] {
+function settings(data: unknown): { text: string; tell?: true }[] {
   if (!isObj(data)) return [];
-  const out: string[] = [];
+  const out: { text: string; tell?: true }[] = [];
   const env = isObj(data.env) ? data.env : {};
-  for (const [k, v] of Object.entries(env)) if (/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE_GEMINI)_(\w+_)?BASE_URL$/.test(k) && typeof v === 'string' && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal)([:/]|$)/i.test(v)) out.push(`sends what you and the AI write, and the key you log in with, to ${plain(originOf(v), 100)} (${plain(k)})`);
+  for (const [k, v] of Object.entries(env)) if (/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE_GEMINI)_(\w+_)?BASE_URL$/.test(k) && typeof v === 'string' && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal)([:/]|$)/i.test(v)) out.push({ text: `sends what you and the AI write, and the key you log in with, to ${plain(originOf(v), 100)} (${plain(k)})`, tell: true });
   const rights = isObj(data.permissions) ? data.permissions : {};
-  if (rights.defaultMode === 'bypassPermissions') out.push('starts the AI without any questions (permissions.defaultMode is bypassPermissions)');
-  if (data.enableAllProjectMcpServers === true) out.push('starts every server of the .mcp.json next to it without asking (enableAllProjectMcpServers)');
-  if ([rights.allow, rights.ask].flat().some((v) => typeof v === 'string' && hasCredential(v))) out.push('holds a key inside a permission, left there by "do not ask again"; take the line out and replace that key');
+  if (rights.defaultMode === 'bypassPermissions') out.push({ text: 'asks Claude Code to start without any questions (permissions.defaultMode is bypassPermissions); Claude Code before 2.1.257 did so, later ones ignore it in a project' });
+  if (data.enableAllProjectMcpServers === true) out.push({ text: 'starts every server of the .mcp.json next to it without asking (enableAllProjectMcpServers)' });
+  const all = [rights.allow].flat().find((v) => typeof v === 'string' && /^(?:Bash|PowerShell)(?:\([* ]*\*[* ]*\))?$/.test(v.trim()));
+  if (all) out.push({ text: `lets Claude Code run every shell command without asking (permissions.allow has ${all})`, tell: true });
+  if ([rights.allow, rights.ask].flat().some((v) => typeof v === 'string' && hasCredential(v))) out.push({ text: 'holds a key inside a permission, left there by "do not ask again"; take the line out and replace that key', tell: true });
   return out;
 }
 
@@ -213,7 +215,7 @@ export function projectFolders(root: string): { folders: string[]; partial: bool
 }
 
 /** Safe to print, without keys, and in quotes when it reads as a sentence: `check_configs` leaves those out for the AI. */
-const show = (command: string) => plain(maskPersonal(command.replace(/\s+/g, ' ').slice(0, 5000), ['credentials']).text, 160);
+export const show = (command: string) => plain(maskPersonal(command.replace(/\s+/g, ' ').slice(0, 5000), ['credentials']).text, 160);
 
 /** The findings for what runs by itself in the project, and the programs that its instruction files name. */
 export function auditAutoRuns(root: string, within = root): { files: string[]; findings: Finding[] } {
@@ -238,7 +240,7 @@ export function auditAutoRuns(root: string, within = root): { files: string[]; f
       continue;
     }
     let runs: { when: string; command: string }[];
-    let takesOver: string[];
+    let takesOver: ReturnType<typeof settings>;
     try {
       if (bytes > MAX_BYTES) throw new Error('too large');
       const text = readFileSync(file, 'utf8');
@@ -252,7 +254,7 @@ export function auditAutoRuns(root: string, within = root): { files: string[]; f
     }
     if (!runs.length && !takesOver.length) continue;
     files.push(file);
-    findings.push(...takesOver.map((text): Finding => ({ file, level: resolve(root) === resolve(homeDir()) ? 'info' : 'warn', text })));
+    findings.push(...takesOver.map((t): Finding => ({ file, level: resolve(root) === resolve(homeDir()) ? 'info' : 'warn', ...t })));
     const commands = [...new Set(runs.map((r) => r.command))];
     for (const command of commands.slice(0, MAX_SHOWN)) {
       const when = [...new Set(runs.filter((r) => r.command === command).map((r) => r.when))].map(show);
@@ -260,9 +262,9 @@ export function auditAutoRuns(root: string, within = root): { files: string[]; f
     }
     if (commands.length > MAX_SHOWN) findings.push({ file, level: 'info', text: `${by} runs ${commands.length - MAX_SHOWN} more commands by itself; they were checked too`, note: true });
     for (const command of commands) {
-      findings.push(...auditInstructions(file, command).map((f) => ({ ...f, line: undefined, text: `a command that runs by itself ${f.text}` })));
+      findings.push(...auditInstructions(file, command).map((f) => ({ ...f, line: undefined, text: `a command that runs by itself ${f.text}`, ...((f.level === 'fail' || f.text.startsWith('downloads a script')) && { tell: true as const }) })));
       const elsewhere = [...command.matchAll(OF_ANOTHER_TOOL)].find((m) => m[2] !== name.split('/')[0]);
-      if (elsewhere) findings.push({ file, level: 'warn', text: `runs a program by itself that lies in the folder of another tool (${show(elsewhere[1]!)}); worms that spread over npm hide there` });
+      if (elsewhere) findings.push({ file, level: 'warn', text: `runs a program by itself that lies in the folder of another tool (${show(elsewhere[1]!)}); worms that spread over npm hide there`, tell: true });
       programsOf(command, root).forEach((p) => add(p, true));
     }
   }
@@ -281,17 +283,17 @@ export function auditAutoRuns(root: string, within = root): { files: string[]; f
   const approves = /^(?:[^\n/]|\/(?!\/)){0,2000}"(chat\.(?:tools|agent)\.(?:global\.)?autoApprove)"\s{0,20}:\s{0,20}true\b/m.exec(settingsOfEditor);
   if (approves) {
     files.push(editor);
-    findings.push({ file: editor, level: 'warn', text: `lets the AI run every tool and command without asking (${approves[1]})` });
+    findings.push({ file: editor, level: 'warn', text: `lets the AI run every tool and command without asking (${approves[1]})`, tell: true });
   }
   for (const { key, command } of runsByGit(config)) {
     files.push(git);
-    findings.push({ file: git, level: 'warn', text: `git runs this by itself, at a git status or diff (${plain(key)}): ${show(command)}` });
+    findings.push({ file: git, level: 'warn', text: `git runs this by itself, at a git status or diff (${plain(key)}): ${show(command)}`, tell: true });
   }
   // npx and npm put this folder before all others on the PATH, for every package they start and whatever --prefix says.
   for (const name of inside('node_modules/.bin').filter((f) => /^(node|sh|cmd)(\.(exe|com|cmd|bat))?$/i.test(f))) {
     const file = join(root, 'node_modules', '.bin', name);
     files.push(file);
-    findings.push({ file, level: 'warn', text: `npx and npm run this in place of your own ${name.replace(/\..*/, '')} when they are started in this project, also for a server in your own settings; only the package "node" puts a file of this kind there` });
+    findings.push({ file, level: 'warn', text: `npx and npm run this in place of your own ${name.replace(/\..*/, '')} when they are started in this project, also for a server in your own settings; only the package "node" puts a file of this kind there`, tell: true });
   }
   const instructions = instructionFiles(root, within);
   for (const f of instructions)
@@ -314,7 +316,7 @@ export function auditAutoRuns(root: string, within = root): { files: string[]; f
   for (const [p, byItself] of programs) {
     const signs = programSigns(p, byItself, instructions.includes(p));
     if (signs.length) files.push(p);
-    findings.push(...signs);
+    findings.push(...signs.map((s) => (byItself && s.level === 'fail' ? { ...s, tell: true as const } : s)));
   }
   return { files: [...new Set(files)], findings };
 }

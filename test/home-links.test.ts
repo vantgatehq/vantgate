@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { followed } from '../src/links.ts';
 import { bashHook } from '../src/hook.ts';
-import { riskOf } from '../src/outgoing.ts';
+import { riskOf, risksOf } from '../src/outgoing.ts';
 import { elsewhere, leadsTo } from '../src/paths.ts';
-import { pathUnder } from '../src/policy.ts';
+import { normalizePath, pathUnder } from '../src/policy.ts';
 import { followLinks } from '../src/setup.ts';
 
 test('policy: "under" also follows a link to a file that is not there yet', (t) => {
@@ -25,8 +25,9 @@ test('policy: "under" also follows a link to a file that is not there yet', (t) 
   symlinkSync('fresh.ts', at('src/inside'));
   symlinkSync('loop2', at('src/loop1'));
   symlinkSync('loop1', at('src/loop2'));
-  for (const p of ['dangling', 'twice', 'loop1']) assert.equal(pathUnder(at(`src/${p}`), [folder], followLinks), false, p);
-  for (const p of ['inside', 'new/deep.ts']) assert.equal(pathUnder(at(`src/${p}`), [folder], followLinks), true, p);
+  for (const p of ['dangling', 'twice', 'loop1']) assert.equal(pathUnder(at(`src/${p}`), [normalizePath(folder)], followLinks), false, p);
+  assert.equal(pathUnder(at(`src/${'./'.repeat(17_000)}dangling`), [normalizePath(folder)], followLinks), false, 'long, but not for a server that takes the ./ out');
+  for (const p of ['inside', 'new/deep.ts']) assert.equal(pathUnder(at(`src/${p}`), [normalizePath(folder)], followLinks), true, p);
 });
 
 test('links: Windows is not sent to another computer by a name in a call', { skip: process.platform !== 'win32' }, () => {
@@ -86,4 +87,115 @@ test('risk: writing the settings of git or ssh in the home folder counts as a fi
     assert.equal(riskOf({ path: join(homedir(), p) }), undefined, `${p} is only read`);
   }
   assert.equal(riskOf({ path: '/app/src/config', content: 'x' }), undefined);
+});
+
+test('links: a file that is to be made in a folder that is a link is known by the place where it will be', (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'links-')));
+  for (const d of ['.git/hooks', 'src']) mkdirSync(join(root, d), { recursive: true });
+  try {
+    symlinkSync(join('.git', 'hooks'), join(root, 'build'), 'junction');
+  } catch {
+    return t.skip('this system cannot make links here');
+  }
+  writeFileSync(join(root, '.git/hooks/old'), '');
+  const at = (path: string) => {
+    const seen: string[] = [];
+    const args = followed({ path, content: 'x' }, followLinks, root, join(root, 'home'), (_, to) => seen.push(to));
+    return { risks: risksOf(args), seen, path: (args as { path: string }).path };
+  };
+  for (const name of ['pre-commit', 'old', 'sub/x']) {
+    const is = at(`build/${name}`);
+    assert.deepEqual(is.risks, ['autostart'], name);
+    assert.deepEqual(is.seen, [join(root, '.git/hooks', name)], 'the question can say where it leads');
+    assert.deepEqual(at(join(root, 'build', name)).risks, ['autostart'], name);
+  }
+  assert.deepEqual(risksOf(followed({ directory: 'build', filename: 'pre-commit', content: 'x' }, followLinks, root, join(root, 'home'))), ['autostart']);
+  for (const name of ['src/new.ts', 'new/deep/a.ts', 'and/or', 'text with a / in it']) assert.deepEqual(at(name), { risks: [], seen: [], path: name });
+});
+
+test('links: one is followed in every way that a command or an address names it, also when another argument said the same words before', (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'links-')));
+  for (const d of ['.codex', 'docs', 'shared', '.git/hooks']) mkdirSync(join(root, d), { recursive: true });
+  for (const f of ['.codex/auth.json', 'shared/.env', 'docs/plain.md']) writeFileSync(join(root, f), '');
+  try {
+    symlinkSync(join('..', '.codex', 'auth.json'), join(root, 'docs/notes.md'));
+    symlinkSync(join('shared', '.env'), join(root, '.env.local'));
+    symlinkSync(join('.git', 'hooks'), join(root, 'build'), 'junction');
+  } catch {
+    return t.skip('this system cannot make links here');
+  }
+  const risks = (args: object) => risksOf(followed(args, followLinks, root, join(root, 'home')));
+  for (const args of [{ command: 'cat docs/*' }, { description: 'docs/*', command: 'cat docs/*' }, { command: 'cat docs/n*' }, { command: 'cat docs/note?.md' }, { command: 'cat docs/{plain,notes}.md' }, { command: 'cat $PWD/docs/notes.md' },
+    { command: 'cat "$(pwd)/docs/notes.md"' }, { uri: 'file://./docs/notes.md' }, { uri: 'file:docs/notes.md' }]) assert.deepEqual(risks(args), ['key-file'], JSON.stringify(args));
+  assert.deepEqual(risks({ command: 'cp a.sh build/' }), risks({ command: 'cp a.sh .git/hooks/' }), 'into the folder');
+  // Not a list of files, or one without the link.
+  for (const command of ['grep -rn "[a-z]foo" docs', 'grep -rn [a-z]foo docs', 'find . -name a | xargs -I{} cat {}', "awk '{print $1}' docs/plain.md", 'cat docs/p*', 'mv docs/{plain,b}.md', 'mkdir -p dist/{a,b}', 'jq ".[0]" x']) assert.deepEqual(risks({ command }), [], command);
+});
+
+test('links: a new file is known by its place also after a cd, below a folder that is not there yet, and after many folders', (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'links-')));
+  for (const d of ['.git/hooks', 'src/deep', 'docs']) mkdirSync(join(root, d), { recursive: true });
+  try {
+    symlinkSync(join('.git', 'hooks'), join(root, 'build'), 'junction');
+    symlinkSync('src', join(root, 'app'), 'junction');
+  } catch {
+    return t.skip('this system cannot make links here');
+  }
+  const risks = (args: object) => risksOf(followed(args, followLinks, root, join(root, 'home')));
+  for (const args of [{ command: 'cd build && cp /tmp/x pre-commit' }, { command: 'cp /tmp/x pre-commit', cwd: 'build' }, { command: 'cd src; cd ../docs; cd ..; cd src; cd deep; cd ../..; cd docs; cd ..; cd build; cp a pre-commit' }, { root: 'build', path: 'sub/dir/x', content: 'x' }])
+    assert.deepEqual(risks(args), ['autostart'], JSON.stringify(args));
+  for (const args of [{ command: 'cd build && ls' }, { command: 'cd app && cp a.ts b.ts' }, { root: 'app', path: 'new/deep/a.ts', content: 'x' }, { root: 'docs', path: 'new/x.md', content: 'x' }]) assert.deepEqual(risks(args), [], JSON.stringify(args));
+});
+
+test('links: below a link to a folder that is not there, a long path still leads to where the link points', () => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'vantgate-')));
+  symlinkSync(join(dir, 'gone'), join(dir, 'link'), 'junction');
+  mkdirSync(join(dir, 'real'));
+  for (const deep of ['a/'.repeat(3), 'a/'.repeat(900), 'a/'.repeat(9000), `${'a'.repeat(200)}/`.repeat(40)]) {
+    assert.equal(followLinks(join(dir, 'link', deep, 'b'), false), join(dir, 'gone', deep, 'b'));
+    assert.equal(followLinks(join(dir, 'real', deep, 'b'), false), join(dir, 'real', deep, 'b'));
+  }
+});
+
+test('links: a path of 300,000 characters is answered at once, not folder by folder', () => {
+  const long = join(tmpdir(), 'a/'.repeat(150_000), 'b');
+  const start = performance.now();
+  assert.equal(followLinks(long, true), undefined);
+  assert.ok(followLinks(long, false) === join(realpathSync.native(tmpdir()), 'a/'.repeat(150_000), 'b'));
+  assert.ok(performance.now() - start < 5000);
+});
+
+test('policy: "under" reads a path in every way a server may: with the "/" at its end taken off, and with ".." taken out before or after a link is followed', (t) => {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'links-')));
+  const project = join(base, 'project');
+  for (const d of ['project/src', 'outside/sub']) mkdirSync(join(base, d), { recursive: true });
+  writeFileSync(join(base, 'outside/secret'), '');
+  try {
+    symlinkSync(join(base, 'outside/secret'), join(project, 'file'));
+    symlinkSync(join(base, 'outside/sub'), join(project, 'link'), 'junction');
+  } catch {
+    return t.skip('this system cannot make links here');
+  }
+  const allowed = (p: string) => pathUnder(`${project}/${p}`, [normalizePath(project)], followLinks);
+  const far = './'.repeat(17_000); // longer than any system opens, until a server takes the ./ out
+  for (const p of ['file', 'file/', 'file//', 'link', 'link/', 'gone/../file', 'gone/../link/x', 'src/gone/../../link/x', `${far}file/`, `${far}link/x`]) assert.ok(!allowed(p), p.slice(-40));
+  // On Windows itself ".." is taken out first.
+  if (process.platform !== 'win32') for (const p of ['link/../secret', `${far}link/../secret`, `link/${far}../secret`]) assert.ok(!allowed(p), p.slice(-40));
+  for (const p of ['src', 'src/', 'src/new.ts', 'src/../src/a', 'gone/../src/a', 'new/deep/', `${far}src/a`]) assert.ok(allowed(p), p.slice(-40));
+});
+
+test('policy: "under" also follows a link whose own target is not there or goes back through another link', { skip: process.platform === 'win32' && 'Windows works a target out in another way' }, () => {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'links-')));
+  const project = join(base, 'project');
+  for (const d of ['project/src', 'outside/sub']) mkdirSync(join(base, d), { recursive: true });
+  for (const [name, to] of Object.entries({ link: '../outside/sub', back: 'link/../new', makes: '../outside/new', gone: 'nope/../link', a: 'nope/../b/../b', b: 'nope/../a/../a', inner: 'src/new' })) symlinkSync(to, join(project, name));
+  const allowed = (p: string) => pathUnder(`${project}/${p}`, [normalizePath(project)], followLinks);
+  // The system itself makes outside/new here.
+  for (const p of ['back', './back/']) assert.ok(!allowed(p), p);
+  // Python's resolve() goes on where the system stops.
+  for (const p of ['makes//x', 'gone//x', 'nope/../link/../secret', 'src/nope/../../link/../secret', 'a']) assert.ok(!allowed(p), p);
+  for (const p of ['inner', 'inner/', 'src//new', 'nope/../src/a', 'nope/deeper/../../src/../src/a', 'link/../../project/src/a']) assert.ok(allowed(p), p);
+  const start = performance.now();
+  for (const p of [`a/${'src/../'.repeat(20_000)}`, `a/${'src/'.repeat(8000)}`, 'src/../'.repeat(500)]) allowed(p);
+  assert.ok(performance.now() - start < 3000);
 });

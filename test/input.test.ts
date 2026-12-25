@@ -65,6 +65,7 @@ test('input: members the checks do not read are not passed on, and what a server
   assert.equal(gate.fromServer(`{"jsonrpc":"2.0","id":1,"result":{"content":[]},"params":${text}}`).toClient, '{"jsonrpc":"2.0","id":1,"result":{"content":[]}}');
   assert.equal(gate.fromServer(`{"jsonrpc":"2.0","method":"notifications/message","result":${text},"note":${text}}`).toClient, '{"jsonrpc":"2.0","method":"notifications/message"}');
   const sampling = (t: string) => gate.fromServer(JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'sampling/createMessage', params: { messages: [{ role: 'user', content: { type: 'text', text: t } }] } }));
+  ask(5); // a server asks only while something is asked of it
   assert.ok(sampling('Summarize this page.').toClient);
   assert.equal(gate.isTainted(), false);
   assert.equal(sampling(ATTACK).toClient, undefined);

@@ -32,7 +32,7 @@ test('approval notes: every fixed note of the gate is translated, and no transla
   assert.ok(notes.length >= 15, `found ${notes.length} notes`);
   for (const s of notes) {
     assert.ok(NOTE_TEXT[s], `no translation: ${s}`);
-    assert.ok(s.length <= 75, `cut in a window of 80 columns: ${s}`);
+    assert.ok(s.length <= 74, `cut in a window of 80 columns: ${s}`);
   }
   for (const [s, words] of Object.entries(NOTE_TEXT)) {
     assert.ok(source.replaceAll("\\'", "'").includes(s), `not in the source any more: ${s}`);
@@ -43,6 +43,14 @@ test('approval notes: every fixed note of the gate is translated, and no transla
   assert.doesNotMatch(source, /\bnote: (?:"|`(?!\$\{))/);
   // What a policy line or a project says is shown as it is, even when it looks like a replacement pattern.
   assert.equal(noteText('ko', 'The policy file was changed:\n+ a: $& \nAbout this call: x'), '정책 파일이 바뀌었습니다:\n+ a: $& \n이 호출에 대해: x');
+});
+
+test('questions: wherever the hook asks from, the first line is the same and says what is allowed', () => {
+  for (const f of ['src/hook.ts', 'src/start.ts', 'plugins/vantgate/hooks/check.mjs']) {
+    const source = readFileSync(join(import.meta.dirname, '..', f), 'utf8');
+    assert.ok(source.includes("Vantgate: allow this command? Say no if unsure.\\n"), f);
+    assert.doesNotMatch(source, /Allow it only if/, f);
+  }
 });
 
 test('approval notes: what is put together at the time of the call is translated too, and no English is left', () => {

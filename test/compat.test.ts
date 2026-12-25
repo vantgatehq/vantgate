@@ -85,6 +85,7 @@ test('compat: the stable commands take their options and end with the promised e
     [2, ['activity', '--days', 'x', '--dir', dir]],
     [0, ['pins', '--accept-all', '--dir', dir, ...server]],
     [2, ['pins', '--accept', 'no_such_tool', '--dir', dir, ...server]],
+    [2, ['pins', '--accept-all', '--dir', dir]],
     [0, ['audit', clean]],
     [1, ['audit', risky]],
     [0, ['audit', '--sarif', risky]],
@@ -142,7 +143,7 @@ test('compat: the audit log writes the events and fields COMPATIBILITY.md lists'
   ask(5, 'tools/list', {}, { tools: [tool('echo', 'Something else.')] });
   ask(6, 'no/such/method');
   const seen = (event: string, tool?: string, decision?: string) => log.find((e) => e.event === event && (tool === undefined || e.tool === tool) && (decision === undefined || e.decision === decision));
-  assert.deepEqual(seen('tools'), { event: 'tools', names: ['echo', 'gone'] });
+  assert.deepEqual(seen('tools'), { event: 'tools', names: ['echo', 'gone'], reads: [] });
   assert.deepEqual(seen('list', 'gone'), { event: 'list', tool: 'gone', decision: 'block', reason: 'denied by the policy' });
   assert.deepEqual(seen('list', 'echo'), { event: 'list', tool: 'echo', decision: 'block', reason: 'definition changed' });
   assert.deepEqual(seen('call', 'echo'), { event: 'call', tool: 'echo', decision: 'allow' });

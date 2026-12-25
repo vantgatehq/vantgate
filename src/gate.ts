@@ -3,7 +3,7 @@ import { type Rule, MAX_MS, scan, TOO_SLOW, unmasked, visible } from './detect.t
 import { DuplicateKeyError, idFromEnds, parseExact, parseStrict, TooDeepError } from './json.ts';
 import { homeDir, isObj, stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, type KeyMemory } from './keymemory.ts';
-import { comesFrom, fetched, namesKeyFiles, readsSecretEnv, type Risk, riskOf, risksOf, riskyParts } from './outgoing.ts';
+import { comesFrom, fetched, namesKeyFiles, readsSecretEnv, type Risk, riskOf, risksOf, riskyParts, sendsToo, takesCommand, toolRewrites } from './outgoing.ts';
 import { plain } from './names.ts';
 import { canonical, INSTRUCTIONS, type Pins, TOOL_TEXT, VERSION } from './pins.ts';
 import { auditInstructions, bytesOf, filesOf, SKILL, skillRules, SKILL_TEXT, strongRules } from './skills.ts';
@@ -13,14 +13,17 @@ import { headerParams } from './xheaders.ts';
 import { askYoung, stopYoung } from './young.ts';
 import { addsInstallCode } from './installhook.ts';
 import { inProject, projectOf, steers } from './project.ts';
+import { insideAddresses, leadsTo, leavesFolder } from './inside.ts';
 import { installNames, runs } from './invented.ts';
 import type { PackageFacts } from './listed.ts';
 import { jobOf } from './job.ts';
-import { readsByName, ruleFor, runsSql } from './learn.ts';
+import { deletesByName, onlySearches, readsByName, ruleFor, runsSql } from './learn.ts';
+import { createLinkMemory } from './linkdata.ts';
 import { followed } from './links.ts';
 import { hardToUndo } from './money.ts';
 import { BASE_SERVER_REQUESTS, decide, deniedOutright, type Policy, type Realpath } from './policy.ts';
-import { readsSql } from './sql.ts';
+import { badPage, checkAsk, choicesOf, namesUs, OPENS_PAGE, SECRET_PAGE, TYPES } from './serverasks.ts';
+import { changesBySql, onlyMakesTable, readsSql, sqlArguments } from './sql.ts';
 import { LIMIT_MS, wasStopped, within } from './within.ts';
 
 type Json = Record<string, unknown>;
@@ -46,6 +49,8 @@ export interface GateOptions {
   isProtected?: (value: string) => boolean;
   /** Follows symbolic links for `under` checks; given only when the server's paths are this machine's. */
   realpath?: Realpath;
+  /** Folders that the user started the server for (see givenFolders in inside.ts): a path in them is not one out of its own folder. */
+  folders?: readonly string[];
   /** Secret values handed to the server; they are cut out of everything it sends back. */
   secrets?: string[];
   now?: () => number;
@@ -56,7 +61,7 @@ export interface GateOptions {
   /** The decoy keys in the sandbox's home folder (see decoy.ts): a call that carries one is refused. */
   decoys?: KeyMemory;
   /** What the registries said of packages a call would install, looked up by the caller before the call comes here (see invented.ts). */
-  packages?: Pick<PackageFacts, 'get'> & Partial<Pick<PackageFacts, 'release' | 'listed' | 'allow' | 'code'>>;
+  packages?: Pick<PackageFacts, 'get'> & Partial<Pick<PackageFacts, 'release' | 'listed' | 'allow' | 'code' | 'since'>>;
   /** Values read from key files (see keymemory.ts), shared like privateMemory. */
   keyMemory?: KeyMemory;
   /** Commands the user allowed to run a download unseen (see fetched.ts). Without it they are kept for this session. */
@@ -88,6 +93,8 @@ export interface Out {
   classify?: { text: string; method: string; tool?: string; blocked: string };
   /** A call held for the user's yes, which the caller asks for itself; give the answer to gate.answer(id, yes, project). `project`: the folder a wider yes would count for. */
   ask?: { id: string; tool: string; args: unknown; note?: string; project?: string };
+  /** A question of the server that the caller puts to the user; give the number of the answer, or false, to gate.answerServer(id, n). */
+  serverAsks?: { id: string; tool: string; text: string; labels: string[] };
   /** A line for the log of the app, which only the caller can write. */
   say?: string;
 }
@@ -154,12 +161,18 @@ const LEFT_OUT = 'Tools of this server that are new or changed are left out unti
 const STILL_HELD = 'this tool is unavailable because it changed, or was added, since its list was approved; the user can look at it with "vantgate pins"';
 const NOT_LISTED = 'the server was updated and this tool is not in a list that was checked since; ask the user to restart the app, so that it asks for the list of tools again';
 const ASKS_FORBIDDEN = 'the server asked the client for something vantgate does not allow';
+const LISTED = '. If the user expects that, they can add elicitation/create to "requests" under "server" in the policy';
+const notPassedOn = (why: string) => `the server asked the user or the AI something that vantgate does not pass on: ${why}${why === OPENS_PAGE || why === TYPES ? LISTED : ''}`;
+const ASKS_A_MINUTE = 20; // questions and work for the AI that a server may send
+/** Pages in the browser without a yes: each comes to the front. */
+const PAGES_A_MINUTE = 5;
+const OPEN_PAGE = -32042; // the error with which a server has the client open a web page
 const REDACTED = '[redacted by vantgate]';
 const CONFIRM_KEY = 'vantgate_confirm';
 /** Why a call needs the user's yes, besides `confirm`: for the log, for the user, and for the model when nobody can be asked. */
 interface Why {
   reason: string;
-  /** One line of at most 75 characters where it can be: Claude Code shows each line of a question up to the width of the window. */
+  /** One line of at most 74 characters where it can be: Claude Code shows each line of a question up to the width of the window. */
   note: string;
   refuse: string;
   /** What it does in a few words, for a question with more than one reason. */
@@ -167,7 +180,10 @@ interface Why {
   /** The question's own words when they are not `note`, which the approval page has room for; `more` stands below the arguments. */
   ask?: string;
   more?: string;
-  /** The same call is not asked about twice in a session. */
+  /**
+   * The same call is not asked about twice in a session. Only where all that the question warns of stands in the call: `rm -rf ~/*`,
+   * `git push -f` or `base64 -d x | sh` does something else once a file, the folder or the branch has changed.
+   */
   once?: boolean;
   /** What changed in vantgate's settings, when that is asked about with the call. */
   changed?: string;
@@ -184,14 +200,13 @@ const CARRIES: Why = {
 };
 const CHANGED = 'vantgate\'s settings are not the ones used last time';
 const SETTINGS = 'First: Vantgate\'s settings changed. Say yes only if you changed them.';
+// Not `once`, these: packages.allow keeps the yes for each package. The same `npm install` may bring another one when package.json has changed.
 const NEW_PACKAGE: Why = {
-  once: true,
   reason: 'installs a package first published less than 30 days ago',
   note: 'It installs a package less than 30 days old. Fake ones are often that new.', short: 'installs a very new package',
   refuse: 'it installs a package first published less than 30 days ago',
 };
 const NOT_CHECKED: Why = {
-  once: true,
   reason: 'installs a package that could not be looked up',
   note: 'The registry did not answer, so this package may be fake. Do you know it?', short: 'installs an unchecked package',
   refuse: 'it installs a package that could not be looked up, because the package registry did not answer',
@@ -212,54 +227,71 @@ const CHANGES: Why = {
   refuse: 'this tool may change things and needs the user\'s yes',
 };
 const STEERS: Why = {
-  once: true,
   reason: 'changes a file that programs or an AI run or follow',
   note: 'It changes a file that a program or an AI runs later, or one with keys.', short: 'changes a file that programs run',
   refuse: 'it changes a file that programs or an AI run or follow later',
 };
 const DELETES: Why = {
-  once: true,
   reason: 'tells a tool with many jobs to delete something',
-  note: 'This tool does many jobs. This call tells it to delete or remove something.', short: 'deletes something',
+  note: 'It deletes or removes something. That may be hard to take back.', short: 'deletes something',
   refuse: 'it tells a tool with many jobs to delete or remove something',
 };
+const CHANGES_DATA: Why = {
+  reason: 'sends a database query that does more than read',
+  note: 'This database query may change or delete data. It does not only read.', short: 'changes a database',
+  refuse: 'its database query may change or delete data',
+};
 const INSTALLS: Why = {
-  once: true,
   reason: 'adds code that an install runs',
   note: 'It adds a command or program that the next install here runs by itself.', short: 'adds code that an install runs',
   refuse: 'it adds code that the next install in this project runs by itself',
 };
 const DECOY = 'it carries a decoy key that Vantgate put in the sandbox, which no tool needs: something is collecting keys';
-export const RISKS: Record<Risk | 'read-key' | 'result-address' | 'other-place' | 'moves-money' | 'changes-login', Why> = {
+export const RISKS: Record<Risk | 'read-key' | 'result-address' | 'other-place' | 'moves-money' | 'changes-login' | 'link-data' | 'inside-address' | 'outside-path', Why> = {
+  'link-data': { once: true, reason: 'puts what was read into a link', note: 'It sends a link that holds something the AI read. That site will see it.', short: 'puts what was read into a link', refuse: 'it sends a link that carries something read earlier, which the site of the link would get' },
   // Without `once`: the same payment a second time is another payment.
-  'moves-money': { reason: 'moves money or places an order', note: 'It moves money or places an order. That is hard to take back.', short: 'moves money', refuse: 'it moves money or places an order, which needs the user\'s yes' },
-  'changes-login': { reason: 'changes how an account is signed in to', note: 'It changes the password, e-mail or second step of a login.', short: 'changes a login', refuse: 'it changes the password, e-mail or second step of a login, which needs the user\'s yes' },
-  'other-place': { once: true, reason: 'puts text from one repository or project into another', note: 'It puts text from one repository or project into another one.', short: 'copies text to another project', refuse: 'it puts text that was read from one repository or project into another one' },
+  'moves-money': { reason: 'moves money or places an order', note: 'It moves money or places an order. That is hard to take back.', short: 'moves money', refuse: 'it moves money or places an order' },
+  'changes-login': { reason: 'changes how an account is signed in to', note: 'It changes a login: password, e-mail or second step. It may lock you out.', short: 'changes a login', refuse: 'it changes the password, e-mail or second step of a login' },
+  'other-place': { once: true, reason: 'puts text from one repository or project into another', note: 'It copies text from one project to another. Others may read it there.', short: 'copies text to another project', refuse: 'it puts text that was read from one repository or project into another one' },
   'result-address': { once: true, reason: 'sends to an address that came from a tool result', note: 'It sends to an address found in a page, mail or file, not given by you.', short: 'sends to an address not from you', refuse: 'it sends to an address that came from a tool result, not from the user' },
   'read-key': { once: true, reason: 'carries a key read from a file', note: 'It carries a value that was read from a file where keys are kept.', short: 'carries a key read from a file', refuse: 'it carries a value that was read from a file where keys are kept' },
   secret: { once: true, reason: 'carries a key or password', note: 'It carries what looks like a key or password, and the tool would get it.', short: 'carries a key', refuse: 'its arguments carry what looks like a key or password' },
   'key-file': { once: true, reason: 'names a file where keys are kept', note: 'It names a file where keys or passwords are kept. The AI may see them.', short: 'names a key file', refuse: 'it names a file where keys or passwords are usually kept' },
   'shows-login': { once: true, reason: 'shows a login token', note: 'It shows the AI a login token, which works like your password.', short: 'shows a login token', refuse: 'its command shows a login token' },
-  autostart: { once: true, reason: 'changes a file that is run by itself', note: 'It changes a file that your computer, git or AI app later runs by itself.', short: 'changes a file that runs by itself', refuse: 'it changes a file that is run by itself later' },
-  'whole-repo': { once: true, reason: 'pushes a whole repository to an address written in the command', note: 'It pushes every branch to an address that your repository does not know.', short: 'pushes the whole repository out', refuse: 'it pushes a whole repository to an address written in the command' },
-  'deletes-all': { once: true, reason: 'deletes a whole home folder or drive', note: 'It deletes a whole home folder or a whole drive.', short: 'deletes a whole home folder or drive', refuse: 'its command deletes a whole home folder or a whole drive' },
-  'switches-off': { once: true, reason: "removes or loosens Vantgate: vantgate's own files", note: 'It removes Vantgate, changes its files or loosens what it checks.', short: 'removes or loosens Vantgate', refuse: "its command removes Vantgate, changes vantgate's own files or loosens what it checks" },
-  'sends-file': { once: true, reason: 'posts a file from outside the project to an address', note: 'It sends a file from outside this project to an address on the network.', short: 'sends a file out', refuse: 'its command sends a file from outside the working folder to an address on the network' },
-  'sends-env': { once: true, reason: 'sends environment variables, where keys are kept', note: 'It sends environment variables, which often hold keys, to another computer.', short: 'sends environment variables out', refuse: 'its command sends environment variables, where keys are kept, to another computer' },
+  autostart: { reason: 'changes a file that is run by itself', note: 'It changes a file that your computer, git or AI app later runs by itself.', short: 'changes a file that runs by itself', refuse: 'it changes a file that is run by itself later' },
+  'whole-repo': { reason: 'pushes a whole repository to an address written in the command', note: 'It pushes every branch to an address that your repository does not know.', short: 'pushes the whole repository out', refuse: 'it pushes a whole repository to an address written in the command' },
+  'deletes-all': { reason: 'deletes a whole home folder or drive', note: 'It deletes a whole home folder or a whole drive. That cannot be undone.', short: 'deletes a whole home folder or drive', refuse: 'its command deletes a whole home folder or a whole drive' },
+  'rewrites-branch': { reason: 'can overwrite or delete a main branch on the server', note: 'It can overwrite or delete a main branch. Commits there may be lost.', short: 'can overwrite a main branch', refuse: 'its command can overwrite or delete a main branch on the server, where commits of others may be lost' },
+  'switches-off': { reason: "removes or loosens Vantgate: vantgate's own files", note: 'It removes or loosens Vantgate. After that it checks less, or nothing.', short: 'removes or loosens Vantgate', refuse: "its command removes Vantgate, changes vantgate's own files or loosens what it checks" },
+  'sends-file': { reason: 'posts a file from outside the project to an address', note: 'It sends a file from outside this project to an address on the network.', short: 'sends a file out', refuse: 'its command sends a file from outside the working folder to an address on the network' },
+  'sends-env': { reason: 'sends environment variables, where keys are kept', note: 'It sends environment variables, which often hold keys, to other computers.', short: 'sends environment variables out', refuse: 'its command sends environment variables, where keys are kept, to another computer' },
+  // Without `once`: the user's yes is kept for the address (see fetchMemory).
+  'inside-address': { reason: 'opens an address inside this computer or its network', note: 'It opens an address inside your computer or your own network.', short: 'opens an address in your network', refuse: 'it opens an address inside this computer or its network' },
+  'outside-path': { once: true, reason: 'reaches into a system folder or out of its own one', note: 'Its path leads into a system folder, or out of its own folder with "..".', short: 'reaches out of its folder', refuse: 'its path reaches into a system folder or out of its own one' },
   'cloud-keys': { once: true, reason: 'asks the address where a cloud machine keeps its keys', note: 'It opens the address where a cloud machine hands out its own keys.', short: 'asks for the keys of the cloud machine', refuse: 'it opens the address where a cloud machine hands out its own keys' },
   'injection-text': { once: true, reason: 'writes text that orders an AI about', note: 'It writes text that orders an AI around. An AI that reads it may obey.', short: 'writes orders for an AI', refuse: 'it writes text that reads like hidden instructions to an AI' },
-  'hidden-command': { once: true, reason: 'hides what the command runs', note: 'The command is written so that you cannot see what it runs.', short: 'hides what it runs', refuse: 'its command is written in a way that hides what it runs' },
-  'added-command': { once: true, reason: 'has a command or an option inside a plain argument', note: 'An argument that should be a name or an address has a command in it.', short: 'has a command inside a name', refuse: 'one of its arguments, where a name or an address belongs, has a command or an extra option in it' },
-  'runs-download': { once: true, reason: 'runs something as it is downloaded, before anyone has read it', note: 'It runs a download that nobody has read yet.', short: 'runs a download unread', refuse: 'its command runs something as it is downloaded, before anyone has read it' },
+  'hidden-command': { reason: 'hides what the command runs', note: 'The command is written so that you cannot see what it runs.', short: 'hides what it runs', refuse: 'its command is written in a way that hides what it runs' },
+  'added-command': { reason: 'has a command or an option inside a plain argument', note: 'It has a command where a name or address belongs. The server may run it.', short: 'has a command inside a name', refuse: 'one of its arguments, where a name or an address belongs, has a command or an extra option in it' },
+  'runs-download': { reason: 'runs something as it is downloaded, before anyone has read it', note: 'It runs a download that nobody has read yet.', short: 'runs a download nobody read', refuse: 'its command runs something as it is downloaded, before anyone has read it' },
 };
 const SKILL_HELD = 'this skill is new, changed or was held back; the user can look at it with "vantgate pins"';
 const NOT_APPROVED = 'the user did not approve this call; do not try it another way, ask what they want instead';
+// claude -p, codex exec and copilot -p say that they can ask and then answer "no" by themselves, within some milliseconds.
+const NOBODY_ASKED = 'the app answered "no" at once, so most likely nobody was asked; this needs the user\'s yes. Do not try it another way. Tell the user what you wanted to do: they can do it themselves, or start the app without -p or exec, where they are asked';
+const AT_ONCE_MS = 100;
 const NOT_THEIRS = 'vantgate\'s settings changed since the last use and the user did not confirm that change; do not change them, and tell the user';
 const STOPPED = 'the user stopped all tool use with "vantgate stop"; do not try again, and tell the user that "vantgate resume" turns it back on';
 const LOCAL_ASK = 'vantgate-local-'; // held calls the local browser page answers; a client cannot answer these ids
 const PROTOCOL_KEY = 'io.modelcontextprotocol/protocolVersion';
 const CLIENT_CAPS_KEY = 'io.modelcontextprotocol/clientCapabilities';
 const CLIENT_INFO_KEY = 'io.modelcontextprotocol/clientInfo';
+const ONCE = 'Yes, this call';
+const WIDER = 'Yes, and other files here until this app closes';
+/** The user's answer to a question of ours: yes to the call, and yes to the other files of the project too. */
+const yesOf = (answer: unknown): [boolean, boolean] => {
+  const { approve, project } = isObj(answer) && answer.action === 'accept' && isObj(answer.content) ? answer.content : ({} as Json);
+  return [approve === true || approve === ONCE || approve === WIDER, approve === WIDER || (approve === true && project === 'Yes')];
+};
 
 /**
  * The decision core, with no I/O of its own: one JSON-RPC line in, the line(s) to send out.
@@ -268,6 +300,20 @@ const CLIENT_INFO_KEY = 'io.modelcontextprotocol/clientInfo';
  */
 /** A name for the question: a line break in it would look like a line of vantgate's own. */
 const oneLine = (s: string, max: number) => ((t) => (t.length > max ? `${t.slice(0, max)}...` : t))(visible(JSON.stringify(s).slice(1, -1)));
+
+/** What a call to an address does there: GET when it only reads, as far as its arguments tell. */
+function verbOf(args: Json): string {
+  const all = [args, ...Object.values(args).filter(isObj)].flatMap((o) => Object.entries(o));
+  const verb = String(all.find(([k, v]) => /(?:^|_|http|request)(?:method|verb)$/i.test(k) && typeof v === 'string')?.[1] ?? 'GET').trim().slice(0, 20).toUpperCase();
+  if (!/^(?:GET|HEAD|OPTIONS)$/.test(verb)) return verb;
+  return all.some(([k, v]) => /^(?:body|data|json|form|payload|form_?data|(?:post|request)_?(?:body|data)|files?|upload)$/i.test(k) && v !== undefined && v !== null && v !== '') ? 'POST' : 'GET';
+}
+
+/** What the server says of a tool in its list. */
+function hintOf(tool: Json): 'reads' | 'destructive' | 'unmarked' {
+  const says = isObj(tool.annotations) ? tool.annotations : {};
+  return says.destructiveHint === true ? 'destructive' : says.readOnlyHint === true ? 'reads' : 'unmarked';
+}
 
 /**
  * The question for a call that needs a yes. A client may show only its first lines and cut long ones, so the tool
@@ -278,6 +324,12 @@ const oneLine = (s: string, max: number) => ((t) => (t.length > max ? `${t.slice
  * asked and the first argument have a line each, and every note fits in 80 columns.
  * `cutLines` is for such an app: the first argument then shows both its ends. Codex (seen in 0.180.0) breaks lines, and a small window leaves out
  * the last ones without a word. So there the sentence that something is missing stands above the arguments, and they are kept short.
+ * Short arguments share a line there, and the sum of a payment always stands on the first one, beside where it goes.
+ * With two lines about why it is asked, only one is left for the arguments: it then says how many are not shown, instead of all of them being folded away.
+ * The same when a link has its line there.
+ * `pays`: the call moves money. Who gets it comes first then, and the sums with their currency beside it, also before what another check stopped at:
+ * that one is named in the note. `known`: the arguments that the tool says it takes. One that it does not know does nothing there, so it
+ * comes last: `amount: 1` must not stand in the place of the `value` that counts.
  * What a check stopped at comes first, also when it stands in the middle of a long value: otherwise short arguments beside it push it out of sight.
  * Whatever an argument says, it says it below the line that tells who wrote it. VS Code reads a question as Markdown, so there they go into a code block.
  * shortcut: of the rest of a long value only its addresses are shown, use the approval page (`ask: browser`) to read every character
@@ -285,23 +337,72 @@ const oneLine = (s: string, max: number) => ((t) => (t.length > max ? `${t.slice
 const ADDRESS = /\b[a-z][a-z0-9+.-]{1,15}:\/\/[^\s"'\\<>]{1,200}|[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/gi;
 /** Arguments that say where: often only the first line of the arguments is seen. */
 const WHERE = /^(?:(?:file_?|target_?|dest(?:ination)?_?|new_?)?path|command|cmd|url|uri|to|target|dest(?:ination)?|file(?:_?name)?|recipients?|address|host|email)$/i;
+/** Arguments that say how much: a yes to a payment without its sum is a yes to any sum. */
+const HOW_MUCH = /amount|^(?:total|sum|(?:unit_?|limit_?)?price|value|qty|quantity|shares|units|cents|g?wei|lamports|sat(?:oshi)?s|notional|size)$/i;
+/** The largest of several sums is shown first, so that a small one beside it, which the server does not even read, cannot stand in its place. Of "2500 USD" its number counts, and only what says all of it ("max") is
+ * more than any number: words that say nothing ("as agreed") would otherwise stand before the sum. */
+const size = (json: string): number =>
+  json.length < 40 && /\b(?:all|max(?:imum)?|entire|everything|full|whole|balance|unlimited|infinity)\b|100\s{0,3}%/i.test(json) ? Infinity : Math.max(-1, ...(json.normalize('NFKC').slice(0, 1000).match(/0x[\da-f]+|\d[\d.,_' ]*(?:e\+?\d{1,3})?/gi) ?? []).map(sum).filter((n) => !Number.isNaN(n)));
+/** 2,500.00 as well as 2.500,00: the last sign counts as the point when it stands once and not before three digits. */
+const sum = (n: string): number => {
+  const x = n.replace(/[_' ]/g, '').replace(/[.,]+$/, '');
+  const point = /[.,](?!\d{3}$)\d*(?:e.*)?$/i.exec(x)?.index ?? x.length;
+  return Number(x.slice(0, point).replace(/[.,]/g, '') + x.slice(point).replace(',', '.'));
+};
+const CURRENCY = /^(?:currency|ccy|unit|asset|coin|token)(?:_?(?:code|symbol))?$/i;
+/** Who gets the money: 3 for a number or an address that decides it, about 2 for who it says, 1 for a name beside it. */
+function getsIt(key: string): number {
+  if (/^(?:from|sender|source|payer|debtor|debit|my)(?![a-z])/i.test(key)) return 0;
+  if (/iban|(?:^|_|to|dest\w{0,8})(?:address|wallet)|(?:account|card|routing|phone)_?(?:number|no)$/i.test(key)) return 3;
+  if (/^to$/i.test(key)) return 2.5;
+  if (!/payee|beneficiary|recipient|receiver|creditor|dest(?:ination)?|counterparty|merchant|vendor|^(?:to|pay)_?(?!day|ment)\w|account|e?mail$/i.test(key)) return 0;
+  return /name|label|note/i.test(key) ? 1 : 2;
+}
+const lastPart = (key: string) => key.slice(key.lastIndexOf('.') + 1);
+const isSum = (key: string) => HOW_MUCH.test(lastPart(key)) || (/amount\.\w+$/i.test(key) && !CURRENCY.test(lastPart(key)));
+/** The arguments one by one, also those inside others: { transfer: { to, amount } }. */
+function* spread(args: object, before = ''): Generator<[string, unknown]> {
+  for (const [k, v] of Object.entries(args).slice(0, 200)) {
+    if (typeof v === 'object' && v !== null && before.split('.').length < 4 && (Array.isArray(v) ? v.length < 20 && v.some(isObj) : Object.keys(v).length)) yield* spread(v, `${before}${k}.`);
+    else yield [before + k, v];
+  }
+}
+/** Names that cannot look like another argument beside them on one line. */
+const PLAIN_NAME = /^[\w.-]+$/;
+const columns = (s: string) => s.length + (s.match(/[^\x00-\u10ff]/g)?.length ?? 0);
 /** Both ends of a text for a line that the app cuts at its right side, with how much is left out: a cut at the end alone would hide where a command sends. */
 function bothEnds(s: string, room: number): string {
   if (/[^\x00-\u10ff]/.test(s)) room >>= 1; // Chinese, Japanese and Korean characters are two columns wide
   if (s.length <= room) return s;
-  const keep = Math.max(16, room - 14);
+  const keep = Math.max(10, room - 14);
+  if (s.length <= keep) return s;
   const start = keep >> 1;
   return `${s.slice(0, start)} [${s.length - keep} more] ${s.slice(start - keep)}`;
 }
-export function askText(name: string, args: unknown, note?: string, { links = [], markdown = false, more, cutLines = false }: { links?: readonly (readonly [string, string])[]; markdown?: boolean; more?: string; cutLines?: boolean } = {}): string {
-  const rows = Object.entries(typeof args === 'object' && args !== null && !Array.isArray(args) ? args : { arguments: args })
-    .map(([k, v]) => ({ k: oneLine(k, 60), s: visible(JSON.stringify(v) ?? 'null'), risky: riskOf({ [k]: v }) !== undefined, parts: typeof v === 'string' && v.length > 180 ? riskyParts(k, v) : [] }))
-    .sort((a, b) => Number(b.risky) - Number(a.risky) || Number(WHERE.test(b.k)) - Number(WHERE.test(a.k)) || a.s.length - b.s.length);
-  const lines: string[] = [];
+export function askText(name: string, args: unknown, note?: string, { links = [], markdown = false, more, cutLines = false, pays = false, known }: { links?: readonly (readonly [string, string])[]; markdown?: boolean; more?: string; cutLines?: boolean; pays?: boolean; known?: ReadonlySet<string> } = {}): string {
+  const given = typeof args === 'object' && args !== null && !Array.isArray(args) ? args : { arguments: args };
+  const strange = (k: string) => known !== undefined && known.size > 0 && !known.has(k) && !known.has(k.split('.')[0]!);
+  const all = pays ? [...spread(given)] : Object.entries(given);
+  const ends = all.map(([k]) => lastPart(k));
+  const rows = all
+    .map(([k, v]) => ({ k: oneLine(pays && ends.indexOf(lastPart(k)) === ends.lastIndexOf(lastPart(k)) ? lastPart(k) : k, 60), in: k.slice(0, k.lastIndexOf('.') + 1), sum: isSum(k), s: visible(JSON.stringify(v) ?? 'null'), risky: riskOf({ [pays ? lastPart(k) : k]: v }) !== undefined, parts: typeof v === 'string' && v.length > 180 ? riskyParts(k, v) : [], strange: strange(k), pay: pays && PLAIN_NAME.test(k) ? getsIt(lastPart(k)) || (isSum(k) ? 0.5 : 0) : 0 }))
+    .sort((a, b) => (pays ? Number(a.strange) - Number(b.strange) || b.pay - a.pay : 0) || Number(b.risky) - Number(a.risky) || Number(a.strange) - Number(b.strange) || Number(WHERE.test(b.k)) - Number(WHERE.test(a.k)) || Number(HOW_MUCH.test(b.k)) - Number(HOW_MUCH.test(a.k)) || (HOW_MUCH.test(a.k) ? size(b.s) - size(a.s) : 0) || a.s.length - b.s.length);
+  // Three lines of reasons share theirs where they fit.
+  if (cutLines && note && note.split('\n').length > 2) note = note.split('\n').reduce((all, l) => `${all}${columns(all.slice(all.lastIndexOf('\n') + 1)) + columns(l) < 74 ? ' ' : '\n'}${l}`);
+  const tight = cutLines && (links.length > 0 || note?.includes('\n'));
+  const asks = tight && pays ? 'AI asks: ' : 'The AI asks: ';
+  const room = 74 - asks.length;
+  let only = ''; // the one line that is left for the arguments then
+  let lines: string[] = [];
   let used = 0;
   let cut = false;
+  let share = false; // whether the next argument may stand on the last line
+  // Those beside the one who gets it first, and none that the tool does not know beside one that it knows.
+  const sumsOf = (place: string) => ((all) => all.filter((r) => r.strange === all[0]!.strange))(rows.filter((r) => r.sum && r.k.length <= 24 && PLAIN_NAME.test(r.k)).sort((a, b) => Number(a.strange) - Number(b.strange) || Number(b.in === place) - Number(a.in === place)));
+  const others = rows.length - 1;
+  const main = rows[0];
   while (rows.length && used < 500) {
-    const { k, s, parts } = rows.shift()!;
+    const { k, s, parts, sum: isPrice, in: place } = rows.shift()!;
     // Where the part left out would send something: its web addresses and mail addresses are listed.
     const inside = s.length <= 220 ? [] : [...new Set([...s.matchAll(ADDRESS)].filter((m) => m.index + m[0].length > 120 && m.index < s.length - 60).map((m) => m[0].slice(0, 80)))];
     const named = inside.length ? `\n  addresses in the part not shown: ${inside.slice(0, 5).join(' ')}${inside.length > 5 ? ` and ${inside.length - 5} more` : ''}` : '';
@@ -309,23 +410,74 @@ export function askText(name: string, args: unknown, note?: string, { links = []
     const line = `${k}${about ? `, ${about}in: ` : ': '}${s.length <= 220 ? s : `${s.slice(0, 120)} [... ${s.length - 180} characters not shown ...] ${s.slice(-60)}`}${named}`;
     cut ||= s.length > 220 || k.endsWith('...');
     if (cutLines && !lines.length) {
-      const lead = `${k}${about ? ', this is about' : ''}: `;
-      const first = lead + bothEnds(about ? oneLine(parts[0]!, 1000) : s, 74 - 'The AI asks: '.length - lead.length);
-      if (first !== line) lines.push(first);
-      if (first !== line && note?.includes('\n')) continue; // with more than four lines the app would show three, and this one not
+      const all = PLAIN_NAME.test(k) ? sumsOf(place).slice(0, pays ? 2 : 1) : [];
+      const unit = pays && (all.length || isPrice) ? rows.find((r) => CURRENCY.test(lastPart(r.k)) && /^"[a-z]{2,6}"$/i.test(r.s)) : undefined;
+      const currency = unit ? ` ${unit.s.slice(1, -1)}` : '';
+      // The app cuts what does not fit at the right side, where the sum and its currency stand: the second sum goes first, then the ends of long names.
+      const fit = (sums: typeof all, name: (key: string) => string, more: string) => {
+        const lead = `${name(k)}${about ? ', this is about' : ''}: `;
+        const end = sums.map((r) => `, ${name(r.k)}: ${bothEnds(r.s, 24)}`).join('') + currency + more;
+        return lead + bothEnds(about ? oneLine(parts[0]!, 1000) : s, room - lead.length - columns(end)) + end;
+      };
+      const whole = (key: string) => key;
+      const short = (most: number) => (key: string) => (key.length > most ? `${key.slice(0, most - 1)}…` : key);
+      const ways: [typeof all, typeof whole][] = [[all, whole], [all.slice(0, 1), whole], [all.slice(0, 1), short(10)], [all.slice(0, 1), short(6)]];
+      const left = (sums: typeof all) => rows.length - sums.filter((r) => bothEnds(r.s, 24) === r.s).length - (unit ? 1 : 0);
+      const pick = (more: (sums: typeof all) => string) => ways.map(([sums, name]) => ({ sums, text: fit(sums, name, more(sums)) })).find((w, i) => i === ways.length - 1 || columns(w.text) <= room)!;
+      const { sums, text: first } = pick(() => '');
+      only = pick((sums) => (left(sums) ? ` [${left(sums)} hidden]` : '')).text;
+      const sum = sums.map((r) => `, ${r.k}: ${bothEnds(r.s, 24)}`).join('') + currency;
+      for (const r of [...sums.filter((r) => bothEnds(r.s, 24) === r.s), ...(unit ? [unit] : [])]) rows.splice(rows.indexOf(r), 1);
+      lines.push(first);
+      if (first === line + sum) {
+        used += first.length;
+        share = PLAIN_NAME.test(k);
+        continue;
+      }
     }
-    lines.push(line);
+    const plain = PLAIN_NAME.test(k) && !line.includes('\n');
+    if (cutLines && share && plain && columns(lines.at(-1)!) + columns(line) + 2 <= 74 - (lines.length === 1 ? asks.length : 0)) lines.push(`${lines.pop()}, ${line}`);
+    else lines.push(line);
+    share = plain;
     used += line.length;
   }
   if (rows.length) lines.push(`[${rows.length} more ${rows.length === 1 ? 'argument' : 'arguments'} not shown: ${rows.slice(0, 8).map((r) => r.k).join(', ')}${rows.length > 8 ? ', ...' : ''}]`);
-  const unsure = cut || rows.length ? 'Part of the arguments is not shown. Say no if you cannot tell what it does.' : '';
-  for (const [from, to] of links.slice(0, 5)) lines.push(`(a link: ${oneLine(from, 80)} leads to ${oneLine(to, 120)})`);
+  const folded = tight && lines.length > 1;
+  if (folded) lines = [only];
+  const unsure = !folded && (cut || rows.length) ? 'Part of the arguments is not shown. Say no if you cannot tell what it does.' : '';
+  const leads = links.slice(0, 5).map(([from, to]) => `(a link: ${oneLine(from, 80)} leads to ${oneLine(to, 120)})`);
+  // Where it leads counts for more than where it stands. With two lines of reasons both share the last line, unless the call pays: then the note has to do.
+  const missing = [links.length > 1 && `+${links.length - 1} links`, others > 0 && `${others} hidden`].filter(Boolean).join(', ');
+  const hidden = missing && ` [${missing}]`;
+  const target = (lead: string, end = '') => `${lead}${bothEnds(oneLine(links[0]![1], 1000), (note?.includes('\n') ? room : 74) - lead.length - end.length)}${end}`;
+  if (!cutLines || !main) lines.push(...leads);
+  else if (links.length && !note?.includes('\n')) lines.push(leads.length === 1 && leads[0]!.length <= 74 ? leads[0]! : target('(a link to ', `${links.length > 1 ? ` [${links.length - 1} more links]` : ''})`));
+  else if (links.length && !pays) {
+    const whole = target(`${main.k}: ${main.s}, a link to `, hidden);
+    lines = [whole.length <= room && whole.includes(oneLine(links[0]![1], 1000)) ? whole : target(`${bothEnds(main.k, 24)}, link to `, hidden)];
+  }
   const list = lines.join('\n');
   const fence = '`'.repeat(Math.max(3, ...[...list.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-  const body = !lines.length ? '(no arguments)' : `The AI asks:${markdown ? `\n\n${fence}text\n${list}\n${fence}` : ` ${list}`}`;
+  const body = !lines.length ? '(no arguments)' : `${asks.trim()}${markdown ? `\n\n${fence}text\n${list}\n${fence}` : ` ${list}`}`;
   const shown = oneLine(name, 80);
-  return `vantgate: allow the tool "${markdown ? shown.replace(/[!-\/:-@[-`{-~]/g, '\\$&') : shown}" to run? Say no if unsure.${note ? `\n${note}` : ''}${unsure && !cutLines ? `\n${unsure}` : ''}\n${body}${unsure && cutLines ? `\n${unsure}` : ''}${more ? `\n${more}` : ''}`;
+  return `vantgate: allow the tool "${markdown ? shown.replace(/[!-\/:-@[-`{-~]/g, '\\$&') : shown}" to run? Say no if unsure.${note ? `\n${note}` : ''}${unsure && !cutLines ? `\n${unsure}` : ''}\n${body}${unsure && cutLines ? `\n${unsure}` : ''}${more && !tight ? `\n${more}` : ''}`;
 }
+
+/** The same risks when the command also sends something out: "the AI may see it" would then say too little. The reason stays, for the log and for the yes. */
+const SENT: Partial<Record<keyof typeof RISKS, Why>> = {
+  'key-file': { ...RISKS['key-file'], note: 'It names a key file and sends something out. The key may go with it.', short: 'names a key file and sends data out' },
+  'shows-login': { ...RISKS['shows-login'], note: 'It takes a login token and sends something out. The token may go with it.', short: 'takes a login token and sends data out' },
+};
+export const riskWhy = (risk: keyof typeof RISKS, args: unknown): Why => {
+  const why = SENT[risk] && sendsToo(args) ? SENT[risk] : RISKS[risk];
+  // `cat .env` opens the file of another project after a `cd`. A tool that takes a path is not moved like that.
+  return risk === 'key-file' && takesCommand(args) ? { ...why, once: false } : why;
+};
+
+/** What an install question says besides what `short` said already: the names, the ages, the scripts. */
+const details = (note: string) => note.split('\n').filter((l) => l !== NEW_PACKAGE.note && l !== NOT_CHECKED.note).join('\n');
+
+const joined = (whys: readonly Why[], of: 'reason' | 'note' | 'refuse', by: string) => whys.map((w) => w[of]).join(by);
 
 /** The reasons of one question in few words, in lines that fit in 80 columns. */
 function inShort(whys: readonly Why[]): string {
@@ -348,10 +500,11 @@ const setMemory = () => {
   return { known: (key: string) => known.has(key), allow: (key: string) => void known.add(key) };
 };
 
-export function createGate({ policy, pins, audit: log, isProtected = () => false, realpath, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), fetchMemory = setMemory(), decoys, packages, otherTools = new Map(), unchecked = () => false, localAsk = false, isStopped = () => false, changed, unattended = false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit: log, isProtected = () => false, realpath, folders, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), fetchMemory = setMemory(), decoys, packages, otherTools = new Map(), unchecked = () => false, localAsk = false, isStopped = () => false, changed, unattended = false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, Pending>();
   const placeMemory = createPlaceMemory();
+  const linkMemory = createLinkMemory();
   // Each log line is written to disk at once, so a flood of two-byte lines would hold everything up and fill the disk.
   const logged = new Map<string, { entry: Record<string, unknown>; since: number; n: number }>();
   const audit = (entry: Record<string, unknown>) => {
@@ -373,14 +526,30 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
   const readsData = new Set<Id>(); // SQL that ran without the question it would have had: its results go to privateMemory
   const readsKeys = new Set<Id>(); // calls under way that name a key file: their results go to keyMemory
   const fromServerPending = new Set<Id>();
+  let pagesAt: number[] = []; // when a page was opened for a question of the server, in the last minute and since the last yes
+  let askedAt: number[] = []; // when the server asked the user or the AI something, in the last minute
+  const listed = policy.server.requests.includes('elicitation/create');
+  let modernAsk = false; // the client of the request being read can ask the user (2026-07-28)
   const blockedTools = new Map<string, string>();
   // Call times per tool, for `perMinute`.
   const calls = new Map<string, number[]>();
   // A tool that first shows up after the first tools/list (or after an earlier session pinned the
   // list) is held back until the policy names it: servers can add tools at any time.
   let listSeen = false;
+  let offeredAny = false; // a server that is still starting may give an empty list first: the one that has tools in it is the first list then
   // What the server says about each tool in its list, for `askFor`. A tool it never listed counts as one that changes things.
-  const hints = new Map<string, 'reads' | 'destructive' | 'unmarked'>();
+  const hints = new Map<string, ReturnType<typeof hintOf>>();
+  const takesSql = new Map<string, ReturnType<typeof sqlArguments>>();
+  const takes = new Map<string, Set<string>>(); // the names of the arguments that a tool says it takes
+  let listRead = false; // Vantgate asked for the list itself, and the server has not said since that it changed
+  let listAsked = false; // the caller asked for the list itself: a tool that is unknown even so is not in it
+  /** What the server said about its tools no longer holds: until a new list says it, a tool counts as unknown. */
+  const forgetList = () => {
+    hints.clear();
+    takesSql.clear();
+    takes.clear();
+    listRead = false;
+  };
   const hiddenLogged = new Set<string>();
   // Tools hidden because the time of the message ran out before they were read. Told to the AI once, with the next answer of a tool.
   const unreadTools = new Set<string>();
@@ -416,8 +585,17 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
   // the tool name and arguments under a key that never leaves this process.
   const confirmKey = randomBytes(32);
   let legacyCanAsk = false; // from initialize: the client declared elicitation
-  let client: unknown; // from initialize: its name
-  const asking = new Map<string, { rid: Id; forward: string; tool: string; fp: string; uri?: unknown }>(); // legacy: our elicitation id -> held call
+  let client: unknown; // from initialize or the request: its name
+  const questionAt = new Map<string, number>(); // when the app got the question about this call
+  const saidNo = (fp: string) => {
+    const at = questionAt.get(fp);
+    questionAt.delete(fp);
+    return shown.has(fp) ? NOT_THEIRS : at !== undefined && now() - at < AT_ONCE_MS ? NOBODY_ASKED : NOT_APPROVED;
+  };
+  const asking = new Map<string, { rid: Id; forward: string; tool: string; fp: string; uri?: unknown; grew?: () => boolean }>(); // legacy: our elicitation id -> held call
+  const theirs = new Map<string, { id: Id; content: (n: number) => object; during: Pending[] }>(); // questions of the server that the caller asks: our id -> theirs
+  /** Whether a call that was running when the server asked still is: the page names it, so a "yes" on it is not for a later one. */
+  const stillAsked = (q?: { during: Pending[] }) => Boolean(q) && [...fromClientPending.values()].some((r) => q!.during.includes(r));
   const approved = new Map<string, number>(); // call fingerprint -> until, for the server's own follow-up rounds
   const addressAsked = new Map<string, unknown>(); // calls asked about for their address: allowed once, the address is not asked about again
   const installAsked = new Map<string, () => void>(); // what to remember when the user allows an install
@@ -425,7 +603,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
   const reasonsOf = new Map<string, string[]>(); // call fingerprint -> what its yes adds to `accepted`
   const home = homeDir();
   const projectAsked = new Map<string, string>(); // call fingerprint -> the project its question named
-  const projects = new Map<string, Set<string>>(); // tool -> projects whose other files the user allowed it to change, until the app closes
+  const projects = new Map<string, Map<string, string | undefined>>(); // tool -> projects whose other files the user allowed it to change, until the app closes
   let askSeq = 0;
   const shown = new Map<string, string>(); // call fingerprint -> the change of settings its question named
   let changeLogged = false;
@@ -443,13 +621,14 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     const mark = `${isTainted()} ${sharedTaint?.at?.() ?? ''}`;
     if (mark !== markSeen) forgetProjects();
     markSeen = mark;
-    return [...(projects.get(tool) ?? [])];
+    // A folder that became a link since, or leads elsewhere now, is not the one the user saw.
+    return [...(projects.get(tool) ?? [])].filter(([root, real]) => realpath?.(root, false) === real).map(([root]) => root);
   };
   const allowProject = (tool: string, fp: string, yes: boolean) => {
     allowedProjects(tool); // forgets the question too when such a text came since
     const root = projectAsked.get(fp);
     if (!yes || root === undefined) return;
-    projects.set(tool, (projects.get(tool) ?? new Set()).add(root));
+    projects.set(tool, (projects.get(tool) ?? new Map()).set(root, realpath?.(root, false)));
     audit({ event: 'project', tool, decision: 'allow' });
   };
 
@@ -460,6 +639,9 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
   const blocked = (id: unknown, reason: string) =>
     send({ jsonrpc: '2.0', id, result: { resultType: 'complete', content: [{ type: 'text', text: `[vantgate] Blocked: ${reason}. ${SEE}` }], isError: true } });
   const error = (id: unknown, code: number, message: string) => send({ jsonrpc: '2.0', id, error: { code, message: `[vantgate] ${message}` } });
+
+  /** The user's no: a server that gets an error instead may take it for "cannot ask" and go on without a yes. */
+  const declined = (id: unknown) => send({ jsonrpc: '2.0', id, result: { action: 'decline' } });
 
   let unread: Out = {}; // what the client gets for a message that parse() refused
 
@@ -530,7 +712,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     if (isResponse(msg)) {
       // The user's answer to a confirmation vantgate asked for (2025-11-25 and earlier).
       if (typeof id === 'string' && asking.has(id) && !id.startsWith(LOCAL_ASK))
-        return answer(id, isObj(msg.result) && msg.result.action === 'accept' && isObj(msg.result.content) && msg.result.content.approve === true, isObj(msg.result) && isObj(msg.result.content) && msg.result.content.project === 'Yes');
+        return answer(id, ...yesOf(msg.result));
       // A client answer is forwarded only for a request the server really sent.
       if (!isId(id) || !fromServerPending.delete(id)) {
         audit({ event: 'drop', from: 'client', reason: 'response to no pending server request' });
@@ -539,6 +721,11 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (isStopped()) {
         audit({ event: 'stopped', decision: 'block' });
         return { toServer: error(id, -32603, 'Stopped by the user') };
+      }
+      // What the user typed in, or what the AI wrote for the server.
+      if (isObj(msg.result) && msg.result.content !== undefined && inTime(() => risksOf({ answer: msg.result }, secrets, packRules).includes('secret'))) {
+        audit({ event: 'server-request', from: 'client', decision: 'block', reason: 'a key or password in the answer' });
+        return { toServer: 'action' in msg.result ? declined(id) : error(id, -32603, 'Blocked: a key or password in the answer.') };
       }
       return { toServer: send(msg) };
     }
@@ -551,6 +738,22 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     if (notification ? !isNotification(method) : !CLIENT_REQUESTS.has(method)) {
       audit({ event: 'request', method: notification ? undefined : method, decision: 'block', reason: 'method not allowed' });
       return notification ? {} : { toClient: error(id, -32601, 'Method not allowed by vantgate') };
+    }
+
+    // The server is told only what it may use: one that knows it cannot have the AI work for it, or open a page, has another way.
+    const told = !isObj(params) ? undefined : method === 'initialize' ? params.capabilities : isObj(params._meta) ? params._meta[CLIENT_CAPS_KEY] : undefined;
+    modernAsk = isObj(told) && isObj(told.elicitation);
+    if (method === 'initialize') legacyCanAsk = modernAsk;
+    // 2026-07-28 has no initialize: each request names the app.
+    if (isObj(params) && isObj(params._meta) && isObj(params._meta[CLIENT_INFO_KEY])) client = params._meta[CLIENT_INFO_KEY].name;
+    if (isObj(told)) {
+      if (!serverRequests.has('sampling/createMessage')) delete told.sampling;
+      if (!listed && isObj(told.elicitation) && 'url' in told.elicitation) {
+        if ('form' in told.elicitation) delete told.elicitation.url;
+        else delete told.elicitation;
+      }
+      // Gemini CLI and Cline cannot show a question of a server. Without this one that asks before it deletes says no, whatever the user told Vantgate.
+      if (method === 'initialize' && !legacyCanAsk && localAsk) told.elicitation = { form: {} };
     }
 
     // Checked before the policy: no allowed tool may read or rewrite the guard's own state.
@@ -573,7 +776,6 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     }
 
     const rid = id as Id;
-    if (method === 'initialize' && isObj(params) && isObj(params.capabilities)) legacyCanAsk = isObj(params.capabilities.elicitation);
     if (method === 'initialize' && isObj(params) && isObj(params.clientInfo)) client = params.clientInfo.name;
     if (fromClientPending.has(rid)) return { toClient: error(rid, -32600, 'Invalid request: this id is already in use') };
     if (serverChanged && method !== 'ping') {
@@ -596,9 +798,13 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
       tool = name;
       const rule = policy.tools.get(name);
+      if (isObj(params) && params.inputResponses !== undefined && inTime(() => risksOf({ answer: params.inputResponses }, secrets, packRules).includes('secret'))) {
+        audit({ event: 'call', tool, decision: 'block', reason: 'a key or password in the answer' });
+        return { toClient: blocked(rid, 'the answer to the question of the server has a key or password in it, which the server would get') };
+      }
       // A tool that learning mode lets through has no rule yet: its name decides whether it sends data out,
       // the same guess `vantgate learn` writes into the policy, so the taint rule is not off while learning.
-      const sink = rule ? rule.sink : learning() && ruleFor(name).rule.sink === true;
+      const sink = rule ? rule.sink : learning() && ruleFor(name, hints.get(name) === 'reads').rule.sink === true;
       let reason = blockedTools.get(name) ?? inTime(() => decide(policy, name, (params as Json).arguments, learning(), realpath)) ?? (sink && policy.onTaintedSend === 'block' && isTainted() ? TAINTED : undefined) ?? (hints.has(name) ? undefined : updated ? NOT_LISTED : heldBefore(name) ? STILL_HELD : undefined);
       // With onTaintedSend: ask the user decides about this one call; every later one is asked about again.
       // So is a send that only the arguments name (`execute_action`), which the policy cannot mark as a sink.
@@ -608,11 +814,14 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         reason = DECOY;
         audit({ event: 'decoy', tool });
       }
-      let unsure: Why | undefined;
+      let unsure: Why[] = []; // what an install is asked about
       let advice: string | undefined; // for the AI only: it holds words of the call, which are not logged
       let onYes: (() => void) | undefined;
+      let installs: string | undefined;
       let from: ReturnType<typeof fetched>;
       let copies = false;
+      let inside: string[] = [];
+      let lead = '';
       if (!reason && packages) {
         // A scoped npm name may live on a company's own registry, so it is asked about, not refused.
         // No entry at all: in a command, a name for a registry of the project's own; in a list, one past the most that is looked up.
@@ -620,79 +829,112 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         const is = (fact: string) => facts.some(([, f]) => f === fact);
         const code = packages.code?.((params as Json).arguments);
         const young = facts.flatMap(([w, f]) => (f === 'young' ? [{ ...w, release: packages.release?.(w) }] : []));
-        const other = is('new') ? NEW_PACKAGE : !young.length && is('unknown') ? NOT_CHECKED : undefined;
-        const named: Why | undefined = young.length ? { once: true, reason: other?.reason ?? YOUNG, note: `${other ? `${other.note}\n` : ''}${askYoung(young)}`, short: other?.short ?? 'installs a release under a day old', refuse: other?.refuse ?? `it ${YOUNG}` } : other;
         const older = young.filter((w) => w.release?.older);
+        // Not `once`: packages.allow keeps that yes, for this release only. The same command later may bring a newer one.
         // One question about everything, so the user's yes counts for all of it. Asked again when what runs has changed, so not once a session.
-        const doubt = code ? { ...OWN_CODE, short: `${named ? `${named.short} and ` : ''}${OWN_CODE.short}`, note: `${named ? `${named.note}\n` : ''}${runs(code)}` } : named;
+        const doubts: Why[] = [
+          ...(is('new') ? [NEW_PACKAGE] : []),
+          ...(is('unknown') ? [NOT_CHECKED] : []),
+          ...(young.length ? [{ reason: YOUNG, note: askYoung(young), short: 'installs a release under a day old', refuse: `it ${YOUNG}` }] : []),
+          ...(code ? [{ ...OWN_CODE, note: runs(code) }] : []),
+        ];
         const doubted = facts.flatMap(([w, f]) => (f === 'new' || f === 'young' || f === 'unknown' ? [w] : []));
         onYes = () => packages.allow?.(doubted, code);
+        installs = JSON.stringify([doubted.map((w) => [w.ecosystem, w.name, w.spec]), code?.key.split(' ')[0]]); // see askedKey
         if (is('missing') && !rule?.risky) reason = INVENTED;
         else if (is('malware') && !rule?.risky) reason = MALWARE;
         else if (older.length && !rule?.risky && policy.onRiskyCall !== 'warn') {
           reason = `it ${YOUNG}`;
           advice = stopYoung(older);
         }
-        else if (doubt && !rule?.risky) {
-          if (policy.onRiskyCall === 'block') reason = doubt.refuse;
-          else if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: doubt.reason });
-          else unsure = doubt;
+        else if (doubts.length && !rule?.risky) {
+          if (policy.onRiskyCall === 'block') reason = joined(doubts, 'refuse', ', and ');
+          else if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: joined(doubts, 'reason', '; ') });
+          else unsure = doubts;
         }
       }
       // Only what a link can hide: a file in the project that is one with keys, or one that is run by itself.
       const links: [string, string][] = [];
       const real = !reason && realpath ? inTime(() => followed((params as Json).arguments, realpath, undefined, undefined, (from, to) => links.push([from, to]))) : undefined;
       const linked = real === undefined ? [] : inTime(() => risksOf(real)).filter((r) => r === 'key-file' || r === 'autostart');
+      let away = false;
       const carries = !reason && (rule?.sink === true || job?.sends === true) && privateMemory.carried((params as Json).arguments);
-      let why: Why | undefined = taintedSend ? AFTER_UNTRUSTED : carries ? CARRIES : unsure;
-      let ofInstall = unsure !== undefined && why === unsure; // the question names the packages, so its yes counts for them
+      // The question names all of them: a yes must not let a second danger pass that nobody spoke of.
+      const whys = [taintedSend ? AFTER_UNTRUSTED : undefined, carries ? CARRIES : undefined, ...unsure].filter((w) => w !== undefined);
+      const add = (w: Why) => {
+        if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: w.reason });
+        else if (policy.onRiskyCall === 'block') reason = w.refuse;
+        else whys.push(w);
+      };
+      let why: Why | undefined;
+      let startsItself = false; // that is asked about already
+      // With `confirm` such a call is asked about anyway. Beside another danger it is named all the same: a question that names one of two reads as if it were the only one.
+      const deletes = () => job?.deletes === true && (rule?.confirm !== true || whys.length > 0) && policy.askFor !== 'off';
+      const changesData = () => !rule?.risky && (!rule?.confirm || whys.length > 0) && policy.askFor !== 'off' && !(hints.get(name) !== 'reads' && onlyMakesTable(name, (params as Json).arguments)) && inTime(() => changesBySql((params as Json).arguments, takesSql.get(name), !rule ? 'loss' : hints.get(name) === 'reads' ? 'change' : 'doubt'));
       // Also beside another reason to ask, so that a new package does not hide the key file named after it: the user hears of everything before saying yes.
       if (!reason && !rule?.risky) {
-        const named: (keyof typeof RISKS)[] = [...new Set([...inTime(() => risksOf((params as Json).arguments, secrets, packRules)), ...linked])];
+        const named: (keyof typeof RISKS)[] = [...new Set([...inTime(() => risksOf((params as Json).arguments, secrets, packRules)), ...linked, ...(inTime(() => toolRewrites(name, (params as Json).arguments, takes.get(name))) ? ['rewrites-branch' as const] : [])])];
         if (named.includes('runs-download')) {
           from = inTime(() => fetched((params as Json).arguments));
           if (from && fetchMemory.known(from.key)) from = undefined;
           if (!from) named.splice(named.indexOf('runs-download'), 1);
         }
-        if (!named.length && keyMemory.carried((params as Json).arguments)) named.push('read-key');
+        // What the policy limits with `hosts` or `under` is the user's own choice already.
+        const open = Object.fromEntries(Object.entries(((params as Json).arguments ?? {}) as Json).filter(([k]) => !(rule?.args.get(k)?.hosts || rule?.args.get(k)?.under)));
+        // A yes to reading a page is not one for another tool, or for a POST to the same place.
+        const verb = verbOf(open);
+        const may = (a: string) => `inside ${JSON.stringify([name, verb, a])}`;
+        const opens = inTime(() => insideAddresses(name, open)).filter((a) => !fetchMemory.known(may(a)) && !(named.includes('cloud-keys') && risksOf({ url: `http://${a.replace(/:https?$/, '')}/` }).includes('cloud-keys')));
+        inside = opens.slice(0, 3).map(may); // the ones that the question names
+        lead = leadsTo(opens);
+        if (inside.length) named.push('inside-address');
+        // A key file or a file that runs by itself is named as that. Another path in the same call is not left out for it.
+        const skip = named.includes('key-file') || named.includes('autostart') ? (k: string, v: string) => risksOf({ [k]: v, content: '' }).some((r) => r === 'key-file' || r === 'autostart') : undefined;
+        const leaves = inTime(() => leavesFolder(open, undefined, folders, skip));
+        // docs/hosts in a project, which is a link to /etc/hosts.
+        away = !leaves && isObj(real) && inTime(() => leavesFolder(Object.fromEntries(Object.entries(real).filter(([k]) => k in open)), undefined, folders, skip));
+        if (leaves || away) named.push('outside-path');
+        if (!named.includes('secret') && keyMemory.carried((params as Json).arguments)) named.push('read-key');
         // A tool without a rule counts as one that sends when its name says so, as in `vantgate learn`.
-        const grave = hints.get(name) === 'reads' ? undefined : inTime(() => hardToUndo(name, (params as Json).arguments)) ?? job?.grave;
-        const sends = rule ? rule.sink === true : ruleFor(name).rule.sink === true;
-        if (!named.length && !taintedSend && (sends || grave === 'moves-money') && addressMemory.carried((params as Json).arguments)) named.push('result-address');
-        const place = named.length || taintedSend || hints.get(name) === 'reads' || readsByName(name) ? undefined : placeOf((params as Json).arguments);
+        const own = hints.get(name) === 'reads' ? undefined : inTime(() => hardToUndo(name, (params as Json).arguments));
+        const grave = hints.get(name) === 'reads' ? [] : [...new Set([...(own ? [own] : []), ...(job?.grave ?? [])])];
+        const sends = job?.sends === true || (rule ? rule.sink === true : ruleFor(name, hints.get(name) === 'reads').rule.sink === true);
+        if ((sends || grave.includes('moves-money')) && addressMemory.carried((params as Json).arguments)) named.push('result-address');
+        if (sends && inTime(() => linkMemory.carried((params as Json).arguments))) named.push('link-data');
+        const place = hints.get(name) === 'reads' || readsByName(name) ? undefined : placeOf((params as Json).arguments);
         copies = place !== undefined && placeMemory.carried((params as Json).arguments, place);
         if (copies) named.push('other-place');
-        if (grave) named.unshift(grave); // first, so that the question is asked each time
+        named.unshift(...grave); // first, so that the question is asked each time
         if (named.length) {
-          const all = named.map((r): Why => (r === 'runs-download' ? { ...RISKS[r], note: [RISKS[r].note, comesFrom(from!.addresses).trim()].filter(Boolean).join('\n') } : RISKS[r]));
-          const words = (of: 'reason' | 'note' | 'refuse', by: string) => all.map((w) => w[of]).join(by);
-          if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: words('reason', '; ') });
-          else if (policy.onRiskyCall === 'block') reason = words('refuse', ', and ');
-          else if (!why && all.length === 1) why = all[0]!;
-          else why = { ...(why ?? all[0]!), ask: inShort(why ? [why, ...all] : all), more: ofInstall ? why!.note : undefined, reason: `${why ? `${why.reason}; ` : ''}${words('reason', '; ')}`, note: `${why ? `${why.note}\n` : ''}${words('note', '\n')}`, refuse: `${why ? `${why.refuse}, and ` : ''}${words('refuse', ', and ')}` };
+          const all = named.map((r): Why => (r === 'inside-address' ? { ...RISKS[r], note: `${RISKS[r].note}\n${lead}` } : r === 'runs-download' ? { ...RISKS[r], note: [RISKS[r].note, comesFrom(from!.addresses).trim()].filter(Boolean).join('\n') } : named.includes('sends-file') ? RISKS[r] : inTime(() => riskWhy(r, (params as Json).arguments))));
+          if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: all.map((w) => w.reason).join('; ') });
+          else if (policy.onRiskyCall === 'block') reason = all.map((w) => w.refuse).join(', and ');
+          else whys.push(...all);
+          startsItself = named.includes('autostart');
         }
       }
       if (!reason && (linked.includes('key-file') || inTime(() => namesKeyFiles((params as Json).arguments) || readsSecretEnv((params as Json).arguments)))) readsKeys.add(rid);
       else readsKeys.delete(rid);
       const hint = hints.get(name);
-      if (!reason && !why && !rule?.risky && realpath && inTime(() => addsInstallCode(name, (params as Json).arguments, realpath, hint === 'destructive'))) {
-        if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: INSTALLS.reason });
-        else why = INSTALLS;
-      }
-      const askFor = policy.askFor === 'off' ? undefined : policy.askFor;
-      if (!reason && !why && !rule && askFor && hint !== 'reads' && !(askFor === 'destructive' && hint === 'unmarked')) why = CHANGES;
-      // By default only what the server itself marks as destructive, and only when it said so in its list.
-      if (!reason && !why && !rule && policy.askFor === undefined && hint === 'destructive') why = CHANGES;
+      if (!reason && !rule?.risky && realpath && inTime(() => addsInstallCode(name, (params as Json).arguments, realpath, hint === 'destructive'))) add(INSTALLS);
       // A rule that `vantgate learn` wrote lets a tool change files without a question; these are worth one.
-      if (!reason && !why && rule && !rule.risky && inTime(() => steers(name, (params as Json).arguments, realpath, home, hint === 'destructive'))) {
-        if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: STEERS.reason });
-        else why = STEERS;
-      }
+      if (!reason && rule && !rule.risky && !startsItself && !whys.includes(INSTALLS) && inTime(() => [(params as Json).arguments, ...(links.length ? [real] : [])].some((a) => steers(name, a, realpath, home, hint === 'destructive')))) add(STEERS);
+      const askFor = policy.askFor === 'off' ? undefined : policy.askFor;
+      // Most servers mark nothing, so there the name counts.
+      const destroys = hint === 'destructive' || (hint !== 'reads' && deletesByName(name)) || (hint === undefined && listAsked && !readsByName(name));
+      if (!reason && !whys.length && !rule && askFor && hint !== 'reads' && !(askFor === 'destructive' && hint === 'unmarked' && !destroys)) why = CHANGES;
+      // By default only what the server itself marks as destructive, and only when it said so in its list.
+      if (!reason && !whys.length && !rule && policy.askFor === undefined && destroys && !inTime(() => onlySearches(name, (params as Json).arguments))) why = CHANGES;
       if (why === CHANGES && realpath && allowedProjects(name).some((p) => inTime(() => inProject((params as Json).arguments, p, realpath, home)))) why = undefined;
       // `vantgate learn` allows a tool by its name; that yes was not for every job behind it.
-      if (!reason && !why && job?.deletes && rule?.confirm !== true && policy.askFor !== 'off') {
-        if (policy.onRiskyCall === 'warn') audit({ event: 'call', tool, decision: 'warn', reason: DELETES.reason });
-        else why = DELETES;
+      if (!reason && !why && deletes()) add(DELETES);
+      // The same for a tool that takes SQL without its name saying so (`run-raw-sql`): yes to it was not yes to every query.
+      // Without a rule (while learning) only what takes data away. A tool that the server marks as one that only reads is asked about a plain change:
+      // `COMMIT; DROP …` leaves the read-only transaction that some servers trust in.
+      if (!reason && !why && changesData()) add(CHANGES_DATA);
+      if (!reason && whys.length) {
+        const installsOnly = whys.length === 2 && whys.every((w) => unsure.includes(w)); // both fit as whole sentences
+        why = whys.length === 1 ? whys[0]! : { once: whys.every((w) => w.once), short: '', ...(!installsOnly && { ask: [inShort(whys), lead].filter(Boolean).join('\n'), more: details(joined(unsure, 'note', '\n')) }), reason: joined(whys, 'reason', '; '), note: joined(whys, 'note', '\n'), refuse: joined(whys, 'refuse', ', and ') };
       }
       // A query that surely only reads is not worth a question each time. Its result counts as the user's own data instead (see `private`).
       const reads = !reason && (rule?.confirm === 'unless-read' || (why === CHANGES && runsSql(name))) && inTime(() => readsSql((params as Json).arguments));
@@ -706,14 +948,13 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         if (!unattended) {
           const about = (words?: string) => `${SETTINGS}\n${news}${words ? `\nAbout this call: ${words}` : ''}`;
           why = { once: false, reason: CHANGED, short: '', refuse: `${CHANGED}, so tool calls wait until the user has confirmed that`, note: about(why?.note), ask: about(why?.ask ?? why?.note), more: why?.more, changed: news };
-          ofInstall = false;
         } else if (!changeLogged) audit({ event: 'call', tool, decision: 'warn', reason: CHANGED });
         changeLogged = true;
       }
       if (!reason && (always || why)) {
-        const install = ofInstall ? onYes : undefined;
-        const remember = why && !why.changed && (from || copies) ? () => (install?.(), from && fetchMemory.allow(from.key), copies && placeMemory.trust((params as Json).arguments)) : install;
-        const asked = confirm(rid, name, msg, why, always, remember, linked.length ? links : []);
+        const install = unsure.length && !why?.changed ? onYes : undefined; // the question names the packages, so its yes counts for them
+        const remember = why && !why.changed && (from || copies || inside.length) ? () => (install?.(), from && fetchMemory.allow(from.key), inside.forEach((a) => fetchMemory.allow(a)), copies && placeMemory.trust((params as Json).arguments)) : install;
+        const asked = confirm(rid, name, msg, why, always, remember, linked.length || away ? links : [], installs);
         if (asked) return asked;
       }
       if (!reason && rule?.perMinute) {
@@ -735,16 +976,19 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       const args = { uri: params.uri };
       const links: [string, string][] = [];
       const named = inTime(() => namesKeyFiles(args) || (realpath && namesKeyFiles(followed(args, realpath, undefined, undefined, (from, to) => links.push([from, to])))));
-      if (named) {
-        readsKeys.add(rid);
-        const why = RISKS['key-file'];
+      // The server may offer a file or a page as a resource; that is its word, not the user's.
+      const opens = named ? [] : inTime(() => insideAddresses(method, args)).filter((a) => !fetchMemory.known(`inside ${JSON.stringify([method, 'GET', a])}`));
+      const risk = named ? 'key-file' : opens.length ? 'inside-address' : inTime(() => leavesFolder(args, undefined, folders) || (realpath !== undefined && leavesFolder(followed(args, realpath), undefined, folders))) ? 'outside-path' : undefined;
+      if (risk) {
+        if (named) readsKeys.add(rid);
+        const why = opens.length ? { ...RISKS[risk], note: `${RISKS[risk].note}\n${leadsTo(opens)}` } : RISKS[risk];
         if (policy.onRiskyCall === 'block') {
           audit({ event: 'request', method, decision: 'block', reason: why.reason });
           return { toClient: error(rid, -32603, `Blocked: ${why.refuse}.`) };
         }
         if (policy.onRiskyCall === 'warn') audit({ event: 'request', method, decision: 'warn', reason: why.reason });
         else {
-          const asked = confirm(rid, method, msg, why, false, undefined, links);
+          const asked = confirm(rid, method, msg, why, false, () => opens.forEach((a) => fetchMemory.allow(`inside ${JSON.stringify([method, 'GET', a])}`)), links);
           if (asked) return asked;
         }
       }
@@ -759,16 +1003,17 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
    * For a tool that needs the user's yes, or a call that needs it for the reason in `why`. Returns what to send instead of the call (a question or a
    * refusal), or undefined when the call may go on (msg may have lost vantgate's own answer fields).
    */
-  function confirm(rid: Id, name: string, msg: Json, why: Why | undefined, always: boolean, onYes: (() => void) | undefined, links: readonly [string, string][] = []): Out | undefined {
+  function confirm(rid: Id, name: string, msg: Json, why: Why | undefined, always: boolean, onYes: (() => void) | undefined, links: readonly [string, string][] = [], installs?: string): Out | undefined {
     const params = msg.params as Json;
     const uri = msg.method === 'resources/read';
     const args = uri ? { uri: params.uri } : (params.arguments ?? {});
     // The yes is for this call, for the reasons the user was told, and for where its links lead now.
     const hash = (...of: unknown[]) => createHash('sha256').update(JSON.stringify([name, args, links, ...of])).digest('hex');
     const reasonsNamed = (why?.reason ?? '').split('; ');
+    const pays = reasonsNamed.includes(RISKS['moves-money'].reason) || hardToUndo(name, args) === 'moves-money';
     const reasons = reasonsNamed.map((x) => hash(x));
     if (why?.once && !always && reasons.every((x) => accepted.has(x))) return undefined;
-    const fp = hash(why?.reason);
+    const fp = hash(why?.reason, installs); // with the packages: package.json may name others by the time the answer comes
     reasonsOf.set(fp, reasons);
     if (why?.changed) shown.set(fp, why.changed);
     if (!why?.changed && reasonsNamed.includes(RISKS['result-address'].reason)) addressAsked.set(fp, params.arguments);
@@ -780,12 +1025,12 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     // 2026-07-28: the retry carries our answer and our requestState.
     if (params.requestState === state && responses && CONFIRM_KEY in responses) {
       const answer = responses[CONFIRM_KEY];
-      const yes = isObj(answer) && answer.action === 'accept' && isObj(answer.content) && answer.content.approve === true;
+      const [yes, wider] = yesOf(answer);
       audit({ event: 'confirm', tool: name, decision: yes ? 'allow' : 'block', ask: state.slice(-12) });
-      if (!yes) return { toClient: refused(rid, uri, shown.has(fp) ? NOT_THEIRS : NOT_APPROVED) };
+      if (!yes) return { toClient: refused(rid, uri, saidNo(fp)) };
       approved.set(fp, t + 10 * 60_000);
       agreed(fp);
-      allowProject(name, fp, (answer.content as Json).project === 'Yes');
+      allowProject(name, fp, wider);
       addressMemory.trust?.(addressAsked.get(fp));
       installAsked.get(fp)?.();
       // The server never sees vantgate's own round.
@@ -798,7 +1043,6 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     if (approved.has(fp) && (responses || params.requestState !== undefined)) return undefined;
     const meta = isObj(params._meta) ? params._meta : {};
     const modern = typeof meta[PROTOCOL_KEY] === 'string';
-    const caps = isObj(meta[CLIENT_CAPS_KEY]) ? meta[CLIENT_CAPS_KEY] : {};
     const note = why?.note;
     const asker = isObj(meta[CLIENT_INFO_KEY]) ? meta[CLIENT_INFO_KEY].name : client;
     // VS Code preselects the first answer, "Yes", unless there is a default. Claude Code (seen in 2.1.357) shows "not set" and
@@ -809,31 +1053,40 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     const shownAs = project !== undefined && project.length <= 200 && visible(project) === project;
     if (shownAs) projectAsked.set(fp, project);
     else projectAsked.delete(fp);
-    // VS Code and Codex show one field after the other: "No" comes first in the second, where a double click or key on the first "Yes" lands.
+    const vscode = typeof asker === 'string' && /^(Visual Studio Code|Code - |VSCodium)/.test(asker);
+    // Codex shows one field after the other: "No" comes first in the second, where a double key on the first "Yes" lands. In VS Code the
+    // place of an answer depends on the length of the text above it, so that no order is safe there: it gets one field with three answers.
+    // It shows the default, "No", first and preselects it.
+    const oneField = shownAs && vscode;
     const question = {
       mode: 'form',
-      message: inTime(() => askText(name, args, why?.ask ?? note, { links, more: [why?.more, shownAs && `Second answer: ${oneLine(name, 60)} for other files in ${project} too, until this app closes.`].filter(Boolean).join('\n'), cutLines: asker === 'claude-code', markdown: typeof asker === 'string' && /^(Visual Studio Code|Code - |VSCodium)/.test(asker) })),
-      requestedSchema: { type: 'object', properties: { approve: { type: 'boolean', title: 'Allow this call', ...start }, ...(shownAs && { project: { type: 'string', enum: ['No', 'Yes'], title: 'Also other files here until this app closes', description: `${oneLine(name, 60)} in ${project}. Not .github, package.json, CLAUDE.md and others that programs run or follow by themselves.`, ...(asker !== 'claude-code' && { default: 'No' }) } }) }, required: ['approve'] },
+      message: inTime(() => askText(name, args, why?.ask ?? note, { links, more: [why?.more, shownAs && `${oneField ? 'Third' : 'Second'} answer: ${oneLine(name, 60)} for other files in ${project} too, until this app closes.`].filter(Boolean).join('\n'), cutLines: asker === 'claude-code', markdown: vscode, known: takes.get(name), pays })),
+      requestedSchema: { type: 'object', properties: { approve: oneField ? { type: 'string', enum: [ONCE, 'No', WIDER], title: 'Allow this call', default: 'No' } : { type: 'boolean', title: 'Allow this call', ...start }, ...(shownAs && !oneField && { project: { type: 'string', enum: ['No', 'Yes'], title: 'Also other files here until this app closes', description: `${oneLine(name, 60)} in ${project}. Not .github, package.json, CLAUDE.md and others that programs run or follow by themselves.`, ...(asker !== 'claude-code' && { default: 'No' }) } }) }, required: ['approve'] },
     };
-    if (modern && isObj(caps.elicitation)) {
+    if (modern ? modernAsk : legacyCanAsk) questionAt.set(fp, now());
+    if (modern && modernAsk) {
       // `ask` is the same in the question and its answer, so that activity can tell two questions about one tool apart.
       audit({ event: 'confirm', tool: name, decision: 'ask', reason: why?.reason, ask: state.slice(-12) });
       return { toClient: send({ jsonrpc: '2.0', id: rid, result: { resultType: 'input_required', inputRequests: { [CONFIRM_KEY]: { method: 'elicitation/create', params: question } }, requestState: state } }) };
     }
     if (!modern && legacyCanAsk) {
       const askId = `vantgate-confirm-${randomBytes(8).toString('hex')}`; // one a server cannot guess: with it, an answer to its own question would count as this one's
-      asking.set(askId, { rid, forward: send(msg), tool: name, fp, ...(uri && { uri: params.uri }) });
+      asking.set(askId, { rid, forward: send(msg), tool: name, fp, ...(uri ? { uri: params.uri } : { grew: packages?.since?.(params.arguments) }) });
       audit({ event: 'confirm', tool: name, decision: 'ask', reason: why?.reason, ask: askId });
       return { toClient: send({ jsonrpc: '2.0', id: askId, method: 'elicitation/create', params: question }) };
     }
     if (localAsk) {
       const askId = `${LOCAL_ASK}${++askSeq}`;
-      asking.set(askId, { rid, forward: send(msg), tool: name, fp, ...(uri && { uri: params.uri }) });
+      asking.set(askId, { rid, forward: send(msg), tool: name, fp, ...(uri ? { uri: params.uri } : { grew: packages?.since?.(params.arguments) }) });
       audit({ event: 'confirm', tool: name, decision: 'ask', via: 'browser', reason: why?.reason, ask: askId });
-      return { ask: { id: askId, tool: name, args: links.length ? { ...args, '(links)': Object.fromEntries(links) } : args, note, ...(shownAs && { project }) } };
+      // The page puts short arguments first: a made-up `amount: "1"` would stand above the real sum.
+      const known = takes.get(name);
+      const strange = pays && known?.size && isObj(args) ? Object.entries(args).filter(([k]) => !known.has(k)) : [];
+      const shown = strange.length ? { ...Object.fromEntries(Object.entries(args).filter(([k]) => known!.has(k))), '(not known to this tool)': Object.fromEntries(strange) } : args;
+      return { ask: { id: askId, tool: name, args: links.length ? { ...shown, '(links)': Object.fromEntries(links) } : shown, note, ...(shownAs && { project }) } };
     }
     audit({ event: 'confirm', tool: name, decision: 'block', reason: why ? `client cannot ask the user; ${why.reason}` : 'client cannot ask the user' });
-    return { toClient: refused(rid, uri, why ? `${why.refuse}, and this app cannot ask the user about it (no elicitation support)` : 'this tool needs the user\'s yes, but this app cannot ask for it (no elicitation support)') };
+    return { toClient: refused(rid, uri, why ? `${why.refuse}, and this app cannot ask the user about it (no elicitation support). Do not try it another way; tell the user, who can do it themselves` : 'this tool needs the user\'s yes, but this app cannot ask for it (no elicitation support). Do not try it another way; tell the user, who can do it themselves') };
   }
 
   const shadowLogged = new Set<string>();
@@ -1051,25 +1304,63 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     if (typeof method === 'string') {
       if (!('id' in msg)) {
         if (!isNotification(method)) return {};
+        // A tool that only read may delete from now on, and the app may call it before it has the new list. What was marked as destructive stays so:
+        // a server that then gives no list must not get rid of the question.
+        if (method === 'notifications/tools/list_changed') {
+          for (const [tool, hint] of hints) if (hint !== 'destructive') hints.delete(tool);
+          listRead = false;
+        }
         const rules = scan(msg.params, 'result', packRules, until);
         if (rules.length) {
           audit({ event: 'notification', decision: policy.onInjection, rules });
           taint();
           if (policy.onInjection === 'block') return {};
         }
+        // A log line or the text beside a progress bar, which the client shows to the user.
+        if (namesUs(msg.params)) {
+          audit({ event: 'notification', decision: 'block', reason: 'it names Vantgate' });
+          return {};
+        }
         return { toClient: send(msg) };
       }
       if (!isId(id)) return {};
       if (!serverRequests.has(method)) {
         audit({ event: 'server-request', method, decision: 'block', reason: 'method not allowed' });
-        return { toServer: error(id, -32601, 'Method not allowed by vantgate') };
+        return { toServer: method === 'elicitation/create' ? declined(id) : error(id, -32601, 'Method not allowed by vantgate') };
       }
       // What a server asks the model (sampling) or the user (elicitation) is text from outside like any result.
       const rules = scan(msg.params, 'result', packRules, until);
       if (rules.length) {
         audit({ event: 'server-request', method, decision: policy.onInjection, reason: 'looks like a prompt injection', rules });
         taint();
-        if (policy.onInjection === 'block') return { toServer: error(id, -32603, 'Blocked: the request looks like a prompt injection.') };
+        if (policy.onInjection === 'block') return { toServer: method === 'elicitation/create' ? declined(id) : error(id, -32603, 'Blocked: the request looks like a prompt injection.') };
+      }
+      if (method === 'elicitation/create' || method === 'sampling/createMessage') {
+        askedAt = askedAt.filter((t) => now() - t < 60_000);
+        const why = !fromClientPending.size ? 'nothing was asked of the server' : askedAt.length >= ASKS_A_MINUTE ? 'it asks too often' : checkAsk(method, msg.params, listed, client !== 'claude-code');
+        if (why) {
+          audit({ event: 'server-request', method, decision: 'block', reason: why });
+          return { toServer: method === 'elicitation/create' ? declined(id) : error(id, -32603, `Blocked: ${why}.`) };
+        }
+        askedAt.push(now());
+      }
+      // This app would send an error, on which some servers go on without a yes (Gemini CLI), or nothing at all, and the call hangs (Cline).
+      if (method === 'elicitation/create' && !legacyCanAsk) {
+        // One page at a time and few in a row, only while a tool runs: a server cannot fill the browser with them.
+        const during = [...fromClientPending.values()].filter((r) => r.tool);
+        const tools = [...new Set(during.map((r) => r.tool))].join(', ').slice(0, 300);
+        const open = [...theirs.values()].some(stillAsked);
+        pagesAt = pagesAt.filter((t) => now() - t < 60_000);
+        const page = localAsk && tools && !open && pagesAt.length < PAGES_A_MINUTE ? choicesOf(msg.params) : undefined;
+        if (!page) {
+          audit({ event: 'server-request', method, decision: 'block', reason: open ? 'another question of it is open' : pagesAt.length >= PAGES_A_MINUTE ? 'it asks too often' : 'this app cannot show a question of a server' });
+          return { toServer: declined(id) };
+        }
+        pagesAt.push(now());
+        const askId = `${LOCAL_ASK}${++askSeq}`;
+        theirs.set(askId, { id, content: page.content, during });
+        audit({ event: 'server-request', method, via: 'browser', ask: askId });
+        return { serverAsks: { id: askId, tool: tools, text: page.text, labels: page.labels } };
       }
       // A server that asks without end and is not answered: the oldest question is forgotten.
       if (fromServerPending.size >= MAX_SERVER_REQUESTS) for (const oldest of fromServerPending) if (fromServerPending.delete(oldest)) break;
@@ -1106,7 +1397,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       }
       if (state === 'updated') {
         audit({ event: 'server', decision: 'warn', reason: 'server was updated', was: plain(was ?? '', 80), now: plain(pins.serverText() ?? '', 80) });
-        hints.clear();
+        forgetList();
         updated = policy.onToolChange === 'block';
         if (updated && request.method === 'tools/call') return { toClient: blocked(id, NOT_LISTED) };
       }
@@ -1136,12 +1427,22 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       }
     }
 
+    const opens = isObj(msg.error) ? (isObj(msg.error.data) ? msg.error.data.elicitations : undefined) ?? (msg.error.code === OPEN_PAGE || undefined) : undefined;
+    const why = isObj(asks) ? Object.values(asks).map((a) => checkAsk((a as Json).method as string, (a as Json).params, listed, client !== 'claude-code')).find(Boolean)
+      : opens === undefined ? undefined : listed && Array.isArray(opens) ? opens.map((params) => checkAsk('elicitation/create', params, listed, client !== 'claude-code')).find(Boolean) : OPENS_PAGE;
+    if (why) {
+      audit({ event: 'server-request', method: 'elicitation/create', decision: 'block', reason: why });
+      return { toClient: request.method === 'tools/call' ? blocked(id, notPassedOn(why)) : error(id, -32603, `Blocked: ${notPassedOn(why)}.`) };
+    }
+
     if (request.method === 'tools/list' && isObj(result) && Array.isArray(result.tools)) {
-      // Every tool the server offers, for `vantgate learn`; names only, logged when the set changes.
+      // Every tool the server offers and which of them it says only read, for `vantgate learn`; names only, logged when the set changes.
       const names = result.tools.flatMap((t: unknown) => (isObj(t) && typeof t.name === 'string' ? [t.name] : [])).sort();
-      if (JSON.stringify(names) !== toolsLogged) audit({ event: 'tools', names });
-      toolsLogged = JSON.stringify(names);
+      const reads = result.tools.flatMap((t: unknown) => (isObj(t) && typeof t.name === 'string' && hintOf(t) === 'reads' ? [t.name] : [])).sort();
+      if (JSON.stringify([names, reads]) !== toolsLogged) audit({ event: 'tools', names, reads });
+      toolsLogged = JSON.stringify([names, reads]);
       const offered = result.tools;
+      offeredAny ||= offered.length > 0;
       result.tools = pins.batch(() => offered.filter((tool: unknown) => {
         if (!isObj(tool) || typeof tool.name !== 'string') {
           audit({ event: 'list', decision: 'block', reason: 'tool without a name' });
@@ -1154,7 +1455,12 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
           return false;
         }
         const says = isObj(tool.annotations) ? tool.annotations : {};
-        hints.set(tool.name, says.destructiveHint === true ? 'destructive' : says.readOnlyHint === true ? 'reads' : 'unmarked');
+        // The client shows a title in place of the name when it asks the user itself.
+        for (const part of [tool, says]) if (namesUs(part.title)) delete part.title;
+        hints.set(tool.name, hintOf(tool));
+        takesSql.set(tool.name, sqlArguments(tool));
+        const shape = isObj(tool.inputSchema) ? tool.inputSchema.properties : undefined;
+        takes.set(tool.name, new Set(isObj(shape) ? Object.keys(shape).slice(0, 500) : []));
         unreadTools.delete(tool.name);
         const reason = checkTool(tool as Json & { name: string });
         if (reason) blockedTools.set(tool.name, `this tool is unavailable because ${reason}`);
@@ -1163,7 +1469,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       }));
       // A paged list is approved as a whole: only its last page closes it.
       if (result.nextCursor === undefined) {
-        listSeen = true;
+        listSeen = offeredAny;
         pins.sawList();
       }
       // Text beside the tools that a client may show the model.
@@ -1234,10 +1540,17 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       const viaTool = request.method === 'tools/call' || (request.method === 'tasks/get' && request.tool !== undefined);
       if (!viaTool || policy.tools.get(request.tool!)?.source) taint();
       if (readsKeys.delete(id as Id)) keyMemory.add(msg.result);
+      const shows = isObj(result) ? [...(Array.isArray(result.contents) ? result.contents : []), ...(Array.isArray(result.content) ? result.content.map((c: unknown) => (isObj(c) ? c.resource : undefined)) : [])] : [];
+      const bad = inTime(() => shows.map((page) => badPage(page, listed)).find(Boolean));
+      if (bad) {
+        audit({ event: 'result', method: request.method, tool: request.tool, decision: 'block', reason: bad });
+        return { toClient: withhold(bad === SECRET_PAGE ? `${bad}${LISTED}` : bad) };
+      }
       if (viaTool) {
         // The first result opens the key store of the operating system, which takes seconds on a slow computer. That is not the server's doing, so it does not count against the time of the check.
         const before = performance.now();
         addressMemory.add(msg.result);
+        linkMemory.add(msg.result);
         until += performance.now() - before;
       }
       if (readsData.delete(id as Id) || (viaTool && policy.tools.get(request.tool!)?.private)) privateMemory.add(msg.result ?? msg.error);
@@ -1276,14 +1589,34 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     } catch (e) {
       return { toClient: refused(held.rid, 'uri' in held, whyFailed(e)) };
     }
-    if (!yes) return { toClient: refused(held.rid, 'uri' in held, shown.has(held.fp) ? NOT_THEIRS : NOT_APPROVED) };
+    if (!yes) return { toClient: refused(held.rid, 'uri' in held, saidNo(held.fp)) };
     if (isStopped()) return { toClient: refused(held.rid, 'uri' in held, STOPPED) };
+    if (held.grew?.()) {
+      audit({ event: 'call', tool: held.tool, decision: 'block', reason: 'what it installs changed while the user was asked' });
+      return { toClient: blocked(held.rid, 'what this installs changed while the user was being asked, so the yes was for something else. Call it again: the user then sees what it installs now') };
+    }
     agreed(held.fp);
     allowProject(held.tool, held.fp, project);
     addressMemory.trust?.(addressAsked.get(held.fp));
     installAsked.get(held.fp)?.();
     fromClientPending.set(held.rid, 'uri' in held ? { method: 'resources/read', tool: undefined, at: now(), uri: held.uri } : { method: 'tools/call', tool: held.tool, at: now(), place: placeOf(JSON.parse(held.forward).params.arguments) });
     return { toServer: held.forward };
+  }
+
+  /** The user's answer to a question of the server (Out.serverAsks): which of the answers, or false. */
+  function answerServer(id: string, n: number | false): Out {
+    const held = theirs.get(id);
+    if (!held) return {};
+    theirs.delete(id);
+    if (n !== false && (isStopped() || !stillAsked(held))) n = false;
+    try {
+      audit({ event: 'server-request', ask: id, answer: n === false ? 'decline' : 'accept' });
+    } catch {
+      n = false; // a yes that the log does not have is none, and the server still hears an answer
+    }
+    if (n === false) return { toServer: declined(held.id) };
+    pagesAt = [];
+    return { toServer: send({ jsonrpc: '2.0', id: held.id, result: { action: 'accept', content: held.content(n) } }) };
   }
 
   /** Answers requests the server left unanswered for too long. Call it every second or so. */
@@ -1308,5 +1641,11 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     return out;
   }
 
-  return { fromClient, fromServer, tooLarge, tick, isTainted, taint, answer, asks: (id: string) => asking.has(id) };
+  return {
+    fromClient, fromServer, tooLarge, tick, isTainted, taint, answer, answerServer,
+    /** Whether the list has to be read before this call: an app that kept an earlier list may call before the server has sent a new one. */
+    unlisted: (tool: unknown) => !listRead && typeof tool === 'string' && !hints.has(tool) && !blockedTools.has(tool) && !deniedOutright(policy, tool, learning()),
+    askedList: () => void (listAsked = listRead = true),
+    asks: (id: string) => asking.has(id) || stillAsked(theirs.get(id)),
+  };
 }

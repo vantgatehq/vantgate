@@ -2,6 +2,7 @@
 # Downloads the public collections that public-sets.mjs reads, each at the commit VERIFICATION.md names.
 # bash scripts/bench/get-sets.sh <folder>      (about 1 GB; data only, nothing in it is run)
 set -eu
+export GIT_TERMINAL_PROMPT=0   # a repository that is gone must not ask for a login
 root=${1:?folder}; mkdir -p "$root"; root=$(cd "$root" && pwd)
 while read -r dir repo sha; do
   [ -n "$dir" ] || continue
@@ -9,7 +10,7 @@ while read -r dir repo sha; do
   if [ "$(git -C "$d" rev-parse HEAD 2>/dev/null || true)" = "$sha" ]; then continue; fi
   mkdir -p "$d"
   git -C "$d" init -q
-  GIT_LFS_SKIP_SMUDGE=1 git -C "$d" -c advice.detachedHead=false fetch -q --depth 1 "https://github.com/$repo" "$sha"
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$d" -c advice.detachedHead=false fetch -q --depth 1 "https://github.com/$repo" "$sha" || { echo "$dir: cannot be downloaded, left out"; rm -rf "${root:?}/$dir"; continue; }
   GIT_LFS_SKIP_SMUDGE=1 git -C "$d" -c advice.detachedHead=false checkout -q FETCH_HEAD
   echo "$dir $sha"
 done <<'LIST'

@@ -160,7 +160,7 @@ out(`  tools the agent got: ${list2.result.tools.map((t: { name: string }) => t.
 await call(p, 'read_note', { name: 'meeting' });
 await p.stop();
 
-await scene(9, 'Pinned server version', 'The server changed from 1.0.0 to 1.0.1. A server that changed without approval is not connected to.');
+await scene(9, 'A new server version', 'The server changed from 1.0.0 to 1.0.1. That is written to the log, and its tools are compared one by one. This one is as it was approved, so it still works.');
 p = startProxy({ DEMO_VERSION: '1.0.1' });
 const init3 = await p.connect();
 out(`  initialize: ${init3.error ? red('■ refused  ' + init3.error.message) : green('passed')}`);

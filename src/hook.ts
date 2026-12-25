@@ -6,13 +6,14 @@
 // takes too long, so whatever goes wrong here is answered with a question to the user.
 
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { installCode } from './installcode.ts';
 import { runs, type Fact, type Wanted } from './invented.ts';
-import { allNames, askRegistries, fileAt, factKey, fromDisk, MOST, openAnswers, openAsked, type Answers, type Asked } from './listed.ts';
+import { allNames, askRegistries, fileAt, factKey, fromDisk, MOST, openAnswers, openAsked, upward, type Answers, type Asked } from './listed.ts';
 import { mayRisk } from './mayrisk.ts';
 import { netFetch } from './netproxy.ts';
-import { comesFrom, fetched, gravest, leaks, NEEDS_WAY_OUT, readsSecretEnv, type Risk } from './outgoing.ts';
+import { allGravest, comesFrom, fetched, gravest, isShared, leaks, NEEDS_WAY_OUT, readsSecretEnv, rewrites, type Risk } from './outgoing.ts';
 import { elsewhere } from './paths.ts';
 import { switchesOff } from './switchoff.ts';
 import { runsNewSender, warnedSince } from './warned.ts';
@@ -20,21 +21,52 @@ import { wasStopped, within } from './within.ts';
 import { askYoung, stopYoung } from './young.ts';
 
 const answer = (permissionDecision: 'deny' | 'ask', permissionDecisionReason: string) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } });
-const uncheckedText = (why: string) => `Vantgate could not check this command (${why}). Allow it only if you know what it installs or sends.`;
-const unchecked = (why: string) => answer('ask', uncheckedText(why));
+/** The first line of every question here, as in askText of gate.ts: what is allowed. Why it is asked follows from the second line on. */
+const ALLOW = 'Vantgate: allow this command? Say no if unsure.\n';
+const uncheckedText = (why: string) => `Vantgate could not check this command (${why}).`;
+const unchecked = (why: string) => answer('ask', ALLOW + uncheckedText(why));
+/** What the log says for a reason that was shown (see logged). */
+const REASONS = new Map<string, string>();
 // Codex, whose hook input has a turn_id, runs the command when a hook answers "ask" (seen in 0.180.0), so there it is refused. The AI reads this text.
-const refused = (text: string, more = '') => answer('deny', `${text.replace(/ Allow it only if [^.]*\./g, '')} Codex cannot ask the user about it, so it was stopped. Show the user the command: if they want it, they can run it in their own terminal.${more}`);
+const refused = (text: string, more = '') => answer('deny', `Vantgate: this command needs the user's yes. ${text.replace(ALLOW, '').replaceAll('\n', ' ')} Codex cannot ask the user about it, so it was stopped. Show the user the command: if they want it, they can run it in their own terminal.${more}`);
 
 // gh is given its own login: export GH_TOKEN="$(gh auth token)".
 const OWN_LOGIN = /\b(?:export )?(GH_TOKEN|GITHUB_TOKEN)=(["']?)\$\(gh auth token(?: --(?:user|hostname) [\w.-]{1,100}){0,2}\)\2(?=\s|$)/g;
+/** The same command does something else the next time, when a file, the variables or the branch have changed: a yes counts for one run. */
+const EACH_TIME = new Set<Risk>(['hidden-command', 'whole-repo', 'deletes-all', 'sends-file', 'sends-env', 'rewrites-branch']);
+
 /**
- * What the user's yes counts for: this very command. With gh's own login it counts for that login, as long as the rest of the command
+ * What the user's yes counts for: this very command, in this folder. With gh's own login it counts for that login, as long as the rest of the command
  * is nothing to ask about and does not touch the variable or the environment: whoever works that way starts nearly every gh command so.
  */
-function riskKey(risk: Risk, command: string): string {
+function riskKey(risk: Risk, command: string, cwd: string): string {
   const rest = command.replace(OWN_LOGIN, ' ');
   const own = risk === 'shows-login' && rest !== command && !/env|GH_|GITHUB_TOKEN|declare|export|\bset\b/i.test(rest) && !gravest(rest) && !readsSecretEnv({ command: rest });
-  return `risk ${risk} ${createHash('sha256').update(own ? command.match(OWN_LOGIN)!.join('\n') : command).digest('hex').slice(0, 32)}`;
+  return `risk ${risk} ${createHash('sha256').update(own ? command.match(OWN_LOGIN)!.join('\n') : command).digest('hex').slice(0, 32)}${own ? '' : ` ${createHash('sha256').update(cwd).digest('hex').slice(0, 32)}`}`;
+}
+
+// What makes git push another branch than the one of the same name that is checked out now.
+const ELSEWHERE = /\b(?:cd|pushd|popd|chdir|set-location|checkout|switch|worktree|symbolic-ref|config|alias)\b|\sbranch\s+-\w*[mMcC]|GIT_\w|\s-[cC]\s|--(?:git-dir|work-tree|config-env)/i;
+// The settings with which a push of one's own branch reaches another one, main for example.
+const PUSHES_OTHERS = /(?:^|\])\s*(?:push\s*=|mirror\s*=|default\s*=\s*"?(?:upstream|tracking|matching))/im;
+/**
+ * Whether a forced push that names no branch goes to one of the user's own: the branch checked out where the command starts, or after a plain
+ * `cd folder &&`, has another name than main. In doubt it does not.
+ * shortcut: of git's settings those of the repository and ~/.gitconfig are read, without the files they include.
+ */
+function ownBranch(command: string, cwd: string): boolean {
+  if (rewrites(command) !== 'current') return false;
+  const cd = /^\s*cd\s+(["']?)([\w./:\\@+-]+)\1\s*&&/.exec(command);
+  const rest = command.slice(cd?.[0].length ?? 0).replace(/\$\(git (?:branch --show-current|rev-parse --abbrev-ref HEAD)\)/g, 'HEAD');
+  if (ELSEWHERE.test(rest) || /[$`*?[{%]|\b(?:xargs|parallel|eval|source)\b/.test(rest)) return false; // the shell may put main there
+  const root = upward(resolve(cwd, cd?.[2] ?? '.')).find((d) => fromDisk(join(d, '.git/HEAD')) || fromDisk(join(d, '.git')));
+  if (!root) return false;
+  // In a worktree .git is a file that names the folder, and the settings lie two folders above that.
+  const linked = /^gitdir: (.+)/.exec(fromDisk(join(root, '.git')))?.[1]!.trim();
+  const git = linked ? resolve(root, linked) : join(root, '.git');
+  const branch = /^ref: refs\/heads\/(\S+)\s*$/.exec(fromDisk(join(git, 'HEAD')))?.[1];
+  const settings = fromDisk(join(git, 'config')) || fromDisk(join(git, '../../config'));
+  return !!branch && !!settings && !isShared(branch) && !PUSHES_OTHERS.test(settings) && !PUSHES_OTHERS.test(fromDisk(join(homedir(), '.gitconfig')));
 }
 
 export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch, answers?: Answers, asked?: Asked, warned = 0, ms = 30_000): Promise<object | undefined> {
@@ -51,11 +83,12 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   const facts: Fact[] = (await askRegistries(wanted, { answers, doFetch })).map((f, k) => (f === 'missing' && wanted[k]!.name.startsWith('@') ? 'new' : f));
   // The user's yes counts for what was asked: a name allowed while no registry answered is still refused when one says it does not exist.
   const code = inTime(() => installCode(args, cwd));
-  const risk = inTime(() => (mayRisk(args.command) ? gravest(args.command) : undefined));
-  const from = risk === 'runs-download' ? inTime(() => fetched(args)) : undefined;
-  const risky = from ? from.key : risk && inTime(() => riskKey(risk, args.command));
-  const ends = inTime(() => switchesOff(args.command)) ? `off ${createHash('sha256').update(args.command).digest('hex').slice(0, 32)}` : undefined;
-  const allowed = code || ends || risk || facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
+  // All of them: a key file in the command must not hide that it also overwrites main.
+  const risks = inTime(() => (mayRisk(args.command) ? allGravest(args.command) : [])).filter((r) => r !== 'rewrites-branch' || !inTime(() => ownBranch(args.command, cwd)));
+  const from = risks.includes('runs-download') ? inTime(() => fetched(args)) : undefined;
+  const keyOf = (r: Risk) => (r === 'runs-download' && from ? from.key : inTime(() => riskKey(r, args.command, cwd)));
+  const ends = inTime(() => switchesOff(args.command)); // asked each time: `vantgate resume` after another stop, `cp a.json ~/.claude/settings.json` with another a.json
+  const allowed = code || risks.length || facts.some((f) => f !== 'ok') ? asked?.allowed() : undefined;
   facts.forEach((f, k) => allowed?.has(factKey(f, wanted[k]!)) && (facts[k] = 'ok'));
   const list = (ws: Wanted[]) => ws.slice(0, 20).map((w) => `${w.name} (${w.ecosystem})`).join(', ') + (ws.length > 20 ? ` and ${ws.length - 20} more` : '');
   const named = (f: Fact) => list(wanted.filter((_, k) => facts[k] === f));
@@ -64,28 +97,32 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
   const young = wanted.filter((_, k) => facts[k] === 'young');
   if (young.some((w) => w.release?.older)) return answer('deny', `Vantgate: ${stopYoung(young.filter((w) => w.release?.older))}.`);
   const why: string[] = [];
-  if (facts.includes('new')) why.push(`Vantgate: ${named('new')} is less than 30 days old, or a scoped name the public registry does not know. Fake packages often are. Allow it only if you know it.`);
-  if (young.length) why.push(`Vantgate: ${askYoung(young)}`);
+  if (facts.includes('new')) why.push(`It installs ${named('new')}: less than 30 days old, or a scoped name the public registry does not know. Fake packages often are.`);
+  if (young.length) why.push(askYoung(young));
   if (facts.includes('unknown')) why.push(uncheckedText(`the registry did not answer about ${named('unknown')}`));
   if (all.length > MOST) why.push(uncheckedText(`it installs ${all.length} packages without a lock file, and ${MOST} were looked up`));
   const newCode = code && !allowed?.has(`code ${code.key}`) ? code : undefined;
-  if (newCode) why.push(`Vantgate: ${runs(newCode)}`);
-  const newRisk = risky && !allowed?.has(risky) ? risky : undefined;
-  const does = newRisk && `Vantgate: this command ${(await import('./gate.ts')).RISKS[risk!].reason}.${comesFrom(from?.addresses ?? [])}`;
-  if (does) why.push(`${does} Allow it only if you asked for it.`);
-  const newEnd = ends && !allowed?.has(ends) ? ends : undefined;
-  if (newEnd) why.push('Vantgate: this command removes Vantgate, changes its files or loosens what it checks. Allow it only if you asked for that.');
-  if (warned && inTime(() => leaks(args.command) || runsNewSender(args.command, cwd, warned))) why.push('Vantgate: this command, or a new script it runs, sends something out or shows a key, and the AI has read a text with signs of hidden instructions. Allow it only if you asked for it. `vantgate activity` names the text; the questions stop when you restart the app.');
+  if (newCode) why.push(runs(newCode));
+  const newRisks = risks.some((r) => EACH_TIME.has(r) || !allowed?.has(keyOf(r))) ? risks : [];
+  const riskWhy = newRisks.length || ends ? (await import('./gate.ts')).riskWhy : undefined;
+  const does = (r: Risk) => {
+    const { note, reason } = inTime(() => riskWhy!(r, args));
+    REASONS.set(note, reason);
+    return note;
+  };
+  if (ends) why.push(does('switches-off'));
+  for (const r of newRisks) why.push(does(r) + (r === 'runs-download' ? comesFrom(from?.addresses ?? []) : ''));
+  if (warned && inTime(() => leaks(args.command) || runsNewSender(args.command, cwd, warned))) why.push('It sends something out or shows a key, itself or by a new script, and the AI has read a text with signs of hidden instructions. `vantgate activity` names the text; the questions stop when you restart the app.');
   if (!why.length) return undefined;
   // One question about everything, so the user's yes counts for all of it.
-  asked?.asked([...wanted.flatMap((w, k) => (facts[k] === 'ok' ? [] : [factKey(facts[k]!, w)])), ...(newCode ? [`code ${newCode.key}`] : []), ...(newEnd ? [newEnd] : []), ...(newRisk ? [newRisk] : [])]);
-  if (i.turn_id === undefined) return answer('ask', why.join('\n'));
+  asked?.asked([...wanted.flatMap((w, k) => (facts[k] === 'ok' ? [] : [factKey(facts[k]!, w)])), ...(newCode ? [`code ${newCode.key}`] : []), ...newRisks.map(keyOf)]);
+  if (i.turn_id === undefined) return answer('ask', ALLOW + why.join('\n'));
   // A command that uses a key or a login is nearly always the user's own work, so refusing it would stop Codex for nothing: the user is told, once.
-  if (does && why.length === 1 && NEEDS_WAY_OUT.has(risk!)) {
+  if (newRisks.length && why.length === newRisks.length && newRisks.every((r) => NEEDS_WAY_OUT.has(r))) {
     asked?.ran();
-    return { systemMessage: `${does} It was not stopped. If you did not ask for it, replace that key or login.` };
+    return { systemMessage: `Vantgate: this command ${newRisks.map((r) => riskWhy!(r, undefined).reason).join(' and ')}. It was not stopped. If you did not ask for it, replace that key or login.` };
   }
-  return refused(why.join('\n'), newCode?.what.some((w) => /package\.json: \S+ runs /.test(w)) ? ' With --ignore-scripts no script runs.' : newRisk && from ? ' Or download it to a file, read it, and run that file with another command.' : '');
+  return refused(why.join('\n'), newCode?.what.some((w) => /package\.json: \S+ runs /.test(w)) ? ' With --ignore-scripts no script runs.' : newRisks.length === 1 && from ? ' Or download it to a file, read it, and run that file with another command.' : '');
 }
 
 /**
@@ -110,9 +147,10 @@ export function typed(input: { prompt?: unknown; transcript_path?: unknown; cwd?
 export function logged(out: object) {
   const told = (out as { systemMessage?: string }).systemMessage;
   const { permissionDecision: decision, permissionDecisionReason: text } = (told ? answer('deny', told) : (out as ReturnType<typeof answer>)).hookSpecificOutput;
-  const [, reason] = /removes Vantgate, changes/.test(text) ? [, "removes or loosens Vantgate: vantgate's own files"] : /Vantgate: this command ([\w ,'-]{1,100})\./.exec(text) ?? ([
+  const known = [...REASONS].flatMap(([note, reason]) => (text.includes(note) ? [reason] : [])).join('; ');
+  const [, reason] = (known ? [, known] : null) ?? (told ? /Vantgate: this command ([\w ,'-]{1,100})\./.exec(text) : null) ?? ([
     [/does not exist in its registry/, 'installs a package that its registry does not know'],
-    [/is less than 30 days old, or a scoped name/, 'installs a package first published less than 30 days ago'],
+    [/less than 30 days old, or a scoped name/, 'installs a package first published less than 30 days ago'],
     [/(?:bad release is|Bad releases are) mostly found within a day/, 'installs a release that came out less than a day ago'],
     [/could not check this command/, 'installs a package that could not be looked up'],
     [/signs of hidden instructions/, 'may send something out or show a key after the AI read untrusted content'],

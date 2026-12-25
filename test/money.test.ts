@@ -65,10 +65,10 @@ test('money and logins: asked before and after `vantgate learn`, the same paymen
   for (const policy of ['default: allow\n', 'default: deny\ntools: { create_payment: {}, update_password: {} }\n']) {
     const ask = open(policy);
     for (const _ of [1, 2]) assert.match(ask('create_payment', pay), /moves money or places an order/);
-    assert.match(ask('update_password', { password: 'x' }), /changes the password, e-mail or second step/);
+    assert.match(ask('update_password', { password: 'x' }), /changes a login: password, e-mail or second step/);
   }
   assert.equal(open('default: deny\ntools: { create_payment: { risky: true } }\n')('create_payment', pay), 'pass');
-  assert.match(open('default: allow\nonRiskyCall: block\n')('create_payment', pay), /refused: .*needs the user's yes/);
+  assert.match(open('default: allow\nonRiskyCall: block\n')('create_payment', pay), /refused: .*moves money or places an order/);
   const inputSchema = { type: 'object' };
   const ask = open('default: allow\n', [{ name: 'create_order', inputSchema, annotations: { readOnlyHint: true } }, { name: 'place_order', inputSchema }]);
   assert.equal(ask('create_order', {}), 'pass');
@@ -76,9 +76,9 @@ test('money and logins: asked before and after `vantgate learn`, the same paymen
 });
 
 test('money and logins: also when one tool for many jobs is told to do it in its arguments', () => {
-  const grave = (tool: string, args: object) => jobOf(tool, args).grave;
+  const grave = (tool: string, args: object) => jobOf(tool, args).grave.join();
   for (const [tool, args] of [['execute_action', { action_name: 'transfer_funds' }], ['manage_payment', { action: 'create', amount: 5 }], ['stripe', { operation: 'create_refund' }], ['manage_invoice', { action: 'pay' }], ['execute_tool', { tool_name: 'STRIPE_CREATE_PAYMENT_INTENT' }], ['wallet', { action: 'transfer' }], ['call_tool', { name: 'send_money', arguments: {} }]] as const) assert.equal(grave(tool, args), 'moves-money', tool);
   for (const [tool, args] of [['manage_user', { action: 'update', password: 'x' }], ['account', { action: 'change_password' }], ['execute', { action: 'disableTwoFactor' }]] as const) assert.equal(grave(tool, args), 'changes-login', tool);
-  for (const [tool, args] of [['issue_write', { method: 'create', title: 'pay the invoice' }], ['manage_event', { action: 'create' }], ['manage_repo', { action: 'transfer' }], ['manage_payment', { action: 'list' }], ['execute_action', { action_name: 'list_payments' }], ['manage_layout', { action: 'swap' }], ['manage_users', { action: 'update', params: { title: 'x' } }], ['projects_write', { method: 'update_project_item' }], ['manage_order', { action: 'cancel' }]] as const) assert.equal(grave(tool, args), undefined, tool);
+  for (const [tool, args] of [['issue_write', { method: 'create', title: 'pay the invoice' }], ['manage_event', { action: 'create' }], ['manage_repo', { action: 'transfer' }], ['manage_payment', { action: 'list' }], ['execute_action', { action_name: 'list_payments' }], ['manage_layout', { action: 'swap' }], ['manage_users', { action: 'update', params: { title: 'x' } }], ['projects_write', { method: 'update_project_item' }], ['manage_order', { action: 'cancel' }]] as const) assert.equal(grave(tool, args), '', tool);
   assert.match(open('default: deny\ntools: { execute_action: {} }\n')('execute_action', { action_name: 'transfer_funds' }), /moves money/);
 });

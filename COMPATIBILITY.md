@@ -31,7 +31,7 @@ Otherwise the proxy ends with the exit code of the server.
 | `start` | The proxy starts | `version`, `policy` (start of the file's SHA-256), `server`, `env` (names), `learning`, `sandbox`, `policyId` and `pinsId` (hashes of the names of the policy file and the pins file), `pins` (a hash of the approved tools), `unconfirmed` (the settings are not the ones used last, and the user has not said yes to them) |
 | `pins` | The approved tools changed: a first list, a tool the policy names | `pinsId`, `pins` |
 | `server` | Something about the server itself: its package, its code, its name or version, its instructions | `decision`, `reason`, `package`, `reports`, `signs`, `rules` |
-| `tools` | The server listed its tools | `names` |
+| `tools` | The server listed its tools | `names`, `reads` (those the server says only read) |
 | `list` | A tool, or another list entry, was held back or warned about | `tool`, `method`, `decision`, `reason`, `rules` |
 | `call` | A tool call was let through, warned about or blocked | `tool`, `method`, `decision`, `reason`, `learning`, `via` (`hook`: a shell command the hook of the Claude Code plugin looked at) |
 | `confirm` | The user was asked about a call, or answered | `tool`, `decision`, `reason`, `via` |

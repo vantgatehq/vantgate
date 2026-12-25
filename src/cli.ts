@@ -24,6 +24,7 @@ import { warmUp } from './detect.ts';
 import { crashReport, feedbackUrl, isMistake, linkNote, openCrashNotes } from './feedback.ts';
 import { createGate, NoRecordError, type Out } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
+import { givenFolders } from './inside.ts';
 import { netFetch } from './netproxy.ts';
 import { checkedStart, checkPackages, cutOff, leftOut } from './packages.ts';
 import { elsewhere, homeDir, protectPaths } from './paths.ts';
@@ -44,7 +45,7 @@ const USAGE = `usage:
   vantgate doctor [--all | --sandbox] [--policy <file>] [--dir <state dir>] [-- <server command> [args...]]   (without a server: checks every server that setup put behind vantgate and says in short what it comes to; --all shows each check, --sandbox tries which servers can be shut off from your files and prints the lines for it)
   vantgate activity [--days <n>] [--all] [--lang <code>] [--dir <state dir>]   (what was stopped lately, why, and what to do when that was wrong; in a terminal also in ko, ja, zh-Hans, es or pt-BR)
   vantgate stop | resume [--dir <state dir>]    (stops every tool call of every server at once, until you resume)
-  vantgate pins [--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>   (tools held back because they changed, were added, or copy another server's tool)
+  vantgate pins [[--accept <tool> | --accept-all] [--dir <state dir>] -- <server command>]   (tools held back because they changed, were added, or copy another server's tool; without a server it lists those of every server)
   vantgate audit [--user] [--sarif | --badge] [<project folder>]   (checks the MCP servers in client config files, what a project runs by itself, and skills and rule files for hidden instructions)
   vantgate learn --start [--days <n>] | --stop   (learning mode: unlisted tools are allowed and logged for n days, 7 by default)
   vantgate learn [--days <n>] [--write]          (suggests policy entries from the tools used in the last n days)
@@ -159,6 +160,21 @@ if (sub === 'mcp') {
   process.exit(0);
 }
 const setup = resolveSetup(args.values, args.positionals);
+/** Where the client starts it: `node server.js` is a file of that folder. */
+const at = (w: { cwd?: string; url?: string; inner: string[]; env?: Record<string, string> }, here: string) => {
+  process.chdir(here);
+  try {
+    if (w.cwd && !elsewhere(w.cwd)) process.chdir(w.cwd);
+  } catch {
+    // the project is gone: started from here, as before
+  }
+  return { ...resolveSetup({ policy: setup.policyFile, dir: setup.dir, url: w.url }, w.inner), given: w.env };
+};
+/** The server as one types it after `vantgate pins`, copied as it is only when it needs no quotes and holds no secret. */
+const typed = (w: { name: string; url?: string; inner: string[] }, one: { server: string }) => {
+  const words = [w.url ? '--url' : '--', ...one.server.split(' ')];
+  return words.every((a) => /^[\w@./:=,+-]+$/.test(a)) && one.server === (w.url ?? w.inner.join(' ')) ? words.join(' ') : `-- <the command of ${w.name}>`;
+};
 /** Commands that write nothing in the state folder. Every other one is taken to write: a new command is safe until it is named here. */
 function readsOnly(name: string, { write, sign, start, stop, accept, 'accept-all': all }: { write?: boolean; sign?: boolean; start?: boolean; stop?: boolean; accept?: string; 'accept-all'?: boolean }, action = 'status'): boolean {
   if (['audit', 'explain', 'activity', 'report', 'export-log', 'changes', 'wrap'].includes(name)) return true;
@@ -287,16 +303,6 @@ if (sub === 'init') {
   }
 } else if (sub === 'doctor') {
   const { doctor, otherOnPath } = await import('./doctor.ts');
-  /** Where the client starts it: `node server.js` is a file of that folder. */
-  const at = (w: { cwd?: string; url?: string; inner: string[]; env?: Record<string, string> }, here: string) => {
-    process.chdir(here);
-    try {
-      if (w.cwd && !elsewhere(w.cwd)) process.chdir(w.cwd);
-    } catch {
-      // the project is gone: started from here, as before
-    }
-    return { ...resolveSetup({ policy: setup.policyFile, dir: setup.dir, url: w.url }, w.inner), given: w.env };
-  };
   const { doctorView, isTerminal } = await import('./term.ts');
   if (args.values.sandbox) {
     const { sandboxHelp } = await import('./shutin.ts');
@@ -337,9 +343,7 @@ if (sub === 'init') {
       out('');
       out(`${w.name} (${w.file})`);
       const one = at(w, here);
-      // Copied as it is only when it needs no quotes and holds no secret.
-      const typed = [...(w.url ? ['--url'] : ['--']), ...one.server.split(' ')];
-      brief?.server({ name: w.name, pins: `vantgate pins ${typed.every((a) => /^[\w@./:=,+-]+$/.test(a)) && one.server === (w.url ?? w.inner.join(' ')) ? typed.join(' ') : `-- <the command of ${w.name}>`}`, started: started!.has(one.server) });
+      brief?.server({ name: w.name, pins: `vantgate pins ${typed(w, one)}`, started: started!.has(one.server) });
       if (brief && process.stderr.isTTY) process.stderr.write(`\r\x1b[KStarting ${i + 1} of ${behind.length} servers to check it...`);
       code = Math.max(code, await doctor(one, out, true));
     }
@@ -370,6 +374,30 @@ if (sub === 'init') {
   const { toOtlp } = await import('./otlp.ts');
   process.stdout.write(JSON.stringify(toOtlp(log, version)) + '\n');
 } else if (sub === 'pins') {
+  const { SKILL_TEXT } = await import('./skills.ts');
+  const list = (pins: ReturnType<typeof openPins>, server: string) => {
+    const held = pins.pending();
+    if (!held.size) process.stdout.write('nothing is held back\n');
+    for (const [n, kind] of held) {
+      process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies one another server already offers' : n.startsWith(SKILL_TEXT) || n.startsWith(TOOL_TEXT) ? 'flagged' : 'added after the list was approved'}\n`);
+      for (const l of pins.changes(n)) process.stdout.write(`    ${l}\n`);
+    }
+    if (held.size) process.stdout.write(`read the change, or the tool or skill in the server, first, then approve it with: vantgate pins --accept "<name>" ${server}  (--accept-all approves every one listed but flagged tools)\n`);
+  };
+  if (!setup.command && !setup.url) {
+    if (args.values.accept !== undefined || args.values['accept-all']) fail('say which server: vantgate pins --accept "<name>" -- <server command>. "vantgate pins" alone lists what is held back, with the command to copy');
+    // Without a server: every one that setup put behind vantgate.
+    const { behind } = clientServers(homeDir(), process.platform, process.env);
+    if (!behind.length) fail('no server behind vantgate was found in your client configs; add "-- <server command>" to look at one server');
+    const here = process.cwd();
+    for (const w of behind) {
+      const one = at(w, here);
+      process.stdout.write(`${printable(w.name)} (${w.file})\n`);
+      if (existsSync(one.pinsFile)) list(openPins(one.pinsFile, one.server, { readOnly: true, program: one.program }), typed(w, one));
+      else process.stdout.write('not used through vantgate yet\n');
+    }
+    process.exit(0);
+  }
   if (!existsSync(setup.pinsFile)) fail('no pins for this server yet; run it through vantgate first (give the same command after --)');
   const pins = openPins(setup.pinsFile, setup.server, { program: setup.program });
   const names = args.values['accept-all'] ? [...pins.pending().keys()].filter((n) => !n.startsWith(TOOL_TEXT)) : args.values.accept !== undefined ? [args.values.accept] : [];
@@ -381,14 +409,7 @@ if (sub === 'init') {
       process.stdout.write(`accepted the current definition of ${name}; restart the client to see it\n${name.startsWith(TOOL_TEXT) ? '' : lines.map((l) => `    ${l}\n`).join('')}`);
     }
   } else {
-    const held = pins.pending();
-    if (!held.size) process.stdout.write('nothing is held back\n');
-    const { SKILL_TEXT } = await import('./skills.ts');
-    for (const [n, kind] of held) {
-      process.stdout.write(`${printable(n)}  ${kind === 'changed' ? 'definition changed after it was approved' : kind === 'copied' ? 'copies one another server already offers' : n.startsWith(SKILL_TEXT) || n.startsWith(TOOL_TEXT) ? 'flagged' : 'added after the list was approved'}\n`);
-      for (const l of pins.changes(n)) process.stdout.write(`    ${l}\n`);
-    }
-    if (held.size) process.stdout.write('read the change, or the tool or skill in the server, first, then approve it with: vantgate pins --accept "<name>" -- <server command>  (--accept-all approves every one listed but flagged tools)\n');
+    list(pins, '-- <server command>');
   }
 } else if (sub === 'verify-log') {
   const { fingerprint, readReceipt, receiptText, signReceipt } = await import('./receipt.ts');
@@ -675,10 +696,12 @@ async function runProxy() {
   // The files a remote or container server installs from are not on this computer.
   const here = setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : setup.penv.cwd;
   // Kept where the hook for the client's own shell keeps its answers too, so that a yes counts for both.
-  const known = (key: string) => openAsked(setup.dir, { session_id: 'proxy', tool_use_id: key })!.allowed().has(key);
+  // An address inside is allowed for a tool, and another server may have one of that name.
+  const mine = (key: string) => (key.startsWith('inside ') ? `${key} ${setup.server}` : key);
+  const known = (key: string) => openAsked(setup.dir, { session_id: 'proxy', tool_use_id: key })!.allowed().has(mine(key));
   const allow = (key: string) => {
     const asked = openAsked(setup.dir, { session_id: 'proxy', tool_use_id: key })!;
-    asked.asked([key]);
+    asked.asked([mine(key)]);
     asked.ran();
   };
   const packages = packageFacts(here, undefined, openAnswers(setup.dir), {
@@ -714,6 +737,8 @@ async function runProxy() {
       }
     };
     const own = [setup.dir, setup.policyFile];
+    // The server sees the files of this machine: not a remote one, and not one in a container.
+    const seesFiles = !setup.url && !/^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? ''));
     // Untrusted content read through one server also blocks the sink tools of the other servers
     // vantgate guards with the same state folder.
     // shortcut: the marker cannot tell MCP clients apart, so it counts if written since this proxy
@@ -779,7 +804,8 @@ async function runProxy() {
       isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv),
       // Symbolic links are followed only when the server sees this machine's files: not for a remote
       // server, and not for one run in a container, whose paths are the container's.
-      realpath: setup.url || /^(docker|podman|nerdctl)(\.exe)?$/i.test(basename(setup.command ?? '')) ? undefined : followLinks,
+      realpath: seesFiles ? followLinks : undefined,
+      folders: seesFiles ? givenFolders(setup.commandArgs) : undefined,
       secrets: masked,
       isStopped,
       changed: {
@@ -940,8 +966,46 @@ async function runProxy() {
   const changes = url ? undefined : openChanges(setup.dir, setup.server);
   const classifier = policy.classifier && startClassifier(policy.classifier.command, policy.classifier.timeoutSeconds * 1000);
   let approvals: Approvals | undefined;
+  const pages = async () => {
+    const { createApprovals } = await import('./approve.ts');
+    const { chosenLang } = await import('./term.ts');
+    return (approvals ??= createApprovals({ timeoutMs: Math.max(5, policy.limits.callTimeoutSeconds - 5) * 1000, lang: () => chosenLang(setup.dir) }));
+  };
+  // VS Code (seen in 1.151) keeps the list of an earlier session, starts the server with the first call and sends that call at once. What the server
+  // says about its tools decides whether the user is asked, so Vantgate reads the list first. The app does not see this answer.
+  const OUR_LIST = `vantgate-list-${crypto.randomUUID()}-`;
+  let listed: (answer: any) => void = () => {};
+  let readingList = false;
+  const isOurList = (line: string) => {
+    if (!line.includes(OUR_LIST)) return false;
+    const m = JSON.parse(line);
+    if (typeof m.id !== 'string' || !m.id.startsWith(OUR_LIST)) return false;
+    // A request of the server that wears this id goes nowhere, and is no answer.
+    if (m.method === undefined) listed(m);
+    return true;
+  };
+  const readList = async (params: any) => {
+    readingList = true;
+    gate.askedList(); // before it is sent: when the server says meanwhile that the list changed, the next call reads it again
+    const { progressToken: _, ...meta } = params?._meta ?? {};
+    // A server of 2026-07-28 wants to read in each request which app it is for.
+    const own = Object.fromEntries(Object.entries(meta).filter(([k]) => k.startsWith('io.modelcontextprotocol/')));
+    // For all pages together: the calls of the app wait meanwhile.
+    const late = new Promise<undefined>((done) => void setTimeout(() => done(undefined), 15_000).unref());
+    let cursor: unknown;
+    for (let page = 0; page < 100; page++) {
+      const answer: any = await Promise.race([late, new Promise((done) => {
+        listed = done;
+        toGate(JSON.stringify({ jsonrpc: '2.0', id: `${OUR_LIST}${page}`, method: 'tools/list', params: { ...(Object.keys(own).length && { _meta: own }), ...(cursor !== undefined && { cursor }) } }));
+      })]);
+      cursor = answer?.result?.nextCursor;
+      if (cursor === undefined || cursor === null) break;
+    }
+    readingList = false;
+  };
   const write = (out: Out) => {
     if (out.say) console.error(`vantgate: ${out.say}`);
+    if (out.toClient !== undefined && isOurList(out.toClient)) out = { toServer: out.toServer };
     if (out.classify && classifier) {
       const c = out.classify;
       // Replies may go out of order while one waits for the classifier: JSON-RPC matches them by id.
@@ -975,11 +1039,16 @@ async function runProxy() {
       // The client cannot ask the user (no elicitation): ask on a page in the local browser instead.
       const { id, tool, args, note, project } = out.ask;
       void (async () => {
-        const { createApprovals } = await import('./approve.ts');
-        const { chosenLang } = await import('./term.ts');
-        approvals ??= createApprovals({ timeoutMs: Math.max(5, policy.limits.callTimeoutSeconds - 5) * 1000, lang: () => chosenLang(setup.dir) });
-        const said = await approvals.ask(tool, args, note, project, () => gate.asks(id));
+        const said = await (await pages()).ask(tool, args, note, project, () => gate.asks(id));
         write(gate.answer(id, said !== false, said === 'project'));
+      })();
+      return;
+    }
+    if (out.serverAsks) {
+      const { id, tool, text, labels } = out.serverAsks;
+      void (async () => {
+        const said = await (await pages()).ask(tool, text, undefined, undefined, () => gate.asks(id), labels);
+        write(gate.answerServer(id, said === true ? 0 : typeof said === 'number' && said));
       })();
       return;
     }
@@ -1010,8 +1079,17 @@ async function runProxy() {
 
   // A call that installs packages waits until the registry has said whether they exist; the others keep their order behind it.
   let queue = Promise.resolve();
+  const isAnswer = (line: string) => {
+    try {
+      return JSON.parse(line).method === undefined;
+    } catch {
+      return false;
+    }
+  };
   const toGate = guarded('client', gate.fromClient);
   const fromClient = (line: string) => {
+    // The server may ask the app something, such as its folders, before it gives the list.
+    if (readingList && isAnswer(line)) return toGate(line);
     queue = queue.then(async () => {
       // Without \b: in JSON a line break before npm is the letters \nnpm.
       if (/install|np[mx]|pn|yarn|bun|pip|uv|poetry|pdm|rye|cargo|deno/i.test(line)) {
@@ -1022,6 +1100,13 @@ async function runProxy() {
           // not JSON: the gate answers it
         }
       }
+      let m;
+      try {
+        m = JSON.parse(line);
+      } catch {
+        // not JSON: the gate answers it
+      }
+      if (m?.method === 'tools/call' && gate.unlisted(m.params?.name)) await readList(m.params);
       toGate(line);
     });
   };
@@ -1048,7 +1133,7 @@ async function runProxy() {
     toServer = upstream.send;
     stopServer = () => void upstream.close();
     client.on('line', fromClient);
-    client.on('close', () => void upstream.close().then(() => finish(0)));
+    client.on('close', () => void queue.then(() => upstream.close()).then(() => finish(0)));
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void upstream.close().then(() => finish(0)));
   } else {
     const began = Date.now();
@@ -1074,7 +1159,7 @@ async function runProxy() {
     };
     recheck?.();
     client.on('line', fromClient);
-    client.on('close', () => child.stdin.end());
+    client.on('close', () => void queue.then(() => child.stdin.end())); // calls may still wait for the list of tools
     // The client closing stdin while the server is already gone is a normal shutdown, not a crash.
     child.stdin.on('error', () => {});
     const answers = new LineReader(child.stdout, policy.limits.maxMessageBytes, tooLong('server'));

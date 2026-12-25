@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -52,9 +52,9 @@ test('project: one yes can count for the other files of the project, for that to
   assert.ok(call('write_file', { path: at('src/b.ts'), content: 'x' }), 'another tool is asked about');
 });
 
-test('project: a double click or key on the first yes does not also answer the wider question', () => {
-  // VS Code lists Yes, No for a true/false field and Codex True, False; both then show the next field in the same place.
-  const { call, reply } = start(followLinks, 'Visual Studio Code');
+test('project: a double key on the first yes does not also answer the wider question', () => {
+  // Codex lists True, False for a true/false field and then shows the next field in the same place.
+  const { call, reply } = start(followLinks, 'codex-mcp-client');
   const first = call('edit_file', edit(at('src/a.ts')));
   const { project } = first.params.requestedSchema.properties;
   assert.deepEqual([project.enum, project.default], [['No', 'Yes'], 'No']);
@@ -64,6 +64,31 @@ test('project: a double click or key on the first yes does not also answer the w
   assert.ok(reply(second, { approve: true, project: true }).toServer);
   assert.ok(call('edit_file', edit(at('src/c.ts'))), 'only the word counts');
   assert.equal(start(followLinks, 'claude-code').call('edit_file', edit(at('src/a.ts'))).params.requestedSchema.properties.project.default, undefined);
+});
+
+test('project: VS Code gets one field with three answers, so that a double click has no second question to land on', () => {
+  const { call, reply } = start(followLinks, 'Visual Studio Code');
+  let n = 0;
+  const ask = () => call('edit_file', edit(at(`src/${n++}.ts`)));
+  const first = ask();
+  const { approve, ...others } = first.params.requestedSchema.properties;
+  assert.deepEqual([others, approve.default, approve.enum.length, approve.enum[1]], [{}, 'No', 3, 'No']);
+  assert.ok(first.params.message.includes(`Third answer: edit_file for other files in ${root} too, until this app closes.`));
+  assert.ok(!reply(first, { approve: 'No' }).toServer);
+  assert.ok(!reply(ask(), { approve: 'yes' }).toServer, 'only the words that were offered count');
+  assert.ok(!reply(ask(), { approve: approve.enum[2] }, 'decline').toServer);
+  assert.ok(reply(ask(), { approve: approve.enum[0] }).toServer);
+  const next = ask();
+  assert.ok(next, 'yes to this call is not a yes to the next file');
+  assert.ok(reply(next, { approve: approve.enum[2] }).toServer);
+  assert.equal(ask(), undefined, 'not asked again');
+  assert.ok(call('edit_file', edit(at('.github/workflows/x.yml'))), 'still asked about');
+  // A question without the wider answer stays a true/false one, and the words of the wider answer give nothing more there.
+  const other = start(followLinks, 'Visual Studio Code');
+  const outside = other.call('edit_file', edit(join(base, 'other', 'a.ts')));
+  assert.equal(outside.params.requestedSchema.properties.approve.type, 'boolean');
+  other.reply(outside, { approve: approve.enum[2] });
+  assert.ok(other.call('edit_file', edit(join(base, 'other', 'b.ts'))));
 });
 
 test('project: files that run or steer something by themselves, and everything outside, are still asked about', () => {
@@ -207,6 +232,12 @@ test('approve: the page offers the project only when the gate named one, and the
   asked = approvals.ask('edit_file', {});
   assert.equal(await reply('project'), undefined);
   assert.equal(await asked, false, 'not offered, so not an answer');
+  // A question of the server: with answers of its own there is no plain yes.
+  for (const [labels, said, result] of [[['Trash', 'Delete'], 1, 1], [['Trash', 'Delete'], 2, false], [['Trash', 'Delete'], true, false], [[], true, true], [[], 0, false]] as const) {
+    asked = approvals.ask('delete_file', 'How?', undefined, undefined, undefined, [...labels]);
+    await reply(said);
+    assert.equal(await asked, result, `${labels} ${said}`);
+  }
   approvals.close();
 });
 
@@ -252,4 +283,19 @@ test('project: on Windows a path on another computer is not looked up', (t) => {
     steers('write_file', { path }, realpath, '/home/u');
   }
   assert.deepEqual(looked.filter((p) => /host/.test(p)), []);
+});
+
+test('project: the yes is for the folder that was there, not for one that a link puts in its place', (t) => {
+  const dir = join(base, 'moved');
+  mkdirSync(join(dir, '.git'), { recursive: true });
+  const { call, reply } = start();
+  reply(call('edit_file', edit(join(dir, 'a.ts'))), { approve: true, project: 'Yes' });
+  assert.equal(call('edit_file', edit(join(dir, 'b.ts'))), undefined);
+  renameSync(dir, `${dir}-away`);
+  try {
+    symlinkSync(join(base, 'other'), dir);
+  } catch {
+    return t.skip('this system cannot make links here');
+  }
+  assert.ok(call('edit_file', edit(join(dir, 'b.ts'))));
 });

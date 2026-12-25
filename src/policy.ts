@@ -59,7 +59,7 @@ export interface Policy {
   /** A tool that sends data out, called after the session read untrusted content: refused (the default), or the user is asked about that one call. */
   onTaintedSend: 'block' | 'ask';
   /** Tools the policy does not list, by what the server says about them: ask before the ones marked destructive, or before all not marked read-only. */
-  /** Unset: only tools the server marks as destructive. 'off': never. */
+  /** Unset: only tools the server marks as destructive, or without a mark though they delete by their name. 'off': never. */
   askFor?: 'destructive' | 'changes' | 'off';
   /** Kinds of personal data masked in everything the server sends back. */
   redact: PersonalKind[];
@@ -91,8 +91,11 @@ export interface Policy {
   tools: Map<string, ToolRule>;
 }
 
-/** Requests a server may always send to the client: they carry no model input. */
-export const BASE_SERVER_REQUESTS = ['ping', 'roots/list'];
+/**
+ * Requests a server may always send to the client. Of the questions to the user (elicitation) only those that are answered
+ * with a choice: most are a server's own "Delete this file?", and a server that cannot ask often does nothing. See checkAsk().
+ */
+export const BASE_SERVER_REQUESTS = ['ping', 'roots/list', 'elicitation/create'];
 /** Requests a server may be allowed to send with `server.requests`. */
 const OPTIONAL_SERVER_REQUESTS = ['sampling/createMessage', 'elicitation/create'];
 
@@ -330,9 +333,12 @@ export function pathUnder(value: string, folders: readonly string[], realpath?: 
     if (!lexicallyUnder(value, f)) return false;
     const realFolder = realpath?.(f, true);
     if (realFolder === undefined) return true; // not on this machine (a container or remote path): lexical check only
-    if (elsewhere(value, [f])) return false; // a link in the folder that leads to another computer; it is not followed there
-    const real = realpath!(value, false);
-    return real !== undefined && lexicallyUnder(real, normalizePath(realFolder));
+    // As the system reads "gone/../link", and as a server does that takes ".." out first.
+    return [...new Set([value, resolvedPath(value)])].every((v) => {
+      if (elsewhere(v, [f])) return false; // a link in the folder that leads to another computer; it is not followed there
+      const real = realpath!(v, false);
+      return real !== undefined && lexicallyUnder(real, normalizePath(realFolder));
+    });
   });
 }
 

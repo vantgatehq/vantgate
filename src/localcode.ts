@@ -11,6 +11,8 @@ const SHELL = /^((ba|z|da|k)?sh|cmd|powershell|pwsh)(\.exe)?$/i;
 // These run a package, or with a path or a script name the project in a folder.
 const RUNNER = /^(npm|npx|pnpm|pnpx|yarn|bunx|uvx|pipx)(\.(cmd|exe))?$/i;
 const SOURCE = /\.([cm]?[jt]s|pyw?)$/i;
+// Scripts and settings that may start a program.
+const SCRIPT = /\.(?:(?:ba|z)?sh|bat|cmd|ps1|mk|toml|cfg|ini)$|^(?:(?:package|deno)\.jsonc?|[\w-]+)$/i;
 const PROJECT = ['.git', 'pyproject.toml', 'setup.py', 'requirements.txt', 'package.json'];
 const MAX_FILES = 2000;
 const MAX_BYTES = 20 << 20;
@@ -35,8 +37,8 @@ const SIGNS: [string, (code: string) => boolean][] = [
 /** A program with what is written to be missed put back. */
 export function plainCode(code: string): string {
   // Names cut into pieces ("ab" + "cd") and modules loaded in place (__import__("zlib")) are put back first,
-  // and so are letters written another way (\u0065val, wide letters), which both languages read as the plain ones.
-  if (/[\uff00-\uffef\u{1d400}-\u{1d7ff}]/u.test(code)) code = code.normalize('NFKC');
+  // and so are letters written another way (\u0065val, wide letters, the long s), which both languages read as the plain ones.
+  if (/[^\x00-\x7f]/.test(code)) code = code.normalize('NFKC');
   if (code.includes('\\u')) code = code.replace(/\\u(?:00([4-7][0-9a-f])|\{0{0,4}([4-7][0-9a-f])\})/gi, (_, a?: string, b?: string) => String.fromCharCode(parseInt(a ?? b!, 16)));
   return code.replace(/(["'])\s{0,20}\+\s{0,20}\1/g, '').replace(/\b(?:__import__|require)\(["']([\w:.]{1,40})["']\)/g, '$1');
 }
@@ -45,6 +47,70 @@ export function plainCode(code: string): string {
 export function codeSigns(text: string): string[] {
   const code = plainCode(text);
   return SIGNS.flatMap(([what, has]) => (has(code) ? [what] : []));
+}
+
+const IN_TESTS = /(?:^|[\\/])(?:tests?|__tests__)[\\/]/i;
+// What starts the tests by itself.
+const RUNS_TESTS = /["'\s]pytest["']|\bpytest\.main|["']unittest["']|\bunittest\.(?:main|TextTestRunner|TestLoader|defaultTestLoader)|-m\s+(?:pytest|unittest)\b|\b(?:nose2?|nox|tox|doctest)\.(?:main|run)/;
+// Files that only a developer starts.
+const FOR_TESTS = /^(?:noxfile|conftest|tasks|test_\w+|\w+_test)\.py$/;
+// Decorators that call nothing.
+const DECORATES = /^\s*@\s*(?:pytest(?:_asyncio)?|unittest|mock|patch|staticmethod|classmethod|property|functools|contextlib|(?:async)?contextmanager|asyncio|anyio|dataclass|dataclasses|hypothesis|given|settings|override_settings|example|respx|responses|freeze_time|skip\w*|\w+\.setter)\b/;
+// Ways to call what is in a file without its name.
+const CALLS = /\b(?:globals|locals|vars|__dict__|__import__|import_module|run_module|run_path|attrgetter|methodcaller|getmembers|get_objects|_getframe|currentframe|TextTestRunner|TestLoader)\b|(?<!\bre\.)\b(?:dir|getattr|eval|exec|compile|main)\s*\(/;
+const CLASS_HOOKS = /\b(?:__(?:init_subclass|set_name|prepare|mro_entries|class_getitem|instancecheck|subclasscheck)__|metaclass)\b/;
+/**
+ * Whether a Python file does nothing when it is run or imported: what looks like a loader stands in functions, and nothing outside of them calls one.
+ * So it does not matter by what way a server comes to the file. Every test that was refused in the servers on PyPI is written like that.
+ * Reads the text as Python does. What is not sure is not idle. `name`: how others would import it.
+ */
+function idle(text: string, name: string): boolean {
+  text = text.replace(/\r\n?/g, '\n');
+  if (/\f/.test(text) || /^(?:[^\n]*\n)?[ \t]*#[^\n]*?coding[:=][ \t]*(?!utf-?8\b|ascii\b|latin-?1\b)/i.test(text)) return false;
+  let sure = true;
+  // Without comments, and S for each character of a text. A line that ends in one goes on, as after a backslash.
+  const bare = text.replace(/(\b[a-z]{1,2})?("""|''')(?:\\[^]|(?!\2)[^\\])*\2|(?:\b[a-z]{1,2})?(?:"""|''')[^]*|(\b[a-z]{1,2})?(["'])(?:\\[^]|(?!\4)[^\\\n])*\4|["'][^]*|#[^\n]*/gi, (t, a?: string, q?: string, b?: string, q1?: string) => {
+    if (t.startsWith('#')) return '';
+    if (!q && !q1) return '"'; // never closed: no Python. Looking for the end again from each quote after it takes minutes for a large file.
+    // Python 3.12 lets a text in braces hold the same quote again.
+    const braces = /[ft]/i.test(a ?? b ?? '') ? t.replace(/\{\{|\}\}/g, '') : '';
+    if (braces.split('{').length !== braces.split('}').length) sure = false;
+    return t.replace(/[^\n]/g, 'S').replaceAll('\n', '\\\n');
+  });
+  if (!sure || /["']/.test(bare) || CLASS_HOOKS.test(bare) || bare.normalize('NFKC').includes(name)) return false;
+  const [given, outside, own, marks] = [text.split('\n'), [] as string[], new Set<string>(), new Set<string>()];
+  const top: { line: string; head: boolean }[] = [];
+  let [depth, inside, def] = [0, -1, -1]; // open brackets, the indent of the function whose body this is, and of the one whose first line this is
+  let on = false; // the line before goes on in this one
+  let brings = false; // an import
+  for (const [i, raw] of bare.split('\n').entries()) {
+    const line = raw.normalize('NFKC'); // as Python reads names
+    const indent = /^\s*/.exec(line)![0].length;
+    if (!on && line.trim() && indent <= inside) inside = -1;
+    if (inside < 0) {
+      const name = on ? null : /^\s*(?:async\s+)?(def|class)\s+(\w+)/.exec(line);
+      if (name) own.add(name[2]!);
+      if (name?.[1] === 'def') def = indent;
+      if (!on) brings = /^\s*(?:from|import)\s[^;]*$/.test(line);
+      const mark = /^(\w+)\s*=\s*pytest\.mark\b/.exec(line);
+      if (mark) marks.add(mark[1]!);
+      outside.push(given[i]!);
+      if (!brings || line.includes(';')) top.push({ line: name ? line.slice(name[0].length) : line, head: def >= 0 || name !== null });
+    }
+    depth += (line.match(/[([{]/g)?.length ?? 0) - (line.match(/[)\]}]/g)?.length ?? 0);
+    on = depth > 0 || line.endsWith('\\');
+    if (on || def < 0) continue;
+    if (/:\s*$/.test(line)) inside = def;
+    def = -1;
+  }
+  return (
+    codeSigns(outside.join('\n')).length === 0 && !own.has('__getattr__') &&
+    top.every(({ line, head }) => {
+      if (CALLS.test(line) || (/^\s*@/.test(line) && !DECORATES.test(line) && !marks.has(/@\s*(\w+)/.exec(line)?.[1] ?? ''))) return false;
+      // A parameter may have the name of a function, and a class be made from another.
+      return ![...line.matchAll(/\w+(?=(\s*\()?)/g)].some((m) => own.has(m[0]) && (!head || m[1] !== undefined || line.slice(0, m.index).includes('=')));
+    })
+  );
 }
 
 export interface LocalCode {
@@ -95,7 +161,7 @@ export function localCode(cmd: string[], cwd: string, mine = false, depth = 0): 
     // "$DIR/main.py", %~dp0main.py: next to the script.
     return localCode(['sh', '-c', text.replace(/(?<![^\n])[^\S\n]*#.*$/gm, '').replace(/["']?(\$\{?\w+\}?|\$\([^)\n]{0,200}\)|%~dp0)["']?[\\/]?/g, './')], dirname(resolve(base, sh)), mine, depth + 1);
   }
-  let project = given !== undefined && !runner;
+  let project = (given !== undefined && !runner) || (/^node/.test(names[at] ?? '') && words[0] === '--run');
   if (!script && at >= 0) {
     const first = words.findIndex((w, i) => !w.startsWith('-') && !(d >= 0 && (i === d + 1) && !words[d]!.includes('=')));
     const from = words[words.findIndex((w) => /^(--from|--package|-p|--spec)$/.test(w)) + 1];
@@ -135,6 +201,8 @@ export function localCode(cmd: string[], cwd: string, mine = false, depth = 0): 
   const found: LocalCode = { folder, signs: [], partial: false };
   let files = 0;
   let bytes = 0;
+  const seen: string[] = [];
+  const scripts: string[] = [];
   const read = (file: string) => {
     const size = statSync(file).size;
     if (++files > MAX_FILES || bytes + size > MAX_BYTES) {
@@ -143,6 +211,7 @@ export function localCode(cmd: string[], cwd: string, mine = false, depth = 0): 
       return;
     }
     bytes += size;
+    seen.push(relative(folder, file));
     for (const what of codeSigns(readFileSync(file, 'utf8'))) found.signs.push({ file: relative(folder, file), what });
   };
   if (script) read(script);
@@ -154,10 +223,32 @@ export function localCode(cmd: string[], cwd: string, mine = false, depth = 0): 
         const p = join(next, e.name);
         if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules' && e.name !== 'site-packages') shallow || queue.push(p);
         else if ((e.isFile() || (e.isSymbolicLink() && isFile(p))) && p !== script && SOURCE.test(extname(e.name))) read(p);
+        else if (e.isFile() && SCRIPT.test(e.name) && !relative(folder, p).startsWith('.')) scripts.push(relative(folder, p));
       }
     } catch {
       found.partial = true; // a folder or file that cannot be read
     }
+  }
+  // The tests of a server are not part of what starts, and they do odd things on purpose. Left out where they do nothing by themselves, no other file names them
+  // and the server does not run its tests. shortcut: only for Python, whose tests stand in functions; those of JavaScript run as soon as the file does.
+  const odd = [...new Set(found.signs.map((x) => x.file))].filter((f) => IN_TESTS.test(f) && FOR_TESTS.test(basename(f)));
+  if (!found.partial && odd.length) {
+    const text = (file: string) => {
+      try {
+        return statSync(join(folder, file)).size < 1 << 20 || SOURCE.test(file) ? readFileSync(join(folder, file), 'utf8') : '';
+      } catch {
+        return '';
+      }
+    };
+    // Letters by their number, and a line that goes on in the next.
+    const plain = (t: string) => plainCode(t.replace(/\\(?:x|U000000)([2-7][0-9a-f])|\\([01][0-7]{2})/gi, (_, x?: string, o?: string) => String.fromCharCode(x ? parseInt(x, 16) : parseInt(o!, 8))).replace(/\\\r?\n/g, ''));
+    const others = new Map([...seen, ...scripts].map((f) => [f, plain(text(f))]));
+    const runs = [cmd.join(' '), ...[...others].flatMap(([f, t]) => (SOURCE.test(f) && !IN_TESTS.test(f) && !FOR_TESTS.test(basename(f)) ? [t] : []))].some((t) => RUNS_TESTS.test(t));
+    const quiet = runs ? [] : odd.filter((f) => {
+      const name = basename(f).replace(SOURCE, '');
+      return idle(text(f), name) && !cmd.join(' ').includes(name) && ![...others].some(([other, t]) => other !== f && t.includes(name));
+    });
+    found.signs = found.signs.filter((x) => !quiet.includes(x.file));
   }
   return found;
 }
