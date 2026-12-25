@@ -218,8 +218,8 @@ test('inrun: the project cannot write sentences into the question, or push a kin
 });
 
 test('inrun: a file too large to read is asked about, tools that the user installed are not', { skip: process.platform === 'win32' }, () => {
-  const dir = project({ 'x.sh': LOAD, 'package.json': { scripts: { a: LOAD } }, Makefile: `a:\n\t${LOAD}\n` });
-  for (const [file, command] of [['x.sh', 'bash x.sh'], ['package.json', 'npm run a'], ['Makefile', 'make']] as const) {
+  const dir = project({ 'x.sh': LOAD, 'package.json': { scripts: { a: LOAD } }, makefile: `a:\n\t${LOAD}\n` }); // in small letters, as it is looked for first: on macOS both names open it
+  for (const [file, command] of [['x.sh', 'bash x.sh'], ['package.json', 'npm run a'], ['makefile', 'make']] as const) {
     truncateSync(join(dir, file), 33e6);
     assert.deepEqual(lines(dir, command), [`${file}: unread`]);
   }

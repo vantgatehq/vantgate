@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync
 import { tmpdir, userInfo } from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { delimiter, join, relative, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { bashHook, hookAnswer, logged, typed } from '../src/hook.ts';
 import { openAsked } from '../src/listed.ts';
 import { npxFolder } from '../src/packages.ts';
@@ -216,7 +216,14 @@ test('hook: the plugin starts the copy that npx installed by itself, and asks np
   assert.equal(found(), undefined, 'npm is not done with it');
   writeFileSync(lock, '{}');
   assert.equal(found(), start);
-  assert.equal(found({ npm_config_cache: relative(process.cwd(), dir) }), undefined, 'a relative one lies in the project');
+  // From inside it: there is no relative path to another drive.
+  const before = process.cwd();
+  process.chdir(dir);
+  try {
+    assert.equal(found({ npm_config_cache: '.' }), undefined, 'a relative one lies in the project');
+  } finally {
+    process.chdir(before);
+  }
   assert.equal(found({}), undefined);
   write(' ', '0.0.1');
   assert.equal(found(), undefined, 'another version');
