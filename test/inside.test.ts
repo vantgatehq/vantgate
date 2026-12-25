@@ -60,7 +60,8 @@ test('paths: a folder that the user started the server for is its own, and nothi
   const given = ['/var/log/nginx/', '/', 'C:\\ProgramData\\app'];
   for (const path of ['/var/log/nginx', '/var/log/nginx/access.log', 'file:///var/log/nginx/a/b', '/var/log/nginx/a/../b', 'C:\\ProgramData\\app\\x.log']) assert.ok(!leavesFolder({ path }, [], given), path);
   for (const path of ['/var/log', '/var/log/auth.log', '/var/log/nginx-old/x', '/var/log/nginx/../auth.log', '/var/log/nginx/%2e%2e/auth.log', '/var/log/nginx/....//auth.log', '/etc/passwd', '../nginx/x', '/var/log/nginx/../../../etc/passwd', 'C:\\ProgramData\\app\\..\\x', 'C:\\Windows\\win.ini']) assert.ok(leavesFolder({ path }, [], given), path);
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'vantgate-')));
+  // By its long name: for a short one of Windows (RUNNER~1) the folder counts under both names.
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'vantgate-')));
   writeFileSync(join(dir, 'main.js'), '');
   assert.deepEqual([...new Set(givenFolders(['-y', 'server-filesystem', dir, join(dir, 'main.js'), join(dir, 'missing'), 'src', '--data-dir', tmpdir()]))], [dir], 'not a file, not what is missing, not the value of an option');
   // Once these stopped the server from starting.
@@ -71,7 +72,8 @@ test('gate: a link in the folder of the server that leads out of it is asked abo
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'vantgate-')));
   mkdirSync(join(dir, 'logs'));
   symlinkSync('/etc', join(dir, 'logs', 'conf'));
-  const ask = open('version: 1\ndefault: deny\ntools:\n  read_file: {}\n', undefined, { folders: ['/var/log/nginx', join(dir, 'logs')], realpath: followLinks });
+  // Both names, as from givenFolders: on macOS /var is a link to /private/var.
+  const ask = open('version: 1\ndefault: deny\ntools:\n  read_file: {}\n', undefined, { folders: ['/var/log/nginx', '/private/var/log/nginx', join(dir, 'logs')], realpath: followLinks });
   assert.equal(ask('read_file', { path: '/var/log/nginx/access.log' }), '');
   assert.match(ask('read_file', { path: '/var/log/syslog' }), /system folder/);
   assert.match(ask('read_file', { path: join(dir, 'logs', 'conf', 'hosts') }), /system folder/);

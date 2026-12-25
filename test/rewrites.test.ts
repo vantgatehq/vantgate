@@ -1,7 +1,7 @@
 // A push that overwrites or deletes a branch others build on is asked about; one's own branch after a rebase is not.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -17,7 +17,8 @@ test('a push that overwrites or deletes a main branch is seen by the proxy, the 
 });
 
 test('a forced push without a branch is asked about on main, not on a branch of one\'s own', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'vantgate-'));
+  // By its long name: a cd to a short one of Windows (RUNNER~1) is asked about, because of the ~.
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'vantgate-')));
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.example', ...args], { stdio: 'pipe' });
   const asks = async (command: string, cwd = dir, more = {}) => ((await bashHook({ tool_name: 'Bash', tool_input: { command }, cwd, ...more })) as { hookSpecificOutput: { permissionDecision: string } } | undefined)?.hookSpecificOutput.permissionDecision;
   git('init', '-q', '-b', 'main');
