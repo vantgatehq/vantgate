@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.22 (beta, 2026-12-27)
+
+### Fixed
+
+- Windows: Vantgate no longer looks at a file on another computer (`\\host\share\…`) before it asks about the call. Update if you use 0.1.20 or 0.1.21 on Windows.
+
 ## 0.1.21 (beta, 2026-12-25)
 
 **What you may notice after the update.** You are asked about more: a command that starts a project file with a dangerous line in it, an npm package that hardly anyone downloads, a gist or a repository that becomes public, and each call of a tool that its server marks as one that changes things, other than keys and clicks in a browser. The checks of shell commands by the Claude Code plugin take less time.

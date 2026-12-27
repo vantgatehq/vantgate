@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -31,11 +32,24 @@ test('policy: "under" also follows a link to a file that is not there yet', (t) 
   for (const p of ['inside', 'new/deep.ts']) assert.equal(pathUnder(at(`src/${p}`), [normalizePath(folder)], followLinks), true, p);
 });
 
-test('links: Windows is not sent to another computer by a name in a call', { skip: process.platform !== 'win32' }, () => {
+test('links: Windows is not sent to another computer by a name in a call', { skip: process.platform !== 'win32' }, (t) => {
   const seen: string[] = [];
   const look = (args: unknown, cwd?: string) => (followed(args, (p) => (seen.push(p), p), cwd), seen.filter((p) => /^[\\/]{2}/.test(p)));
   const far = '\\\\files.example\\s\\a.txt';
-  for (const p of [far, '//files.example/s/a.txt', '\\\\?\\UNC\\files.example\\s\\a.txt', '\\\\files.example@SSL\\s\\a.txt', '\\\\.\\pipe\\a']) for (const args of [{ path: p }, { command: `type ${p}` }, { command: `cd ${p} && type b` }, { command: `type ${p}\\*` }, { cwd: p, command: 'type b' }, { files: ['b', p] }]) assert.deepEqual(look(args), [], JSON.stringify(args));
+  for (const p of [far, '//files.example/s/a.txt', '\\\\?\\UNC\\files.example\\s\\a.txt', '\\\\files.example@SSL\\s\\a.txt', '\\\\.\\pipe\\a']) for (const args of [{ path: p }, { command: `type ${p}` }, { command: `cd ${p} && type b` }, { command: `type ${p}\\*` }, { cwd: p, command: 'type b' }, { files: ['b', p] }, { path: p, cwd: 'src' }, { files: ['b', p], root: 'src' }]) assert.deepEqual(look(args), [], JSON.stringify(args));
+  // Nor to see whether a folder of it is there.
+  const stats: string[] = [];
+  const real = fs.statSync;
+  t.mock.method(fs, 'statSync', (p: string, ...rest: []) => (stats.push(String(p)), real(p, ...rest)));
+  syncBuiltinESMExports();
+  try {
+    for (const args of [{ path: far, cwd: 'src' }, { command: `type ${far}`, cwd: 'src' }, { command: `cd src; type ${far}` }, { command: 'type a/b', cwd: far }, { command: `cd ${far}; cd b; type c` }]) followed(args, (p) => p);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.ok(stats.length);
+  assert.deepEqual(stats.filter((p) => /^[\\/]{2}/.test(p)), []);
   assert.ok(look({ path: '\\\\?\\C:\\a.txt' }).length, 'a drive in its long form is of this computer');
   seen.length = 0;
   assert.ok(look({ path: 'b.txt' }, '\\\\files.example\\s\\work').includes('\\\\files.example\\s\\work\\b.txt'), 'the share a project lies on is looked at');

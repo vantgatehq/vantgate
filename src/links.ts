@@ -3,13 +3,13 @@
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { COMMAND_ARG, FOLDER_ARG, NAME_ARG, SEARCH_ARG } from './outgoing.ts';
-import { homeDir, leadsTo, undotted } from './paths.ts';
+import { elsewhere, homeDir, leadsTo, undotted } from './paths.ts';
 import type { Realpath } from './policy.ts';
 
 const steps = (p: string) => p.split(/[\\/]/).filter(Boolean);
 const isFolder = (p: string): boolean => {
   try {
-    return statSync(p).isDirectory();
+    return !elsewhere(p) && statSync(p).isDirectory(); // on another computer nothing is looked at, not even whether it is there
   } catch {
     return false;
   }
@@ -69,7 +69,7 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
   const linksIn = (folder: string): string[] => {
     if (!listed.has(folder))
       try {
-        listed.set(folder, readdirSync(folder, { withFileTypes: true }).filter((e) => e.isSymbolicLink()).map((e) => e.name));
+        listed.set(folder, elsewhere(folder) ? [] : readdirSync(folder, { withFileTypes: true }).filter((e) => e.isSymbolicLink()).map((e) => e.name));
       } catch {
         listed.set(folder, []);
       }
@@ -87,7 +87,7 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
       if (!every) {
         // In a folder that a cd goes to a path whose own folder is there is one, too: cd a && cp x link/authorized_keys.
         // In a folder of another argument only the name of a file is one to be made: not a word of a command or of a search, nor that folder itself.
-        to.add(real(at(f, name), f === cwd || (file && f !== at(cwd, name) && (isFolder(dirname(at(f, name))) || (isFolder(f) && realpath(at(cwd, name), true) === undefined))) || (command && /[\\/][^\\/]/.test(name) && isFolder(dirname(at(f, name))))));
+        to.add(real(at(f, name), f === cwd || (file && f !== at(cwd, name) && (isFolder(dirname(at(f, name))) || (isFolder(f) && !elsewhere(at(cwd, name)) && realpath(at(cwd, name), true) === undefined))) || (command && /[\\/][^\\/]/.test(name) && isFolder(dirname(at(f, name))))));
       } else {
         const folder = at(f, every[1] ?? '.');
         const there = real(folder);
