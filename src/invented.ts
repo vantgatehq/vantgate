@@ -3,7 +3,7 @@
 // 30 days ago is asked about, and so is a release that came out less than a day ago (young.ts). The proxy looks the names up before the gate sees the call, so the gate stays free of I/O.
 
 import { runnerPackages } from './configs.ts';
-import { programLines } from './named.ts';
+import { goneTo, programLines, shellCommands } from './named.ts';
 import type { Risk } from './outgoing.ts';
 import { allows, type Known, pick, type Release, settingsOf, youngRelease } from './young.ts';
 
@@ -269,6 +269,16 @@ function namesOf(command: string, words: string[]): Wanted[] {
 /** The packages a command line in the arguments would install, from the registry by name (not paths, URLs or git). */
 export const installNames = (args: unknown): Wanted[] => installsIn(args).names;
 
+/** The folder a command line is in at each place, asked for from the front on. A \ in front of a name stands between folders, as on Windows, and two of them come before the name of another computer. */
+function folderAt(s: string): (at: number) => string[] {
+  const { commands } = shellCommands(s.replace(/(?<![\w\\])\\\\(?=\w)/g, '//').replace(/\\(?=[\w.])/g, '/'));
+  let n = -1;
+  return (at) => {
+    while (n + 1 < commands.length && commands[n + 1]!.start <= at) n++;
+    return commands[n]?.dir ? [commands[n]!.dir] : [];
+  };
+}
+
 /** The same, with the files the commands install from, files they write first, and the folder the call names. */
 export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; installs: Install[]; written: (Omit<List, 'ecosystem'> & { text: string; more?: boolean })[]; dir: string; from: string[] } {
   const out = new Map<string, Wanted>();
@@ -278,21 +288,20 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
   const from = new Set<string>();
   let base = '';
   const read = (whole: string, depth = 0) => {
-    let dir: string[] = [];
     const said: string[] = []; // export npm_config_registry=...; npm i x
-    const wentTo = [/(?:^|[\n;&])[^\S\n]*cd\s+["']?([^\s"';&]+)/.exec(whole)?.[1] ?? ''];
     // cat > requirements.txt <<EOF: what is written to such a file is a list or a text, not commands.
     // shortcut: more than 50 are left as they are; matching each to its end would take too long.
-    const text = whole.split('<<', 52).length > 51 ? whole : whole.replace(HEREDOC, (all, first: string, _q, _end, second: string, body: string) => {
+    const text = whole.split('<<', 52).length > 51 ? whole : whole.replace(HEREDOC, (all, first: string, _q, _end, second: string, body: string, at: number) => {
       const file = /(?:>|\btee\s)\s*["']?([^\s"'<>|&;]+\.(?:json|txt|in|toml|md|rst|ya?ml))\b/.exec(`${first} ${second}`)?.[1];
       if (!file) return all;
-      written.push({ dir: wentTo, file, text: body });
+      written.push({ dir: folderAt(whole)(at + first.length), file, text: body });
       return `${first} ${second}\n`;
     });
     // echo x >> requirements.txt
-    for (const m of text.matchAll(/\b(?:echo|printf)\s+(?:-\w+\s+)?("[^"]*"|'[^']*'|[^\s"'<>|;&]+)\s*(>>?)\s*["']?([^\s"'<>|;&]+\.(?:txt|in|json))\b/g)) written.push({ dir: wentTo, file: m[3]!, text: `\n${m[1]!.replace(/^["']|["']$/g, '').replaceAll('\\n', '\n')}\n`, more: m[2] === '>>' });
+    const inText = folderAt(text);
+    for (const m of text.matchAll(/\b(?:echo|printf)\s+(?:-\w+\s+)?("[^"]*"|'[^']*'|[^\s"'<>|;&]+)\s*(>>?)\s*["']?([^\s"'<>|;&]+\.(?:txt|in|json))\b/g)) written.push({ dir: inText(m.index), file: m[3]!, text: `\n${m[1]!.replace(/^["']|["']$/g, '').replaceAll('\\n', '\n')}\n`, more: m[2] === '>>' });
     // pip install $(cat list.txt), xargs pip install < list.txt
-    if (/\bpip[\d.]*\s+install\b/.test(text)) for (const m of text.matchAll(/(?:\bcat\s+|<\s*)([^\s"'<>|;&()]+\.(?:txt|in))\b/g)) lists.push({ ecosystem: 'PyPI', dir: wentTo, file: m[1]! });
+    if (/\bpip[\d.]*\s+install\b/.test(text)) for (const m of text.matchAll(/(?:\bcat\s+|<\s*)([^\s"'<>|;&()]+\.(?:txt|in))\b/g)) lists.push({ ecosystem: 'PyPI', dir: inText(m.index), file: m[1]! });
     // shortcut: X=1 and alias are filled in from the same text only, the first 20 of them, and only in a
     // short command: a value used many times in the next one would grow without end.
     let shell = text.replace(/\$\{?IFS\}?/g, ' ').replace(/\$\((?:which|command -v)\s+([\w.-]+)\)/g, '$1').replace(/\$\{\w+:-([^}]{0,200})\}/g, '$1');
@@ -307,14 +316,14 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
     shell = shell.replace(/\becho\s+([^|;&\n]{1,500})\|\s*xargs\s+([^|;&\n]{1,500})/g, '$2 $1').replace(/\b(?:echo|printf)\s+("[^"]*"|'[^']*')\s*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/g, 'eval $1');
     // Continued lines are one; where output goes and what a comment says is not a package.
     const plain = shell.replace(/[\\`]\r?\n/g, ' ').replace(/(^|\s)#[^\n]*/g, '$1').replace(/(?<=\s)("[^"\n]*"|'[^'\n]*')(?=\s|$)|(^|\s)(?:\d?>&\d|&?\d?>>?\s*[^\s;|&]+|<\s*[^\s;|&<>()]+)/g, (_, quoted?: string, before = '') => quoted ?? `${before} `);
-    for (const piece of plain.match(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g) ?? []) {
-      const part = piece.replace(PUBLIC_REGISTRY, '');
-      const to = /^(?:cd|pushd)\s+(?!\s)["']?([^"']+)["']?$/.exec(part.trim())?.[1];
-      if (to && dir.length < 20) dir = [...dir, to];
+    const inPlain = folderAt(plain);
+    for (const piece of plain.matchAll(/(?:"[^"]*"|'[^']*'|[^;&|(){}`\n"'])+/g)) {
+      const part = piece[0].replace(PUBLIC_REGISTRY, '');
+      const dir = inPlain(piece.index + piece[0].search(/\S|$/));
       const own = installsOf(part, dir);
       installs.push(...own);
-      if (from.size < 1000 && (said.length || /\/\/|\$\s*$/.test(piece.replaceAll('\\', '')))) {
-        const { from: all, rest, sets } = fromIn(piece);
+      if (from.size < 1000 && (said.length || /\/\/|\$\s*$/.test(piece[0].replaceAll('\\', '')))) {
+        const { from: all, rest, sets } = fromIn(piece[0]);
         const here = all.filter((u) => !u.startsWith('set '));
         if (sets) said.push(...here);
         // npm --registry https://... ci: read without the option, whose value stands where the verb is looked for.
@@ -322,7 +331,7 @@ export function installsIn(args: unknown): { names: Wanted[]; lists: List[]; ins
         for (const u of all) if (u.startsWith('set ')) from.add(u.slice(4));
       }
       // bash -c "npm i x", cmd /c "...", eval "...", ssh host "...": a command inside quotes.
-      if (depth < 3 && !/^\s*findstr\b/i.test(part)) for (const q of part.matchAll(/(?:\s-\w*c|\s\/[ck]|\s-command|\s--run|<<<|\b(?:eval|iex|invoke-expression)|\btrap|\bconcurrently|\bssh\s[^"']{0,200}?)\s+(?:"([^"]*)"|'([^']*)')/gi)) read(q[1] ?? q[2]!, depth + 1);
+      if (depth < 3 && !/^\s*findstr\b/i.test(part)) for (const q of part.matchAll(/(?:\s-\w*c|\s\/[ck]|\s-command|\s--run|<<<|\b(?:eval|iex|invoke-expression)|\btrap|\bconcurrently|\bssh\s[^"']{0,200}?)\s+(?:"([^"]*)"|'([^']*)')/gi)) read(goneTo(dir[0] ?? '', q[1] ?? q[2]!), depth + 1);
       // Another registry: what the public one says of these names does not count.
       if (OTHER_REGISTRY.test(part)) continue;
       lists.push(...listsIn(part, dir));

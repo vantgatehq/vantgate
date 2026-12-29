@@ -5,7 +5,7 @@
 // are run, until people ask for them: they are everyday work, unlike the ones above and an install from an address. Nor what a shell reads
 // from a variable that "read" or "mapfile" filled, or from a file number that "exec 3<" opened: a command that wants to hide will always find a way.
 
-import { EMPTY, shellCommands } from './named.ts';
+import { EMPTY, inFront, programAt, shellCommands } from './named.ts';
 import { takesOrders } from './orders.ts';
 
 type Command = ReturnType<typeof shellCommands>['commands'][number];
@@ -16,7 +16,7 @@ const FETCH = /^(?:curl|wget2?|aria2c|https?|xh|curlie|fetch|lynx|nc|ncat|netcat
 const FETCHES = /\b(?:iwr|irm|curl|wget|invoke-(?:webrequest|restmethod)|Download(?:String|Data))\b/i;
 const AS_CODE = /^(?:eval|iex|invoke-expression)$/i;
 // What may stand in front of the program.
-const BEFORE = /^(?:sudo|doas|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|builtin|coproc|busybox|g?timeout|caffeinate|unbuffer|if|elif|while|until|then|else|do|!|\{|&|call|start)$/;
+const BEFORE = inFront('&');
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/;
 /** What shows a file as it is, on its way to a shell. */
 export const SHOWS = /^(?:cat|type|gc|get-content|gunzip|zcat|xz|xzcat|bzcat|zstd|tr|sed|head|tail|base64|envsubst)$/i;
@@ -56,15 +56,10 @@ export const nameOf = (word: string) => base(word).replace(/\.(?:exe|cmd)$/i, ''
 
 /** From the program on: without sudo -u me, env A=b or if before it. */
 export function start(words: readonly string[]): number {
-  let before = '';
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i]!;
-    if (BEFORE.test(nameOf(w))) before = w;
-    else if (before && /^(?:-[ugnkhCa]|--chdir)$/.test(w)) i++; // its value is the next word
-    else if (EMPTY.test(w) && !SHELL.test(w) && /^[^-]/.test(words[i + 1] ?? '')) continue; // $V curl …: nothing may stand in it
-    else if (!/^\w+\+?=/.test(w) && !(before && /^[-\d]/.test(w)) && !(/^start$/i.test(before) && /^\/\w+$/.test(w))) return i;
-  }
-  return words.length;
+  let at = programAt([...words], BEFORE);
+  // $V curl …: nothing may stand in it. But $0 is a shell, and $V -x a program.
+  while (at && EMPTY.test(words[at - 1]!) && (SHELL.test(words[at - 1]!) || !/^[^-]/.test(words[at] ?? ''))) at--;
+  return /^\w+\+?=/.test(words[at] ?? '') ? words.length : at; // A=b alone runs nothing
 }
 
 /** What an interpreter with these arguments runs: what it reads, the code that comes next, or a file. */
@@ -181,7 +176,9 @@ function found(command: string, saved: Map<string, string>, depth: number): stri
   const intoFile = (at: number) => />\s*$/.test(s.slice(Math.max(0, at - 4), at));
   const list = commands.map((c) => {
     const words = c.words.filter((w) => !intoFile(w.start)).map((w) => w.text);
-    const at = start(words);
+    const program = start(words);
+    const carrier = words.slice(0, program).findIndex((w) => CARRIES.test(nameOf(w)));
+    const at = carrier >= 0 ? carrier : program;
     return { c, words: words.slice(at), name: nameOf(words[at] ?? '').replace(/^[`(&]+/, ''), before: s.slice(Math.max(0, c.words[0]!.start - 12), c.words[0]!.start) };
   });
   const deeper = (a: Command, b: Command) => a.group.length > b.group.length && (!b.group.length || a.group[b.group.length - 1] === b.group.at(-1)); // each ( has a number of its own
@@ -263,7 +260,7 @@ function found(command: string, saved: Map<string, string>, depth: number): stri
 
     // ssh host bash -s, docker exec -i x sh, su -c …: the shell is one of the arguments.
     // sudo su -, sudo -i
-    const login = (/^(?:su|runuser)$/.test(name) && !args.some((w) => /^-\w*c|^--command/.test(w))) || (!words.length && /^(?:sudo|doas)$/.test(first) && c.words.some((w) => /^-[is]$/.test(w.text))) || /^"?\$\((?:which|command -v|type -p) \S*sh\)|^\$\{(?:SHELL|BASH):?-/.test(words[0] ?? '') || (words[0] === '$' && SHELL.test(nameOf(list[k + 1]?.words.at(-1) ?? '')));
+    const login = (/^(?:su|runuser)$/.test(name) && !args.some((w) => /^-\w*c|^--command/.test(w))) || (words.every((w) => /^-/.test(w)) && [/^(?:.*\/)?(?:sudo|doas)$/, /^-(?:\w*[is]\w*|-login|-shell)$/].every((re) => c.words.some((w) => re.test(w.text)))) || /^"?\$\((?:which|command -v|type -p) \S*sh\)|^\$\{(?:SHELL|BASH):?-/.test(words[0] ?? '') || (words[0] === '$' && SHELL.test(nameOf(list[k + 1]?.c.words.at(-1)!.text ?? '')));
     if (login) reads(true);
     const flat = SHELL.test(name) || PROGRAM.test(name) ? words : CARRIES.test(name) ? words.flatMap((w, i) => (i && /^(?:sudo )?\S*sh -s\b/.test(w) ? w.split(/\s+/) : [w])) : [];
     const p = flat.findIndex((w, i) => (SHELL.test(nameOf(w)) || PROGRAM.test(nameOf(w))) && (i > 0 || flat === words));

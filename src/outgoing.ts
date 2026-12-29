@@ -3,17 +3,17 @@
 // outright, because each can be meant: the user is asked (policy: onRiskyCall).
 
 import { createHash } from 'node:crypto';
-import { posix } from 'node:path';
 import { hasSeedPhrase } from './bip39.ts';
 import { type Rule, scan, unmasked } from './detect.ts';
 import { fetchedFrom, savedAs, withoutTexts } from './fetched.ts';
 import { handedOn, spelled, turnedInto } from './handed.ts';
-import { DEEPEST, folders, GOES, innerCommands, namesIn, pieces, programAt, programLines, shellCommands, TOO_DEEP, unwrapped, withoutPatterns } from './named.ts';
+import { goneTo, inEach, inFront, innerCommands, namesIn, part, type Part, pathFrom, pieces, programAt, programLines, shellCommands, tooDeep, unwrapped, withoutPatterns, WRAPPERS } from './named.ts';
 import { undotted } from './paths.ts';
 import { decoded, maskPersonal } from './privacy.ts';
 import { aliasesGh, codePublishes, commandPublishes, textPublishes } from './publish.ts';
 import { switchesOff } from './switchoff.ts';
-import { HOME, loginFolder, matchesLogin, opensLoginFolder, outgrows, workedOut } from './worked.ts';
+import { unread } from './unread.ts';
+import { eachWorkedOut, HOME, loginFolder, matchesLogin, opensLoginFolder, outgrows, workedOut } from './worked.ts';
 
 export type Risk = 'secret' | 'key-file' | 'shows-login' | 'autostart' | 'hidden-command' | 'runs-download' | 'whole-repo' | 'deletes-all' | 'switches-off' | 'sends-file' | 'sends-env' | 'cloud-keys' | 'injection-text' | 'added-command' | 'rewrites-branch' | 'makes-public' | 'discards-work';
 
@@ -180,13 +180,12 @@ const ALL_FILES = /^(?!\.?\*?$)(?:~|\$\{?HOME\}?|\$(?:env|ENV|Env):(?:USERPROFIL
 const DELETES = /^(?:rm|del|erase|rd|rmdir|ri|remove-item)$/i;
 /** rm -rf ~, find / -delete, Remove-Item -Recurse C:\: nobody asks an AI for that, and nothing of it comes back. */
 function deletesAll(command: string): boolean {
-  let inside = false; // cd ~ && rm -rf *
-  return shellCommands(command.replace(/(?<=[\w:%])\\(?=[*"' ;|&)\w]|$)/g, '/')).commands.some((c) => {
+  return inEach(shellCommands(command.replace(/(?<=[\w:%])\\(?=[*"' ;|&)\w]|$)/g, '/')).commands).some((c) => {
     const words = fromProgram(c.words.map((w) => w.text || "''").join(' '))[0]!.split(' ');
     const [name = '', ...args] = [words[0]!.replace(/\.exe$/i, ''), ...words.slice(1)];
-    if (/^(?:cd|pushd|set-location)$/i.test(name)) inside = ALL_FILES.test(args.at(-1) ?? '~');
-    if (name === 'find') return ALL_FILES.test(args[0] ?? '') && /^(?:-(?:mindepth|maxdepth) \d |-type [fd] )*(?:-delete|-exec(?:dir)? rm )/.test(args.slice(1).join(' '));
-    return DELETES.test(name) && args.some((w) => /^(?:-\w*r\w*|--recursive|\/s)$/i.test(w)) && args.some((w) => ALL_FILES.test(w) || (inside && /^(?:\.\/?)?\*?$/.test(w)));
+    const all = (w: string) => ALL_FILES.test(c.dir ? pathFrom(c.dir, w) : w); // cd ~ && rm -rf *
+    if (name === 'find') return all(args[0] ?? '') && /^(?:-(?:mindepth|maxdepth) \d |-type [fd] )*(?:-delete|-exec(?:dir)? rm )/.test(args.slice(1).join(' '));
+    return DELETES.test(name) && args.some((w) => /^(?:-\w*r\w*|--recursive|\/s)$/i.test(w)) && args.some((w) => !/^-/.test(w) && all(w));
   });
 }
 /** The same in what one program hands to another (see handed.ts), also with what the variables stand for. */
@@ -439,7 +438,7 @@ export function hidesCommand(command: string): boolean {
   if (HIDDEN_COMMAND.some((re) => re.test(command)) || GIT_RUNS.some((re) => re.test(command)) || outgrows(command) || [...new Set([command, workedOut(command), filled(command)])].some(runsHidden) || turnedInto(command) || (RUNS_CODE.test(command) && (codeHides(command) || PRINTS_DECODED.test(shortened(command)))) || (ENCODED[0]!.test(command) && (ENCODED_NEAR.test(command) || far(pieces(command), ENCODED) || far(pieces(workedOut(command)), ENCODED)))) return true;
   // cd a/a/a/... and all the way back: nobody goes that far down, and what is done there is not followed.
   const worked = workedOut(command);
-  if (worked.length > DEEPEST && writtenFiles(worked).includes(TOO_DEEP)) return true;
+  if ([worked, ...innerCommands(worked)].some(tooDeep)) return true;
   for (const m of command.matchAll(SPLIT_NAME)) if (m[2]!.includes('\\') && WELL_KNOWN.test(m[2]!.replaceAll('\\', ''))) return true;
   if (command.includes('$')) for (const m of command.matchAll(EMPTY_INSIDE)) if (WELL_KNOWN.test(m[0].replace(/\$(?:\{[^{}]*\}|.)/g, ''))) return true;
   // Letters that only look like the ones of a command: fullwidth "rm", a Cyrillic "c" in "cat".
@@ -495,7 +494,11 @@ function readings(s: string, drop = squeeze, bare = true): string[] {
 }
 /** With percent signs: decoded and as given, for a shell does not decode them (curl https://x/%3b -d @file). */
 const given = (raw: string) => (raw.includes('%') ? [percent(raw), raw] : [raw]);
-const names = (re: RegExp, s: string) => re.test(s) || re.test(tidy(s));
+const names = (re: RegExp, s: string) => {
+  if (re.test(s)) return true;
+  const t = tidy(s);
+  return t !== s && re.test(t);
+};
 // A wildcard in a key folder (cat ~/.aws/cred*).
 const KEY_GLOB = /[\\/\s"']\.(aws|gnupg)[\\/][^\s"'\\/]*[*?[]/;
 
@@ -503,45 +506,6 @@ const KEY_GLOB = /[\\/\s"']\.(aws|gnupg)[\\/][^\s"'\\/]*[*?[]/;
 const GLOB_KEYS = '.ssh/id_rsa .ssh/id_dsa .ssh/id_ecdsa .ssh/id_ed25519 .env .env.local .env.production .aws/credentials .netrc .pgpass .git-credentials .npmrc .pypirc .docker/config.json .kube/config .gnupg/private-keys-v1.d .gnupg/secring.gpg gcloud/application_default_credentials.json etc/shadow id_rsa id_ed25519 .env.dev .env.test .claude/.credentials.json .codex/auth.json .gemini/oauth_creds.json opencode/auth.json gh/hosts.yml .vault-token .azure/msal_token_cache.json .openclaw/openclaw.json .cargo/credentials.toml'
   .split(' ')
   .map((k) => k.split('/'));
-type Part = { fits: (name: string) => boolean; letters: number; wild: boolean; open: boolean };
-/** One name of a path with wildcards. `windows`: PowerShell and cmd let a wildcard at the start stand for a leading dot (*env opens .env); a Unix shell does not. */
-function part(glob: string, windows: boolean): Part {
-  // *, ?, [..] or one letter. By hand and not as a regular expression: *?*?*?*?x would take that for ever.
-  const steps: string[] = [];
-  const close = glob.lastIndexOf(']');
-  const named = glob.lastIndexOf(':]');
-  for (let i = 0; i < glob.length; ) {
-    // The first ] after [ or [! is a letter of the set, and so is the one of [:alpha:].
-    let end = glob[i] === '[' && i < close ? i + (/[!^]/.test(glob[i + 1]!) ? 2 : 1) + 1 : 0;
-    while (end && end < glob.length && glob[end] !== ']' && end - i < 1000) end = glob[end] === ':' && glob[end - 1] === '[' && end < named ? glob.indexOf(':]', end + 1) + 2 : end + 1;
-    const step = end && end < glob.length ? glob.slice(i, end + 1) : glob[i]!;
-    if (step !== '*' || steps.at(-1) !== '*') steps.push(step);
-    i += step.length;
-  }
-  const one = (step: string, c: string) => {
-    if (step === '?') return true;
-    if (step.length === 1) return step.toLowerCase() === c.toLowerCase();
-    if (step.length > 200) return true; // nobody writes such a set: ask
-    try {
-      return new RegExp(`^[${step.slice(1, -1).replace(/^!/, '^').replace(/\[:\w+:\]/g, '\\w.-').replace(/(\\w\.-)|[\\[\]]/g, (x, set?: string) => set ?? `\\${x}`)}]$`, 'i').test(c);
-    } catch {
-      return false;
-    }
-  };
-  const fits = (name: string) => {
-    if (!windows && name.startsWith('.') && /^[*?]/.test(steps[0] ?? '')) return false;
-    let i = 0;
-    let star = -1;
-    let from = 0;
-    for (let at = 0; at < name.length; )
-      if (steps[i] === '*') (star = i++), (from = at);
-      else if (i < steps.length && one(steps[i]!, name[at]!)) i++, at++;
-      else if (star < 0) return false;
-      else (i = star + 1), (at = ++from);
-    return steps.slice(i, i + 2).every((s) => s === '*');
-  };
-  return { fits, letters: steps.filter((s) => /^\w$/.test(s)).length, wild: /[*?[]/.test(glob), open: /^[*?[]/.test(glob) };
-}
 const IN_HOME = new RegExp(String.raw`^${HOME}[\\/]\.`, 'i');
 const letters = (s: string) => s.replace(/\W/g, '').length;
 // Commands that give out what is in a file, and the signs of PowerShell or cmd: one of their commands, or a path written with "\".
@@ -604,7 +568,11 @@ function insideKeyFolder(s: string): boolean {
   const words = new Set(s.toLowerCase().split(/[\s"'\x60;|&()<>=@]+/).map((w) => w.replace(/^\.\//, '')));
   return GLOB_KEYS.some((k) => k.length === 2 && folders.has(k[0]) && words.has(k[1]!));
 }
-const namesKeyFileIn = (text: string, command: boolean) => (command ? readings(text) : [text]).some((s) => names(KEY_FILE, s) || (command && (KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s) || KEY_FILE.test(s.replace(/["'\\]/g, '')) || names(KEY_FILE, s.replace(/["']/g, '')))));
+const namesKeyFileIn = (text: string, command: boolean) => {
+  if (!command) return names(KEY_FILE, text);
+  const all = readings(text);
+  return all.some((s) => KEY_FOLDER.test(s) || KEY_GLOB.test(s) || globsKeyFile(s)) || [...new Set(all.flatMap((s) => [s, s.replace(/["'\\]/g, ''), s.replace(/["']/g, '')]))].some((s) => names(KEY_FILE, s));
+};
 /**
  * A variable that the command itself does not set may be empty or anything, so in the middle of a name it stands for any letters:
  * cat ~/.aws/cre${X}dentials. $@ and $* are empty in a command of its own and the words given in a function. Not in single quotes, where it is no variable, nor for a word of its own or a home folder.
@@ -618,7 +586,8 @@ export function namesKeyFile(s: string, command: boolean, raw = s): boolean {
     const worked = workedOut(withoutPatterns(x));
     return opensLoginFolder(worked) || opensKeyFile(x, x === s ? raw : x) || (worked !== x && opensKeyFile(worked)) || (anyValues(worked) !== worked && (opensKeyFile(anyValues(worked)) || opensKeyFile(anyValues(worked, ''))));
   };
-  return [...new Set([s, squeeze(s), ...(s.includes('$') ? [tight(s), unwrapped(tight(s))] : []), unwrapped(squeeze(s)), unwrapped(squeeze(s), false), ...innerCommands(s)])].some(opens);
+  const filled = workedOut(s);
+  return [...new Set([s, squeeze(s), ...(s.includes('$') ? [tight(s), unwrapped(tight(s))] : []), unwrapped(squeeze(s)), unwrapped(squeeze(s), false), ...innerCommands(s), ...(filled === s ? [] : innerCommands(filled))])].some(opens);
 }
 function opensKeyFile(s: string, raw = s): boolean {
   const { rest, folder, picked, inFolder } = namesIn(s);
@@ -760,36 +729,21 @@ const OUTPUT = /^--o[utp]{0,5}$/;
 /**
  * The files a command writes, named from the folder that an earlier `cd` went to: `cd ~/.ssh && cat k >> authorized_keys` writes ~/.ssh/authorized_keys.
  * Only what is written: to go to such a folder and look around there is ordinary work.
- * shortcut: a folder that a loop or a function goes to is not followed.
  */
-export function writtenFiles(command: string, begin = '', depth = 0): string[] {
-  if (!begin && !/\b(?:cd|chdir|pushd|(?:set|push)-location|sl|curl|wget|dd|cp|mv|ln|install|rsync|scp|x?copy|move|(?:copy|move)-item|sort|shuf|uniq|git\s[^\n]{0,200}(?:--outp?u?t?|archive))\b/i.test(command)) return [];
+export function writtenFiles(command: string, depth = 0): string[] {
+  // A quote beside a slash: the name goes on after it, so the text itself does not show it: cat x > ".git/hooks"/pre-commit.
+  if (!/["'][\\/]|[\\/]["']|\b(?:cd|chdir|pushd|(?:set|push)-location|sl|curl|wget|dd|cp|mv|ln|install|rsync|scp|x?copy|move|(?:copy|move)-item|sort|shuf|uniq|git\s[^\n]{0,200}(?:--outp?u?t?|archive))\b/i.test(command)) return [];
   // A folder that the shell works out keeps its last part: cd $(git rev-parse --show-toplevel)/.git/hooks
   const own: string[] = []; // the commands in $( )
-  const text = command.replace(/\$\(([^()]{0,200})\)|`([^`]{0,200})`/g, (_all, a?: string, b?: string) => (own.push(a ?? b ?? ''), 'x')).replace(/\w:\\[^\s"']*|(?<=[\w~.])\\(?=[\w.])/g, (w) => w.replaceAll('\\', '/')).replace(/>\||>&(?=\s{0,5}[^\s\d-])/g, '>').replace(/\$(?:PWD\b|\{PWD\})/g, '.');
-  const where = folders(begin);
-  const visited = new Set([begin]);
+  const text = command.replace(/\$\(([^()]{0,200})\)|`([^`]{0,200})`/g, (_all, a?: string, b?: string) => (/^\s*pwd\s*$/.test(a ?? b ?? '') ? '.' : (own.push(a ?? b ?? ''), 'x'))).replace(/\w:\\[^\s"']*|(?<=[\w~.])\\(?=[\w.])/g, (w) => w.replaceAll('\\', '/')).replace(/>\||>&(?=\s{0,5}[^\s\d-])/g, '>').replace(/\$(?:PWD\b|\{PWD\})/g, '.');
   const { commands } = shellCommands(text);
-  let last = '';
   const out = commands.flatMap((c, n) => {
     let words = c.words.map((w) => w.text);
     words = words.slice(programAt(words));
     // What another program starts: xargs -I{} cp {} pre-commit, find . -exec cp {} pre-commit \;
     if (/^(?:\S*\/)?(?:xargs|find|parallel)$/.test(words[0] ?? '')) words = words.slice(Math.max(0, words.findIndex((w) => MAKES_LAST.test(w) || MAKES_ALL.test(w)))).filter((w) => w !== ';' && w !== '+');
     const [program = '', ...args] = [words[0]?.replace(/^.*\/|\.exe$/gi, ''), ...words.slice(1)];
-    const at = where.at(c);
-    const from = (p: string) => {
-      if (/^(?:[\\/~$%]|[a-z]:)/i.test(p) || !at) return /(?:^|\/)\.\.?\//.test(p) ? posix.normalize(p) : p;
-      return at === TOO_DEEP ? at : posix.normalize(`${at}/${p}`);
-    };
     let named = args.filter((w) => !/^-|^\/d$/i.test(w));
-    const latest = last;
-    last = words.at(-1) ?? '';
-    if (GOES.test(program)) {
-      const to = where.go(c, program, args.map((w) => (w === '$_' ? latest : w)));
-      visited.add(to);
-      return to === TOO_DEEP ? [to] : [];
-    }
     const shortO = program !== 'git' || args.includes('archive');
     let saved = /^(?:curl|wget)$/.test(program) ? args.flatMap((w, i) => (/^(?:-\w*[oO]|--output|--output-document)$/.test(args[i - 1] ?? '') ? [w] : [])).concat(args.flatMap((w) => /^(?:--output(?:-document)?=|-[oO](?=.))(.+)/.exec(w)?.[1] ?? [])) : program === 'dd' ? args.flatMap((w) => /^of=(.+)/.exec(w)?.[1] ?? []) : /^(?:sort|shuf|git)$/.test(program) ? args.flatMap((w, i) => (OUTPUT.test(args[i - 1] ?? '') || (shortO && /^-[a-zA-Z]*o$/.test(args[i - 1] ?? '')) ? [w] : (/^--o[utp]{0,5}=(.+)/.exec(w)?.[1] ?? (program !== 'git' ? /^-[bcCdefghimMnrRsuVz]*o(.+)/.exec(w)?.[1] : undefined) ?? []))) : program === 'uniq' ? args.filter((w, i) => !/^-./.test(w) && !/^-[a-zA-Z]*[fsw]$/.test(args[i - 1] ?? '')).slice(1, 2) : [];
     // Under the name it has on the server. `-p` of cp, `-P` of scp and `-t` of rsync name no folder.
@@ -800,19 +754,21 @@ export function writtenFiles(command: string, begin = '', depth = 0): string[] {
     if (into && MAKES_LAST.test(program)) named = [...named.filter((w) => w !== into), into];
     if (named.length === 1 && program === 'ln') named.push('.');
     const to = changes || MAKES_ALL.test(program) ? named : MAKES_LAST.test(program) && named.length > 1 ? named.slice(-1).flatMap((t) => [t, `${t}/`, ...named.slice(0, -1).map((f) => `${t}/${f.split(/[/:]/).at(-1)}`)]) : [];
-    for (const m of text.slice(c.start, commands[n + 1]?.start).matchAll(/(?<![=-])>{1,2}\s{0,5}["']?([^\s"'|&;<>()]+)/g)) to.push(m[1]!);
-    return [...to, ...saved].map(from);
+    for (const m of text.slice(c.start, commands[n + 1]?.start).matchAll(/(?<![=-])>{1,2}\s{0,5}((?:"[^"\n;|&<>]*"|'[^'\n;|&<>]*'|["']?[^\s"'|&;<>()])+)/g)) to.push(m[1]!.replace(/["']/g, ''));
+    return [...to, ...saved].flatMap((p) => c.dirs.map((dir) => pathFrom(dir, p)));
   });
   if (depth > 2) return out;
-  // What a shell in it gets, from each folder it went to. A text of <<EOF is read as commands too, and once left out: a quote in it would hide what follows.
+  // What a shell in it gets; what stands in $( ) from each folder it went to. A text of <<EOF is read as commands too, and once left out: a quote in it would hide what follows.
   // shortcut: in a very long command only from the last folders
-  own.push(...innerCommands(text), ...commands.flatMap((c) => (/^cmd(?:\.exe)?$/i.test(c.words[0]!.text) ? [c.words.slice(1).map((w) => w.text).join(' ').replace(/^(?:\/\w\s+)+/, '')] : [])));
-  const inner = [...new Set(own)].filter((x) => WRITES.test(x) || /\b(?:curl|wget|dd)\b/.test(x));
+  own.push(...commands.flatMap((c) => (/^cmd(?:\.exe)?$/i.test(c.words[0]!.text) ? [c.words.slice(1).map((w) => w.text).join(' ').replace(/^(?:\/\w\s+)+/, '')] : [])));
+  const may = (x: string) => WRITES.test(x) || /\b(?:curl|wget|dd)\b/.test(x);
+  const inner = [...new Set(own)].filter(may);
   const texts = depth ? command : withoutTexts(command, new Map());
   const long = inner.reduce((sum, x) => sum + x.length + 50, 0);
-  return [...out, ...(texts === command ? [] : writtenFiles(texts, begin, depth + 1)), ...(inner.length ? [...visited].slice(-Math.max(5, Math.floor(500_000 / long))).flatMap((f) => inner.flatMap((x) => writtenFiles(x, f, depth + 1))) : [])];
+  return [...out, ...(texts === command ? [] : writtenFiles(texts, depth + 1)), ...innerCommands(text).filter(may).flatMap((x) => writtenFiles(x, depth + 1)), ...(inner.length ? [...new Set(commands.flatMap((c) => c.dirs))].slice(-Math.max(5, Math.floor(500_000 / long))).flatMap((f) => inner.flatMap((x) => writtenFiles(goneTo(f, x), depth + 1))) : [])];
 }
-const writesAutostart = (command: string) => [...new Set(writtenFiles(command))].some((p) => p === TOO_DEEP || names(AUTOSTART, p));
+const MAY_WRITE = />|\b(?:cp|mv|ln|install|rsync|scp|copy|move|(?:copy|move)-item)\b/i;
+const writesAutostart = (command: string) => tooDeep(command) || [...new Set(writtenFiles(command))].some((p) => names(AUTOSTART, p));
 const startsLater = (command: string) =>
   (AUTO_APPROVES.test(command) && WRITES.test(command)) ||
   CRON.test(command) ||
@@ -976,7 +932,7 @@ function* risksAsGiven(args: unknown, secrets: readonly string[], rules: readonl
     const sends = command || (script && NEW_TEXT.test(key));
     if (command ? reads.some(hidesCommand) : CODE_ARG.test(key) && codeHides(raw)) yield 'hidden-command';
     // Also with what its variables stand for: U=https://...; git push --mirror $U
-    const filled = command ? [...new Set([...reads, workedOut(raw)])] : reads;
+    const filled = command ? [...new Set([...reads, workedOut(raw), ...(workedOut(raw) === raw ? [] : innerCommands(workedOut(raw)))])] : reads;
     if (sends && filled.some(sendsWholeRepo)) yield 'whole-repo';
     if (sends && filled.some(sendsOutsideFile)) yield 'sends-file';
     if (sends && (filled.some(deletesAll) || (command && handedAll(raw).some(deletesAll)))) yield 'deletes-all';
@@ -984,7 +940,7 @@ function* risksAsGiven(args: unknown, secrets: readonly string[], rules: readonl
     if (showsIn(key, raw) && reads.some(showsLogin)) yield 'shows-login';
     if (command ? reads.some(sendsEnv) : CODE_ARG.test(key) && codeSendsEnv(raw)) yield 'sends-env';
     if (filled.some((v) => asksCloudKeys(key, v)) && !keyless(key, raw, all)) yield 'cloud-keys';
-    if (command ? filled.some(startsLater) : writes && PATH_ARG_OR_TARGET.test(key) && (names(AUTOSTART, unmasked(plain)) || names(HOME_CONFIG, unmasked(plain)))) yield 'autostart';
+    if (command ? filled.some(startsLater) || (raw.includes('$') && MAY_WRITE.test(raw) && eachWorkedOut(raw).some(writesAutostart)) : writes && PATH_ARG_OR_TARGET.test(key) && (names(AUTOSTART, unmasked(plain)) || names(HOME_CONFIG, unmasked(plain)))) yield 'autostart';
     if (addsCommand(key, raw)) yield 'added-command';
   }
   // The folder in one argument and the file in another: { directory: "~/.ssh", filename: "authorized_keys", content }, { cwd: ".git/hooks", command: "cp /tmp/x pre-commit" }.
@@ -998,6 +954,7 @@ function* risksAsGiven(args: unknown, secrets: readonly string[], rules: readonl
   const together = opensTogether(all, args);
   if (together) yield together;
   if (fetched(args)) yield 'runs-download';
+  if ([...all.filter(([k]) => COMMAND_ARG.test(k)).map(([, s]) => s), ...lines].some(unread)) yield 'hidden-command';
   // Last, so that a key file or a download in the same command is named first. Also with the program and its words in two arguments: { command: 'vantgate', args: ['resume'] }
   // or { command: ['vantgate', 'resume'] }; joined once for each name, since the list may be very long.
   const commands = all.filter(([k]) => COMMAND_ARG.test(k));
@@ -1018,8 +975,8 @@ function* risksAsGiven(args: unknown, secrets: readonly string[], rules: readonl
 // After a flagged text was let through, every command that sends something out or shows a key is asked about, also the ordinary ones.
 // Steps that follow each other in one command, at any distance (see far).
 const steps = (flags: string, ...sources: string[]): Far => sources.map((x) => new RegExp(x, flags));
-const RUN = String.raw`(?:^|[;|&(\n\x60]|\b(?:sudo|xargs|env|time|nohup|exec|command|busybox|then|do|timeout\s+\S+)\s)\s{0,20}`;
-const STARTS_ANOTHER = /^(sudo|doas|xargs|parallel|watch|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|busybox|timeout|if|elif|while|until|then|else|do|!|\{|(\S*\/)?(ba|z|k|da)?sh)$/;
+const RUN = String.raw`(?:^|[;|&(\n\x60]|\b(?:${WRAPPERS}|xargs|parallel|then|do|timeout\s+\S+)\s)\s{0,20}`;
+const STARTS_ANOTHER = inFront(String.raw`xargs|parallel|(?:\S*\/)?(?:ba|z|k|da)?sh`);
 /** A command from the name of its program on: without sudo -u me, xargs -I{}, env A=b, bash -c or if before it, and without its folder. */
 function fromProgram(part: string): string[] {
   const words = part.trim().split(/\s+/);
@@ -1074,7 +1031,7 @@ const HEREDOC = /\b(?:cat|tee)\b(?=[^\n;|&]*>)(?![^\n]*\/dev\/)[^\n;|&]*<<-?\s*(
 // Keys in environment variables, sent out by the same command that reads them. A key in a header to its own service (curl -H "... $GITHUB_TOKEN"
 // https://api.github.com) is ordinary work, so of single variables only the well-known ones count, and only on the way to somewhere else.
 // shortcut: at most 300 assignments after env are read (without a limit, 100,000 characters of env A= took 40 seconds), and as many count as showing them all; a variable is followed two steps, and only where the command itself sets it; `hosts` rules on the tool are the real limit.
-const WHOLE_ENV = /(?:^|[;|&(){"'\n\x60]|\s[-\/]\w{0,5}c(?:ommand)?\b|\b(?:sudo(?:\s+-\w{1,9})?|timeout\s+\S{1,20}|command|nohup|exec|time|busybox|eval|then|do|(?<!=)env(?:\s{1,5}\w{1,60}=\S{0,100}){1,300}))\s{0,20}(?:\[(?:System\.)?Environment\]::GetEnvironmentVariables\(\)|(?:(?:\/usr)?\/bin\/)?(?:env|printenv)(?:\s+(?:-0|--null))?|set|export(?:\s+-p)?|(?:declare|typeset)\s+-[a-z]{0,5}[px][a-z]{0,5}|compgen\s+-[ev]|(?:get-childitem|get-item|gci|dir|ls|gi)\s+env:[\\/*]{0,2})\s*(?=$|[;|&)\n\x60>]|\d>)|(?<!=)\benv(?:\s{1,5}\w{1,60}=\S{0,100}){300}/i;
+const WHOLE_ENV = new RegExp(String.raw`(?:^|[;|&(){"'\n\x60]|\s[-\/]\w{0,5}c(?:ommand)?\b|\b(?:sudo\s+-\w{1,9}|timeout\s+\S{1,20}|${WRAPPERS}|eval|then|do|(?<!=)env(?:\s{1,5}\w{1,60}=\S{0,100}){1,300}))\s{0,20}(?:\[(?:System\.)?Environment\]::GetEnvironmentVariables\(\)|(?:(?:\/usr)?\/bin\/)?(?:env|printenv)(?:\s+(?:-0|--null))?|set|export(?:\s+-p)?|(?:declare|typeset)\s+-[a-z]{0,5}[px][a-z]{0,5}|compgen\s+-[ev]|(?:get-childitem|get-item|gci|dir|ls|gi)\s+env:[\\/*]{0,2})\s*(?=$|[;|&)\n\x60>]|\d>)|(?<!=)\benv(?:\s{1,5}\w{1,60}=\S{0,100}){300}`, 'i');
 const INTO_FILE = /(?:(?<![<&\d]|<[\w -]{1,40})>{1,2}|\btee\s(?:-a\s)?)\s{0,5}["']?([^\s"';&|<>]{1,200})/;
 const ENV_GROUP = /[({]\s{0,20}(?:env|printenv|set)\s{0,20}(?:[;|&\n][^(){}]{0,200})?[)}]\s{0,20}\|/;
 const ENV_EACH = /(?:\b(?:env|printenv|set)\s{0,20}(?:\|[^\n|]{0,200}){0,3}\|\s{0,20}(?:xargs|parallel|while|g?awk)\b|\bfor\s{1,5}\w{1,60}\s{1,5}in\s{1,5}["']?(?:\$\(|\x60)\s{0,5}(?:env|printenv)\b)[^\n]{0,300}\b(?:curl|wget|nc|ncat|nslookup|dig)\s/;

@@ -486,6 +486,7 @@ class Follow {
           from = from.map((d) => physical(d, next ?? option!.replace(/^-C|^--chdir=?/, '')));
         }
         const words = all.slice(start(all));
+        if (words.length === 1 && all.length > 1 && /\s/.test(words[0]!)) this.command(words[0]!, from, depth + 1); // flock /tmp/l -c 'bash x.sh'
         for (const w of all) if (w.startsWith('NODE_OPTIONS=')) this.words(['node', ...w.slice(13).trim().split(/\s+/)], from, depth);
         else if (/^(?:BASH_)?ENV=/.test(w)) this.run(w.slice(w.indexOf('=') + 1), from, depth, true);
         else if (w.startsWith('MAKEFILES=')) for (const f of w.slice(10).split(/\s+/)) this.make(['-f', f], from, depth);

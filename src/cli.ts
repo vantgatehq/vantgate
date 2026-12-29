@@ -54,21 +54,21 @@ const USAGE = `usage:
 experimental (these may change before 1.0):
   vantgate login --url <https url> [--scope "<names>"] [--client-id <id>] [--port <n>] [--localhost] [--no-open] [--plain-file]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
   vantgate logout --url <https url>
-  vantgate init [--preset <name>] [--policy <file>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking)
+  vantgate init [--preset <name>] [--policy <file>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking; --preset goes away in 0.9.0)
   vantgate feedback [--bug | --false-positive | --feature] [--no-open]   (opens a GitHub form with the version filled in; nothing is sent until you submit it)
   vantgate bug-report [--dir <state dir>] [-- <server command> [args...]]
   vantgate bugs [--dir <state dir>]
-  vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector)
+  vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector; share and send go away in 0.9.0)
   vantgate bugs send [--dir <state dir>]
   vantgate hook   (a PreToolUse hook for the shell of Claude Code and Codex: refuses installs of package names that do not exist)
-  vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown)
+  vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown; goes away in 0.9.0)
   vantgate report [--days <n>] [--lang ko] [--dir <state dir>]   (the audit log as evidence in Markdown, by OWASP Agentic Top 10 risk; 30 days unless given; --lang ko writes it in Korean)
   vantgate mcp [--dir <state dir>]   (an MCP server with three read-only tools: check your configs, recent activity, what setup would change)
   vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
   vantgate verify-log [--sign | --against <receipt>] [--dir <state dir>]   (--sign prints a signed receipt to keep elsewhere; --against checks the log with it)
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
-  vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules)
+  vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules; goes away in 0.9.0)
   vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
   vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)`;
 

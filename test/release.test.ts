@@ -37,6 +37,15 @@ test('release: a version that npm does not show yet is waited for, also when npm
   await onNpm('1.2.3', 'sha512-a', 'c1', { get, tries: 5, wait: 1 });
   assert.equal(asked, 4);
   await assert.rejects(onNpm('1.2.3', 'sha512-a', 'c1', { get: async () => undefined, tries: 2, wait: 1 }), /is not on npm/);
+  // npm shows the provenance later than the version: at first nothing, then only its own signature.
+  const said = [undefined, { attestations: [{ predicateType: 'https://github.com/npm/attestation/tree/main/specs/publish/v0.1' }] }, provenance()];
+  const late = () => { let n = 0; return async (url: string) => (url.includes('/attestations/') ? said[n++] : { dist: { integrity: 'sha512-a' } }); };
+  await onNpm('1.2.3', 'sha512-a', 'c1', { get: late(), tries: 3, wait: 1 });
+  await assert.rejects(onNpm('1.2.3', 'sha512-a', 'c1', { get: late(), tries: 2, wait: 1 }), /no provenance/);
+  // An answer without the list it should have is asked for again, and a wait that is no number is no endless one.
+  let half = 0;
+  await onNpm('1.2.3', 'sha512-a', 'c1', { get: async (url: string) => (!url.includes('/attestations/') ? { dist: { integrity: 'sha512-a' } } : half++ ? provenance() : { attestations: {} }), tries: 2, wait: 1 });
+  await assert.rejects(onNpm('1.2.3', 'sha512-a', 'c1', { get: async () => undefined, tries: Number.NaN, wait: 1 }), /is not on npm/);
 });
 
 test('workflows: actions are fixed to a commit, nothing runs for strangers with a permission, and no code of ours or a tool runs where npm trusts us', () => {

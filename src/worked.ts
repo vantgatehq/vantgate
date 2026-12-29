@@ -1,7 +1,7 @@
 // What a command or a program names only once it runs: a path put together from variables, a list, braces or join(), and a folder that holds
 // logins opened as a whole. The rules of outgoing.ts are tried on this reading too; it never takes the place of the text as given.
 
-import { folders, GOES, shellCommands, slashed, steps } from './named.ts';
+import { inEach, kept, part, pathFrom, programAt, shellCommands, slashed } from './named.ts';
 
 /** How long what is filled in may get in all, and one value by itself: a=$a$a doubles each time. */
 const ROOM = 200_000;
@@ -66,7 +66,7 @@ function fill(word: string, values: Values, many: number, self = '', braces = tr
         const change = (x: string, how: string | undefined, by: string) => {
           const [from, to = ''] = by.split('/');
           const [skip = 0, take] = by.split(':').map(Number);
-          return !how || /[-=]/.test(how) ? x : how[0] === '%' ? (by && x.endsWith(by) ? x.slice(0, -by.length) : x) : how[0] === '#' ? (x.startsWith(by) ? x.slice(by.length) : x) : how === ':' ? x.slice(skip, take === undefined ? undefined : skip + take) : from ? x.replaceAll(from, to) : x;
+          return !how || /[-=]/.test(how) ? x : how[0] === '%' ? (by && x.endsWith(by) ? x.slice(0, -by.length) : x) : how[0] === '#' ? (x.startsWith(by) ? x.slice(by.length) : x) : how === ':' ? x.slice(skip, take === undefined ? undefined : skip + take) : from ? (how === '//' ? x.replaceAll(from, to) : x.replace(from, () => to)) : x;
         };
         // One variable has one value in one word, however often it stands there.
         return count([...(known ?? []), ...(v[2] && /[-=]/.test(v[2]) ? [bare(v[3]!)] : [])]).map((x) => [w.replace(VARIABLE, (all, a?: string, how?: string, by = '', b?: string, c?: string) => ((a ?? b ?? c) === name ? change(x, how, by) : all)), [...done, name]]);
@@ -117,23 +117,29 @@ const pathOf = (expression: string) => {
 const JSON_TEXT = /^(--?[\w-]+=)?["'][[{]*\{["'$\w\\-]+:/;
 
 /** Nobody writes a command whose own text grows past all measure (a=$a$a;a=$a$a;...): it hides what it names. */
-export const outgrows = (s: string): boolean => (workedOut(s), last![2]);
+export const outgrows = (s: string): boolean => allWorked(s)[1];
 
-let last: [string, string, boolean] | undefined;
-/** The command with everything filled in that can be worked out from its own text, or the command itself. The last answer is kept: several checks ask. */
-export function workedOut(s: string): string {
-  if (last?.[0] !== s) {
-    let [text, full] = work(s, MANY);
-    // A long ordinary script, where every variable had several values: with fewer of them it fits.
-    if (full) {
-      const few = work(s, FEW);
-      [text, full] = [`${text}\n${few[0]}`, few[1]];
-    }
-    last = [s, text, full];
+const allWorked = kept((s): [string, boolean] => {
+  const [text, full] = work(s, MANY);
+  if (!full) return [text, false];
+  // A long ordinary script, where every variable had several values: with fewer of them it fits.
+  const few = work(s, FEW);
+  return [`${text}\n${few[0]}`, few[1]];
+});
+/** The command with everything filled in that can be worked out from its own text, or the command itself. */
+export const workedOut = (s: string): string => allWorked(s)[0];
+/** The same, once for each value a variable may have: with two folders in $X, cp a $X/b is a copy into the one or into the other, not of the one into the other. */
+export const eachWorkedOut = kept((s): string[] => {
+  const all: string[] = [];
+  // shortcut: the last ten values, and of several variables the values at the same place
+  for (let n = 0; n < 10; n++) {
+    const text = work(s, MANY, n)[0];
+    if (text === all.at(-1)) break;
+    all.push(text);
   }
-  return last[1];
-}
-function work(s: string, many: number): [string, boolean] {
+  return all;
+});
+function work(s: string, many: number, nth?: number): [string, boolean] {
   const program = /["'][\s)]*[+,/]|[+,/]\s*f?["']|\bf["']/.test(s);
   if (!/[$%{\x60]/.test(s) && !program && !/\benv\s+(-C|--chdir)|\s(-v|--volume)[=\s]/.test(s)) return [s, false];
   let t = s
@@ -172,7 +178,8 @@ function work(s: string, many: number): [string, boolean] {
   if (/[$%{]/.test(t))
     t = t.replace(/[^\s;|&()<>\x60]+/g, (word) => {
       if (!/[$%{]/.test(word)) return word;
-      const all = room > 0 ? fill(word, values, many, '', !JSON_TEXT.test(word)).join(' ') : word;
+      const words = room > 0 ? fill(word, values, many, '', !JSON_TEXT.test(word)) : [word];
+      const all = nth === undefined || !/[$%]/.test(word) ? words.join(' ') : (words[nth] ?? words.at(-1) ?? word);
       return (room -= all.length) > 0 ? all : word;
     });
   const full = room <= 0 || dropped;
@@ -215,7 +222,6 @@ const LISTS = /\b(iterdir|r?glob(Sync)?|listdir|scandir|readdir(Sync)?|walk|Dir\
 const PACKS = /^(tar|bsdtar|zip|7z[az]?|cp|scp|rsync|mv|ln|cpio|pax|ditto|copy|xcopy|robocopy|copy-item|move|move-item|compress-archive)$/;
 const TO_LAST = /^(cp|scp|rsync|mv|ln|ditto|copy|xcopy|robocopy|copy-item|move|move-item)$/;
 const SHOWS = /^(cat|tac|nl|head|tail|less|more|bat|awk|gawk|sed|cut|paste|sort|strings|od|xxd|hexdump|base64|jq|yq|zcat|gzip|diff|curl|type|gc|get-content)$/;
-const BEFORE = /^(while|until|sudo|doas|time|nice|nohup|command|builtin|exec|env|if|then|else|elif|do|!|\{|timeout|\d+[smh]?|\w+=.*)$/;
 const HARMLESS = /^(rm|rmdir|ls|stat|chmod|chown|touch|du|file|basename|dirname|echo|printf|test|mkdir|wc|realpath|sha\d*sum|md5sum|true)$/;
 const FINDS = /^(grep|egrep|fgrep|rg|ag|ack)$/;
 
@@ -224,30 +230,24 @@ export function opensLoginFolder(s: string, depth = 0): boolean {
   if (!/\.(claude|codex|gemini|qwen|openclaw|copilot|cline|azure|mcp-auth|kube|docker|config|local)\b|~|HOME|USERPROFILE|\/(home|Users|root)\b/i.test(s)) return false;
   if (COPIES.test(s) || (LISTS.test(s) && /read|open|print/i.test(s))) for (const m of s.matchAll(/["']([~$%/a-z][^"'\n]{1,300})["']/gi)) if (loginFolder(m[1]!).is === 'login') return true;
   const { commands } = shellCommands(slashed(s));
-  const where = folders();
   const goesOn = new Map<number, number>(); // of a pipeline, the last command that opens the names it reads
   for (const [n, c] of commands.entries()) {
     const at = c.words.findIndex((w) => /^(xargs|parallel|while|cpio)$/.test(w.text));
     if (c.piped && at >= 0 && !c.words.slice(at + 1).some((w) => HARMLESS.test(w.text))) goesOn.set(c.line, n);
   }
-  for (const [n, c] of commands.entries()) {
+  for (const [n, c] of [...commands.entries()].flatMap(([n, c]) => inEach([c]).map((x) => [n, x] as const))) {
     if (depth < 3) for (const w of c.words) if (/\s/.test(w.text) && w.text.length < s.length && opensLoginFolder(w.text.replace(/\$\(|\x60/g, ';'), depth + 1)) return true;
-    let i = 0;
-    while (i < c.words.length - 1 && BEFORE.test(c.words[i]!.text)) i++;
+    let i = programAt(c.words.map((w) => w.text));
+    if (!c.words[i]) continue; // command -v x
     if (c.words[i]!.text === 'git' && /^(grep|diff)$/.test(c.words[i + 1]?.text ?? '') && c.words.some((w) => w.text === '--no-index')) i++;
     const name = c.words[i]!.text.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
     const args = c.words.slice(i + 1).map((w) => w.text);
-    if (GOES.test(name)) {
-      where.go(c, name, args);
-      continue;
-    }
-    const cwd = where.at(c);
-    let here = cwd;
-    const folder = (a: string) => loginFolder(steps(from(here, a)));
+    let here = c.dir;
+    const folder = (a: string) => loginFolder(pathFrom(here, a));
     if (PACKS.test(name)) {
       const tar = name.endsWith('tar');
       if (tar && args.some((a, k) => /^(-[a-zA-Z]*[xt]|--(extract|get|list)$)/.test(a) || (!k && /^[a-zA-Z]*[xt]/.test(a) && !/[\\/~.]/.test(a)))) continue;
-      if (tar) for (const [k, a] of args.entries()) if (/^(-[a-zA-Z]*C|--directory)$/.test(a) && args[k + 1]) here = steps(from(cwd, args[k + 1]!));
+      if (tar) for (const [k, a] of args.entries()) if (/^(-[a-zA-Z]*C|--directory)$/.test(a) && args[k + 1]) here = pathFrom(c.dir, args[k + 1]!);
       const last = TO_LAST.test(name) && !args.some((a) => /^(-[a-zA-Z]*t|--target-directory)/.test(a)) ? args.findLastIndex((a) => !a.startsWith('-')) : -1;
       if (args.some((a, k) => k !== last && !a.startsWith('-') && !/^(-[a-zA-Z]*C|--directory|--exclude)$/.test(args[k - 1] ?? '') && (!/^[~$%/\\.]|^[a-z]:/i.test(a) || a === '.' ? here !== '' : true) && opens(folder(a).is, name))) return true;
     } else if (FINDS.test(name)) {
@@ -266,7 +266,7 @@ export function opensLoginFolder(s: string, depth = 0): boolean {
       const start = args.findIndex((a) => /^[-(!]/.test(a));
       const roots = args.slice(0, start < 0 ? args.length : start);
       const names = args.filter((_, k) => /^-i?(name|path|wholename|regex)$/.test(args[k - 1] ?? ''));
-      if ((roots.length ? roots : ['.']).some((r) => folder(r).is) && (!names.length || names.some((x) => LOGIN_NAMES.some((f) => like(x, f))))) return true;
+      if ((roots.length ? roots : ['.']).some((r) => folder(r).is) && (!names.length || names.some((x) => LOGIN_NAMES.some(part(x.split('/').filter((p) => p && p !== '*').at(-1) ?? '*', true).fits)))) return true;
     } else if (SHOWS.test(name)) {
       if (args.some((a) => /\*/.test(a) && folder(a).inside && folder(a).is === 'login') || (name === 'diff' && args.some((a) => folder(a).is === 'login'))) return true;
     } else if (/^(ls|echo|printf)$/.test(name) && (goesOn.get(c.line) ?? -1) > n && args.some((a) => folder(a).is === 'login')) return true;
@@ -279,19 +279,3 @@ const LOGIN_NAMED = /\.(claude|codex|gemini|qwen|openclaw|copilot|cline|azure|mc
 /** A home folder above is a backup's business as well, but it takes every login along. */
 const opens = (is: Folder, name: string) => is === 'login' || (is === 'above' && !/^(mv|ln|move|move-item)$/.test(name));
 const LOGIN_NAMES = ['auth.json', 'hosts.yml', '.credentials.json', 'oauth_creds.json', 'mcp-oauth-tokens.json', 'config.json', 'credentials', 'credentials.db', 'providers.json', 'secrets.json', 'msal_token_cache.json', 'openclaw.json', 'id_rsa', 'id_ed25519'];
-/** Whether a pattern of find that says something of the name fits it. "*" by itself is the same as none. */
-function like(glob: string, name: string): boolean {
-  const last = glob.split('/').filter((p) => p && p !== '*').at(-1) ?? '*';
-  if (last.length > 200) return true;
-  const [first = '', ...rest] = last.toLowerCase().split('*');
-  if (!name.startsWith(first)) return false;
-  let at = first.length;
-  for (const [i, p] of rest.entries()) {
-    const next = i === rest.length - 1 ? (name.endsWith(p) ? name.length - p.length : -1) : name.indexOf(p, at);
-    if (next < at) return false;
-    at = next + p.length;
-  }
-  return rest.length > 0 || at === name.length;
-}
-
-const from = (cwd: string, a: string) => (!cwd || /^([\\/~$%]|[a-z]:)/i.test(a) ? a : `${cwd}/${a}`);

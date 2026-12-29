@@ -11,6 +11,8 @@ interface Word {
   /** Has something outside quotes that the shell turns into other words: a wildcard; or braces, a variable, ~. */
   glob: boolean;
   open: boolean;
+  /** What stands before it when it is no word for the program: < or > before a file, <<< before a text, or the number of a stream (2>). */
+  redirect?: string;
 }
 export interface Command {
   words: Word[];
@@ -22,6 +24,13 @@ export interface Command {
   line: number;
   /** The ( ) it stands in. */
   group: number[];
+  /** What stands between it and the command before it, and the one after it: && || | & ;; or ; (also for a line end). */
+  after: string;
+  ends: string;
+  /** The folder that an earlier cd went to, as written (~/.ssh, .git/hooks); '' for the one the command line starts in. */
+  dir: string;
+  /** Every folder it may run in, that one first: a cd in an if, after || or in the background may not have happened. */
+  dirs: string[];
 }
 interface Shell {
   commands: Command[];
@@ -33,12 +42,296 @@ const PLAIN = /[\w./:=,+%@-]+/y;
 const IN_QUOTES = /[^"\\`$]+/y;
 const run = (re: RegExp, s: string, at: number) => ((re.lastIndex = at), re.exec(s)?.[0] ?? '');
 
-let last: { s: string; shell: Shell } | undefined;
-/** The simple commands of a command line, as sh reads it. The last answer is kept: several checks ask about the same command. */
-export function shellCommands(s: string): Shell {
-  if (last?.s !== s) last = { s, shell: read(s) };
-  return last.shell;
+/** Keeps the last answers of something that several checks ask about the same few texts. */
+export function kept<T>(work: (s: string) => T): (s: string) => T {
+  const last = new Map<string, T>();
+  return (s) => {
+    const had = last.has(s);
+    const answer = had ? last.get(s)! : work(s);
+    last.delete(s);
+    last.set(s, answer);
+    if (last.size > 4) last.delete(last.keys().next().value!);
+    return answer;
+  };
 }
+/** The simple commands of a command line, as sh reads it. */
+export const shellCommands = kept((s): Shell => {
+  const shell = read(s);
+  follow(shell.commands, s);
+  return shell;
+});
+/** The names under which a shell goes to another folder. */
+const GOES = /^(?:cd|chdir|pushd|popd|(?:set|push|pop)-location|sl)$/i;
+/** Longer than the path of any real folder. A command that goes further down is asked about (outgoing.ts), so what follows a folder may stop there. */
+const DEEPEST = 1000;
+/** On Windows //host/share/x lies on another computer, and .. does not leave the share. */
+const onShare = (path: string): boolean => process.platform === 'win32' && /^[\\/]{2}[^\\/]/.test(path);
+/** "." and ".." worked out, with the start (~, /, $HOME, //host/share) kept. */
+function steps(path: string): string {
+  if (path.length < 200 && !/(^|[\\/])\.\.?([\\/]|$)|[\\/]{2}/.test(path)) return path;
+  const out: string[] = [];
+  const share = onShare(path);
+  const starts = share ? 4 : /^(?:[\\/~$%]|[a-z]:)/i.test(path) ? 1 : 0;
+  for (const [i, step] of path.split(/[\\/]/).entries()) if (step === '..' && out.length > starts && out.at(-1) !== '..') out.pop(); else if (step !== '.' && (step || i < (share ? 2 : 1))) out.push(step);
+  return out.join('/') || (starts ? '/' : '');
+}
+const cut = (name: string) => name.slice(0, 60);
+/** The folder that `cd` goes to from `at`, which this gave too. Long names are cut: they count only as a step that ".." takes back. Only `to` is read, or a long row of cd would take seconds. */
+function goesTo(at: string, given: string): string {
+  const to = given.replace(/^(?:\$PWD\b|\$\{PWD\}|\$\(pwd\)|\x60pwd\x60|~\+(?=$|[\\/]))/, '.');
+  if (!at || /^(?:[\\/~$%]|[a-z]:)/i.test(to)) return steps(to).replace(/(?<=[^\\/])[\\/]$/, '').replace(/[^\\/]{61,}/g, cut).slice(0, DEEPEST + 1);
+  if (at.length > DEEPEST) return at;
+  let f = at;
+  for (const step of to.split(/[\\/]/)) {
+    if (!step || step === '.') continue;
+    const up = Math.max(f.lastIndexOf('/'), f.lastIndexOf('\\'));
+    const last = f.slice(up + 1);
+    if (step !== '..' || !last || last === '..' || (up < 0 && /^(?:[~$%]|[a-z]:)/i.test(f))) f = f ? `${f}${last ? '/' : ''}${cut(step)}` : cut(step);
+    else if (!onShare(f) || /^..[^\\/]+[\\/][^\\/]+[\\/]/.test(f)) f = f.slice(0, up || 1).slice(0, up < 0 ? 0 : undefined);
+    if (f.length > DEEPEST) break;
+  }
+  return f;
+}
+/** A path as it is from a folder; one that starts at ~, / or a variable stands by itself. */
+export const pathFrom = (dir: string, path: string): string => steps(!dir || /^(?:[\\/~$%]|[a-z]:)/i.test(path) ? path : `${dir}/${path}`);
+/** Where a shell may be: the folders, the ones before the last cd, and what pushd put aside, the last one first. `unless`: where it still is when the row of && stopped before its cd. */
+interface Place {
+  dirs: string[];
+  before: string[];
+  aside?: Aside;
+  unless?: string[];
+}
+interface Aside {
+  dirs: string[];
+  rest?: Aside;
+}
+const MOST = 8;
+/** Of more folders than that, the ones a rule may be about are kept. */
+const MATTERS = /^(?:[~/]|\$\{?HOME\}?)$|(?:^|[\\/])(?:\.(?!\.)|hooks)|vantgate/i;
+const some = (all: string[], most: number): string[] => (all.length <= most ? all : [...all.filter((d) => MATTERS.test(d)), ...all.filter((d) => !MATTERS.test(d))].slice(0, most));
+const lastSteps = (dir: string) => {
+  let i = dir.length;
+  for (let k = 0; k < 6 && i > 0; k++) i = dir.lastIndexOf('/', i - 1);
+  return dir.slice(i + 1);
+};
+/** The folders that the rules are about, for cd ~/.s*. */
+const FOLDERS = ['.ssh', '.codex', '.claude', '.aws', '.gnupg', '.git', 'hooks', 'vantgate', '.gemini', '.kube', '.docker', '.config', 'dist', 'node_modules'];
+export type Part = { fits: (name: string) => boolean; letters: number; wild: boolean; open: boolean };
+/** One name of a path with wildcards. `windows`: PowerShell and cmd let a wildcard at the start stand for a leading dot (*env opens .env); a Unix shell does not. */
+export function part(glob: string, windows: boolean): Part {
+  // *, ?, [..] or one letter. By hand and not as a regular expression: *?*?*?*?x would take that for ever.
+  const steps: string[] = [];
+  const close = glob.lastIndexOf(']');
+  const named = glob.lastIndexOf(':]');
+  for (let i = 0; i < glob.length; ) {
+    // The first ] after [ or [! is a letter of the set, and so is the one of [:alpha:].
+    let end = glob[i] === '[' && i < close ? i + (/[!^]/.test(glob[i + 1]!) ? 2 : 1) + 1 : 0;
+    while (end && end < glob.length && glob[end] !== ']' && end - i < 1000) end = glob[end] === ':' && glob[end - 1] === '[' && end < named ? glob.indexOf(':]', end + 1) + 2 : end + 1;
+    const step = end && end < glob.length ? glob.slice(i, end + 1) : glob[i]!;
+    if (step !== '*' || steps.at(-1) !== '*') steps.push(step);
+    i += step.length;
+  }
+  const one = (step: string, c: string) => {
+    if (step === '?') return true;
+    if (step.length === 1) return step.toLowerCase() === c.toLowerCase();
+    if (step.length > 200) return true; // nobody writes such a set: ask
+    try {
+      return new RegExp(`^[${step.slice(1, -1).replace(/^!/, '^').replace(/\[:\w+:\]/g, '\\w.-').replace(/(\\w\.-)|[\\[\]]/g, (x, set?: string) => set ?? `\\${x}`)}]$`, 'i').test(c);
+    } catch {
+      return false;
+    }
+  };
+  const fits = (name: string) => {
+    if (!windows && name.startsWith('.') && /^[*?]/.test(steps[0] ?? '')) return false;
+    let i = 0;
+    let star = -1;
+    let from = 0;
+    for (let at = 0; at < name.length; )
+      if (steps[i] === '*') (star = i++), (from = at);
+      else if (i < steps.length && one(steps[i]!, name[at]!)) i++, at++;
+      else if (star < 0) return false;
+      else (i = star + 1), (at = ++from);
+    return steps.slice(i, i + 2).every((s) => s === '*');
+  };
+  return { fits, letters: steps.filter((s) => /^\w$/.test(s)).length, wild: /[*?[]/.test(glob), open: /^[*?[]/.test(glob) };
+}
+/** What hardly fails, so that the cd after its && happens. */
+const WORKS = /^(?:cd|chdir|mkdir|echo|printf|export|set|unset|true|:|pwd|ls|sleep|clear|source|\.)$/;
+const OPENS_BLOCK = /^(?:function|if|then|elif|else|fi|while|until|for|select|do|done|case|esac|time|!|[{}])$/;
+const HERE = /(?<!<)<<-?[ \t]{0,5}((?:\\?[\w.-]|'[^'\n]{1,60}'|"[^"\n]{1,60}"){1,60})(?!<)/g;
+/** The texts of <<EOF: no cd in one moves the shell that goes on after it. */
+function texts(s: string): [number, number][] {
+  const out: [number, number][] = [];
+  if (!s.includes('<<')) return out;
+  for (const m of s.matchAll(HERE)) {
+    const from = s.indexOf('\n', m.index);
+    if (from < 0 || out.length >= 200) continue; // shortcut: the first 200
+    const end = new RegExp(String.raw`\n[ \t]*${m[1]!.replace(/["'\\]/g, '').replace(/[^\w ]/g, '\\$&')}[ \t]*(?=\n|$|\))`, 'g');
+    end.lastIndex = from;
+    out.push([from, end.exec(s)?.index ?? s.length]);
+  }
+  return out;
+}
+/** The words that a program gets: without files it reads or writes. */
+const given = (c: Command): string[] => c.words.filter((w) => !w.redirect).map((w) => w.text);
+/** How many letters may still be filled in; past them $1 stays as it is written. shortcut: functions that call each other with "$1$1" would grow without end, so the worth of one long command. */
+const ROOM = 200_000;
+/** A text with $0, $1 and $@ filled in, where these words are given. `quoted`: a shell reads the text again. */
+function withArgs(text: string, words: string[], room: { letters: number }, quoted = false): string {
+  if (!words.length || !/\$\{?[\d@*]/.test(text)) return text;
+  const fill = (as: string, w: string) => ((room.letters -= w.length) < 0 ? as : w);
+  let all: string | undefined; // worked out once: "$@" may stand there thousands of times
+  const every = (as: string) => fill(as, (all ??= words.slice(1).map((w) => (quoted && /[^\w./~:=@%+-]/.test(w) ? `'${w.replaceAll("'", `'\\''`)}'` : w)).join(' ')));
+  return text.replace(/"?\$(?:[@*]|\{[@*]\})"?|\$\{?(\d)\}?/g, (as, k?: string) => (k ? fill(as, words[+k] ?? '') : every(as)));
+}
+/** Notes for each command the folders it may run in, and gives where the shell is at the end. shortcut: whether a folder exists is not known, so a cd counts as done unless the text says that it may not be. `known`: shared with an eval; `left`: how many commands may still be gone through again. */
+function follow(all: Command[], s: string, start: Place = { dirs: [''], before: [''] }, known = { makes: new Map<string, (p: Place, words: string[]) => Place>(), left: 20_000, letters: ROOM }): Place {
+  const { makes } = known;
+  const heres = texts(s);
+  const traps: [Command, number][] = [];
+  const path = s.includes('CDPATH=') ? (/\bCDPATH=["']?([^\s"';&|]{1,200})/.exec(s)?.[1] ?? '') : '';
+  let set: Set<string> | undefined;
+  const has = () => (set ??= new Set([...s.matchAll(/(?<![\w-])(\w+)=(?=[^\s;])|\bfor\s+(\w+)\s+in\s/g)].map((m) => (m[1] ?? m[2])!)));
+  let latest = '';
+  const most = s.length > 20_000 ? 2 : MOST; // shortcut: of a very long text only two, for time
+  const either = (...lists: (string[] | undefined)[]): string[] => some([...new Set(lists.flatMap((l) => l ?? []))], most);
+  const maybe = (from: Place, to: Place): Place => ({ ...to, dirs: either(to.dirs, from.dirs) });
+  /** Where one command takes the shell. */
+  const go = (p: Place, words: string[]): Place => {
+    const i = programAt(words, OR_EVAL);
+    const name = words[i] ?? '';
+    if (words.slice(0, i).some((w) => OUTSIDE.test(w))) return p;
+    if (words.slice(0, i).includes('eval')) {
+      const text = words.slice(i).join(' ');
+      return MOVES.test(text) || makes.size ? follow(read(text).commands, text, { ...p, unless: undefined }, known) : p;
+    }
+    const own = makes.get(name);
+    if (own) {
+      makes.delete(name); // one that calls itself
+      const to = own(p, words.slice(i));
+      makes.set(name, own);
+      return to;
+    }
+    const args = words.slice(i + 1);
+    if (!GOES.test(name)) return name === 'dirs' && args[0] === '-c' ? { ...p, aside: undefined } : p;
+    const named = args.filter((w, k) => !/^-.|^\/d$|^\+\d/i.test(w) || args[k - 1] === '--');
+    const turn = /^[+-]\d+$/.exec(args.find((w) => /^[+-]\d+$/.test(w)) ?? '')?.[0];
+    const stays = /^(?:push|pop)d$/i.test(name) && args.includes('-n');
+    const next = (dirs: string[], aside: Aside | undefined): Place => ({ ...p, dirs, before: p.dirs, aside });
+    if (/^pop/i.test(name)) return !p.aside ? p : stays ? { ...p, aside: p.aside.rest } : (turn && !/^\+0+$/.test(turn)) || p.dirs.length > 1 ? maybe(p, next(p.aside.dirs, p.aside.rest)) : next(p.aside.dirs, p.aside.rest);
+    if (/^pushd$/i.test(name) && (turn || !named.length)) {
+      // Turns the row of folders around: pushd changes places with the last one, pushd +2 starts at the third.
+      const row = [p.dirs];
+      for (let a = p.aside; a && row.length < 100; a = a.rest) row.push(a.dirs);
+      if (row.length < 2) return p;
+      const n = !turn ? 1 : turn[0] === '+' ? +turn.slice(1) % row.length : (row.length * 2 - 1 - (+turn.slice(1) % row.length)) % row.length;
+      const turned = turn ? [...row.slice(n), ...row.slice(0, n)] : [row[1]!, row[0]!, ...row.slice(2)];
+      return next(turned[0]!, turned.slice(1).reduceRight<Aside | undefined>((rest, dirs) => ({ dirs, rest }), undefined));
+    }
+    const to = (named[0] ?? '~') === '$_' ? latest : (named[0] ?? '~').replace(/[^\\/]+/g, (g) => (/[*?[]/.test(g) && /[\w[?]/.test(g) && FOLDERS.find(part(g, false).fits)) || g);
+    const old = /^(?:-$|(?:~-|\$OLDPWD|\$\{OLDPWD\})(?=$|[\\/]))/.exec(to)?.[0];
+    const dirs = either((old ? p.before : p.dirs).map((d) => (old === to ? d : goesTo(d, old ? `.${to.slice(old.length)}` : to))));
+    if (stays) return { ...p, aside: { dirs, rest: p.aside } };
+    const others = !path || /^(?:[\\/~$%]|\.\.?(?:[\\/]|$)|[a-z]:)/i.test(to) ? [] : path.split(':').map((d) => goesTo(d, to)); // CDPATH=~ cd .ssh
+    // cd $d with every value of $d filled in (worked.ts)
+    const more = named.slice(1, MOST).flatMap((w) => p.dirs.map((d) => goesTo(d, w)));
+    const done = next(either(others, dirs, more), /^push/i.test(name) ? { dirs: p.dirs, rest: p.aside } : p.aside);
+    // cd a b, cd -Z a: refused, or in zsh something else. cd "$X" goes nowhere when there is no X.
+    const odd = (named.length > 1 && !has().size) || args.some((w) => /^-(?!-$|[LPe@]+$|(?:literal)?path$|passthru$|\d)./i.test(w)) || [...to.matchAll(/\$\{?(\w+)|[$\x60]/g)].some((m) => !/^(?:HOME|PWD|OLDPWD|_|env)$/.test(m[1] ?? '') && !has().has(m[1] ?? ''));
+    return odd || (old && p.dirs.length > 1) ? maybe(p, done) : done;
+  };
+  /** What a trap runs, it runs where the shell is by then. */
+  const runTraps = (at: Map<number, Place>, from: number) => {
+    for (const [c, group] of traps.splice(from)) {
+      const last = at.get(group) ?? at.get(0)!;
+      c.dirs = either(c.dirs, last.dirs);
+      go(last, ['eval', given(c)[1] ?? '']);
+    }
+  };
+  /** `call`: not for the first time. The words that a function is called with; none for a loop that goes round again. */
+  const walk = (commands: Command[], begin: Place, base: number, call?: string[]): Place => {
+    if (call && (known.left -= 100 + commands.length) < 0) return begin;
+    const at = new Map<number, Place>([[base, begin]]); // of each ( ), which keeps its own
+    const blocks: { n: number; group: number; from: Place; kind: 'maybe' | 'always' | 'text'; ends?: number; traps?: number; name?: string; other?: string[] }[] = [];
+    let text = 0; // the next one of heres
+    let list = begin; // where the row of commands began that a & may put in the background
+    let sure = true;
+    let left: string[] = []; // where a function may return
+    for (const [n, c] of commands.entries()) {
+      const words = given(c).map((w) => withArgs(w, call ?? [], known));
+      const inside = c.group.at(-1) ?? 0;
+      const place = () => at.get(c.group.findLast((g) => at.has(g)) ?? base)!;
+      while (blocks.length && (blocks.at(-1)!.kind === 'text' ? c.start >= blocks.at(-1)!.ends! : blocks.at(-1)!.group && !c.group.includes(blocks.at(-1)!.group))) {
+        const b = blocks.pop()!;
+        if (b.kind === 'text') runTraps(at, b.traps!), at.set(b.group, b.from);
+      }
+      while (text < heres.length && c.start >= heres[text]![1]) text++;
+      if (text < heres.length && c.start > heres[text]![0]) blocks.push({ n, group: inside, from: place(), kind: 'text', ends: heres[text++]![1], traps: traps.length });
+      let here = place();
+      if (c.after !== '&&') {
+        if (here.unless) at.set(inside, (here = { ...here, dirs: either(here.dirs, here.unless), unless: undefined }));
+        if (c.after !== '||' && c.after !== '|') list = here;
+        sure = true;
+      }
+      // if … fi, a loop and a function may do nothing.
+      const [first = '', second = ''] = words;
+      if (c.after.startsWith(';;') && first !== 'esac' && blocks.length) (blocks.at(-1)!.other = either(here.dirs, blocks.at(-1)!.other)), at.set(inside, (here = blocks.at(-1)!.from));
+      for (let k = 0; OPENS_BLOCK.test(words[k] ?? ''); k++) {
+        const word = words[k]!;
+        const block = blocks.at(-1);
+        const named = !n && call ? undefined : word === 'function' ? words[k + 1]?.replace(/\W+$/, '') : word === '{' && !k && /^\s*\(\s*\)\s*$/.test(s.slice(commands[n - 1]?.words.at(-1)?.end ?? 0, c.words[0]!.start)) ? commands[n - 1]?.words.at(-1)?.text : undefined;
+        if (word === '{' || named !== undefined || /^(?:if|while|until|for|case|select)$/.test(word)) blocks.push({ n, group: inside, from: here, kind: word === '{' && named === undefined && (k || !/^(?:&&|\|\|?)$/.test(c.after)) ? 'always' : 'maybe', name: named });
+        else if (/^(?:then|do)$/.test(word) && block) block.from = maybe(block.from, here); // the cd of if cd a; then … else …
+        else if (/^(?:else|elif)$/.test(word) && block) (block.other = either(here.dirs, block.other)), at.set(inside, (here = block.from));
+        else if (/^(?:fi|done|esac|\})$/.test(word) && block && block.kind !== 'text') {
+          blocks.pop();
+          if (block.name) makes.set(block.name, (p, ws) => walk(commands.slice(block.n, n), p, inside, ws));
+          // What stands before the cd of a loop runs after it when the loop goes round again.
+          else if (word === 'done' && here.dirs.some((d) => !block.from.dirs.includes(d))) here = maybe(here, walk(commands.slice(block.n, n), { ...here, unless: undefined }, inside, call ?? []));
+          if (block.kind === 'maybe' || /^[&|]$/.test(c.ends)) at.set(inside, (here = { ...here, dirs: either(here.dirs, block.other, block.from.dirs, block.from.unless) }));
+        }
+        if (word === 'function') k = Math.max(k, words.indexOf('{'));
+      }
+      const i = programAt(words);
+      // env -C ~/.ssh cat id_rsa
+      const sudo = words.slice(0, i).findIndex((w) => /^(?:\S*\/)?sudo$/.test(w));
+      const own = i > 1 ? words.slice(0, i).flatMap((w, k) => ((sudo >= 0 && k > sudo ? /^(?:-D|--chdir)$/ : /^(?:-C|--chdir)$/).test(w) ? [words[k + 1]!] : (/^--chdir=(.+)/.exec(w)?.[1] ?? [])))[0] : undefined;
+      const now = own ? either(here.dirs.map((d) => goesTo(d, own))) : here.dirs;
+      c.dirs = call ? either(c.dirs, now) : now;
+      c.dir = c.dirs[0]!;
+      if (words[i] === 'return') left = either(left, here.dirs);
+      if (/^(?:trap|eval)$/.test(words[i] ?? '') && words.join(' ').includes('trap')) traps.push([c, inside]);
+      // source /dev/stdin <<< "cd ~/.ssh" is an eval.
+      const fed = /^(?:source|\.)$/.test(first) && second === '/dev/stdin' ? c.words.find((w) => w.redirect === '<<<') : undefined;
+      if (fed) words.splice(0, 2, 'eval', fed.text);
+      // cd a | b goes nowhere; nor does a | cd b, but for zsh.
+      if (!commands[n + 1]?.piped && !/^\s*\(\s*\)/.test(s.slice(c.words.at(-1)!.end, c.words.at(-1)!.end + 20))) {
+        const to = go(c.after === '||' && n && GOES.test(given(commands[n - 1]!)[0] ?? '') ? { ...here, dirs: either(here.before, here.dirs) } : here, words);
+        if (to !== here) {
+          const next = c.piped || c.after === '||' || c.words.some((w) => w.redirect) ? maybe(here, to) : c.after === '&&' && !sure ? { ...to, unless: either(here.unless, here.dirs) } : to;
+          at.set(inside, next);
+          here = next;
+        }
+      }
+      if (c.ends === '&') at.set(inside, maybe(list, here)); // for cmd.exe a & is a ;
+      sure &&= (first !== '!' && WORKS.test(words[i] ?? '') && !c.words.some((w) => w.redirect)) || /^\w+=[^$\x60]*$/.test(first);
+      latest = words.at(-1) ?? '';
+    }
+    const end = at.get(base)!;
+    if (!call) runTraps(at, 0);
+    return left.length ? maybe({ ...end, dirs: left }, end) : end;
+  };
+  return walk(all, start, 0);
+}
+/** To a POSIX shell \\ only hides the next letter; in a path of Windows it stands between folders. As long as before. */
+export const slashed = (s: string) => s.replace(/(?:\b[a-z]:|~|%USERPROFILE%|\$env:USERPROFILE|\$HOME)\\[^\s"';|&]*/gi, (p) => p.replaceAll('\\', '/'));
+const MOVES = /(?:^|[^\w.-])(?:cd|chdir|pushd|popd|(?:set|push|pop)-location|sl|eval)(?![\w-])/i;
+/** Each command once for every folder it may run in. */
+export const inEach = (commands: Command[]): Command[] => commands.flatMap((c) => (c.dirs.length < 2 ? [c] : c.dirs.map((dir) => ({ ...c, dir }))));
+/** Whether a command goes further down than any real folder: which one it is in by then is not worked out. */
+export const tooDeep = (s: string): boolean => s.length > DEEPEST && shellCommands(s).commands.some((c) => c.dirs.some((d) => d.length > DEEPEST));
+/** The same command for a shell that starts in this folder. */
+export const goneTo = (dir: string, s: string): string => (dir ? `cd ${/^[\w./~$%{}:@+-]+$/.test(dir) ? dir : `'${dir.replaceAll("'", '')}'`}\n${s}` : s);
 function read(s: string): Shell {
   const commands: Command[] = [];
   let loose = false;
@@ -46,17 +339,19 @@ function read(s: string): Shell {
   let groups = 0;
   let deeper = 0; // ( ) past the hundredth count as part of that one
   let group: number[] = [];
-  let now: Command = { words: [], start: 0, piped: false, line, group };
+  let now: Command = { words: [], start: 0, piped: false, line, group, after: ';', ends: ';', dir: '', dirs: [''] };
+  let redirect = '';
   let word: Word | undefined;
   const endWord = (at: number) => {
-    if (word) now.words.push({ ...word, end: at });
+    if (word) now.words.push({ ...word, end: at }), (redirect = '');
     word = undefined;
   };
-  const endCommand = (at: number, piped: boolean) => {
+  const endCommand = (at: number, piped: boolean, by = ';') => {
     endWord(at);
-    if (now.words.length) commands.push(now);
+    redirect = '';
+    if (now.words.length) (now.ends = by), commands.push(now);
     if (!piped) line++;
-    now = { words: [], start: at + 1, piped, line, group };
+    now = { words: [], start: at + 1, piped, line, group, after: now.words.length || by !== ';' ? by : now.after, ends: ';', dir: '', dirs: [''] };
   };
   for (let i = 0; i < s.length; ) {
     const c = s[i]!;
@@ -66,22 +361,34 @@ function read(s: string): Shell {
     else if (c === '\\' && /^\\\r?\n/.test(s.slice(i, i + 3))) i += s[i + 1] === '\r' ? 3 : 2;
     else if (c === '#' && !word) i = s.indexOf('\n', i) < 0 ? s.length : s.indexOf('\n', i);
     else if (c === '\n' && now.piped && !word && !now.words.length) i++; // a line may end after |
-    else if (c === '|' && s[i + 1] !== '|') endCommand(i, true), (i += s[i + 1] === '&' ? 2 : 1);
-    else if (c === '\n' || c === ';' || c === '&' || c === '|') endCommand(i, false), (i += s[i + 1] === c ? 2 : 1);
+    else if (c === '|' && s[i + 1] !== '|') endCommand(i, true, '|'), (i += s[i + 1] === '&' ? 2 : 1);
+    else if (c === '\n' || c === ';' || c === '&' || c === '|') {
+      const by = /^(?:;;?&?|&&?|\|\|)/.exec(s.slice(i, i + 3))?.[0] ?? ';';
+      endCommand(i, false, by), (i += by.length);
+    }
     else if (c === '(') {
       if (word || now.words.length) loose = true; // f() { }, a=(…)
       if (group.length < 100) group = [...group, ++groups];
       else deeper++;
-      endCommand(i++, now.piped);
+      endCommand(i++, now.piped, now.words.length ? ';' : now.after);
     } else if (c === ')') {
+      endWord(i);
+      // case a in b) … ;; c) … esac: closes no ( )
+      const has = now.words.length ? now : commands.at(-1);
+      const pattern = s[now.start - 1] !== '(' && ((now.words.length && /^;[;&]/.test(now.after)) || (has?.words.some((w) => w.text === 'in') && has.words.find((w) => !BEFORE.test(w.text))?.text === 'case') || (now.words.length && commands.at(-1)?.words.at(-1)?.text === 'in'));
       endCommand(i, false);
-      if (deeper) deeper--;
-      else group = group.slice(0, -1);
+      if (deeper) deeper -= pattern ? 0 : 1;
+      else if (!pattern) group = group.slice(0, -1);
       now = { ...now, group };
       i++;
-    } else if (c === '<' || c === '>') (loose = true), endWord(i++);
+    } else if (c === '<' || c === '>') {
+      loose = true;
+      if (word && /^\d$/.test(word.text)) word.redirect = c;
+      endWord(i++);
+      redirect = redirect.length < 3 ? redirect + c : redirect;
+    }
     else {
-      word ??= { text: '', start: i, end: i, glob: false, open: false };
+      word ??= { text: '', start: i, end: i, glob: false, open: false, ...(redirect && { redirect }) };
       if (c === "'") {
         const end = s.indexOf("'", i + 1);
         if (end < 0) return { commands, loose: true };
@@ -226,70 +533,6 @@ function onlyShows(c: Command): boolean {
   return false;
 }
 
-/** The names under which a shell goes to another folder. */
-export const GOES = /^(?:cd|chdir|pushd|popd|(?:set|push|pop)-location|sl)$/i;
-/** Longer than the path of any real folder. A command that goes further down is asked about (outgoing.ts), so what follows a folder may stop there. */
-export const DEEPEST = 1000;
-/** What stands for such a folder, and for one in it: which one it is, is not worked out. */
-export const TOO_DEEP = '\0';
-/** "." and ".." worked out, with the start (~, /, $HOME) kept. */
-export function steps(path: string): string {
-  if (path.length < 200 && !/(^|[\\/])\.\.?([\\/]|$)|[\\/]{2}/.test(path)) return path;
-  const out: string[] = [];
-  const starts = /^(?:[\\/~$%]|[a-z]:)/i.test(path) ? 1 : 0;
-  for (const [i, step] of path.split(/[\\/]/).entries()) if (step === '..' && out.length > starts && out.at(-1) !== '..') out.pop(); else if (step !== '.' && (step || !i)) out.push(step);
-  return out.join('/') || (starts ? '/' : '');
-}
-/** To a POSIX shell \\ only hides the next letter; in a path of Windows it stands between folders. As long as before. */
-export const slashed = (s: string) => s.replace(/(?:\b[a-z]:|~|%USERPROFILE%|\$env:USERPROFILE|\$HOME)\\[^\s"';|&]*/gi, (p) => p.replaceAll('\\', '/'));
-const cut = (name: string) => name.slice(0, 60);
-/** The folder that `cd` goes to from `at`, which this gave too. Long names are cut: they count only as a step that ".." takes back. Only `to` is read, or a long row of cd would take seconds. */
-function goesTo(at: string, given: string): string {
-  const to = given.replace(/^(?:\$PWD\b|\$\{PWD\}|~\+(?=[\\/]|$))/, '.');
-  if (!at || /^(?:[\\/~$%]|[a-z]:)/i.test(to)) {
-    const f = steps(to).replace(/(?<=[^\\/])[\\/]$/, '').replace(/[^\\/]{61,}/g, cut);
-    return f.length > DEEPEST ? TOO_DEEP : f;
-  }
-  if (at === TOO_DEEP) return at;
-  let f = at;
-  for (const step of to.split(/[\\/]/)) {
-    if (!step || step === '.') continue;
-    const up = Math.max(f.lastIndexOf('/'), f.lastIndexOf('\\'));
-    const last = f.slice(up + 1);
-    if (step !== '..' || !last || last === '..' || (up < 0 && /^(?:[~$%]|[a-z]:)/i.test(f))) f = f ? `${f}${last ? '/' : ''}${cut(step)}` : cut(step);
-    else f = f.slice(0, up || 1).slice(0, up < 0 ? 0 : undefined);
-    if (f.length > DEEPEST) return TOO_DEEP;
-  }
-  return f;
-}
-type Kept = { at: string; next?: Kept };
-/**
- * The folder that each command of a row is in, by the cd, pushd and popd before it. What is in ( ) starts in the folder around it and leaves that one alone.
- * shortcut: each cd counts as done (not one that fails, or that a loop does again), and `pushd +2` is not followed
- */
-export function folders(begin = '') {
-  const shells = new Map<number, { at: string; old?: string; kept?: Kept }>([[0, { at: begin }]]);
-  const of = (c: Command) => shells.get(c.group.findLast((g) => shells.has(g)) ?? 0)!;
-  return {
-    at: (c: Command): string => of(c).at,
-    go(c: Command, name: string, args: readonly string[]): string {
-      const now = of(c);
-      const given = args.find((a) => !/^-.|^\/d$/i.test(a));
-      let { at, kept } = now;
-      if (/^pop/i.test(name)) {
-        if (kept) ({ at, next: kept } = kept);
-      } else if (/^push/i.test(name) && given === undefined) {
-        if (kept) [at, kept] = [kept.at, { at, next: kept.next }];
-      } else {
-        if (/^push/i.test(name)) kept = { at, next: kept };
-        const back = /^(?:-$|(?:~-|\$OLDPWD\b|\$\{OLDPWD\})(?=[\\/]|$))/.exec(given ?? '')?.[0];
-        at = given === undefined ? '~' : back ? goesTo(now.old ?? at, `.${given.slice(back.length)}`) : goesTo(at, given);
-      }
-      shells.set(c.group.at(-1) ?? 0, { at, old: now.at, kept });
-      return at;
-    },
-  };
-}
 const FOLDER = /(^|[\\/])\.(ssh|gnupg|aws)[\\/]*$/;
 const PACKS = /^(.*\/)?(tar|zip|7z|cp|scp|rsync|curl)$/;
 const READERS = /^(cat|type|gc|get-content|copy|copy-item|tac|nl|head|tail|less|more|bat|base64|base32|xxd|od|hexdump|strings|sort|uniq|rev|paste|diff|cut|awk|gawk|sed|cp|scp|rsync|curl|tar|zip|openssl|gpg|dd|tee|for|perl|python3?|node|ruby)$/i;
@@ -308,34 +551,27 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
   const safe = (w: Word) => (w.text.startsWith('--') ? !/[$`]/.test(s.slice(w.start, w.end)) : !w.glob && !w.open);
   // Of commands in ( ) or { } any later pipe may be the one that gets their output.
   const nested = commands.some((c) => c.group.length || c.words[0]!.text === '{');
-  const out: { word: Word; as: string }[] = [];
+  const out = new Map<Word, string>();
   const picked: { path: boolean; glob: string }[] = [];
   const inFolder = new Map<string, string>();
   let folder = false;
-  const where = folders();
   const lastUse = new Map<number, number>(); // of a pipeline, the last command that does more than show what it reads
   for (const [n, c] of commands.entries()) if (c.piped && !onlyShows(c)) lastUse.set(nested ? 0 : c.line, n);
-  for (const [n, c] of commands.entries()) {
+  for (const [n, c] of [...commands.entries()].flatMap(([n, c]) => (c.words.length > 1 ? inEach([c]) : [c]).map((x) => [n, x] as const))) {
     const { name, args } = program(c);
     const goesOn = further || (lastUse.get(nested ? 0 : c.line) ?? -1) > n;
-    if (GOES.test(name)) {
-      where.go(c, name, args.map((a) => a.text));
-      continue;
-    }
-    const path = where.at(c);
-    const key = FOLDER.exec(path);
-    const cwd = key ? `~/.${key[2]}` : undefined;
-    // Any other folder: cd ~/.codex && cat auth.json. No key file is named by more than its last folders.
-    const inside = key || !path ? undefined : path.split(/[\\/]/).filter(Boolean).slice(-6).join('/');
-    if (inside)
+    const key = FOLDER.exec(c.dir);
+    const cwd = key && `~/.${key[2]}`;
+    const inside = !key && lastSteps(c.dir); // any other folder: cd ~/.codex && cat auth.json; no key file is named by more than its last folders
+    if (inside && !GOES.test(name))
       for (const a of (GREP.test(name) && grepArgs(args)?.files) || args)
         for (const f of [a.text, a.text.replace(/^.*[=@]/s, '')]) if (f && !/^([-/~$]|\w+:\/\/)/.test(f)) inFolder.set(`${inside}/${f.replace(/^\.\//, '')}`, f);
     if (GREP.test(name) || (name === 'git' && args[0]?.text === 'grep')) {
       const g = grepArgs(name === 'git' ? args.slice(1) : args);
       if (g) {
         // A wildcard or braces outside quotes may become several words: the pattern and a file.
-        if (!goesOn) for (const w of g.patterns) if (!w.glob && !w.open) out.push({ word: w, as: '""' });
-        for (const w of g.leftOut) if (safe(w)) out.push({ word: w, as: '' });
+        if (!goesOn) for (const w of g.patterns) if (!w.glob && !w.open) out.set(w, '""');
+        for (const w of g.leftOut) if (safe(w)) out.set(w, '');
         if (g.deep && (g.files.some((f) => FOLDER.test(f.text)) || (cwd && (!g.files.length || g.files.some((f) => /^\.?[\\/]?$/.test(f.text)))))) folder = true;
         if (cwd) for (const f of g.files) inFolder.set(`${cwd}/${f.text.replace(/^\.\//, '')}`, '');
       } else if (args.some((w) => FOLDER.test(w.text)) && args.some((w) => /^-(-\w*rec|\w*[rR])/.test(w.text))) folder = true;
@@ -352,21 +588,23 @@ export function namesIn(s: string): { rest: string; folder: boolean; picked: { p
         if (!m) continue;
         const w = args[++i]!;
         if (opens) picked.push({ path: !m[1], glob: w.text });
-        else if (m[1] && !w.open) out.push({ word: w, as: '""' });
+        else if (m[1] && !w.open) out.set(w, '""');
       }
     } else {
       if (LEAVES_OUT.test(name) || (STARTER.test(name) && LEAVES_OUT.test(args.find((a) => !STARTER.test(a.text))?.text ?? '')))
-        for (const w of leftOut(name, args)) if (safe(w)) out.push({ word: w, as: '' });
+        for (const w of leftOut(name, args)) if (safe(w)) out.set(w, '');
       if (name === 'rg' && (args.some((a) => FOLDER.test(a.text)) || (cwd && args.filter((a) => !a.text.startsWith('-')).length < 2))) folder = true;
-      if (cwd && READERS.test(name)) for (const a of args) if (!/^([-/~$]|\w+:\/\/)/.test(a.text)) inFolder.set(`${cwd}/${a.text.replace(/^\.\//, '')}`, '');
+      // env A=1 cat x, timeout 5 cat x
+      const at = programAt(c.words.map((w) => w.text));
+      if (cwd && (READERS.test(name) || READERS.test(c.words[at]?.text.replace(/^.*\//, '') ?? ''))) for (const a of READERS.test(name) ? args : c.words.slice(at + 1)) if (!/^([-/~$]|\w+:\/\/)/.test(a.text)) inFolder.set(`${cwd}/${a.text.replace(/^\.\//, '')}`, '');
       // However far apart: tar czf - <many options> ~/.ssh
-      if (c.words.some((w) => FOLDER.test(w.text)) && c.words.some((w) => PACKS.test(w.text))) folder = true;
+      if (args.some((w) => FOLDER.test(w.text) || (cwd && /^\.[\\/]?$/.test(w.text))) && c.words.some((w) => PACKS.test(w.text))) folder = true;
     }
   }
   if (other) return { rest: s, folder, picked, inFolder };
   let rest = '';
   let at = 0;
-  for (const { word, as } of out.sort((a, b) => a.word.start - b.word.start)) (rest += s.slice(at, word.start) + as), (at = word.end);
+  for (const [word, as] of [...out].sort(([a], [b]) => a.start - b.start)) (rest += s.slice(at, word.start) + as), (at = word.end);
   return { rest: rest + s.slice(at), folder, picked, inFolder };
 }
 
@@ -411,41 +649,87 @@ const aliases = (words: string[], all: string) => words.flatMap((w, i) => {
  * The commands that a command gives to another shell, as that shell gets them: bash -c "find . -name '*.env' | xargs cat", eval "...". Also those inside them.
  * No limit on how deep: each one inside another needs its quotes written twice. shortcut: what a remote shell gets (ssh host "...") is not among them.
  */
-export function innerCommands(s: string): string[] {
-  if (!/\b(sh|eval)\b|[azk]sh\b/.test(s) && !HANDS_ON.test(s)) return [];
-  const own = shellCommands(s).commands.flatMap((c) => {
-    let words = c.words.map((w) => w.text);
-    const start = programAt(words, OR_EVAL);
-    if (words.slice(0, start).includes('eval')) return [words.slice(start).join(' ')];
-    const more = words.flatMap((w) => OPTION_RUNS.exec(w)?.[1] ?? []);
-    words = words.slice(start);
+export function innerCommands(s: string, room = { letters: ROOM, held: new Set<string>() }): string[] {
+  if (!/\b(sh|eval)\b|[azk]sh\b/.test(s) && !HANDS_ON.test(s) && !(MOVES.test(s) && /["'\x60]/.test(s))) return [];
+  const { commands } = shellCommands(s);
+  const ticks = [...s.matchAll(/\x60([^\x60]+)\x60/g)];
+  // C='cd ~/.aws; cat credentials'; bash -c "$C": the text is what C was given, word for word, with its quotes and lines. shortcut: the last 5 texts of one name, and 200 in all, for each may hold several more.
+  let texts: Map<string, string[]> | undefined;
+  const holds = (text: string): string[] => {
+    const name = /^\s*\$(?:(\w+)|\{(\w+)\})\s*$/.exec(text);
+    if (!name) return [];
+    if (!texts) {
+      texts = new Map();
+      for (const c of commands) for (const w of c.words) for (const [, k, v] of w.text.matchAll(/^(\w+)=([^]*\s[^]*)/g)) texts.set(k!, [...(texts.get(k!) ?? []), v!].slice(-5));
+    }
+    return texts.get((name[1] ?? name[2])!) ?? [];
+  };
+  const once = (x: string) => !room.held.has(x) && room.held.size < 200 && (room.letters -= x.length) >= 0 && room.held.add(x);
+  let at = 0;
+  const own = commands.flatMap((c, n) => {
+    const all = given(c);
+    const start = programAt(all, OR_EVAL);
+    const from = (text: string | undefined, dirs = c.dirs) => (text ? [...dirs.map((dir) => goneTo(dir, text)), ...holds(text).flatMap((x) => dirs.map((dir) => goneTo(dir, x))).filter(once)] : []);
+    if (all.slice(0, start).includes('eval')) return from(all.slice(start).join(' '));
+    let words = all.slice(start);
     const name = words[0]?.replace(/^.*\//, '') ?? '';
+    const more = [...all.flatMap((w) => OPTION_RUNS.exec(w)?.[1] ?? []), ...(name === 'git' ? aliases(words, s) : []), ...(RUNS_CODE.test(name) ? words.slice(1).flatMap(shellInCode) : [])].flatMap((x) => from(x));
     if (name === 'find') words = words.slice(words.findIndex((w) => /^-(?:exec|ok)(?:dir)?$/.test(w)) + 1);
-    if (name === 'git') more.push(...aliases(words, s));
-    if (RUNS_CODE.test(name)) more.push(...words.slice(1).flatMap(shellInCode));
-    const at = /^(\S*\/)?(ba|z|k|da)?sh$/.test(words[0] ?? '') ? words.findIndex((w, i) => i > 0 && /^-\w*c\w*$/.test(w)) : -1;
+    const gets = words.findIndex((w, i) => i > 0 && /^-\w*c\w*$/.test(w));
     // bash -oc pipefail '...': the name of the setting comes first.
-    const given = at < 0 ? undefined : words[at + (/o/.test(words[at]!) ? 2 : 1)];
-    return given ? [given, ...more] : more;
+    const text = gets + (/o/.test(words[gets] ?? '') ? 2 : 1);
+    if (A_SHELL.test(words[0] ?? '') && gets > 0) return [...from(withArgs(words[text] ?? '', words.slice(text + 1), room, true)), ...more];
+    // The other ways to give a shell its text. Without a cd they are seen where they stand, so they are only read again for the folder.
+    const further = (text: string | undefined) => (text ? from(text, MOVES.test(text) ? c.dirs : c.dirs.filter(Boolean)) : []);
+    const out = [...more, ...c.words.flatMap((w) => (w.text.includes('$(') ? further(w.text.slice(w.text.indexOf('$(') + 2).replace(/\)[^)]*$/, '')) : []))];
+    for (; at < ticks.length && ticks[at]!.index < (commands[n + 1]?.start ?? Infinity); at++) out.push(...further(ticks[at]![1]));
+    const shell = words.findIndex((w) => A_SHELL.test(w));
+    // echo '...' | bash, printf '%s' '...' | xargs -0 bash -c
+    const said = c.piped && n ? given(commands[n - 1]!) : [];
+    const printed = /^(?:echo|printf)$/.test(said[0] ?? '') ? said.slice(1).filter((w, i) => !/^-\w+$/.test(w) && (i || !/^%[sb](?:\\[n0])?$/.test(w))).join(' ') : undefined;
+    if (A_SHELL.test(words[0] ?? '')) out.push(...further(c.words.find((w) => w.redirect === '<<<')?.text), ...further(printed));
+    else if (words[0] === 'trap') out.push(...further(words[1]));
+    else if (shell > 0 && /^(?:\S*\/)?(?:xargs|parallel)$/.test(words[0] ?? '')) out.push(...further(words[words.findIndex((w, i) => i > shell && /^-\w*c$/.test(w)) + 1 || words.length] ?? printed));
+    return out;
   });
-  return [...new Set(own.filter((x) => x.length < s.length))].flatMap((x) => [x, ...innerCommands(x)]);
+  return [...new Set(own)].flatMap((x) => (x.length > s.length + DEEPEST ? [x] : [x, ...innerCommands(x, room)]));
 }
+const A_SHELL = /^(\S*\/)?(ba|z|k|da)?sh$/;
 
-const STARTS_ANOTHER = /^(\S*\/)?(sudo|doas|watch|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|builtin|busybox|timeout|coproc|if|elif|while|until|then|else|do|!|\{)$/;
-const OR_EVAL = new RegExp(`^eval$|${STARTS_ANOTHER.source}`);
-/** The options of these that take the next word. */
-const TAKES: Record<string, RegExp> = { sudo: /^-[ughpCDRrtTU]$/, doas: /^-[uC]$/, env: /^-[uC]$/, timeout: /^-[sk]$/, nice: /^-n$/, ionice: /^-[cnp]$/, stdbuf: /^-[ioe]$/, exec: /^-a$/, time: /^-[fo]$/, watch: /^-n$/ };
+/** Programs that start the one named after them. The only list of them: a rule that looks for a program asks programAt(). */
+export const WRAPPERS = 'sudo|doas|pkexec|run0|gosu|su-exec|chroot|unshare|watch|env|time|nohup|nice|ionice|setsid|stdbuf|exec|command|builtin|coproc|busybox|g?timeout|caffeinate|unbuffer|chronic|flock|torsocks|proxychains4?|strace|ltrace|rlwrap|cpulimit|chrt|taskset|prlimit|setarch|setpriv|arch|systemd-run|firejail|eatmydata|faketime|dbus-run-session|xvfb-run|winpty';
+/** What may stand in front of a program, also with what else a rule looks past. */
+export const inFront = (more = '!') => new RegExp(String.raw`^(?:(?:.*[\\/])?(?:${WRAPPERS}|call|start)(?:\.exe)?|if|elif|while|until|then|else|do|!|\{|${more})$`);
+const STARTS_ANOTHER = inFront();
+const OR_EVAL = inFront('eval');
+/** These run a program of their own: a cd there does not move the shell. */
+const OUTSIDE = new RegExp(String.raw`^(?:.*[\\/])?(?!(?:time|exec|command|builtin)$)(?:${WRAPPERS})$`);
+/** The options of these that take the next word: sudo -u me, sudo -Eu me, sudo --user me. */
+const takes = (letters: string, long = '-') => new RegExp(`^-(?:[^-${letters}]*[${letters}]|-(?:${long}))$`);
+const TAKES: Record<string, RegExp> = {
+  sudo: takes('ughpCDRrtTU', 'user|group|host|prompt|chdir'), doas: takes('uC'), pkexec: takes('', 'user'), run0: takes('ugD', 'user|group|unit|slice|property|chdir|setenv'),
+  env: takes('uC', 'unset|chdir'), timeout: takes('sk', 'signal|kill-after'), gtimeout: takes('sk'), nice: takes('n'), ionice: takes('cnp', 'class'), stdbuf: takes('ioe', 'input|output|error'), exec: takes('a'), time: takes('fo', 'format|output'), watch: takes('nqs'),
+  strace: takes('abeEIoOpPsSuUX', 'output|trace|user|argv0'), ltrace: takes('aADeFlnopsuwx'), 'systemd-run': takes('EHMpu', 'unit|slice|property|uid|gid|setenv|description|working-directory|on-\\w+'), flock: takes('Ew', 'timeout|wait|conflict-exit-code'), unshare: takes('SGRw', 'root|wd|setuid|setgid'), chroot: takes('', 'userspec|groups'),
+  setpriv: takes('', '\\w*[ug]id|groups|\\w+-caps|bounding-set|securebits|pdeathsig'), proxychains: takes('f'), proxychains4: takes('f'), torsocks: takes('uapP'), rlwrap: takes('bCDfgHlOpPqStw'), 'xvfb-run': takes('efnpsw', 'error-file|auth-file|server-num|server-args|xauth-protocol'), 'dbus-run-session': takes('', 'config-file'), arch: /^-(?:[ed]|arch)$/,
+  xargs: /^-(?:[0oprtx]*[IJRSEadnPLs]|-(?:max-(?:args|procs|chars)|arg-file|delimiter|process-slot-var))$/, parallel: takes('IjSadnNLPsE', 'jobs|joblog|timeout|retries|delay|arg-file|colsep'),
+};
+/** Their first word that is no option is a file, a user, a time or the like; setarch may go without. */
+const TAKES_FIRST = /^(?:(?:flock|faketime|chroot|gosu|su-exec|taskset) |g?timeout [\d.$\x60]|setarch (?:[$\x60]|x86|i\d86|linux|aarch|arm|ppc|s390|mips|sparc))/;
 /** A variable that may hold nothing: $X rm is rm then, $SUDO rm is meant to be. Not $SHELL -c. */
 export const EMPTY = /^(?!\$\{?(?:SHELL|BASH)\b)(?:\$(?:\w+|\{[^\s{}]{1,80}\}|[@*!]))+$/;
 /** Where in the words of a command its program stands: after A=b, sudo -u me, env -u X, timeout 5. */
 export function programAt(words: string[], another = STARTS_ANOTHER): number {
-  let i = words[0] === 'function' && words[2] === '{' ? 3 : 0;
+  let i = 0;
+  let first = false; // still to come
   for (let before = ''; i < words.length - 1; i++) {
     const w = words[i]!;
-    if (another.test(w)) before = w.replace(/^.*\//, '');
+    if (another.test(w)) (before = w.replace(/^.*[\\/]|\.exe$/g, '')), (first = true);
+    else if (w === 'function' && !i) i++; // function f { cat x
     else if (before === 'command' && /^-v$/i.test(w)) return words.length; // only looks whether there is such a program
-    else if (before && (TAKES[before] ?? /^-[ugdIo]$/).test(w)) i++;
-    else if (!/^\w+\+?=/.test(w) && !(before && /^[-\d]/.test(w)) && !(before === 'timeout' && /^\$\{?\w/.test(w) && !/^\d/.test(words[i - 1]!)) && !EMPTY.test(w)) break;
+    else if (TAKES[before]?.test(w)) i++;
+    else if (first && !/^-\D/.test(w) && TAKES_FIRST.test(`${before} ${w}`)) first = false;
+    // A command that begins with -R is the rest of setarch $(uname -m) -R cat x.
+    else if (!/^\w+\+?=/.test(w) && !(before ? /^[-\d]/ : /^-R$/).test(w) && !(before === 'start' && /^\/\w+$/.test(w)) && !EMPTY.test(w)) break;
   }
   return Math.min(i, words.length);
 }

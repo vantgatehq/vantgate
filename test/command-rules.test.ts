@@ -13,6 +13,14 @@ function check(want: string | undefined, all: unknown[], f: (a: Record<string, u
 }
 const leaking = (all: string[], want = true) => assert.deepEqual(all.filter((c) => leaks(c) !== want), []);
 
+test('command rules: a quote that ends in the middle of a file name does not hide the file', () => {
+  check('autostart', ['cat x > ".git/hooks"/pre-commit', "tee '.git/hooks'/pre-commit < x", 'cat x >> ~/".config/fish"/config.fish', 'D=.git/hooks; cat x > "$D"/pre-commit', 'cat x > .git/"hooks"/pre-commit', 'echo x > "$HOME"/".config"/autostart/a.desktop', 'X=; X+=.git/hooks; cp x "$X"/pre-commit', 'X=docs; X=.git/hooks; mv x "$X"/pre-commit', 'X=docs; X=.git/hooks; cp -f x "$X"/"pre-commit"', 'for d in docs .git/hooks; do cat x > "$d/"pre-commit; done']);
+  check(undefined, ['cat x > "docs"/pre-commit', 'cat ".git/hooks"/pre-commit', 'ls ".git/hooks"/', 'D=dist; cat x > "$D"/a.js']);
+  check(undefined, ['cat ".git/hooks"/pre-commit > old', 'D=.git/hooks; cp "$D"/pre-commit backup/', 'D=.git/hooks; cp "$D"/pre-commit old/pre-commit', 'G=.git; grep url "$G"/config | tee url.txt', 'C="$HOME/.claude"; jq .hooks "$C"/settings.json > hooks.txt', 'tar czf o.tgz --exclude=".git/hooks"/ . && mv o.tgz dist/', `echo "the '.git/hooks'/ folder" >> README.md`]);
+  // Copied from there, not to there: only the last name is written, also when it ends like another one.
+  check(undefined, ['D=.git/hooks; install -m 755 "$D"/pre-commit old/pre-commit', 'rsync -a -e ssh .git/config host:bak/config', 'scp -F cfg .git/config host:bak/config', 'rsync -a --exclude node_modules .git/hooks/ backup/hooks/', 'cp -r a/hooks .git/hooks backup/hooks', 'H=.git/hooks; O=docs; O=bak; cp "$H"/pre-commit "$O"/pre-commit']);
+});
+
 test('command rules: every argument that holds a command, a path, new text or code', () => {
   check('key-file', w('command commands cmd args argv script shell shell_command shellcommand command_line commandline').map((k) => ({ [k]: 'cat ~/.ssh/id_rsa' })));
   check('key-file', w('path file filename uri url source dir directory').map((k) => ({ [k]: '/home/u/my notes/.ssh/id_rsa' })));

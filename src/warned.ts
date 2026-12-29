@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { join, resolve } from 'node:path';
+import { innerCommands, shellCommands, slashed, tooDeep } from './named.ts';
 import { scriptLeaks } from './outgoing.ts';
 import { elsewhere, homeDir } from './paths.ts';
 
@@ -59,7 +60,8 @@ const changedSince = (since: number) => (path: string) => {
   }
 };
 
-const LOOKS = /^\s*(?:cat|ls|head|tail|less|grep|rg|wc|diff|git|rm|mv|cp|mkdir|chmod|touch|echo|sed|stat|file)\s/;
+const HOME = /^(?:~|\$HOME)(?=[\\/]|$)/;
+const LOOKS = /^\s*(?:cd|pushd|popd|cat|ls|head|tail|less|grep|rg|wc|diff|git|rm|mv|cp|mkdir|chmod|touch|echo|sed|stat|file)\s/;
 /** Whether a command runs a script that was written after the warning and sends something out or shows a key; one the script names counts too. */
 export function runsNewSender(command: string, cwd: string, since: number, read = changedSince(since)): boolean {
   const seen = new Set<string>();
@@ -69,7 +71,7 @@ export function runsNewSender(command: string, cwd: string, since: number, read 
     for (const n of [...names].slice(0, 2_000)) {
       if (Date.now() > end) return true;
       for (const ending of ['', '.py', '.js', '.ts', '.mjs', '.sh']) {
-        const path = resolve(dir, n.replace(/^(~|\$HOME)(?=[\\/])/, homeDir()) + ending);
+        const path = resolve(dir, n.replace(HOME, homeDir()) + ending);
         // On Windows a look at //host/share signs in to that host, and the rest of a URL reads like one.
         if (seen.has(path) || /^[\\/]{2}/.test(n) || elsewhere(path)) continue;
         seen.add(path);
@@ -79,12 +81,14 @@ export function runsNewSender(command: string, cwd: string, since: number, read 
     }
     return false;
   };
-  for (const part of command.slice(0, 100_000).split(/\n|&&|\|\||[;|]/)) {
-    const to = /^\s*cd\s+["']?([^\s"']+)/.exec(part)?.[1];
-    if (to) cwd = resolve(cwd, to);
-    // No real folder is that long: `cd a;` many times, each slower to work out than the one before.
-    if (cwd.length > 5_000) return true;
-    if (!to && !LOOKS.test(part) && sends(`${part}${/\b(npm|pnpm|yarn|bun)\b/.test(part) ? ' package.json' : /\bmake\b/.test(part) ? ' Makefile' : ''}`, cwd, 0)) return true;
+  const all = slashed(command.slice(0, 100_000));
+  for (const s of [all, ...innerCommands(all)]) {
+    if (tooDeep(s)) return true;
+    const { commands } = shellCommands(s);
+    for (const [n, c] of commands.entries()) {
+      const part = s.slice(c.start, commands[n + 1]?.start);
+      if (!LOOKS.test(part) && c.dirs.some((dir) => sends(`${part}${/\b(npm|pnpm|yarn|bun)\b/.test(part) ? ' package.json' : /\bmake\b/.test(part) ? ' Makefile' : ''}`, resolve(cwd, dir.replace(HOME, homeDir())), 0))) return true;
+    }
   }
   return false;
 }

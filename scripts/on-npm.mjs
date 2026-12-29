@@ -8,16 +8,20 @@ const REPO = 'https://github.com/vantgatehq/vantgate';
 
 /** Resolves with a line that says so, or throws with what is wrong. `get` returns parsed JSON, or undefined for a 404. */
 export async function onNpm(version, integrity, commit, { get, tries = 1, wait = 60_000 }) {
-  let found;
-  for (let i = 0; i < tries && !found; i++) {
-    if (i) await new Promise((r) => setTimeout(r, wait));
-    // One failed answer of many is no reason to stop.
-    found = await get(`${REGISTRY}/vantgate/${version}`).catch(() => undefined);
-  }
+  let left = tries;
+  // npm shows a new version first and its provenance some minutes later: both are waited for, `tries` in all.
+  const waitFor = async (url, read) => {
+    while (true) {
+      // One failed or half answer of many is no reason to stop.
+      const answer = await get(url).then(read).catch(() => undefined);
+      if (answer || !(--left > 0)) return answer;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  };
+  const found = await waitFor(`${REGISTRY}/vantgate/${version}`, (x) => x);
   if (!found) throw new Error(`vantgate ${version} is not on npm`);
   if (found.dist?.integrity !== integrity) throw new Error(`vantgate ${version} on npm is not the package built here: ${found.dist?.integrity}, not ${integrity}`);
-  const said = await get(`${REGISTRY}/-/npm/v1/attestations/vantgate@${version}`);
-  const slsa = said?.attestations?.find((a) => a.predicateType === 'https://slsa.dev/provenance/v1');
+  const slsa = await waitFor(`${REGISTRY}/-/npm/v1/attestations/vantgate@${version}`, (x) => x?.attestations?.find((a) => a.predicateType === 'https://slsa.dev/provenance/v1'));
   if (!slsa) throw new Error(`vantgate ${version} on npm has no provenance`);
   const { workflow, commit: from } = provenance(slsa);
   if (workflow.repository !== REPO || workflow.path !== '.github/workflows/release.yml' || workflow.ref !== `refs/tags/v${version}` || from !== commit)

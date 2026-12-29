@@ -86,7 +86,7 @@ const reason = async (command: string) => ((await bashHook({ tool_name: 'Bash', 
 test('hook: Windows is not sent to another computer by an install, and the user is asked', { skip: process.platform !== 'win32' }, async () => {
   const start = performance.now();
   // 192.0.2.1 answers nobody: one look there takes Windows about 21 seconds.
-  for (const c of ['pip install -r //192.0.2.1/s/requirements.txt', 'pip install -r file://192.0.2.1/s/requirements.txt', 'cd //192.0.2.1/s && npm install', 'uv sync --project //192.0.2.1/s']) assert.match(await reason(c), /another computer/, c);
+  for (const c of ['pip install -r //192.0.2.1/s/requirements.txt', 'pip install -r file://192.0.2.1/s/requirements.txt', 'cd //192.0.2.1/s && npm install', String.raw`cd \\192.0.2.1\s && npm install`, 'cd //192.0.2.1/s/a/.. && npm install', 'cd //192.0.2.1/s; cd ../..; npm install', 'cd //192.0.2.1; cd s && npm ci', 'uv sync --project //192.0.2.1/s']) assert.match(await reason(c), /another computer/, c);
   assert.ok(performance.now() - start < 10_000);
 });
 
@@ -157,18 +157,43 @@ test('links: one is followed in every way that a command or an address names it,
   for (const command of ['grep -rn "[a-z]foo" docs', 'grep -rn [a-z]foo docs', 'find . -name a | xargs -I{} cat {}', "awk '{print $1}' docs/plain.md", 'cat docs/p*', 'mv docs/{plain,b}.md', 'mkdir -p dist/{a,b}', 'jq ".[0]" x']) assert.deepEqual(risks({ command }), [], command);
 });
 
+test('links: a command is written twice only for a link that its variables hide, and $PWD keeps one meaning', () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'links-')));
+  const says = (command: string) => (followed({ command }, followLinks, root, join(root, 'home')) as { command: string }).command;
+  const install = 'N=1; cd "../$(basename "$PWD")-$N-audit" && npm install';
+  assert.deepEqual(risksOf({ command: says(install) }), []);
+  assert.equal(says(install).split('npm install').length, 2);
+});
+
+test('links: a place that a variable hides is seen also when the command names it before, when it is no link, and as $PWD after a cd that fails', () => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'links-')));
+  const root = join(home, 'proj');
+  for (const d of ['.git/hooks', 'src']) mkdirSync(join(root, d), { recursive: true });
+  symlinkSync(join(root, '.git', 'hooks'), join(root, 'build'), 'junction');
+  symlinkSync(join(root, '.git', 'hooks'), join(root, 'src', 'up'), 'junction');
+  const risks = (command: string) => risksOf(followed({ command }, followLinks, root, home));
+  for (const command of ['ls build; X=build; cp x $X', 'ls build; X=build; cd $X; cp ../../x pre-commit', 'ls src/up; D=src; cd $D/up; cp ../../x pre-commit', 'cd nope; cd .git/hooks; cp -t "$PWD" ~/proj/pre-commit']) assert.deepEqual(risks(command), ['autostart'], command);
+  for (const command of ['X=../.; rm -rf $X', 'X=src/../..; rm -rf "$X"', 'ls ../.; X=../.; find $X -delete', 'cd ..; P=$PWD; rm -rf $P']) assert.deepEqual(risks(command), ['deletes-all'], command);
+  for (const command of ['ls build; X=src; cp x $X', 'ls ..; X=src; rm -rf $X/a', 'cd nope; cd src; cp -t "$PWD" ~/proj/x']) assert.deepEqual(risks(command), [], command);
+});
+
 test('links: a new file is known by its place also after a cd, below a folder that is not there yet, and after many folders', (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'links-')));
   for (const d of ['.git/hooks', 'src/deep', 'docs']) mkdirSync(join(root, d), { recursive: true });
   try {
     symlinkSync(join('.git', 'hooks'), join(root, 'build'), 'junction');
     symlinkSync('src', join(root, 'app'), 'junction');
+    symlinkSync(join(root, '.git', 'hooks'), join(root, 'src', 'up'), 'junction');
   } catch {
     return t.skip('this system cannot make links here');
   }
   const risks = (args: object) => risksOf(followed(args, followLinks, root, join(root, 'home')));
-  for (const args of [{ command: 'cd build && cp /tmp/x pre-commit' }, { command: 'cp /tmp/x pre-commit', cwd: 'build' }, { command: 'cd src; cd ../docs; cd ..; cd src; cd deep; cd ../..; cd docs; cd ..; cd build; cp a pre-commit' }, { root: 'build', path: 'sub/dir/x', content: 'x' }])
+  for (const args of [{ command: 'cd build && cp /tmp/x pre-commit' }, { command: `awk 'BEGIN { system("cd build && cp /tmp/x pre-commit") }'` }, { command: "cd docs; cd ..; C='cd build\ncp /tmp/x pre-commit'; bash -c \"$C\"" }, { command: `echo '${Array.from({ length: 30 }, (_, i) => `cd x${i}`).join('; ')}'; cd src; cd up && cp /tmp/x pre-commit` }, { command: 'cp /tmp/x pre-commit', cwd: 'build' }, { command: 'cd src; cd ../docs; cd ..; cd src; cd deep; cd ../..; cd docs; cd ..; cd build; cp a pre-commit' }, { root: 'build', path: 'sub/dir/x', content: 'x' }])
     assert.deepEqual(risks(args), ['autostart'], JSON.stringify(args));
+  // More folders than are always looked in, a cd that fails, and a folder that a name holds.
+  for (const n of [25, 60]) assert.deepEqual(risks({ command: `${Array.from({ length: n }, (_, i) => `cd src/d${i}; cd ../..`).join('; ')}; cd docs; cd ..; cd src; cp /tmp/x up/pre-commit` }), ['autostart'], `${n} folders`);
+  for (const command of ['cd gone; cd src; cd up; cp /tmp/x pre-commit', 'X=build; cd $X; cp /tmp/x pre-commit', 'D=src; cat /tmp/x > $D/up/pre-commit']) assert.deepEqual(risks({ command }), ['autostart'], command);
+  for (const command of ['cd gone; cd src; cp /tmp/x new.ts', 'X=docs; cd $X; cp /tmp/x new.md', 'D=src; cat /tmp/x > $D/new.ts; ls build']) assert.deepEqual(risks({ command }), [], command);
   for (const args of [{ command: 'cd build && ls' }, { command: 'cd app && cp a.ts b.ts' }, { root: 'app', path: 'new/deep/a.ts', content: 'x' }, { root: 'docs', path: 'new/x.md', content: 'x' }]) assert.deepEqual(risks(args), [], JSON.stringify(args));
 });
 

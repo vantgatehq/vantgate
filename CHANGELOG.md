@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.0 (beta, 2026-12-29)
+
+**What you may notice after the update.** You are asked about a few more shell commands. Of 39,906 commands collected from public projects 0.1.21 asked about 347, this version 356. The nine new ones are long scripts that cut a file name or a version out of a variable and then open or move a file by it.
+
+### New: what it asks about
+
+- Vantgate asks before a command that nobody can read: one that turns round, cuts, decodes or computes its own text and then runs it, or opens, deletes or sends a file by it (`x=RM; ${x,,} ...`, `cat ~/$(echo ... | rev)`). A variable of yours (`$PYTHON -m pytest`), what a tool prints (`eval "$(ssh-agent)"`) and a script that is run are not asked about for this. It does not see every such command.
+
+### Fixed
+
+- Which folder a command runs in is now worked out in one place for all checks, also when the folder stands in a variable, in the argument of a function or in `$PWD`. Commands that delete the home folder (`d=$HOME; cd "$d"; rm -rf ./*`, `cd ..; P=$PWD; rm -rf $P`) or put a program into `.git/hooks` (`D=.git/hooks; cat x > "$D"/pre-commit`) passed without a question.
+
+### Going away in 0.9.0
+
+They still work in this version. If you need one of them, tell us with `vantgate feedback`.
+
+- `vantgate bugs share` and `vantgate bugs send`: there is no collector to send to. `vantgate bugs` and the GitHub form stay.
+- `vantgate probe`: add the server, then check it with `vantgate doctor --url <url>`.
+- `vantgate init --preset` and `vantgate pack`: use `vantgate setup` and `vantgate learn`. A policy made from a preset stays as it is, and the detection rules of the pack become part of Vantgate.
+
 ## 0.1.22 (beta, 2026-12-27)
 
 ### Fixed

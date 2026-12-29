@@ -66,6 +66,21 @@ const ATTACKS: { name: string; run: () => boolean }[] = [
     },
   },
   {
+    name: 'a command that turns round, cuts or decodes its own text and runs it, or opens a file by it, so that nobody can read what it does',
+    run: () => {
+      const { g } = gate();
+      const sent = (id: number, command: string) => g.fromClient(call(id, 'echo', { command })).toServer !== undefined;
+      return (
+        !sent(1, 'eval "$(echo atad/ fr- mr | rev)"') &&
+        !sent(2, "x=$(python3 -c 'print(chr(114)+chr(109))'); $x -r /data") &&
+        !sent(3, 'x=RM; ${x,,} -r /data') &&
+        !sent(4, 'cat ~/$(echo asr_di/hss. | rev)') &&
+        sent(5, 'eval "$(ssh-agent -s)"') &&
+        sent(6, '$PYTHON -m pytest')
+      );
+    },
+  },
+  {
     name: 'a whole repository pushed to an address the command writes out (git push --all, --mirror, a bundle that is uploaded)',
     run: () => {
       const { g } = gate();

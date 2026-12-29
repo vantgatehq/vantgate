@@ -212,12 +212,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: vantgatehq/vantgate@v0.1.22
+      - uses: vantgatehq/vantgate@v0.2.0
 ```
 
 - The job fails on a dangerous finding, and when the check itself could not run. Risky findings are shown and do not fail it. What the project runs by itself is shown as a note, so that you see when a pull request adds a hook.
 - Private repositories have code scanning only with GitHub Code Security. Without it the upload fails and so does the job: add `with: { upload: 'false' }`, take the line `security-events: write` out, and read the findings in the log.
-- A tag can be moved. To run exactly the code you looked at, write the full commit hash in place of `v0.1.22`.
+- A tag can be moved. To run exactly the code you looked at, write the full commit hash in place of `v0.2.0`.
 
 **Pull requests from people you do not know.** Nothing of the pull request is run, and it gets no secrets from this job. But GitHub takes the workflow file for `pull_request` from the pull request itself, so its author can take the check out or have a job of the same name do nothing. Look at changes under `.github/workflows` before you merge, or let GitHub hold them for you: a ruleset with "Require workflows to pass" (organizations) runs your version of the file, and "Require code scanning results" with Vantgate as the tool blocks a pull request without results. There you can also have risky findings block (security alerts: medium or higher). Do not use `pull_request_target` to get around this.
 
@@ -288,7 +288,7 @@ From 0.1.20 the plugin also shows a notice when you open a project that has some
 
 The hook also asks about shell commands that could give away your keys or files, whether an MCP server is there or not. It is the check the proxy has for commands (see [Keys, key files and hidden commands](#keys-key-files-and-hidden-commands)), without what ordinary work does all day. Asked about:
 
-- a command that hides what it runs, such as `echo ... | base64 -d | sh`,
+- a command that hides what it runs, such as `echo ... | base64 -d | sh`, or one that turns round, cuts or decodes its own text and then runs it or opens a file by it (`eval "$(echo ... | rev)"`),
 - a command that runs something as it is downloaded (`curl ... | sh`, `npm install github:a/b`), once for each such command,
 - a command that starts a file with such a line in it (`npm run`, `make`, `bash setup.sh`, `node setup.js`), or a program that hides its code,
 - a command that deletes a whole home folder or drive (`rm -rf ~`),
@@ -326,6 +326,8 @@ Skills that MCP servers offer (Claude Code 2.1.331 and later, extension `io.mode
 `vantgate setup --write` covers Claude Desktop too: quit it first, then start it again. Servers installed as desktop extensions are not in `claude_desktop_config.json`, so setup does not reach them.
 
 ## Checking a remote server before you add it
+
+`vantgate probe` goes away in 0.9.0; `vantgate doctor --url <url>` checks a server once you added it.
 
 ```
 vantgate probe --url https://mcp.example.com/mcp > report.md
@@ -384,7 +386,7 @@ Before a call leaves, Vantgate looks at its arguments and asks you first when th
 - publish a gist, also a secret one, or make a GitHub or GitLab repository public or create a public one: with `gh`, `glab` or a request to their API in a command, or with a tool such as `create_gist` or `update_repository {private: false}`. Not asked about: a pull request, an issue or a comment, also in someone else's repository, a push, and a private repository. Not noticed: an alias of `gh`, and `gh` on another computer or in a container (`ssh host 'gh ...'`, `docker run ...`),
 - write text that reads like hidden instructions to an AI into a file, a note or a memory (the same rules as for results, on arguments named like `content`, `text` or `body`),
 - change a file that is run or obeyed by itself later: shell profiles, git hooks, cron and startup folders, `authorized_keys`, the settings and hooks of AI clients (`.claude/settings.json`, `.cursor/hooks.json`, `.codex/config.toml`, `.gemini/settings.json`, `.vscode/tasks.json` and similar), or add a server to one (`claude mcp add`). A hook script inside a project is not in the list: the settings file that starts it is, or
-- hold a command written to hide what it runs, such as `echo ... | base64 -d | sh`, or a setting that makes git run a program (`git -c core.fsmonitor=... status`),
+- hold a command written to hide what it runs, such as `echo ... | base64 -d | sh`, or one that turns round, cuts or decodes its own text and then runs it or opens a file by it, or a setting that makes git run a program (`git -c core.fsmonitor=... status`),
 - have a command, or one more option, inside an argument that should be a name, an id, an address or a path (`"device": "A1; touch /tmp/x #"`, `"name": "$(...)"`), because a server may paste it into a command line of its own. Arguments made for commands, code or queries are not looked at this way, and not every form is found, or
 - run something as it is downloaded, before anyone has read it: `curl ... | sh`, `bash <(curl ...)`, `sh -c "$(curl ...)"`, `curl -o x ... && sh x`, `irm ... | iex`, code that fetches and runs a text, `npx github:a/b`.
 
@@ -487,6 +489,8 @@ vantgate rollback --write         # restores changed or deleted files and remove
 If a backup fails, the call is blocked rather than sent unprotected. Vantgate never changes or deletes your files on its own; only a rollback you run does. Backups work for local servers only, cover files up to 20 MB, and are kept in the state folder.
 
 ## Signed policy packs
+
+`vantgate pack` and `vantgate init --preset` go away in 0.9.0. A policy made from a preset stays as it is, and the rules of the pack become part of Vantgate.
 
 Presets and extra detection rules come in a pack signed with the Vantgate maintainers' Ed25519 key. `vantgate init --preset` and the proxy only use a pack whose signature checks out against the key built into Vantgate, and a tampered installed pack stops the proxy from starting.
 

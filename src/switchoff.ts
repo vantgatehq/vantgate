@@ -4,7 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { folders, GOES, programAt, shellCommands, steps } from './named.ts';
+import { goneTo, inEach, inFront, innerCommands, pathFrom, programAt, shellCommands } from './named.ts';
 import { writtenFiles } from './outgoing.ts';
 import { HOME, workedOut } from './worked.ts';
 
@@ -36,7 +36,7 @@ const CHANGES = /^(?:rm|rmdir|unlink|shred|mv|chmod|chattr|truncate|tee|dd|sed|p
 const CHANGES_LAST = /^(?:cp|ln|install|rsync|copy|copy-item|new-item)$/i;
 // chmod that only gives rights, as in the usual repair of a hook that does not start.
 const GIVES = /^(?:[ugoa]*\+[rwxX]+(?:,[ugoa]*\+[rwxX]+)*|0?[67][0-7]{2})$/;
-const BEFORE = /^(?:sudo|doas|env|time|timeout|nice|nohup|command|builtin|exec|xargs|if|then|else|while|until|do|!|\{|npx|-\w{1,20}|[\d.]{1,9}[smhd]?|\w{1,60}=.*)$/;
+const BEFORE = inFront('xargs|npx');
 const SHELLS = /^(?:(?:ba|z|da|k)?sh|su|eval|cmd|powershell|pwsh|watch)(?:\.exe)?$/i;
 const PACKAGE_TOOLS = /^(?:npm|pnpm|yarn|bun|volta|corepack|mise|asdf)$/;
 const REMOVES = /^(?:uninstall|un|unlink|remove|rm|r)$/;
@@ -66,6 +66,8 @@ function loosens([verb, ...rest]: string[]): boolean {
   return verb === 'resume' || verb === 'hook' || (verb === 'setup' && has(/^--undo$/) && has(/^--write$/)) || (verb === 'pins' && has(/^--accept/)) || (verb === 'learn' && has(/^--(?:write|start)$/));
 }
 
+/** A path from that folder, without what does not change it. */
+const tidied = (w: string, dir = '') => pathFrom(dir, w).replace(/(?<=.)\/\*?$/, '');
 /** `cut`: a reading without its quotes, in which a word of a text may stand where a program does. */
 function off(text: string, depth: number, cut = false): boolean {
   // The places that a command looks up are written out: $(which vantgate), $(npm root -g)/vantgate.
@@ -74,22 +76,17 @@ function off(text: string, depth: number, cut = false): boolean {
   s = s.replace(/(?:\$\(|`)\s{0,9}(?:readlink\s{1,9}-f|realpath|dirname)\s{1,9}["']?(\/[\w./-]{1,200})["']?\s{0,9}[)`]/g, '$1');
   if (PROGRAM.test(s) && ((IN_CODE.test(s) && CODE_CHANGES.test(s)) || (/\s-(?:c|e|-eval)\b/.test(s) && CODE_LOOSENS.test(s)) || (APP_IN_CODE.test(s) && CODE_CHANGES.test(s)))) return true;
   const hooks = HOOK_WORDS.test(s);
-  let dir = '';
-  const where = folders();
-  const path = (w: string) => steps(/^(?:[~/$%]|[a-z]:)/i.test(w) || !dir ? w : `${dir}/${w}`).replace(/(?<=.)\/\*?$/, '');
-  for (const m of s.matchAll(/(>{1,2})\|?[ \t]{0,5}["']?([^\s"';&|<>]{1,400})/g)) if (OWN.test(path(m[2]!)) || (APP_FILE.test(path(m[2]!)) && (m[1] === '>' || hooks))) return true;
-  if (writtenFiles(s).some((f) => (/vantgate/i.test(f) && OWN.test(f)) || (APP_FILE.test(path(f)) && (hooks || !s.includes('>>'))))) return true; // cd ~/.npm/_npx/x/node_modules/vantgate/dist && echo > start.js
-  for (const c of shellCommands(s).commands) {
-    const all = c.words.map((w) => w.text);
-    let i = Math.min(programAt(all), all.length - 1);
-    while (i < all.length - 1 && BEFORE.test(all[i]!)) i++;
-    const name = base(all[i]!).toLowerCase();
+  for (const m of s.matchAll(/(>{1,2})\|?[ \t]{0,5}["']?([^\s"';&|<>]{1,400})/g)) if (OWN.test(tidied(m[2]!)) || (APP_FILE.test(tidied(m[2]!)) && (m[1] === '>' || hooks))) return true;
+  if (writtenFiles(s).some((f) => (/vantgate/i.test(f) && OWN.test(f)) || (APP_FILE.test(tidied(f)) && (hooks || !s.includes('>>'))))) return true; // cd ~/.npm/_npx/x/node_modules/vantgate/dist && echo > start.js
+  for (const c of inEach(shellCommands(s).commands)) {
+    const path = (w: string) => tidied(w, c.dir);
+    const all = c.words.flatMap((w) => (w.redirect === '<' ? [] : [w.text])); // xargs cp x ~/.claude/settings.json < list
+    const i = programAt(all, BEFORE);
+    const name = base(all[i] ?? '').toLowerCase();
     const args = all.slice(i + 1);
-    if (GOES.test(name)) where.go(c, name, args);
-    dir = where.at(c);
     // /usr/bin/time -o ~/.claude/settings.json true: written by what only starts the program
-    if (!cut && all.slice(0, i + (/^-(?:\w*o|-o\w*)$/.test(all[i - 1] ?? '') ? 1 : 0)).some((w) => APP_FILE.test(path(w.replace(/^(?:-\w*?o|--o\w*=)/, ''))))) return true;
-    if (depth < 3 && SHELLS.test(name) && [...args, ...(name === 'watch' ? [args.join(' ')] : [])].some((w) => /\s/.test(w) && NAMED.test(w) && off(w, depth + 1))) return true;
+    if (!cut && (i < all.length || !all.includes('command')) && all.slice(0, i + (/^-(?:\w*o|-o\w*)$/.test(all[i - 1] ?? '') ? 1 : 0)).some((w) => APP_FILE.test(path(w.replace(/^(?:-\w*?o|--o\w*=)/, ''))))) return true;
+    if (depth < 3 && SHELLS.test(name) && [...args, ...(name === 'watch' ? [args.join(' ')] : [])].some((w) => /\s/.test(w) && NAMED.test(`${c.dir}/${w}`) && off(goneTo(c.dir, w), depth + 1))) return true;
     const at = all.findIndex((w) => /^(?:.*\/)?vantgate(?:@[\w.^~-]{1,40}|\.(?:cmd|ps1|exe)|\/(?:dist|src)\/\w{1,20}\.[jt]s)?$/i.test(w));
     if (at >= 0) {
       const before = all.slice(i, at);
@@ -135,5 +132,5 @@ export function switchesOff(command: string): boolean {
   const lines = command.replace(/\\\r?\n/g, '\n');
   const inner = lines.replace(/\$\((?=\s{0,9}(?:which|command|type|whereis|npm (?:root|prefix|config)|pnpm root|readlink|realpath|dirname)\b)[^()]{0,200}\)/g, ' ').replace(/["'\\]/g, '');
   const parts = inner.split(/[()`]+/).join('\n') + (/\|\s{0,9}(?:sudo )?\S{0,20}sh\b/.test(inner) ? `\n${inner.replace(/\becho(?: -\w+)?\s/g, '\n')}` : '');
-  return [...new Set([joined, empty, workedOut(joined), lines, joined.replaceAll('\\', '/')])].some((s) => off(s, 0)) || off(parts, 0, true);
+  return [...new Set([joined, empty, workedOut(joined), lines, joined.replaceAll('\\', '/'), ...[joined, workedOut(joined)].flatMap((x) => innerCommands(x)).filter((x) => NAMED.test(x))])].some((s) => off(s, 0)) || off(parts, 0, true);
 }

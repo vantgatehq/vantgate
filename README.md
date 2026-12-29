@@ -81,14 +81,14 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 
 ## What's new
 
-**New in 0.1.21:** Vantgate looks into the files that a command starts (`npm run setup`, `make`, `bash setup.sh`, `node setup.js`) and asks you when it finds a dangerous line there, with the file and the line. It also asks before an npm package is installed that hardly anyone downloads, before a gist or a repository becomes public, before a git command throws away the uncommitted work of a whole folder, and each time a tool is called that its server marks as one that changes things (keys and clicks in a browser aside, and unless your policy has a rule for that tool). Where nobody can be asked, these calls are refused. `vantgate login` now works for servers that ask for a login only when a tool is called, such as Google's for Drive and Gmail; those need a client of your own. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
+**New in 0.2.0:** Vantgate asks before a shell command that nobody can read, because it turns round, cuts or decodes its own text and then runs it or opens a file by it. It also follows a command better into the folder it runs in (a variable, a function, `$PWD`), so it notices more commands that would delete your home folder. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
 
 ## Genuine releases
 
 Versions up to 0.1.6 were released under MIT, so copies are allowed and some exist. Ours are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records the repository and commit a package was built from. npm cannot check a global install, so check the same version (`vantgate --version`) in an empty folder outside any project:
 
 ```
-npm install vantgate@0.1.22
+npm install vantgate@0.2.0
 npm audit signatures
 ```
 
@@ -192,6 +192,8 @@ vantgate bug-report -- <server command>   # diagnostic report to paste into an i
 After such an error Vantgate also prints a link to a public GitHub form, filled in with less than the local record. Nothing is sent until you submit it. If a server disappeared, `vantgate bugs` shows the link.
 
 ### Optional bug sharing (off by default)
+
+This goes away in 0.9.0.
 
 If you turn it on, recorded errors are sent to the project's bug collector in the background when the proxy starts. A failure never affects the proxy.
 

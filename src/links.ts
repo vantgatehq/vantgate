@@ -2,12 +2,14 @@
 
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
+import { innerCommands, shellCommands } from './named.ts';
 import { COMMAND_ARG, FOLDER_ARG, NAME_ARG, SEARCH_ARG } from './outgoing.ts';
 import { elsewhere, homeDir, leadsTo, undotted } from './paths.ts';
 import type { Realpath } from './policy.ts';
+import { workedOut } from './worked.ts';
 
 const steps = (p: string) => p.split(/[\\/]/).filter(Boolean);
-const isFolder = (p: string): boolean => {
+const folderAt = (p: string): boolean => {
   try {
     return !elsewhere(p) && statSync(p).isDirectory(); // on another computer nothing is looked at, not even whether it is there
   } catch {
@@ -22,6 +24,9 @@ const mayMean = (link: string, start: string, rest: string): boolean =>
 /** How many different names of one call are looked up, and in how many folders. */
 const NAMES = 2000;
 const FOLDERS = 20;
+/** Past twice that many folders, how often names are looked up in the others, and how many of them there are at most. */
+const MORE = 8000;
+const MOST = 1000;
 
 /**
  * The arguments with every path that exists on this machine written as the place where it leads.
@@ -30,6 +35,8 @@ const FOLDERS = 20;
  */
 export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(), home = homeDir(), found: (name: string, to: string) => void = () => {}, platform = process.platform): unknown {
   const at = (base: string, p: string) => resolve(base, p.replace(/^file:(?:\/\/(?:localhost(?=\/))?)?/i, '').replace(/^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|\x60pwd\x60)(?=$|[\\/])/, '.').replace(/^(~|\$HOME|\$\{HOME\})(?=$|[\\/])/, () => home));
+  const seen = new Map<string, boolean>();
+  const isFolder = (p: string): boolean => seen.get(p) ?? (seen.set(p, folderAt(p)), seen.get(p)!);
   const bases = new Set([cwd]);
   const commands: string[] = [];
   const look = (v: unknown, key = ''): void => {
@@ -39,10 +46,22 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
     } else if (typeof v === 'object' && v !== null) for (const [k, x] of Object.entries(v)) look(x, Array.isArray(v) ? key : k);
   };
   look(args);
-  for (const start of [...bases].slice(0, 5)) {
-    let now = start;
-    for (const c of commands) for (const m of c.matchAll(/\b(?:cd|pushd)\s+["']?([^\s"';|&()<>]+)/g)) if (bases.size < FOLDERS) bases.add((now = at(now, m[1]!)));
-  }
+  const goes = new Set(commands.flatMap((c) => [c, workedOut(c)]).flatMap((c) => [c, ...innerCommands(c)]).flatMap((c) => shellCommands(c).commands.flatMap((x) => x.dirs)));
+  // Also by the words: a cd in text that is not read as a command (awk's system(), a name with several lines in it) still names its folder. Each way has its own room, so that many words cannot push out a folder that was read.
+  const named = commands.flatMap((c) => [...c.matchAll(/\b(?:cd|pushd)\s+["']?([^\s"';|&()<>]+)/g)].map((m) => m[1]!));
+  const starts = [...bases].slice(0, 5);
+  // A cd to a folder that is not there leaves the shell where it was.
+  const past = (start: string, dir: string) => (isFolder(at(start, dir)) ? dir : steps(dir).reduce((p, x) => (isFolder(at(start, p + x)) ? `${p}${x}/` : p), ''));
+  const into = [...goes].slice(0, MOST).filter(Boolean);
+  const read = new Set([(_: string, dir: string) => dir, past].flatMap((way) => starts.flatMap((start) => into.map((dir) => at(start, way(start, dir))))));
+  for (const dir of read) if (bases.size < FOLDERS) bases.add(dir);
+  /** An ordinary place in the project: not .git, nor anything else that is hidden. */
+  const ordinary = (p: string, project: string) => p === project || (p.startsWith(project) && /^[\\/](?!.*[\\/]\.)(?!\.)/.test(p.slice(project.length)));
+  const sure = new Set([...starts, ...starts.flatMap((start) => into.map((dir) => at(start, dir)))]);
+  // Where a name that cannot be read breaks off: cd "../$(basename "$PWD")-new" does not go to ..
+  const broken = new Set(starts.flatMap((start) => into.filter((dir) => /[$\x60]/.test(dir)).map((dir) => at(start, past(start, dir)))));
+  const full = bases.size + FOLDERS;
+  for (let now of starts) for (const dir of named) if (bases.size < full) bases.add((now = at(now, dir)));
   const known = new Map<string, string>();
   // The rules know a home folder as ~, wherever it is.
   const own = realpath(home, true) ?? home;
@@ -63,7 +82,12 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
     const made = make ? realpath(p, false) : undefined;
     return made === undefined || short(made) === short(p) ? '' : short(made);
   };
-  const folders = [...bases].slice(0, FOLDERS);
+  const folders = [...new Set([...[...bases].slice(0, 2 * FOLDERS), ...bases, ...read])].slice(0, MOST);
+  let more = MORE;
+  // Names that lead through a link or to a place that is not ordinary, and how often one was met, also one that was met before.
+  const away = new Set<string>();
+  const here = short(cwd);
+  let met = 0;
   const listed = new Map<string, string[]>();
   /** The links in a folder; none when it is no folder, or not ours to read: the server cannot list it either. */
   const linksIn = (folder: string): string[] => {
@@ -79,11 +103,13 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
   const leads = (name: string, command: boolean, file = false, quoted = false): string => {
     const id = `${command} ${file} ${quoted} ${name}`; // docs/* is a list of files in a command, and only there
     const old = known.get(id);
+    if (away.has(id)) met++;
     if (old !== undefined) return old;
     if (known.size >= NAMES || !name || name.length > 4000 || /[\0\n]/.test(name) || name.startsWith('-')) return '';
     const to = new Set<string>();
     const every = command ? (quoted ? /^(.*[\\/])?()(\*[^\\/]*)$/ : MANY).exec(name) : null;
-    for (const f of folders) {
+    for (const [i, f] of folders.entries()) {
+      if (i >= 2 * FOLDERS && more-- <= 0) break;
       if (!every) {
         // In a folder that a cd goes to a path whose own folder is there is one, too: cd a && cp x link/authorized_keys.
         // In a folder of another argument only the name of a file is one to be made: not a word of a command or of a search, nor that folder itself.
@@ -96,10 +122,17 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
         for (const e of linksIn(folder)) if (mayMean(e, every[2]!, every[3]!) && to.size < NAMES) to.add(real(join(folder, e)));
       }
     }
+    // $PWD in a folder where the shell only may be says nothing new, unless that is a link, .git or a place outside the project.
+    if (/^(?:\$PWD|\$\{PWD\})$/.test(name)) for (const f of folders) if (!sure.has(f) && (broken.has(f) || ordinary(f, cwd)) && ![...sure].some((x) => short(x) === short(f))) to.delete(short(f));
     to.delete('');
     const all = [...to];
-    const written = new Set(folders.map((f) => short(at(f, name)).toLowerCase()));
-    for (const x of all) if (!written.has(x.toLowerCase())) found(name, x);
+    const written = new Set(all.length ? folders.map((f) => short(at(f, name)).toLowerCase()) : []);
+    for (const x of all) {
+      const link = !written.has(x.toLowerCase());
+      if (link) found(name, x);
+      if ((link || !ordinary(x, here)) && !/^\[\[?$/.test(name)) away.add(id); // [ -f x ] is a test, not a list of files
+    }
+    if (away.has(id)) met++;
     const end = /[^\\/][\\/]$/.test(name) ? '/' : ''; // "into this folder", which some rules go by
     known.set(id, all.map((x) => x + end).join(' '));
     return known.get(id)!;
@@ -112,7 +145,15 @@ export function followed(args: unknown, realpath: Realpath, cwd = process.cwd(),
       return whole ? `"${whole}"` : /\s/.test(inner) ? word[0] + words(inner) + word[0] : word;
     });
   const walk = (v: unknown, key = ''): unknown => {
-    if (typeof v === 'string') return COMMAND_ARG.test(key) ? words(v) : leads(v, false, NAME_ARG.test(key) && !SEARCH_ARG.test(key) && !/[*?]/.test(v)) || v;
+    if (typeof v === 'string' && COMMAND_ARG.test(key)) {
+      // X=build; cd $X && cp a pre-commit
+      const [full, plain] = [workedOut(v), words(v)];
+      if (full === v) return plain;
+      met = 0;
+      const filled = words(full);
+      return met ? `${plain}\n${filled}` : plain; // also when the command as written shows the same place: ls build; X=build; cp a $X
+    }
+    if (typeof v === 'string') return leads(v, false, NAME_ARG.test(key) && !SEARCH_ARG.test(key) && !/[*?]/.test(v)) || v;
     if (Array.isArray(v)) return v.map((x) => walk(x, key));
     if (typeof v === 'object' && v !== null) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]));
     return v;
