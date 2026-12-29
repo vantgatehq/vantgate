@@ -11,6 +11,7 @@
 ### Fixed
 
 - Which folder a command runs in is now worked out in one place for all checks, also when the folder stands in a variable, in the argument of a function or in `$PWD`. Commands that delete the home folder (`d=$HOME; cd "$d"; rm -rf ./*`, `cd ..; P=$PWD; rm -rf $P`) or put a program into `.git/hooks` (`D=.git/hooks; cat x > "$D"/pre-commit`) passed without a question.
+- The Claude Code plugin no longer needs seconds to check a very long command with many pipes in it.
 
 ### Going away in 0.9.0
 
