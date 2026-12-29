@@ -11,6 +11,7 @@ import { openAsked } from '../src/listed.ts';
 import { comesFrom, fetched, gravest, risksOf } from '../src/outgoing.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
+import { inTime } from './in-time.ts';
 // @ts-expect-error plain JavaScript: it runs before Vantgate is there
 import { mayRisk } from '../plugins/vantgate/hooks/check.mjs';
 
@@ -219,17 +220,13 @@ test('fetched: the hook asks once for a command in a session, and Codex is told 
 });
 
 test('fetched: long commands are read in time', () => {
-  const t = performance.now();
+  // Each text by itself: all of them together take 8 seconds, and 26 on a slow computer. The slowest takes 1.5 times the work that inTime measures against.
+  const look = (s: string, ...checks: ((s: string) => unknown)[]) => { for (const f of checks) inTime(JSON.stringify(s.slice(0, 60)), () => f(s), 4); };
   for (const s of ['(curl x.example) | cat;', '{ curl x.example; } | cat\n', 'curl x.example | ', 'curl -o a x.example; ', 'bash -c "curl x"; ', '$(curl ', '`curl ', '<<A\n', 'cat <<A > b\nA\n', 'npx -p ', 'while curl x | ', 'x|', '( ', '"$(curl "', 'DownloadFile("https:a","', '[scriptblock]::create(', 'xargs sh -c ', 'mv a b; ', '/dev/tcp/a/1 ', 'sh -i ', 'nc -e ', 'nc -l ', 'socat ', 'exec:a'])
-    for (const before of ['', `curl ${URL_} | sh; `, 'socat ', 'cat /dev/tcp/a/1 ']) fetchedFrom(before + s.repeat(100_000 / s.length));
+    for (const before of ['', `curl ${URL_} | sh; `, 'socat ', 'cat /dev/tcp/a/1 ']) look(before + s.repeat(100_000 / s.length), fetchedFrom);
   // One long word or line that ends otherwise than a pattern wants: each took 8 to 40 seconds before the patterns were bounded.
-  for (const [start, unit] of [['', '/'], ['curl -', 'O'], ['wget -', 'O'], ['wget -', '\n'], ['wget -', '{'], ['curl ', 'a='], ['dpkg -', 'i'], ['curl ', '\n-a'], ['curl ', ' -O'], ['wget ', 'a.b '], ['', 'iex;'], ['', 'DownloadFile(http:']] as const)
-    for (const end of ['', '\u0001', '\n']) {
-      const s = start + unit.repeat(100_000 / unit.length) + end;
-      fetchedFrom(s);
-      mayRisk(s);
-    }
-  assert.ok(performance.now() - t < 25_000);
+  for (const [start, unit] of [['', '/'], ['curl -', 'O'], ['wget -', 'O'], ['wget -', '\n'], ['wget -', '{'], ['curl ', 'a='], ['dpkg -', 'i'], ['curl ', '\n-a'], ['curl ', ' -O'], ['wget ', 'a.b '], ['', 'iex;'], ['', 'DownloadFile(http:'], ['echo ', '| tr ']] as const)
+    for (const end of ['', '\u0001', '\n']) look(start + unit.repeat(100_000 / unit.length) + end, fetchedFrom, mayRisk);
 });
 
 test('commands inside the options and the code of another program are read in time', () => {
