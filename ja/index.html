@@ -27,7 +27,7 @@
 <p class="note">このページは翻訳です。日本語を母語とする人による確認はまだ受けていません。内容が異なる場合は英語版が基準です。</p>
 <div class="hero">
   <div>
-    <span class="pill">ベータ 0.1.22</span>
+    <span class="pill">ベータ 0.2.0</span>
     <h1>MCP サーバーのためのセキュリティプロキシ</h1>
     <p class="lead">AI アプリと MCP サーバーの間に入り、双方向のメッセージをすべて検査します。危険なツール呼び出しの前に確認し、シークレットを伏せ、既知のプロンプトインジェクションを検出します。</p>
     <dl class="ask"><div><dt>何を止めますか？</dt><dd>ポリシーに書いていないツールと、ツールの説明や結果に隠された指示のうち認識できたものを止めます。よく知られた形式のキーは伏せ、鍵ファイルを開く、データベースを変更するといった危険な呼び出しは先に確認します。新しい言い回しの攻撃は通り抜けることがあります。 <a href="#blocks">止めるもの</a></dd></div><div><dt>自分のアプリで使えますか？</dt><dd><code>vantgate setup</code> が Claude Code、Claude Desktop、Cursor、VS Code、GitHub Copilot、Gemini CLI、Windsurf、Cline、Codex の MCP サーバーを見つけます。実際のモデルで使ったのはまだ Claude Code だけです。ほかの多くはモックのモデル応答で動かしました。Claude Desktop、Cursor、Windsurf は設定ファイルが正しく変わることだけをテストしています。 <a href="#limits">限界</a></dd></div><div><dt>元に戻すには？</dt><dd><code>vantgate setup --undo --write</code> ですべてのアプリから外せます。元の設定ファイルは残ります。 <a href="#install">インストール</a></dd></div></dl>
@@ -52,7 +52,7 @@
   <tr role="row"><td role="cell">ページやメールに仕込まれた依頼</td><td role="cell">「これを amy@… に転送して」という普通の依頼には、検出できる攻撃文言がありません。そこで <code>sink</code> に指定したツールが、ツールの結果で初めて現れた宛先へ送ろうとすると、先に確認します。メールで見たコードなど、AI が読んだ内容を載せたリンクも確認します。</td></tr>
   <tr role="row"><td role="cell">承認後のひそかな変更</td><td role="cell">ツール定義とサーバーの名前を最初に見た時点で固定します。変更されたツール（ラグプル、rug pull）や、サーバーが後から追加したツールは、あなたが承認するまで止めます。サーバーが新しいバージョンになってもツールが同じなら、記録するだけです。</td></tr>
   <tr role="row"><td role="cell">キーの漏洩</td><td role="cell">サーバーが受け取るのは、あなたが許可した環境変数とシークレットだけです。よく知られた形式のキーは、登録していなくてもサーバー出力の中で伏せます。</td></tr>
-  <tr role="row"><td role="cell">危険な操作</td><td role="cell"><code>confirm</code> に指定したツールは、あなたが許可した後にだけ実行されます。鍵ファイルやログインファイルを開く呼び出し、何を実行するかを隠す呼び出し、ダウンロードしながら実行する呼び出し、そのような行を含むプロジェクトのファイルを実行する呼び出し（<code>npm run</code>、<code>make</code>）、コミットしていない作業をフォルダーごと捨てる呼び出し、gist やリポジトリを公開する呼び出し、データベースを変更する呼び出し、内部ネットワークや自分のフォルダーの外を指す呼び出しも、先に確認します。ツール名から見て削除、送金、ログイン情報の変更に当たる呼び出しも同じです。削除するツールはポリシーに書くまで確認し、データベースの変更は、それまでは行や表を削除するときだけ確認します。何かを変更するとサーバーが示しているツールは、ポリシーにルールがなければ、呼び出しのたびに確認します（ブラウザーのキー入力とクリックは、同じものにつき一度だけ）。モデルが代わりに答えることはできません。</td></tr>
+  <tr role="row"><td role="cell">危険な操作</td><td role="cell"><code>confirm</code> に指定したツールは、あなたが許可した後にだけ実行されます。鍵ファイルやログインファイルを開く呼び出し、何を実行するか、どのファイルを開くかを隠す呼び出し、ダウンロードしながら実行する呼び出し、そのような行を含むプロジェクトのファイルを実行する呼び出し（<code>npm run</code>、<code>make</code>）、コミットしていない作業をフォルダーごと捨てる呼び出し、gist やリポジトリを公開する呼び出し、データベースを変更する呼び出し、内部ネットワークや自分のフォルダーの外を指す呼び出しも、先に確認します。ツール名から見て削除、送金、ログイン情報の変更に当たる呼び出しも同じです。削除するツールはポリシーに書くまで確認し、データベースの変更は、それまでは行や表を削除するときだけ確認します。何かを変更するとサーバーが示しているツールは、ポリシーにルールがなければ、呼び出しのたびに確認します（ブラウザーのキー入力とクリックは、同じものにつき一度だけ）。モデルが代わりに答えることはできません。</td></tr>
   <tr role="row"><td role="cell">悪意のあるパッケージと架空のパッケージ</td><td role="cell">公開マルウェア一覧にあるサーバーパッケージは起動しません。インストールコマンドは、レジストリに存在しないパッケージの場合（AI ツールは名前を作り出すことがあるためです）や、npm がマルウェアとして載せているリリースの場合に拒否します。公開から 1 日たっていないリリースは、拒否するか先に確認します。ほとんどダウンロードされていない npm パッケージは、一度確認します。対象は、MCP サーバーか Claude Code・Codex 用のフックを通るコマンドだけです。</td></tr>
   <tr role="row"><td role="cell">書き換えられたログ</td><td role="cell">すべての判断はハッシュチェーン形式の監査ログに記録されるので、行の編集や削除は検出されます。ただし、あなたの権限で動くプログラムはログ全体を書き直せます。<code>vantgate verify-log --sign</code> で署名付きのチェックポイントを作り、別の場所に保管してください。</td></tr>
   </tbody></table></div>
@@ -106,12 +106,12 @@ npm uninstall -g vantgate</code></pre>
   <p><code>vantgate mcp</code> は、読み取り専用のツールを 3 つ持つ小さな MCP サーバーです。設定を点検し、何が止められたかを伝え、setup が何を変更するかを示します。AI とその提供元にはサーバーの名前が見えますが、キーは見えません。これだけでは何も保護されません。保護するのは <code>vantgate setup --write</code> です。公式 MCP レジストリでの登録名： <a href="https://registry.modelcontextprotocol.io/?q=io.github.vantgatehq/vantgate">io.github.vantgatehq/vantgate</a></p>
   <pre tabindex="0"><code>claude mcp add vantgate --scope user -- vantgate mcp</code></pre>
   <h3>Claude Code</h3>
-  <p>Claude Code 自身のシェルは MCP サーバーを通らないため、プロキシからは見えません。Claude Code プラグインが、そのシェルのインストールコマンドを検査します。鍵ファイルを開くか外へ送るコマンド、シークレットの変数を無関係な宛先へ送るコマンド、何を実行するかを隠すコマンド、ダウンロードしたものを読まずに実行するコマンド、そのような行を含むプロジェクトのファイルを実行するコマンド、コミットしていない作業をフォルダーごと捨てるコマンド、gist やリポジトリを公開するコマンド、ホームフォルダーを丸ごと削除するコマンド、<code>git push</code> で <code>main</code> を上書きできるコマンドは、先に確認します。</p>
+  <p>Claude Code 自身のシェルは MCP サーバーを通らないため、プロキシからは見えません。Claude Code プラグインが、そのシェルのインストールコマンドを検査します。鍵ファイルを開くか外へ送るコマンド、シークレットの変数を無関係な宛先へ送るコマンド、何を実行するか、どのファイルを開くかを隠すコマンド、ダウンロードしたものを読まずに実行するコマンド、そのような行を含むプロジェクトのファイルを実行するコマンド、コミットしていない作業をフォルダーごと捨てるコマンド、gist やリポジトリを公開するコマンド、ホームフォルダーを丸ごと削除するコマンド、<code>git push</code> で <code>main</code> を上書きできるコマンドは、先に確認します。</p>
   <pre tabindex="0"><code>claude plugin marketplace add vantgatehq/vantgate
 claude plugin install vantgate@vantgate</code></pre>
 </section>
 <section><h2 id="tested"><span class="n">03</span>検証</h2>
-  <p>以下の数字はすべて、リポジトリの VERIFICATION.md からのものか、そのテストを 0.1.22 で再実行した結果です。それぞれの測定方法はそのファイルに書かれています。一部のデータはリポジトリに含まれないため、ご自身では再現できません。すべて私たち自身が実行した結果で、外部の確認は受けていません。 <a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">VERIFICATION.md</a></p>
+  <p>以下の数字はすべて、リポジトリの VERIFICATION.md からのものか、そのテストを 0.2.0 で再実行した結果です。それぞれの測定方法はそのファイルに書かれています。一部のデータはリポジトリに含まれないため、ご自身では再現できません。すべて私たち自身が実行した結果で、外部の確認は受けていません。 <a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">VERIFICATION.md</a></p>
   <div class="nums"><div><b>64 / 66</b><span>公開ベンチマーク agent-egress-bench で止めた攻撃</span></div><div><b>2 / 27</b><span>同じ実行で誤って止めた無害なメッセージ</span></div><div><b>10</b><span>実在の MCP サーバーが変更なしで動作。push ごとに確認</span></div></div>
   <div class="tbl"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">テストしたもの</th><th role="columnheader" scope="col">結果</th><th role="columnheader" scope="col">読むときの注意</th></tr></thead><tbody role="rowgroup">
   <tr role="row"><td role="cell">公開ベンチマーク agent-egress-bench の MCP 93 件</td><td role="cell" class="res">攻撃 66 件中 64 件を阻止。無害なメッセージ 27 件中 2 件を誤って保留。</td><td role="cell" class="cav">自作のアダプターで実行したため、公式の結果ではありません。初回は 17 件で、見逃した分を使って改善しました。64 件のうち 2 件は、ポリシーに呼び出し回数の上限を書いた場合だけ阻止されます。</td></tr>
@@ -124,7 +124,7 @@ claude plugin install vantgate@vantgate</code></pre>
   <tr role="row"><td role="cell">キーのマスク：26 サービスの偽キーを 12 通りの書き方で</td><td role="cell" class="res">312 件中 308 件をマスク</td><td role="cell" class="cav">見逃した 4 件は、2 つに分割された Slack、Anthropic、Telegram、Twilio のキーです。</td></tr>
   <tr role="row"><td role="cell">実際のサーバー</td><td role="cell" class="res">10 種類が Vantgate 経由でもそのまま動作</td><td role="cell" class="cav">push のたびに CI が確認します。</td></tr>
   <tr role="row"><td role="cell">公式 MCP 適合性テスト（クライアント側、2026-07-28 仕様）</td><td role="cell" class="res">405 件合格、失敗 0 件、警告 2 件</td><td role="cell" class="cav">Linux でのみ実行しました。push のたびに CI が再実行します。</td></tr>
-  <tr role="row"><td role="cell">ツール呼び出しに加わる時間</td><td role="cell" class="res">1 KB の応答で中央値 4.1 ms、100 KB で 24 ms</td><td role="cell" class="cav">0.1.20 を Linux のクラウドコンピューター 1 台で測定しました。同じコンピューターで 0.1.18 は 2.2 ms と 19 ms でした。0.1.22 は、0.1.20 と交互に測ったところ同じ速さでした。サーバーの起動は約 0.4 秒、<code>npx</code> 経由では約 1 秒長くかかります。</td></tr>
+  <tr role="row"><td role="cell">ツール呼び出しに加わる時間</td><td role="cell" class="res">1 KB の応答で中央値 4.1 ms、100 KB で 24 ms</td><td role="cell" class="cav">0.1.20 を Linux のクラウドコンピューター 1 台で測定しました。同じコンピューターで 0.1.18 は 2.2 ms と 19 ms でした。0.2.0 は、0.1.20 と交互に測ったところ同じ速さでした。サーバーの起動は約 0.4 秒、<code>npx</code> 経由では約 1 秒長くかかります。</td></tr>
   </tbody></table></div>
 </section>
 <section><h2 id="limits"><span class="n">04</span>限界</h2>
@@ -150,7 +150,7 @@ npm audit signatures</code></pre>
 </section>
 </main>
 <footer><div class="wrap">
-  <span>Vantgate · ベータ 0.1.22 · FSL-1.1-MIT</span>
+  <span>Vantgate · ベータ 0.2.0 · FSL-1.1-MIT</span>
   <a href="https://github.com/vantgatehq/vantgate/issues/new/choose">バグ報告</a>
   <a href="https://github.com/vantgatehq/vantgate/security/advisories/new">セキュリティ報告</a>
   <a href="https://github.com/vantgatehq/vantgate/blob/main/PRIVACY.md">プライバシー</a>
