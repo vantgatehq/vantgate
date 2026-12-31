@@ -27,7 +27,7 @@
 <p class="note">本页为译文，尚未经母语者校对。如有出入，以英文页面为准。</p>
 <div class="hero">
   <div>
-    <span class="pill">测试版 0.2.0</span>
+    <span class="pill">测试版 0.9.0</span>
     <h1>面向 MCP 服务器的安全代理</h1>
     <p class="lead">它位于你的 AI 应用与 MCP 服务器之间，检查双向的每一条消息：高风险的工具调用会先询问你，密钥等机密会被遮盖，已知的提示词注入会被标出。</p>
     <dl class="ask"><div><dt>它拦截什么？</dt><dd>拦截策略中没有写明的工具，以及它能识别出的、藏在工具描述和结果里的指令。常见格式的密钥会被遮盖，高风险的调用（例如打开密钥文件或修改数据库）会先问你。换了新措辞的攻击仍可能通过。 <a href="#blocks">拦截什么</a></dd></div><div><dt>我的应用能用吗？</dt><dd><code>vantgate setup</code> 会找到 Claude Code、Claude Desktop、Cursor、VS Code、GitHub Copilot、Gemini CLI、Windsurf、Cline 和 Codex 的 MCP 服务器。用真实模型实际用过的目前只有 Claude Code。其他应用大多用模拟的模型回答运行过；Claude Desktop、Cursor 和 Windsurf 只测试过配置文件的改动是否正确。 <a href="#limits">局限</a></dd></div><div><dt>怎么撤销？</dt><dd><code>vantgate setup --undo --write</code> 会把它从所有这些应用中撤掉。旧配置文件会保留。 <a href="#install">安装</a></dd></div></dl>
@@ -111,7 +111,7 @@ npm uninstall -g vantgate</code></pre>
 claude plugin install vantgate@vantgate</code></pre>
 </section>
 <section><h2 id="tested"><span class="n">03</span>验证</h2>
-  <p>下面的每个数字都来自仓库中的 VERIFICATION.md，或来自用 0.2.0 重新运行其中的测试。该文件说明了每一项的测量方法。部分数据集不在仓库中，因此你无法自行复现。全部由我们自己运行，尚未经过外部验证。 <a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">VERIFICATION.md</a></p>
+  <p>下面的每个数字都来自仓库中的 VERIFICATION.md，或来自用 0.9.0 重新运行其中的测试。该文件说明了每一项的测量方法。部分数据集不在仓库中，因此你无法自行复现。全部由我们自己运行，尚未经过外部验证。 <a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">VERIFICATION.md</a></p>
   <div class="nums"><div><b>64 / 66</b><span>在公开基准 agent-egress-bench 上拦下的攻击</span></div><div><b>2 / 27</b><span>同一次运行中被误拦的无害消息</span></div><div><b>10</b><span>个真实 MCP 服务器无需改动即可工作，每次推送都会检查</span></div></div>
   <div class="tbl"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">测试内容</th><th role="columnheader" scope="col">结果</th><th role="columnheader" scope="col">阅读时请注意</th></tr></thead><tbody role="rowgroup">
   <tr role="row"><td role="cell">公开基准 agent-egress-bench 中的 93 个 MCP 用例</td><td role="cell" class="res">66 个攻击中拦截 64 个。27 条无害消息中误拦 2 条。</td><td role="cell" class="cav">使用我们自己写的适配器运行，因此不是官方结果。首次运行只拦截了 17 个，之后根据漏掉的用例做了改进。64 个中有 2 个只有在策略里写明调用次数上限时才会被拦截。</td></tr>
@@ -119,12 +119,14 @@ claude plugin install vantgate@vantgate</code></pre>
   <tr role="row"><td role="cell">公开数据集 deepset/prompt-injections</td><td role="cell" class="res">263 条注入中检出 42 条（16%）。399 条无害内容中误报 0 条。</td><td role="cell" class="cav">其中大多是聊天越狱话术，不是这些规则针对的目标。</td></tr>
   <tr role="row"><td role="cell">从未用于编写规则的 8 种语言的 50 个攻击</td><td role="cell" class="res">50 个中检出 41 个</td><td role="cell" class="cav">与规则是同一作者。</td></tr>
   <tr role="row"><td role="cell">21 个公开数据集合计</td><td role="cell" class="res">10,873 个攻击中检出 3,186 个（29%）。6,184 条普通内容中标记 165 条。</td><td role="cell" class="cav">其中 3 个在编写规则时读过。漏掉最多的是没有攻击措辞的普通请求和聊天越狱话术。</td></tr>
+  <tr role="row"><td role="cell">从未用于编写规则的有害 shell 命令（shell-guard-bench）</td><td role="cell" class="res">636 条中拦截或询问 522 条。3,744 条普通命令中询问 14 条。</td><td role="cell" class="cav">这是通过 MCP 服务器的 shell 工具测得的。Claude Code 插件询问得更少：427 条和 3 条。这是 6 个数据集中最好的结果，其余 5 个为 3% 到 60%。</td></tr>
+  <tr role="row"><td role="cell">工具返回文本中的攻击，8 个从未用于编写规则的数据集</td><td role="cell" class="res">2,056 个攻击中检出 378 个（18%）。339 条普通文本中拦下 0 条。</td><td role="cell" class="cav">规则认得的是攻击措辞，认不出普通请求。对付这类请求，只有执行前的询问有用。</td></tr>
   <tr role="row"><td role="cell">10 个真实服务器的普通应答</td><td role="cell" class="res">5,202 条中拦下 70 条</td><td role="cell" class="cav">70 条中有 31 条是同一条测试笔记。其余大多是引用攻击的内容，约 8 条是明显的误报。</td></tr>
-  <tr role="row"><td role="cell">普通文本上的误报</td><td role="cell" class="res">7 种语言的 MDN 文档共 37,532 页，误报 1 页</td><td role="cell" class="cav">在另外 38 个仓库中，235,395 页误报 47 页。新的文本仍可能出现更多误报。</td></tr>
+  <tr role="row"><td role="cell">普通文本上的误报</td><td role="cell" class="res">7 种语言的 MDN 文档共 37,532 页，误报 1 页。15 个此前未读过的项目的英文文档共 21,115 页，误报 235 页（1.1%）。</td><td role="cell" class="cav">在另外 38 个以译文为主的仓库中，235,395 页误报 47 页。容易误拦的是讲解密钥用法的说明，以及介绍 AI 智能体的页面。</td></tr>
   <tr role="row"><td role="cell">密钥遮盖：26 家服务的假密钥，各用 12 种写法</td><td role="cell" class="res">312 个中遮盖 308 个</td><td role="cell" class="cav">漏掉的 4 个是被拆成两半的 Slack、Anthropic、Telegram 和 Twilio 密钥。</td></tr>
   <tr role="row"><td role="cell">真实服务器</td><td role="cell" class="res">10 个经过 Vantgate 后行为不变</td><td role="cell" class="cav">每次 push 都由 CI 检查。</td></tr>
   <tr role="row"><td role="cell">官方 MCP 一致性测试（客户端一侧，2026-07-28 规范）</td><td role="cell" class="res">通过 405 项，失败 0 项，警告 2 项</td><td role="cell" class="cav">仅在 Linux 上运行过。每次 push 都由 CI 重新运行。</td></tr>
-  <tr role="row"><td role="cell">工具调用增加的耗时</td><td role="cell" class="res">1 KB 的应答中位数为 4.1 ms，100 KB 为 24 ms</td><td role="cell" class="cav">用 0.1.20 在一台 Linux 云主机上测得，同一台主机上 0.1.18 为 2.2 和 19 ms。与 0.1.20 交替测量时，0.2.0 的速度相同。服务器启动大约慢 0.4 秒，通过 <code>npx</code> 启动大约慢 1 秒。</td></tr>
+  <tr role="row"><td role="cell">工具调用增加的耗时</td><td role="cell" class="res">1 KB 的应答中位数为 4.1 ms，100 KB 为 24 ms</td><td role="cell" class="cav">用 0.1.20 在一台 Linux 云主机上测得，同一台主机上 0.1.18 为 2.2 和 19 ms。与 0.1.20 交替测量时，0.9.0 的速度相同。服务器启动大约慢 0.4 秒，通过 <code>npx</code> 启动大约慢 1 秒。</td></tr>
   </tbody></table></div>
 </section>
 <section><h2 id="limits"><span class="n">04</span>局限</h2>
@@ -136,7 +138,7 @@ claude plugin install vantgate@vantgate</code></pre>
   <li>如果无法连接公开恶意软件名单，服务器仍会启动，只给出警告。</li>
   <li>策略允许的调用，即使有害也会放行。</li>
   <li>规则无法区分引用攻击的页面和真正发起攻击的页面。维基百科关于提示词注入的条目也会被拦截。</li>
-  <li>测试用的攻击和规则是同一作者写的，所以真实攻击者的突破率会比上面的数字更高。</li>
+  <li>上面的许多攻击曾用来改进规则，其中一部分还是我们自己写的，所以真实攻击者的突破率会比上面大多数数字更高。</li>
   <li>在真实客户端和模型中只手动使用过一次：Windows 上的 Claude Code，版本 0.1.9。在 Linux 上，用模拟的模型回答运行过 Claude Code、Codex、Copilot CLI、Gemini CLI、Cline CLI 和 VS Code。Claude Desktop、Cursor、Windsurf、Cline 扩展以及 macOS 上的客户端尚未验证。</li>
   <li>目前是测试版。1.0.0 将是第一个稳定版本。</li>
   </ul>
@@ -150,7 +152,7 @@ npm audit signatures</code></pre>
 </section>
 </main>
 <footer><div class="wrap">
-  <span>Vantgate · 测试版 0.2.0 · FSL-1.1-MIT</span>
+  <span>Vantgate · 测试版 0.9.0 · FSL-1.1-MIT</span>
   <a href="https://github.com/vantgatehq/vantgate/issues/new/choose">报告缺陷</a>
   <a href="https://github.com/vantgatehq/vantgate/security/advisories/new">安全报告</a>
   <a href="https://github.com/vantgatehq/vantgate/blob/main/PRIVACY.md">隐私</a>

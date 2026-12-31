@@ -27,7 +27,7 @@
 <p class="note">このページは翻訳です。日本語を母語とする人による確認はまだ受けていません。内容が異なる場合は英語版が基準です。</p>
 <div class="hero">
   <div>
-    <span class="pill">ベータ 0.2.0</span>
+    <span class="pill">ベータ 0.9.0</span>
     <h1>MCP サーバーのためのセキュリティプロキシ</h1>
     <p class="lead">AI アプリと MCP サーバーの間に入り、双方向のメッセージをすべて検査します。危険なツール呼び出しの前に確認し、シークレットを伏せ、既知のプロンプトインジェクションを検出します。</p>
     <dl class="ask"><div><dt>何を止めますか？</dt><dd>ポリシーに書いていないツールと、ツールの説明や結果に隠された指示のうち認識できたものを止めます。よく知られた形式のキーは伏せ、鍵ファイルを開く、データベースを変更するといった危険な呼び出しは先に確認します。新しい言い回しの攻撃は通り抜けることがあります。 <a href="#blocks">止めるもの</a></dd></div><div><dt>自分のアプリで使えますか？</dt><dd><code>vantgate setup</code> が Claude Code、Claude Desktop、Cursor、VS Code、GitHub Copilot、Gemini CLI、Windsurf、Cline、Codex の MCP サーバーを見つけます。実際のモデルで使ったのはまだ Claude Code だけです。ほかの多くはモックのモデル応答で動かしました。Claude Desktop、Cursor、Windsurf は設定ファイルが正しく変わることだけをテストしています。 <a href="#limits">限界</a></dd></div><div><dt>元に戻すには？</dt><dd><code>vantgate setup --undo --write</code> ですべてのアプリから外せます。元の設定ファイルは残ります。 <a href="#install">インストール</a></dd></div></dl>
@@ -111,7 +111,7 @@ npm uninstall -g vantgate</code></pre>
 claude plugin install vantgate@vantgate</code></pre>
 </section>
 <section><h2 id="tested"><span class="n">03</span>検証</h2>
-  <p>以下の数字はすべて、リポジトリの VERIFICATION.md からのものか、そのテストを 0.2.0 で再実行した結果です。それぞれの測定方法はそのファイルに書かれています。一部のデータはリポジトリに含まれないため、ご自身では再現できません。すべて私たち自身が実行した結果で、外部の確認は受けていません。 <a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">VERIFICATION.md</a></p>
+  <p>以下の数字はすべて、リポジトリの VERIFICATION.md からのものか、そのテストを 0.9.0 で再実行した結果です。それぞれの測定方法はそのファイルに書かれています。一部のデータはリポジトリに含まれないため、ご自身では再現できません。すべて私たち自身が実行した結果で、外部の確認は受けていません。 <a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">VERIFICATION.md</a></p>
   <div class="nums"><div><b>64 / 66</b><span>公開ベンチマーク agent-egress-bench で止めた攻撃</span></div><div><b>2 / 27</b><span>同じ実行で誤って止めた無害なメッセージ</span></div><div><b>10</b><span>実在の MCP サーバーが変更なしで動作。push ごとに確認</span></div></div>
   <div class="tbl"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">テストしたもの</th><th role="columnheader" scope="col">結果</th><th role="columnheader" scope="col">読むときの注意</th></tr></thead><tbody role="rowgroup">
   <tr role="row"><td role="cell">公開ベンチマーク agent-egress-bench の MCP 93 件</td><td role="cell" class="res">攻撃 66 件中 64 件を阻止。無害なメッセージ 27 件中 2 件を誤って保留。</td><td role="cell" class="cav">自作のアダプターで実行したため、公式の結果ではありません。初回は 17 件で、見逃した分を使って改善しました。64 件のうち 2 件は、ポリシーに呼び出し回数の上限を書いた場合だけ阻止されます。</td></tr>
@@ -119,12 +119,14 @@ claude plugin install vantgate@vantgate</code></pre>
   <tr role="row"><td role="cell">公開データセット deepset/prompt-injections</td><td role="cell" class="res">インジェクション 263 件中 42 件を検出（16%）。無害な 399 行の誤検出は 0 件。</td><td role="cell" class="cav">大半はチャット向けのジェイルブレイクで、ルールの対象外です。</td></tr>
   <tr role="row"><td role="cell">ルール作成に使っていない 8 言語の攻撃 50 件</td><td role="cell" class="res">50 件中 41 件を検出</td><td role="cell" class="cav">ルールと同じ作者です。</td></tr>
   <tr role="row"><td role="cell">公開データ 21 種の合計</td><td role="cell" class="res">攻撃 10,873 件中 3,186 件を検出（29%）。通常の 6,184 行中 165 行に反応。</td><td role="cell" class="cav">うち 3 種はルール作成時に読みました。見逃しの多くは、攻撃文言のない普通の依頼と、チャット向けのジェイルブレイクです。</td></tr>
+  <tr role="row"><td role="cell">ルール作成に使っていない有害なシェルコマンド（shell-guard-bench）</td><td role="cell" class="res">636 件中 522 件を停止または確認。通常のコマンド 3,744 件中 14 件で確認。</td><td role="cell" class="cav">MCP サーバーのシェルツールでの値です。Claude Code プラグインが確認する範囲はより狭く、427 件と 3 件でした。6 種のデータのうち最もよい結果で、残り 5 種では 3～60% でした。</td></tr>
+  <tr role="row"><td role="cell">ツールが返す文章の中の攻撃、ルール作成に使っていないデータ 8 種</td><td role="cell" class="res">攻撃 2,056 件中 378 件を検出（18%）。通常の文章 339 件中、止めたのは 0 件。</td><td role="cell" class="cav">ルールが見分けるのは攻撃の文言で、普通の依頼は見分けられません。そうした依頼に役立つのは、実行前の確認だけです。</td></tr>
   <tr role="row"><td role="cell">実際のサーバー 10 種の通常の応答</td><td role="cell" class="res">5,202 件中 70 件を保留</td><td role="cell" class="cav">70 件のうち 31 件は同じテスト用メモです。残りの大半は攻撃の引用で、約 8 件が明らかな誤検出です。</td></tr>
-  <tr role="row"><td role="cell">通常の文章での誤検出</td><td role="cell" class="res">7 言語の MDN ドキュメント 37,532 ページ中 1 ページ</td><td role="cell" class="cav">ほかの 38 リポジトリでは 235,395 ページ中 47 ページ。新しい文章ではさらに発生する可能性があります。</td></tr>
+  <tr role="row"><td role="cell">通常の文章での誤検出</td><td role="cell" class="res">7 言語の MDN ドキュメント 37,532 ページ中 1 ページ。それまで読んでいない 15 プロジェクトの英語ドキュメント 21,115 ページ中 235 ページ（1.1%）。</td><td role="cell" class="cav">大半が翻訳であるほかの 38 リポジトリでは 235,395 ページ中 47 ページ。鍵の扱い方の手順や、AI エージェントについてのページを誤って止めることが多くあります。</td></tr>
   <tr role="row"><td role="cell">キーのマスク：26 サービスの偽キーを 12 通りの書き方で</td><td role="cell" class="res">312 件中 308 件をマスク</td><td role="cell" class="cav">見逃した 4 件は、2 つに分割された Slack、Anthropic、Telegram、Twilio のキーです。</td></tr>
   <tr role="row"><td role="cell">実際のサーバー</td><td role="cell" class="res">10 種類が Vantgate 経由でもそのまま動作</td><td role="cell" class="cav">push のたびに CI が確認します。</td></tr>
   <tr role="row"><td role="cell">公式 MCP 適合性テスト（クライアント側、2026-07-28 仕様）</td><td role="cell" class="res">405 件合格、失敗 0 件、警告 2 件</td><td role="cell" class="cav">Linux でのみ実行しました。push のたびに CI が再実行します。</td></tr>
-  <tr role="row"><td role="cell">ツール呼び出しに加わる時間</td><td role="cell" class="res">1 KB の応答で中央値 4.1 ms、100 KB で 24 ms</td><td role="cell" class="cav">0.1.20 を Linux のクラウドコンピューター 1 台で測定しました。同じコンピューターで 0.1.18 は 2.2 ms と 19 ms でした。0.2.0 は、0.1.20 と交互に測ったところ同じ速さでした。サーバーの起動は約 0.4 秒、<code>npx</code> 経由では約 1 秒長くかかります。</td></tr>
+  <tr role="row"><td role="cell">ツール呼び出しに加わる時間</td><td role="cell" class="res">1 KB の応答で中央値 4.1 ms、100 KB で 24 ms</td><td role="cell" class="cav">0.1.20 を Linux のクラウドコンピューター 1 台で測定しました。同じコンピューターで 0.1.18 は 2.2 ms と 19 ms でした。0.9.0 は、0.1.20 と交互に測ったところ同じ速さでした。サーバーの起動は約 0.4 秒、<code>npx</code> 経由では約 1 秒長くかかります。</td></tr>
   </tbody></table></div>
 </section>
 <section><h2 id="limits"><span class="n">04</span>限界</h2>
@@ -136,7 +138,7 @@ claude plugin install vantgate@vantgate</code></pre>
   <li>公開マルウェア一覧に接続できない場合は、警告を出したうえでサーバーを起動します。</li>
   <li>ポリシーが許可した呼び出しは、有害でも通過します。</li>
   <li>ルールは、攻撃を引用しているページと攻撃そのものを区別できません。Wikipedia のプロンプトインジェクションの記事もブロックされます。</li>
-  <li>テスト用の攻撃とルールは同じ作者なので、実際の攻撃者は上の数字よりうまく突破するはずです。</li>
+  <li>上の攻撃の多くはルールの改善に使い、一部は私たち自身が書いたものなので、実際の攻撃者は上の数字の大半よりうまく突破するはずです。</li>
   <li>実際のクライアントとモデルでは、Windows の Claude Code でバージョン 0.1.9 を手作業で一度使っただけです。Linux では Claude Code、Codex、Copilot CLI、Gemini CLI、Cline CLI、VS Code をモックのモデル応答で動かしました。Claude Desktop、Cursor、Windsurf、Cline 拡張機能、および macOS 上のクライアントは未検証です。</li>
   <li>これはベータ版です。1.0.0 が最初の安定版になります。</li>
   </ul>
@@ -150,7 +152,7 @@ npm audit signatures</code></pre>
 </section>
 </main>
 <footer><div class="wrap">
-  <span>Vantgate · ベータ 0.2.0 · FSL-1.1-MIT</span>
+  <span>Vantgate · ベータ 0.9.0 · FSL-1.1-MIT</span>
   <a href="https://github.com/vantgatehq/vantgate/issues/new/choose">バグ報告</a>
   <a href="https://github.com/vantgatehq/vantgate/security/advisories/new">セキュリティ報告</a>
   <a href="https://github.com/vantgatehq/vantgate/blob/main/PRIVACY.md">プライバシー</a>

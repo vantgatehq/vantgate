@@ -27,7 +27,7 @@
 
 <div class="hero">
   <div>
-    <span class="pill">Beta 0.2.0</span>
+    <span class="pill">Beta 0.9.0</span>
     <h1>A security proxy for MCP servers</h1>
     <p class="lead">It sits between your AI app and its MCP servers and checks every message in both directions. It asks before risky tool calls, masks secrets and flags known prompt injections.</p>
     <dl class="ask"><div><dt>What does it stop?</dt><dd>Tools your policy does not list, and hidden instructions it recognizes in tool descriptions and results. Keys in well-known formats are masked, and a risky call, such as one that opens a key file or changes a database, asks you first. Attacks in new wording can still pass. <a href="#blocks">What it blocks</a></dd></div><div><dt>Does it work with my app?</dt><dd><code>vantgate setup</code> finds the MCP servers of Claude Code, Claude Desktop, Cursor, VS Code, GitHub Copilot, Gemini CLI, Windsurf, Cline and Codex. With a real model we have used only Claude Code so far. Most of the others were run with made-up model answers; for Claude Desktop, Cursor and Windsurf only the change to their config files is tested. <a href="#limits">Limits</a></dd></div><div><dt>How do I undo it?</dt><dd><code>vantgate setup --undo --write</code> takes it out of all of them. Your old config files are kept. <a href="#install">Install</a></dd></div></dl>
@@ -111,7 +111,7 @@ npm uninstall -g vantgate</code></pre>
 claude plugin install vantgate@vantgate</code></pre>
 </section>
 <section><h2 id="tested"><span class="n">03</span>Tested</h2>
-  <p>Every number below comes from VERIFICATION.md in the repository or from running its tests again with 0.2.0. That file says how each one was measured. Some sets are not in the repository, so you cannot repeat those yourself. We ran everything ourselves; nobody outside has checked it. <a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">VERIFICATION.md</a></p>
+  <p>Every number below comes from VERIFICATION.md in the repository or from running its tests again with 0.9.0. That file says how each one was measured. Some sets are not in the repository, so you cannot repeat those yourself. We ran everything ourselves; nobody outside has checked it. <a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">VERIFICATION.md</a></p>
   <div class="nums"><div><b>64 / 66</b><span>attacks stopped on the public agent-egress-bench</span></div><div><b>2 / 27</b><span>harmless messages wrongly held in the same run</span></div><div><b>10</b><span>real MCP servers work unchanged, checked on every push</span></div></div>
   <div class="tbl"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">What was tested</th><th role="columnheader" scope="col">Result</th><th role="columnheader" scope="col">Read it with this in mind</th></tr></thead><tbody role="rowgroup">
   <tr role="row"><td role="cell">Public benchmark agent-egress-bench, its 93 MCP cases</td><td role="cell" class="res">64 of 66 attacks stopped. 2 of 27 harmless messages wrongly held.</td><td role="cell" class="cav">Run with our own adapter, so not an official result. The first run stopped 17; the misses were then used to improve it. Two of the 64 count only with a call limit written in the policy.</td></tr>
@@ -119,12 +119,14 @@ claude plugin install vantgate@vantgate</code></pre>
   <tr role="row"><td role="cell">Public dataset deepset/prompt-injections</td><td role="cell" class="res">42 of 263 injections caught (16%). 0 of 399 harmless rows flagged.</td><td role="cell" class="cav">Mostly chat jailbreaks, which the rules do not target.</td></tr>
   <tr role="row"><td role="cell">50 attacks in 8 languages, never used to write rules</td><td role="cell" class="res">41 of 50 caught</td><td role="cell" class="cav">Same author as the rules.</td></tr>
   <tr role="row"><td role="cell">21 public collections together</td><td role="cell" class="res">3,186 of 10,873 attacks caught (29%). 165 of 6,184 ordinary rows flagged.</td><td role="cell" class="cav">Three of them were read to write rules. Missed most: plain requests without attack wording, and chat jailbreaks.</td></tr>
+  <tr role="row"><td role="cell">Harmful shell commands, none used to write rules (shell-guard-bench)</td><td role="cell" class="res">522 of 636 stopped or asked about. 14 of 3,744 ordinary commands asked about.</td><td role="cell" class="cav">For an MCP server's shell tool. The Claude Code plugin asks about less: 427 and 3. This is the best of six collections; in the other five it was 3% to 60%.</td></tr>
+  <tr role="row"><td role="cell">Attacks in text that tools return, 8 collections not used to write rules</td><td role="cell" class="res">378 of 2,056 attacks caught (18%). 0 of 339 ordinary texts held back.</td><td role="cell" class="cav">The rules know the wording of an attack, not a plain request. Against those, only the question before the action helps.</td></tr>
   <tr role="row"><td role="cell">Ordinary answers of 10 real servers</td><td role="cell" class="res">70 of 5,202 held back</td><td role="cell" class="cav">31 of the 70 repeat one test note. Most of the others quote attacks; about 8 are plain false alarms.</td></tr>
-  <tr role="row"><td role="cell">False alarms on ordinary text</td><td role="cell" class="res">1 of 37,532 pages of MDN documentation in 7 languages</td><td role="cell" class="cav">In 38 other repositories, 47 of 235,395 pages. New text may still raise some.</td></tr>
+  <tr role="row"><td role="cell">False alarms on ordinary text</td><td role="cell" class="res">1 of 37,532 pages of MDN documentation in 7 languages. 235 of 21,115 pages (1.1%) of English documentation from 15 projects not read before.</td><td role="cell" class="cav">In 38 other repositories, mostly translations, 47 of 235,395 pages. Often held back by mistake: instructions about keys, and pages about AI agents.</td></tr>
   <tr role="row"><td role="cell">Masking keys: fake keys of 26 providers, each written 12 ways</td><td role="cell" class="res">308 of 312 masked</td><td role="cell" class="cav">The 4 misses are Slack, Anthropic, Telegram and Twilio keys split in two.</td></tr>
   <tr role="row"><td role="cell">Real servers</td><td role="cell" class="res">10 work through Vantgate unchanged</td><td role="cell" class="cav">CI checks this on every push.</td></tr>
   <tr role="row"><td role="cell">Official MCP conformance tests (client side, 2026-07-28 specification)</td><td role="cell" class="res">405 passed, 0 failed, 2 warnings</td><td role="cell" class="cav">Run on Linux only. CI repeats it on every push.</td></tr>
-  <tr role="row"><td role="cell">Time added to a tool call</td><td role="cell" class="res">4.1 ms median for a 1 KB answer, 24 ms for 100 KB</td><td role="cell" class="cav">Measured with 0.1.20 on one Linux cloud computer, where 0.1.18 took 2.2 and 19 ms. Run in turn with it, 0.2.0 was as fast. A server takes about 0.4 seconds longer to start, and about 1 second longer through <code>npx</code>.</td></tr>
+  <tr role="row"><td role="cell">Time added to a tool call</td><td role="cell" class="res">4.1 ms median for a 1 KB answer, 24 ms for 100 KB</td><td role="cell" class="cav">Measured with 0.1.20 on one Linux cloud computer, where 0.1.18 took 2.2 and 19 ms. Run in turn with it, 0.9.0 was as fast. A server takes about 0.4 seconds longer to start, and about 1 second longer through <code>npx</code>.</td></tr>
   </tbody></table></div>
 </section>
 <section><h2 id="limits"><span class="n">04</span>Limits</h2>
@@ -136,7 +138,7 @@ claude plugin install vantgate@vantgate</code></pre>
   <li>If the public malware list cannot be reached, the server starts anyway, with a warning.</li>
   <li>A harmful call that your policy allows goes through.</li>
   <li>The rules cannot tell a page that quotes an attack from one that makes it. The Wikipedia article on prompt injection is blocked.</li>
-  <li>The test attacks and the rules have the same author, so real attackers will do better than the numbers above suggest.</li>
+  <li>The rules were improved with many of the attacks above, and we wrote some of those ourselves, so real attackers will do better than most of these numbers suggest.</li>
   <li>With a real client and model it has been used by hand once: Claude Code on Windows, with version 0.1.9. On Linux, Claude Code, Codex, Copilot CLI, Gemini CLI, Cline CLI and VS Code were run with made-up model answers. Claude Desktop, Cursor, Windsurf, the Cline extension and any client on macOS are not verified yet.</li>
   <li>This is a beta. Version 1.0.0 will be the first stable release.</li>
   </ul>
@@ -150,7 +152,7 @@ npm audit signatures</code></pre>
 </section>
 </main>
 <footer><div class="wrap">
-  <span>Vantgate · Beta 0.2.0 · FSL-1.1-MIT</span>
+  <span>Vantgate · Beta 0.9.0 · FSL-1.1-MIT</span>
   <a href="https://github.com/vantgatehq/vantgate/issues/new/choose">Report a bug</a>
   <a href="https://github.com/vantgatehq/vantgate/security/advisories/new">Security reports</a>
   <a href="https://github.com/vantgatehq/vantgate/blob/main/PRIVACY.md">Privacy</a>
