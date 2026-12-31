@@ -74,6 +74,7 @@ ol.steps{padding-left:1.3rem;margin:1rem 0}ol.steps li{margin:.9rem 0}
 footer{border-top:1px solid var(--line);padding:1.5rem 0 3rem;font-size:.88rem;color:var(--dim)}
 footer .wrap{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;align-items:center}
 footer a{color:var(--dim)}
+footer .counted{flex-basis:100%;margin:.4rem 0 0}
 @media (max-width:560px){
   /* A table wider than a phone becomes stacked rows: no sideways scrolling. */
   table,tbody,tr,td{display:block}thead{position:absolute;left:-999px}
