@@ -20,7 +20,7 @@
 <a class="skip" href="#main">跳到正文</a>
 <header class="top"><div class="wrap">
   <img class="logo light " src="../assets/vantgate-logo.svg" alt="Vantgate"><img class="logo dark " src="../assets/vantgate-logo-dark.svg" alt="Vantgate">
-  <nav class="sec" aria-label="页内导航"><a href="#blocks">拦截什么</a><a href="#install">安装</a><a href="#tested">验证</a><a href="#limits">局限</a><a href="#license">许可证</a><a href="https://github.com/vantgatehq/vantgate">GitHub</a></nav>
+  <nav class="sec" aria-label="页内导航"><a href="#blocks">拦截什么</a><a href="#install">安装</a><a href="#tested">验证</a><a href="#license">许可证</a><a href="https://github.com/vantgatehq/vantgate">GitHub</a></nav>
 </div></header>
 <nav class="lang" aria-label="语言"><div class="wrap"><a href="../" lang="en" hreflang="en">English</a><a href="../ko/" lang="ko" hreflang="ko">한국어</a><a href="../ja/" lang="ja" hreflang="ja">日本語</a><a href="../zh-Hans/" lang="zh-Hans" hreflang="zh-Hans" aria-current="page">简体中文</a><a href="../es/" lang="es" hreflang="es">Español</a><a href="../pt-BR/" lang="pt-BR" hreflang="pt-BR">Português (BR)</a></div></nav>
 <main id="main" class="wrap">
@@ -30,7 +30,7 @@
     <span class="pill">测试版 0.9.0</span>
     <h1>面向 MCP 服务器的安全代理</h1>
     <p class="lead">它位于你的 AI 应用与 MCP 服务器之间，检查双向的每一条消息：高风险的工具调用会先询问你，密钥等机密会被遮盖，已知的提示词注入会被标出。</p>
-    <dl class="ask"><div><dt>它拦截什么？</dt><dd>拦截策略中没有写明的工具，以及它能识别出的、藏在工具描述和结果里的指令。常见格式的密钥会被遮盖，高风险的调用（例如打开密钥文件或修改数据库）会先问你。换了新措辞的攻击仍可能通过。 <a href="#blocks">拦截什么</a></dd></div><div><dt>我的应用能用吗？</dt><dd><code>vantgate setup</code> 会找到 Claude Code、Claude Desktop、Cursor、VS Code、GitHub Copilot、Gemini CLI、Windsurf、Cline 和 Codex 的 MCP 服务器。用真实模型实际用过的目前只有 Claude Code。其他应用大多用模拟的模型回答运行过；Claude Desktop、Cursor 和 Windsurf 只测试过配置文件的改动是否正确。 <a href="#limits">局限</a></dd></div><div><dt>怎么撤销？</dt><dd><code>vantgate setup --undo --write</code> 会把它从所有这些应用中撤掉。旧配置文件会保留。 <a href="#install">安装</a></dd></div></dl>
+    <dl class="ask"><div><dt>它拦截什么？</dt><dd>拦截策略中没有写明的工具，以及它能识别出的、藏在工具描述和结果里的指令。常见格式的密钥会被遮盖，高风险的调用（例如打开密钥文件或修改数据库）会先问你。换了新措辞的攻击仍可能通过。 <a href="#blocks">拦截什么</a></dd></div><div><dt>我的应用能用吗？</dt><dd><code>vantgate setup</code> 会找到 Claude Code、Claude Desktop、Cursor、VS Code、GitHub Copilot、Gemini CLI、Windsurf、Cline 和 Codex 的 MCP 服务器。用真实模型实际用过的目前只有 Claude Code。其他应用大多用模拟的模型回答运行过；Claude Desktop、Cursor 和 Windsurf 只测试过配置文件的改动是否正确。 <a href="#install">安装</a></dd></div><div><dt>怎么撤销？</dt><dd><code>vantgate setup --undo --write</code> 会把它从所有这些应用中撤掉。旧配置文件会保留。 <a href="#install">安装</a></dd></div></dl>
     <div class="cmd"><code tabindex="0">npm install -g vantgate</code><button type="button" data-copy="npm install -g vantgate" data-done="已复制">复制</button><span class="sr" role="status"></span></div>
     <p class="then">然后 <code>vantgate setup</code> 会显示将要改动什么，<code>vantgate setup --write</code> 才真正改动。前 7 天所有工具照常可用，Vantgate 会在此期间学习你用到哪些工具；其他检查从一开始就生效。</p>
     <ul class="cta"><li><a href="https://github.com/vantgatehq/vantgate">GitHub 源码</a></li><li><a href="https://www.npmjs.com/package/vantgate">npm 包</a></li><li><a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">验证详情</a></li></ul>
@@ -43,7 +43,7 @@
   <li><b>由你决定。</b>高风险调用会先在客户端或本地页面上询问你，并显示确切的参数。</li>
 </ol>
 <section><h2 id="blocks"><span class="n">01</span>拦截什么</h2>
-  <p>MCP 服务器以你的用户权限运行，它的输出会直接进入模型的上下文。Vantgate 不假定服务器可信，在协议层降低下面这些风险，本地（stdio）和远程（HTTP）服务器都适用。</p>
+  <p>MCP 服务器以你的用户权限运行，它的输出会直接进入模型的上下文。Vantgate 在协议层降低下面这些风险，本地（stdio）和远程（HTTP）服务器都适用。</p>
   <div class="tbl"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">威胁</th><th role="columnheader" scope="col">Vantgate 的做法</th></tr></thead><tbody role="rowgroup">
   <tr role="row"><td role="cell">你从未打算放行的工具</td><td role="cell">只有策略中写明的工具才能被调用。其余工具会从工具列表中去掉，模型根本看不到。参数违反策略规则的调用会被拒绝；没有规则的参数会放行。但在 setup 之后 7 天的学习模式中，没有写明的工具仍可使用，只做记录。</td></tr>
   <tr role="row"><td role="cell">工具描述中的隐藏指令</td><td role="cell">描述里带有它能识别的隐藏指令的工具（工具投毒）会从工具列表中移除，对它们的调用也会被拦截。</td></tr>
@@ -53,7 +53,7 @@
   <tr role="row"><td role="cell">批准之后的悄悄变更</td><td role="cell">工具定义和服务器名称在首次出现时被固定。发生变更的工具（rug pull），或服务器后来新增的工具，在你批准之前会被拦截。服务器升级到新版本而工具不变时，只做记录。</td></tr>
   <tr role="row"><td role="cell">密钥泄露</td><td role="cell">服务器只会拿到你允许的环境变量和机密。常见格式的密钥即使你没有列出，也会在服务器输出中被遮盖。</td></tr>
   <tr role="row"><td role="cell">高风险操作</td><td role="cell">标记为 <code>confirm</code> 的工具，只有在你同意之后才会执行。打开密钥文件或登录凭据文件、隐藏实际执行内容或所打开的文件、边下载边执行、运行含有这类命令的项目文件（<code>npm run</code>、<code>make</code>）、丢弃整个文件夹中未提交的改动、公开 gist 或仓库、修改数据库、指向内部网络或自身文件夹之外的调用也会先询问；从工具名称看是删除、转账或更改登录信息的调用同样如此。删除类工具在写入策略之前都会询问；在此之前，修改数据库只有在删除行或表时才询问。被服务器标记为会更改内容的工具，如果策略中没有它的规则，每次调用都会询问（浏览器中的同一按键或点击只询问一次）。模型无法替你回答。</td></tr>
-  <tr role="row"><td role="cell">恶意软件包和编造的软件包</td><td role="cell">公开恶意软件名单上的服务器软件包不会启动。安装命令在以下情况会被拒绝：软件包注册表（registry）中不存在该软件包（AI 工具会编造名称），或 npm 已把该版本列为恶意软件。发布不到一天的版本会被拒绝或先询问。几乎没有人下载的 npm 软件包会询问一次。仅限经过 MCP 服务器或 Claude Code、Codex 钩子的命令。</td></tr>
+  <tr role="row"><td role="cell">恶意软件包和编造的软件包</td><td role="cell">公开恶意软件名单上的服务器软件包不会启动；连不上名单时只发出警告。安装命令在以下情况会被拒绝：软件包注册表（registry）中不存在该软件包（AI 工具会编造名称），或 npm 已把该版本列为恶意软件。发布不到一天的版本会被拒绝或先询问。几乎没有人下载的 npm 软件包会询问一次。仅限经过 MCP 服务器或 Claude Code、Codex 钩子的命令。</td></tr>
   <tr role="row"><td role="cell">被篡改的日志</td><td role="cell">每一次决定都记录在哈希链形式的审计日志中，任何一行被修改或删除都会被发现。但以你的权限运行的程序仍可重写整个日志；<code>vantgate verify-log --sign</code> 会生成签名的检查点，请存放在别处。</td></tr>
   </tbody></table></div>
   <p class="dim"><a href="https://github.com/vantgatehq/vantgate#what-it-blocks-and-what-it-asks-about">完整列表见 README。</a></p>
@@ -129,21 +129,7 @@ claude plugin install vantgate@vantgate</code></pre>
   <tr role="row"><td role="cell">工具调用增加的耗时</td><td role="cell" class="res">1 KB 的应答中位数为 4.1 ms，100 KB 为 24 ms</td><td role="cell" class="cav">用 0.1.20 在一台 Linux 云主机上测得，同一台主机上 0.1.18 为 2.2 和 19 ms。与 0.1.20 交替测量时，0.9.0 的速度相同。服务器启动大约慢 0.4 秒，通过 <code>npx</code> 启动大约慢 1 秒。</td></tr>
   </tbody></table></div>
 </section>
-<section><h2 id="limits"><span class="n">04</span>局限</h2>
-  <p>Vantgate 做不到的事。依赖它之前请先读完。</p>
-  <ul class="limits">
-  <li>检测基于规则。规则没有列出的改写说法，几乎都能通过。</li>
-  <li>Vantgate 只能看到服务器发送的消息，看不到服务器进程自身在你机器上做了什么。不信任的服务器请放在容器或沙箱（<code>server.sandbox</code>）中运行。</li>
-  <li>Vantgate 看不到客户端自带的 shell、文件和网页工具。Claude Code 插件只检查 shell 命令，而且只看安装命令和少数几类危险命令。例如，<code>rm -rf build</code> 会不经询问直接执行。</li>
-  <li>如果无法连接公开恶意软件名单，服务器仍会启动，只给出警告。</li>
-  <li>策略允许的调用，即使有害也会放行。</li>
-  <li>规则无法区分引用攻击的页面和真正发起攻击的页面。维基百科关于提示词注入的条目也会被拦截。</li>
-  <li>上面的许多攻击曾用来改进规则，其中一部分还是我们自己写的，所以真实攻击者的突破率会比上面大多数数字更高。</li>
-  <li>在真实客户端和模型中只手动使用过一次：Windows 上的 Claude Code，版本 0.1.9。在 Linux 上，用模拟的模型回答运行过 Claude Code、Codex、Copilot CLI、Gemini CLI、Cline CLI 和 VS Code。Claude Desktop、Cursor、Windsurf、Cline 扩展以及 macOS 上的客户端尚未验证。</li>
-  <li>目前是测试版。1.0.0 将是第一个稳定版本。</li>
-  </ul>
-</section>
-<section><h2 id="license"><span class="n">05</span>许可证</h2>
+<section><h2 id="license"><span class="n">04</span>许可证</h2>
   <p>从 0.1.7 起，Vantgate 采用 Functional Source License 1.1, MIT Future License（FSL-1.1-MIT）。你可以出于任何目的使用、复制和修改它，但不得把它或基于它的产品作为竞争性的商业产品或服务提供。每个版本在发布两年后转为 MIT 许可。0.1.6 及之前的版本仍为 MIT。 <a href="https://github.com/vantgatehq/vantgate/blob/main/LICENSE.md">LICENSE.md</a></p>
   <p>发行版由仓库的发布工作流发布到 npm，并带有 npm provenance（来源证明）。要检查软件包，请在空文件夹中运行（不适用于全局安装）：</p>
   <pre tabindex="0"><code>npm install vantgate

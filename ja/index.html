@@ -20,7 +20,7 @@
 <a class="skip" href="#main">本文へ移動</a>
 <header class="top"><div class="wrap">
   <img class="logo light " src="../assets/vantgate-logo.svg" alt="Vantgate"><img class="logo dark " src="../assets/vantgate-logo-dark.svg" alt="Vantgate">
-  <nav class="sec" aria-label="ページ内の移動"><a href="#blocks">止めるもの</a><a href="#install">インストール</a><a href="#tested">検証</a><a href="#limits">限界</a><a href="#license">ライセンス</a><a href="https://github.com/vantgatehq/vantgate">GitHub</a></nav>
+  <nav class="sec" aria-label="ページ内の移動"><a href="#blocks">止めるもの</a><a href="#install">インストール</a><a href="#tested">検証</a><a href="#license">ライセンス</a><a href="https://github.com/vantgatehq/vantgate">GitHub</a></nav>
 </div></header>
 <nav class="lang" aria-label="言語"><div class="wrap"><a href="../" lang="en" hreflang="en">English</a><a href="../ko/" lang="ko" hreflang="ko">한국어</a><a href="../ja/" lang="ja" hreflang="ja" aria-current="page">日本語</a><a href="../zh-Hans/" lang="zh-Hans" hreflang="zh-Hans">简体中文</a><a href="../es/" lang="es" hreflang="es">Español</a><a href="../pt-BR/" lang="pt-BR" hreflang="pt-BR">Português (BR)</a></div></nav>
 <main id="main" class="wrap">
@@ -30,7 +30,7 @@
     <span class="pill">ベータ 0.9.0</span>
     <h1>MCP サーバーのためのセキュリティプロキシ</h1>
     <p class="lead">AI アプリと MCP サーバーの間に入り、双方向のメッセージをすべて検査します。危険なツール呼び出しの前に確認し、シークレットを伏せ、既知のプロンプトインジェクションを検出します。</p>
-    <dl class="ask"><div><dt>何を止めますか？</dt><dd>ポリシーに書いていないツールと、ツールの説明や結果に隠された指示のうち認識できたものを止めます。よく知られた形式のキーは伏せ、鍵ファイルを開く、データベースを変更するといった危険な呼び出しは先に確認します。新しい言い回しの攻撃は通り抜けることがあります。 <a href="#blocks">止めるもの</a></dd></div><div><dt>自分のアプリで使えますか？</dt><dd><code>vantgate setup</code> が Claude Code、Claude Desktop、Cursor、VS Code、GitHub Copilot、Gemini CLI、Windsurf、Cline、Codex の MCP サーバーを見つけます。実際のモデルで使ったのはまだ Claude Code だけです。ほかの多くはモックのモデル応答で動かしました。Claude Desktop、Cursor、Windsurf は設定ファイルが正しく変わることだけをテストしています。 <a href="#limits">限界</a></dd></div><div><dt>元に戻すには？</dt><dd><code>vantgate setup --undo --write</code> ですべてのアプリから外せます。元の設定ファイルは残ります。 <a href="#install">インストール</a></dd></div></dl>
+    <dl class="ask"><div><dt>何を止めますか？</dt><dd>ポリシーに書いていないツールと、ツールの説明や結果に隠された指示のうち認識できたものを止めます。よく知られた形式のキーは伏せ、鍵ファイルを開く、データベースを変更するといった危険な呼び出しは先に確認します。新しい言い回しの攻撃は通り抜けることがあります。 <a href="#blocks">止めるもの</a></dd></div><div><dt>自分のアプリで使えますか？</dt><dd><code>vantgate setup</code> が Claude Code、Claude Desktop、Cursor、VS Code、GitHub Copilot、Gemini CLI、Windsurf、Cline、Codex の MCP サーバーを見つけます。実際のモデルで使ったのはまだ Claude Code だけです。ほかの多くはモックのモデル応答で動かしました。Claude Desktop、Cursor、Windsurf は設定ファイルが正しく変わることだけをテストしています。 <a href="#install">インストール</a></dd></div><div><dt>元に戻すには？</dt><dd><code>vantgate setup --undo --write</code> ですべてのアプリから外せます。元の設定ファイルは残ります。 <a href="#install">インストール</a></dd></div></dl>
     <div class="cmd"><code tabindex="0">npm install -g vantgate</code><button type="button" data-copy="npm install -g vantgate" data-done="コピーしました">コピー</button><span class="sr" role="status"></span></div>
     <p class="then">次に <code>vantgate setup</code> が変更内容を表示し、<code>vantgate setup --write</code> が実際に変更します。7 日間はすべてのツールがそのまま動き、その間に Vantgate は使うツールを学習します。ほかの検査は最初から有効です。</p>
     <ul class="cta"><li><a href="https://github.com/vantgatehq/vantgate">GitHub のソース</a></li><li><a href="https://www.npmjs.com/package/vantgate">npm パッケージ</a></li><li><a href="https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md">検証の詳細</a></li></ul>
@@ -43,7 +43,7 @@
   <li><b>決めるのはあなた。</b>危険な呼び出しは、クライアントかローカルページで、引数をそのまま示して先に確認します。</li>
 </ol>
 <section><h2 id="blocks"><span class="n">01</span>止めるもの</h2>
-  <p>MCP サーバーはあなたのユーザー権限で動き、その出力はそのままモデルのコンテキストに入ります。Vantgate はサーバーを信頼せずに、下のリスクをプロトコルの段階で減らします。ローカル（stdio）とリモート（HTTP）の両方のサーバーに対応します。</p>
+  <p>MCP サーバーはあなたのユーザー権限で動き、その出力はそのままモデルのコンテキストに入ります。Vantgate は下のリスクをプロトコルの段階で減らします。ローカル（stdio）とリモート（HTTP）の両方のサーバーに対応します。</p>
   <div class="tbl"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">脅威</th><th role="columnheader" scope="col">Vantgate がすること</th></tr></thead><tbody role="rowgroup">
   <tr role="row"><td role="cell">許可したつもりのないツール</td><td role="cell">呼び出せるのはポリシーに書いたツールだけです。それ以外はツール一覧からも外れるので、モデルには見えません。引数がポリシーのルールに反する呼び出しは拒否し、ルールのない引数は通します。ただし setup 後 7 日間の学習モードでは、書いていないツールも動作し、記録だけされます。</td></tr>
   <tr role="row"><td role="cell">ツール説明に隠された指示</td><td role="cell">説明に隠れた指示を含むと認識したツール（ツールポイズニング）は一覧から外し、そのツールへの呼び出しも止めます。</td></tr>
@@ -53,7 +53,7 @@
   <tr role="row"><td role="cell">承認後のひそかな変更</td><td role="cell">ツール定義とサーバーの名前を最初に見た時点で固定します。変更されたツール（ラグプル、rug pull）や、サーバーが後から追加したツールは、あなたが承認するまで止めます。サーバーが新しいバージョンになってもツールが同じなら、記録するだけです。</td></tr>
   <tr role="row"><td role="cell">キーの漏洩</td><td role="cell">サーバーが受け取るのは、あなたが許可した環境変数とシークレットだけです。よく知られた形式のキーは、登録していなくてもサーバー出力の中で伏せます。</td></tr>
   <tr role="row"><td role="cell">危険な操作</td><td role="cell"><code>confirm</code> に指定したツールは、あなたが許可した後にだけ実行されます。鍵ファイルやログインファイルを開く呼び出し、何を実行するか、どのファイルを開くかを隠す呼び出し、ダウンロードしながら実行する呼び出し、そのような行を含むプロジェクトのファイルを実行する呼び出し（<code>npm run</code>、<code>make</code>）、コミットしていない作業をフォルダーごと捨てる呼び出し、gist やリポジトリを公開する呼び出し、データベースを変更する呼び出し、内部ネットワークや自分のフォルダーの外を指す呼び出しも、先に確認します。ツール名から見て削除、送金、ログイン情報の変更に当たる呼び出しも同じです。削除するツールはポリシーに書くまで確認し、データベースの変更は、それまでは行や表を削除するときだけ確認します。何かを変更するとサーバーが示しているツールは、ポリシーにルールがなければ、呼び出しのたびに確認します（ブラウザーのキー入力とクリックは、同じものにつき一度だけ）。モデルが代わりに答えることはできません。</td></tr>
-  <tr role="row"><td role="cell">悪意のあるパッケージと架空のパッケージ</td><td role="cell">公開マルウェア一覧にあるサーバーパッケージは起動しません。インストールコマンドは、レジストリに存在しないパッケージの場合（AI ツールは名前を作り出すことがあるためです）や、npm がマルウェアとして載せているリリースの場合に拒否します。公開から 1 日たっていないリリースは、拒否するか先に確認します。ほとんどダウンロードされていない npm パッケージは、一度確認します。対象は、MCP サーバーか Claude Code・Codex 用のフックを通るコマンドだけです。</td></tr>
+  <tr role="row"><td role="cell">悪意のあるパッケージと架空のパッケージ</td><td role="cell">公開マルウェア一覧にあるサーバーパッケージは起動しません。一覧に接続できないときは警告だけを出します。インストールコマンドは、レジストリに存在しないパッケージの場合（AI ツールは名前を作り出すことがあるためです）や、npm がマルウェアとして載せているリリースの場合に拒否します。公開から 1 日たっていないリリースは、拒否するか先に確認します。ほとんどダウンロードされていない npm パッケージは、一度確認します。対象は、MCP サーバーか Claude Code・Codex 用のフックを通るコマンドだけです。</td></tr>
   <tr role="row"><td role="cell">書き換えられたログ</td><td role="cell">すべての判断はハッシュチェーン形式の監査ログに記録されるので、行の編集や削除は検出されます。ただし、あなたの権限で動くプログラムはログ全体を書き直せます。<code>vantgate verify-log --sign</code> で署名付きのチェックポイントを作り、別の場所に保管してください。</td></tr>
   </tbody></table></div>
   <p class="dim"><a href="https://github.com/vantgatehq/vantgate#what-it-blocks-and-what-it-asks-about">全体の一覧は README にあります。</a></p>
@@ -129,21 +129,7 @@ claude plugin install vantgate@vantgate</code></pre>
   <tr role="row"><td role="cell">ツール呼び出しに加わる時間</td><td role="cell" class="res">1 KB の応答で中央値 4.1 ms、100 KB で 24 ms</td><td role="cell" class="cav">0.1.20 を Linux のクラウドコンピューター 1 台で測定しました。同じコンピューターで 0.1.18 は 2.2 ms と 19 ms でした。0.9.0 は、0.1.20 と交互に測ったところ同じ速さでした。サーバーの起動は約 0.4 秒、<code>npx</code> 経由では約 1 秒長くかかります。</td></tr>
   </tbody></table></div>
 </section>
-<section><h2 id="limits"><span class="n">04</span>限界</h2>
-  <p>Vantgate ができないことです。頼る前に読んでください。</p>
-  <ul class="limits">
-  <li>検出はルールベースです。ルールにない言い換えは、ほぼすべて通過します。</li>
-  <li>Vantgate が見るのはサーバーが送るメッセージだけで、サーバープロセス自体があなたのマシン上で行うことは見えません。信頼できないサーバーは、コンテナかサンドボックス（<code>server.sandbox</code>）の中で実行してください。</li>
-  <li>クライアント自身のシェル、ファイル、Web ツールは見えません。Claude Code プラグインが検査するのはシェルコマンドだけで、その中でもインストールと一部の危険なコマンドだけです。たとえば <code>rm -rf build</code> は確認なしで実行されます。</li>
-  <li>公開マルウェア一覧に接続できない場合は、警告を出したうえでサーバーを起動します。</li>
-  <li>ポリシーが許可した呼び出しは、有害でも通過します。</li>
-  <li>ルールは、攻撃を引用しているページと攻撃そのものを区別できません。Wikipedia のプロンプトインジェクションの記事もブロックされます。</li>
-  <li>上の攻撃の多くはルールの改善に使い、一部は私たち自身が書いたものなので、実際の攻撃者は上の数字の大半よりうまく突破するはずです。</li>
-  <li>実際のクライアントとモデルでは、Windows の Claude Code でバージョン 0.1.9 を手作業で一度使っただけです。Linux では Claude Code、Codex、Copilot CLI、Gemini CLI、Cline CLI、VS Code をモックのモデル応答で動かしました。Claude Desktop、Cursor、Windsurf、Cline 拡張機能、および macOS 上のクライアントは未検証です。</li>
-  <li>これはベータ版です。1.0.0 が最初の安定版になります。</li>
-  </ul>
-</section>
-<section><h2 id="license"><span class="n">05</span>ライセンス</h2>
+<section><h2 id="license"><span class="n">04</span>ライセンス</h2>
   <p>0.1.7 以降、Vantgate は Functional Source License 1.1, MIT Future License（FSL-1.1-MIT）で提供されます。どんな目的でも使用・複製・変更できますが、Vantgate やそれを基にした製品を、競合する商用製品・サービスとして提供することはできません。各バージョンは公開から 2 年後に MIT ライセンスになります。0.1.6 までは MIT のままです。 <a href="https://github.com/vantgatehq/vantgate/blob/main/LICENSE.md">LICENSE.md</a></p>
   <p>リリースは、リポジトリのリリースワークフローから npm provenance 付きで npm に公開されます。パッケージを確認するには、空のフォルダーで実行してください（グローバルインストールには使えません）：</p>
   <pre tabindex="0"><code>npm install vantgate

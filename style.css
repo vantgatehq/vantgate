@@ -71,7 +71,6 @@ td:first-child{font-weight:600;min-width:9.5rem}
 td.res{font-family:var(--mono);font-size:.85rem;min-width:11rem}
 td.cav{color:var(--dim)}
 ol.steps{padding-left:1.3rem;margin:1rem 0}ol.steps li{margin:.9rem 0}
-ul.limits{padding-left:1.2rem}ul.limits li{margin:.5rem 0}
 footer{border-top:1px solid var(--line);padding:1.5rem 0 3rem;font-size:.88rem;color:var(--dim)}
 footer .wrap{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;align-items:center}
 footer a{color:var(--dim)}
