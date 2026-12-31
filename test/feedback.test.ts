@@ -207,10 +207,9 @@ test('crash link: a command that fails shows the error and the link; an ordinary
   for (const [code, args, exit, where] of [
     [`Array.prototype.find = () => { throw new TypeError('no luck'); };`, ['activity', '--dir', dir], 1, /activity\.uncaughtException\nTypeError: no luck/],
     // An error that the command catches and used to show as if the user had made it.
-    [`const map = Array.prototype.map; Array.prototype.map = function (...a) { if (/[\\\\/](?:policy|explain|gate|pack)\\.[jt]s/.test(new Error().stack)) throw new TypeError('no luck'); return map.apply(this, a); };`, ['explain', 'x', '--dir', dir], 1, /explain\.caught\nTypeError: no luck/],
+    [`const map = Array.prototype.map; Array.prototype.map = function (...a) { if (/[\\\\/](?:policy|explain|gate)\\.[jt]s/.test(new Error().stack)) throw new TypeError('no luck'); return map.apply(this, a); };`, ['explain', 'x', '--dir', dir], 1, /explain\.caught\nTypeError: no luck/],
     ['', ['explain', 'x', '{', '--dir', dir], 2, undefined],
     ['', ['--url', 'nonsense', '--dir', dir], 2, undefined],
-    ['', ['pack', 'install', join(dir, 'null.json'), '--dir', dir], 2, undefined],
     ['', ['learn', '--dir', dir], 0, undefined],
   ] as [string, string[], number, RegExp | undefined][]) {
     const p = failing(dir, code, args);

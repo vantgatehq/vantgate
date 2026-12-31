@@ -50,7 +50,6 @@ Otherwise the proxy ends with the exit code of the server.
 | `resume` | Calls work again | `via` |
 | `stopped` | A call was blocked because of `vantgate stop` | `tool`, `method`, `decision` |
 | `policy-change` | Vantgate changed the policy or the pins for you | `via`, and what changed |
-| `pack` | A rule pack was installed | `version`, `key` |
 | `crash` | An error inside Vantgate | `where`, `reason` |
 | `log-changed` | The log did not end where the last write left it; `verify-log` reports it from then on | `reason` |
 | `unreadable` | Only in `export-log`: a damaged line stands here | |

@@ -305,6 +305,9 @@ test('inrun: files that are made to be slow, or run each other for ever, are ans
     mayRun(x.repeat(20_000));
     assert.ok(performance.now() - t < 2_000, `${JSON.stringify(x)} ${Math.round(performance.now() - t)} ms`);
   }
+  // The plugin looks without a time limit of its own. Each of these took 5 to 100 seconds: the run was read again from each of its places.
+  for (const [start, unit] of [['', '\r'], ['a ', ' \r'], ['', '\u2028'], ['', '{'], ['', '1{'], ['', 'a=; '], ['', 'a=;'], ['', 'a=env '], ['a $ <<< ', '>']] as const)
+    inTime(JSON.stringify([start, unit]), () => { const s = `${start}${unit.repeat(100_000 / unit.length)}!`; mayRisk(s); mayRun(s); }, 2);
 });
 
 test('inrun: a file that Vantgate may not open is asked about', { skip: process.platform === 'win32' }, () => {

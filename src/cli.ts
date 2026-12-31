@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 // Loaded at the start: what the proxy needs. A module that one command needs is loaded by that command, so a server starts sooner.
 import { openAudit, readAudit, startedServers, verifyAudit } from './audit.ts';
 import { openBugStore, scrubMessage } from './bugs.ts';
-import { readShareConfig, shareBugs, writeShareConfig } from './bugshare.ts';
 import { loaderSigns, localCode } from './localcode.ts';
 import { audit, byHand, clientServers, fetchedCode, guide, isToml, unpinnedPackage, wrapConfig, wrapToml } from './configs.ts';
 import { startClassifier } from './classifier.ts';
@@ -17,7 +16,6 @@ import type { Receipt } from './receipt.ts';
 import { learningNotice } from './learn.ts';
 import { replaceFile } from './lock.ts';
 import { markWarned } from './warned.ts';
-import { currentPack, installedPackFile, isNewer, verifyPack } from './pack.ts';
 import { listSessions, openChanges, openToOthers, planRollback, rollback } from './changes.ts';
 import type { Approvals } from './approve.ts';
 import { warmUp } from './detect.ts';
@@ -25,7 +23,6 @@ import { crashReport, feedbackUrl, isMistake, linkNote, openCrashNotes } from '.
 import { createGate, NoRecordError, type Out, warmUpCalls } from './gate.ts';
 import { addressProblem, checkServerUrl, createHttpUpstream, pinnedFetch } from './http.ts';
 import { givenFolders } from './inside.ts';
-import { netFetch } from './netproxy.ts';
 import { checkedStart, checkPackages, cutOff, leftOut } from './packages.ts';
 import { elsewhere, homeDir, protectPaths } from './paths.ts';
 import { openAddressMemory, openKeyMemory, openPrivateMemory, OwnFileError } from './private.ts';
@@ -51,24 +48,20 @@ const USAGE = `usage:
   vantgate learn --start [--days <n>] | --stop   (learning mode: unlisted tools are allowed and logged for n days, 7 by default)
   vantgate learn [--days <n>] [--write]          (suggests policy entries from the tools used in the last n days)
   vantgate ui [--dir <state dir>] [--port <n>] [--no-open]   (a local page to switch protections on and off)
-experimental (these may change before 1.0):
+experimental (these may change in any version):
   vantgate login --url <https url> [--scope "<names>"] [--client-id <id>] [--port <n>] [--localhost] [--no-open] [--plain-file]   (logs in to a remote server in your browser; the token stays with vantgate; a client secret is read from VANTGATE_CLIENT_SECRET)
   vantgate logout --url <https url>
-  vantgate init [--preset <name>] [--policy <file>] [--dir <state dir>]   (presets: filesystem, memory, sequential-thinking; --preset goes away in 0.9.0)
+  vantgate init [--policy <file>] [--dir <state dir>]
   vantgate feedback [--bug | --false-positive | --feature] [--no-open]   (opens a GitHub form with the version filled in; nothing is sent until you submit it)
   vantgate bug-report [--dir <state dir>] [-- <server command> [args...]]
   vantgate bugs [--dir <state dir>]
-  vantgate bugs share on --endpoint <https url> | off   (opt-in: send recorded bugs to the collector; share and send go away in 0.9.0)
-  vantgate bugs send [--dir <state dir>]
   vantgate hook   (a PreToolUse hook for the shell of Claude Code and Codex: refuses installs of package names that do not exist)
-  vantgate probe --url <url>   (checks a remote MCP server from outside and prints a one-page report in Markdown; goes away in 0.9.0)
   vantgate report [--days <n>] [--lang ko] [--dir <state dir>]   (the audit log as evidence in Markdown, by OWASP Agentic Top 10 risk; 30 days unless given; --lang ko writes it in Korean)
   vantgate mcp [--dir <state dir>]   (an MCP server with three read-only tools: check your configs, recent activity, what setup would change)
   vantgate explain <tool> ['<arguments as JSON>'] [--policy <file>]   (what your policy would do with this call, and why; nothing is run)
   vantgate verify-log [--sign | --against <receipt>] [--dir <state dir>]   (--sign prints a signed receipt to keep elsewhere; --against checks the log with it)
   vantgate export-log [--dir <state dir>]       (the audit log as OpenTelemetry (OTLP/JSON) logs, on stdout)
   vantgate wrap <config file> [--write]        (puts every server in the file behind vantgate)
-  vantgate pack [status] | install <file or https url> | update   (signed presets and detection rules; goes away in 0.9.0)
   vantgate changes [<session>]                   (files that tools with "backup: true" changed, per session)
   vantgate rollback [<session>] [--write]        (puts those files back; the latest session by default)`;
 
@@ -82,8 +75,6 @@ function fail(error: unknown, wrongArguments = false): never {
 }
 
 const pkgRoot = join(import.meta.dirname, '..');
-// The latest signed pack, attached to every GitHub release.
-const PACK_URL = 'https://github.com/vantgatehq/vantgate/releases/latest/download/vantgate-pack.json';
 /** Bytes that may wait for a server that does not read, beside one whole message. */
 const MAX_UNREAD = 16 * 1024 * 1024;
 const argv = process.argv.slice(2);
@@ -133,9 +124,12 @@ if (sub !== undefined && sub !== 'hook' && sub !== 'mcp')
     });
 let args;
 try {
-  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, sandbox: { type: 'boolean' }, dir: { type: 'string' }, endpoint: { type: 'string' }, preset: { type: 'string' }, url: { type: 'string' }, scope: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, all: { type: 'boolean' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
+  args = parseArgs({ args: argv, options: { policy: { type: 'string' }, sandbox: { type: 'boolean' }, dir: { type: 'string' }, url: { type: 'string' }, scope: { type: 'string' }, user: { type: 'boolean' }, sarif: { type: 'boolean' }, badge: { type: 'boolean' }, sign: { type: 'boolean' }, against: { type: 'string' }, write: { type: 'boolean' }, undo: { type: 'boolean' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, 'plain-file': { type: 'boolean' }, localhost: { type: 'boolean' }, lang: { type: 'string' }, start: { type: 'boolean' }, stop: { type: 'boolean' }, days: { type: 'string' }, all: { type: 'boolean' }, accept: { type: 'string' }, 'accept-all': { type: 'boolean' }, unattended: { type: 'boolean' }, 'client-id': { type: 'string' } }, allowPositionals: true });
 } catch (e) {
-  fail((e as Error).message, true);
+  const message = (e as Error).message;
+  if (sub === 'init' && message.startsWith("Unknown option '--preset'")) fail('"vantgate init --preset" was removed in 0.9.0. Use "vantgate setup", then "vantgate learn". A policy made from a preset still works');
+  if (sub === 'bugs' && message.startsWith("Unknown option '--endpoint'")) fail('sharing bugs was removed in 0.9.0. Report one with "vantgate feedback --bug"');
+  fail(message, true);
 }
 /** --days, or `usual` without it. */
 const daysAsked = (usual: number, most: number): number => {
@@ -148,15 +142,8 @@ if (sub === 'hook') {
   for (const e of ['uncaughtException', 'unhandledRejection']) process.removeAllListeners(e);
   await (await import('./hookcmd.ts')).hookCommand();
 }
-if (sub === 'probe') {
-  // A remote server checked from outside; needs no policy or state folder.
-  const url = args.values.url ?? args.positionals[0];
-  if (!url) fail('usage: vantgate probe --url <https url of an MCP server>');
-  const { probe } = await import('./probe.ts');
-  const report = await probe(url);
-  process.stdout.write(report.markdown);
-  process.exit(report.failed ? 1 : 0);
-}
+if (sub === 'pack') fail('"vantgate pack" was removed in 0.9.0. Its rules are part of vantgate itself now');
+if (sub === 'probe') fail('"vantgate probe" was removed in 0.9.0. Add the server, then check it with "vantgate doctor --url <url>"');
 if (sub === 'mcp') {
   const { serveSelf } = await import('./selfserver.ts');
   await serveSelf(process.argv[1]!, (['dir', 'policy'] as const).flatMap((k) => (args.values[k] === undefined ? [] : [`--${k}=${args.values[k]}`])), version);
@@ -179,19 +166,18 @@ const typed = (w: { name: string; url?: string; inner: string[] }, one: { server
   return words.every((a) => /^[\w@./:=,+-]+$/.test(a)) && one.server === (w.url ?? w.inner.join(' ')) ? words.join(' ') : `-- <the command of ${w.name}>`;
 };
 /** Commands that write nothing in the state folder. Every other one is taken to write: a new command is safe until it is named here. */
-function readsOnly(name: string, { write, sign, start, stop, accept, 'accept-all': all }: { write?: boolean; sign?: boolean; start?: boolean; stop?: boolean; accept?: string; 'accept-all'?: boolean }, action = 'status'): boolean {
+function readsOnly(name: string, { write, sign, start, stop, accept, 'accept-all': all }: { write?: boolean; sign?: boolean; start?: boolean; stop?: boolean; accept?: string; 'accept-all'?: boolean }): boolean {
   if (['audit', 'explain', 'activity', 'report', 'export-log', 'changes', 'wrap'].includes(name)) return true;
   if (name === 'setup' || name === 'rollback') return !write;
   if (name === 'learn') return !write && !start && !stop;
   if (name === 'verify-log') return !sign;
-  if (name === 'pins') return accept === undefined && !all;
-  return name === 'pack' && action === 'status';
+  return name === 'pins' && accept === undefined && !all;
 }
 // Only an option in the client's config: an environment variable or a policy setting a shell can set along with the change.
 const unattended = args.values.unattended === true;
 if (sub !== 'doctor') {
   try {
-    closeStateDir(setup.dir, sub === undefined ? 'serve' : readsOnly(sub, args.values, args.positionals[0]) ? 'read' : [setup.dir, dirname(setup.policyFile)]);
+    closeStateDir(setup.dir, sub === undefined ? 'serve' : readsOnly(sub, args.values) ? 'read' : [setup.dir, dirname(setup.policyFile)]);
   } catch (e) {
     fail(e);
   }
@@ -203,45 +189,11 @@ if (sub === 'init') {
   if (existsSync(setup.policyFile)) {
     process.stdout.write(`${setup.policyFile} already exists; left as it is\n`);
   } else {
-    // A preset is a policy the maintainers tested against a real server, taken only from a pack whose signature checks out.
-    const preset = args.values.preset;
-    let pack: ReturnType<typeof currentPack> | undefined;
-    if (preset !== undefined) {
-      try {
-        pack = currentPack(pkgRoot, setup.dir);
-      } catch (e) {
-        fail(e);
-      }
-      if (!Object.hasOwn(pack.presets, preset)) fail(`unknown preset "${preset}"; available: ${Object.keys(pack.presets).join(', ')}`);
-      writeFileSync(setup.policyFile, pack.presets[preset]!, { mode: 0o600 });
-    } else copyFileSync(join(pkgRoot, 'vantgate.example.yaml'), setup.policyFile);
-    process.stdout.write(`created ${setup.policyFile}${preset ? ` from the ${preset} preset (signed pack ${pack!.version})` : ''}\nedit it, then check with: vantgate doctor -- <server command>\ntell us what works and what is missing: vantgate feedback\n`);
-  }
-} else if (sub === 'bugs' && args.positionals[0] === 'share') {
-  const on = args.positionals[1];
-  if (on !== 'on' && on !== 'off') fail('bugs share takes "on" or "off"');
-  makeStateDir(setup.dir);
-  try {
-    const c = writeShareConfig(setup.dir, on === 'on', args.values.endpoint);
-    process.stdout.write(
-      c.enabled
-        ? `bug sharing is on: recorded bugs (scrubbed type, message, stack, versions, counts) go to ${c.endpoint}\nsee them first with: vantgate bugs\n`
-        : 'bug sharing is off\n',
-    );
-  } catch (e) {
-    fail(e);
-  }
-} else if (sub === 'bugs' && args.positionals[0] === 'send') {
-  const config = readShareConfig(setup.dir);
-  if (!config?.enabled) fail('bug sharing is off; turn it on with: vantgate bugs share on --endpoint <url>');
-  if (!existsSync(join(setup.dir, 'bugs.sqlite'))) process.stdout.write('no bugs recorded\n');
-  else {
-    const store = openBugStore(setup.dir, version);
-    const n = await shareBugs(store, config);
-    store.close();
-    process.stdout.write(`sent ${n} bug record(s)\n`);
+    copyFileSync(join(pkgRoot, 'vantgate.example.yaml'), setup.policyFile);
+    process.stdout.write(`created ${setup.policyFile}\nedit it, then check with: vantgate doctor -- <server command>\ntell us what works and what is missing: vantgate feedback\n`);
   }
 } else if (sub === 'bugs') {
+  if (args.positionals.length) fail('"vantgate bugs" only lists; sharing them was removed in 0.9.0. Report one with "vantgate feedback --bug"');
   // Read-only listing of what the proxy recorded about its own failures.
   if (!existsSync(join(setup.dir, 'bugs.sqlite'))) process.stdout.write('no bugs recorded\n');
   else {
@@ -527,35 +479,6 @@ if (sub === 'init') {
     }
     process.stderr.write(`wrapped: ${result.wrapped.join(', ')}. The old file is in ${backup}.\nNext: create a policy with "vantgate init" if you have none, and check each server with "vantgate doctor -- <its command>".\n`);
   }
-} else if (sub === 'pack') {
-  const [action, source] = args.positionals;
-  try {
-    if (action === 'status' || action === undefined) {
-      const p = currentPack(pkgRoot, setup.dir);
-      process.stdout.write(`pack ${p.version} (signed by key ${p.key}): presets ${Object.keys(p.presets).join(', ')}; ${p.rules.length} extra detection rules\n`);
-    } else if (action === 'install' || action === 'update') {
-      const from = action === 'update' ? PACK_URL : source;
-      if (!from) fail('pack install needs a file or an https URL');
-      let text: string;
-      if (/^https:\/\//.test(from)) {
-        const res = await netFetch(from, { signal: AbortSignal.timeout(30_000) });
-        if (!res.ok) fail(`could not download the pack (HTTP ${res.status})`);
-        text = await res.text();
-      } else if (/^[a-z]+:/i.test(from) && !/^[a-z]:[\\/]/i.test(from)) fail('only https URLs and local files are accepted');
-      else text = readFileSync(from, 'utf8');
-      const pack = verifyPack(text);
-      const now = currentPack(pkgRoot, setup.dir);
-      if (!isNewer(pack.version, now.version)) process.stdout.write(`pack ${pack.version} is not newer than the one in use (${now.version}); nothing changed\n`);
-      else {
-        makeStateDir(setup.dir);
-        writeFileSync(installedPackFile(setup.dir), text, { mode: 0o600 });
-        openAudit(setup.auditFile)({ event: 'pack', version: pack.version, key: pack.key });
-        process.stdout.write(`installed pack ${pack.version}: presets ${Object.keys(pack.presets).join(', ')}; ${pack.rules.length} extra detection rules. Restart your MCP client to use the new rules.\n`);
-      }
-    } else fail(`unknown pack command "${action}"`);
-  } catch (e) {
-    fail(e);
-  }
 } else if (sub === 'changes' || sub === 'rollback') {
   const broken: string[] = [];
   const sessions = listSessions(setup.dir, (s) => broken.push(s));
@@ -603,7 +526,7 @@ if (sub === 'init') {
   try {
     const policy = loadPolicy(setup.policyFile);
     const own = [setup.dir, setup.policyFile];
-    const r = explain(policy, tool, given, { isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv), realpath: followLinks, packRules: currentPack(pkgRoot, setup.dir).rules, isStopped: () => existsSync(setup.stopFile) });
+    const r = explain(policy, tool, given, { isProtected: protectPaths([...own, ...own.map(realPath)], setup.penv), realpath: followLinks, isStopped: () => existsSync(setup.stopFile) });
     if (isTerminal()) process.stdout.write(explainView(r, tool, setup.policyFile));
     else process.stdout.write(`${r.verdict}: ${r.why}\n(policy: ${setup.policyFile}. Not covered: tools held back because they changed, and what happened earlier in a session.)\n`);
     process.exitCode = r.verdict === 'BLOCKED' ? 1 : 0;
@@ -826,7 +749,6 @@ async function runProxy() {
       decoys: policy.server.sandbox && setup.command ? plantDecoys(privateHomeOf(setup)) : undefined,
       // Without a desktop to show a page on, a call that needs the user's yes is refused as before.
       localAsk: !process.env.VANTGATE_NO_BROWSER && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
-      packRules: currentPack(pkgRoot, setup.dir).rules,
       pins,
       // shortcut: read once at start; a server added to the folder later is seen on the next restart.
       otherTools: otherServersTools(setup.dir, setup.pinsFile),
@@ -1234,19 +1156,5 @@ async function runProxy() {
   // The patterns are made ready while the server starts, not on its first answer. The two modules are loaded now, not when
   // they are needed: an update may have replaced the files on disk by then.
   void warmUp().then(warmUpCalls).then(() => Promise.all([import('./approve.ts'), import('./netrequest.ts')]));
-
-  // Opt-in bug sharing: once per start, in the background, only when there is something new.
-  // It never delays or fails the proxy; any error just leaves the bugs for the next start.
-  const share = readShareConfig(setup.dir);
-  if (share?.enabled && existsSync(join(setup.dir, 'bugs.sqlite'))) {
-    setTimeout(() => {
-      try {
-        bugs ??= openBugStore(setup.dir, version);
-        void shareBugs(bugs, share).catch(() => {});
-      } catch {
-        // the bug database is unreadable; nothing to share
-      }
-    }, 2000).unref();
-  }
 
 }

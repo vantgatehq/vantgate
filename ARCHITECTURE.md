@@ -33,7 +33,6 @@ MCP client
 │ sandbox.ts  server isolation (bwrap, sandbox-exec, winbox.ts)  │
 │ http.ts     remote servers (--url); oauth.ts, keystore.ts: login│
 │ doctor.ts   checks the setup (vantgate doctor)                 │
-│ probe.ts    checks a remote server from outside (vantgate probe)│
 │ audit.ts    hash-chained audit log                             │
 │ activity.ts summary of what was stopped (vantgate activity)    │
 │ evidence.ts report for audits (vantgate report)                │
@@ -43,7 +42,6 @@ MCP client
 │ hookcmd.ts  what `vantgate hook` runs, without cli.ts          │
 │ files.ts    names broken files of the installed package        │
 │ bugs.ts     internal error records (bugs.sqlite)               │
-│ bugshare.ts bug sharing (only when turned on)                  │
 │   │                                                            │
 │ gate.ts     the decisions (no input or output)                 │
 │   ├─ json.ts     parser that checks duplicate keys and depth   │
@@ -65,8 +63,6 @@ MCP client
    ▼
 MCP server (a child process)
 ```
-
-The bug collector (`server/collector.ts`) is a separate program. Only an installation with `bugs share on` sends scrubbed error records, with `POST /v1/bugs`. The collector runs the same check (`validatePayload`), scrubs again, and counts occurrences and installations per bug. Reading (`GET /v1/bugs`) needs an admin token. The sender's IP address is used for rate limiting only and is not stored.
 
 To the client, Vantgate is the server. To the server, Vantgate is the client. Neither needs a code change.
 
@@ -144,7 +140,6 @@ Written down, not hidden. Measured numbers are in [VERIFICATION.md](VERIFICATION
 - **Asking the user trusts the client to show the question to the user as it is.** If the client lets the model answer, it means nothing. Claude Code can answer by itself when its settings hold an `Elicitation` or `ElicitationResult` hook; `vantgate audit` lists the hooks of a project. Once a call with the same arguments is approved, follow-up questions of the server for that call (within 10 minutes) are not asked again.
 - **Learning mode guesses from tool names.** The audit log has no arguments, so a tool whose name does not match what it does may be sorted wrongly. Review before you save.
 - **Backups look only at paths in top-level arguments.** Nested arguments, paths inside shell commands, files on remote servers, files over 20 MB and the contents of folders are not backed up.
-- **The pack signing key is on the maintainer's computer only.** If the key is lost, a version with a new public key has to be released; if it leaks, a version without that key.
 - **Paths are normalized as text.** When an argument has `.` or `..` parts, the normalized path must pass the pattern too (`/srv/data/../../etc` fails `^/srv/data/`). Symbolic links, URL encoding (`%2e%2e`) and a base folder the server adds on its own are not resolved by `pattern`; use `under` for folders.
 - **Pinning by hash trusts what it sees first.** A definition that is malicious from the start is pinned unless a detection rule matches it. The pinned server version is also what the server says about itself. Pin the package itself by writing a version in the command (`doctor` warns).
 - **Recognizing Vantgate's own paths is a text comparison.** A path is the same only when it matches up to where the name ends (`vantgate-old` is another folder). Environment variables, `~`, `../`, URL encoding and `file://` are resolved; symbolic links, 8.3 short names, wildcards (`C:/Users/*/AppData`) and requests that sweep a whole parent folder are not caught. The location check at start is the first line.

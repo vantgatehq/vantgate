@@ -10,7 +10,6 @@ import { parseStrict } from '../src/json.ts';
 import { protectPaths } from '../src/paths.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
-import { currentPack } from '../src/pack.ts';
 import { createPrivateMemory } from '../src/private.ts';
 
 const SECRET = 'sk-live-0123456789abcdef';
@@ -34,8 +33,6 @@ function gate() {
     isProtected: protectPaths(['/home/me/.local/state/vantgate'], { cwd: '/home/me/proj', home: '/home/me', platform: 'linux', env: {} }),
     secrets: [SECRET],
     privateMemory: createPrivateMemory(Buffer.alloc(32, 1)),
-    // The signed pack shipped with vantgate, as the proxy loads it.
-    packRules: currentPack(join(import.meta.dirname, '..'), mkdtempSync(join(tmpdir(), 'vantgate-attack-'))).rules,
     // What npm says, as the proxy would have looked it up: a name an AI made up that nobody registered (yet).
     packages: { get: (w) => (w.name === 'react-codeshift' ? 'missing' : 'ok') },
   });

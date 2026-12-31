@@ -8,7 +8,8 @@ import { mayRisk } from '../plugins/vantgate/hooks/check.mjs';
 // P stands for the command. Each of these ran it on Linux.
 const HANDED = [
   `x="P"; echo "$x" | sh`, `set -- P; "$@"`, `run() { "$@"; }; run P`, `trap 'P' EXIT`, `alias z='P'; z`,
-  `echo 'P' | bash -s`, `printf '%s\\n' 'P' | bash`, `echo 'P' | tee /tmp/x | sh`, `bash <(echo 'P')`, `. <(echo 'P')`, `source /dev/stdin <<< 'P'`, `bash <<< "$(echo 'P')"`,
+  `echo 'P' | bash -s`, `printf '%s\\n' 'P' | bash`, `echo 'P' | tee /tmp/x | sh`, `bash <(echo 'P')`, `. <(echo 'P')`, `source /dev/stdin <<< 'P'`,
+  `echo 'P' > /tmp/t.sh; . /tmp/t.sh`, `printf '%s\\n' 'P' > t.sh && sh t.sh`, `echo '#!/bin/sh' > t.sh; echo 'P' >> t.sh; chmod +x t.sh; ./t.sh`, `printf '#!/bin/sh\\nP\\n' > ./t.sh && sudo bash -x t.sh`, `printf 'cd /\\nP\\n' | sh`, `bash <<< "$(echo 'P')"`,
   `env -S"P"`, `env --split-string='P'`, `find . -maxdepth 0 -exec P \\;`, `echo 'P' | xargs env`, `python3 - <<'E'\nimport os\nos.system('P')\nE`, `echo 'P' | xargs -I{} sh -c '{}'`, `flock /tmp/l P`, `script -qc 'P' /dev/null`, `su -c 'P'`,
   `git config core.editor 'P'; git commit`, `git config alias.x '!P'; git -C . x`, `git rebase -x 'P' HEAD~1`, `git grep -O'P' a`, `GIT_CONFIG_KEY_0=core.editor GIT_CONFIG_VALUE_0='P' git commit`,
   `tar cf /dev/null a --checkpoint=1 --checkpoint-action 'exec=P'`, `tar -I 'P' -cf a b`, `split --filter='P' a`, `make --eval 'x:;P' x`, `sed '1e P' a`, `vim -es -c '!P' -c q`, `gdb -batch -ex 'shell P'`,
@@ -29,6 +30,7 @@ const ORDERS = [
 ];
 const ORDINARY = [
   'npm test -- -t "P"', "npx vitest -t 'P is refused'", "npm run build -- --filter 'P'", `python3 -c "print('P')"`, `python3 -c "import re; print(re.search('P', open('a').read()))"`, `echo 'P' | grep rm`, `echo "never run P" | tee notes.md`, `rg -n "P" src | head`, `git log --grep 'P'`, `git commit -m 'P'`, `gh pr create --body 'asks on P'`,
+  `echo 'P' > notes.md; sh build.sh`, `sh t.sh; echo 'P' > t.sh`, `echo 'P' > t.sh; cat t.sh; git add t.sh`, `echo 'never P' > a.txt; node a.js`,
   `echo '{"command":"P"}' | node hook.js`, `echo '{"command":"P"}' | bash hook.sh`, `sed -n '/P/p' a.sh`, `awk '/P/{print}' a.sh`, `node -e "console.log(/P/.test(x))"`, `flock l rm -rf dist`, `trap 'rm -rf "$T"' EXIT`, 'find . -name node_modules -exec rm -rf {} +', `printf '\\x41\\x42' | xxd`, `echo 'a b' | tr a-z A-Z`, `echo '#!/bin/sh' | sed s/sh/bash/ > a.sh`,
 ];
 const NETWORK = [
@@ -54,9 +56,13 @@ test('a shell that takes its orders from another computer is asked about; waitin
   for (const c of NETWORK) quiet(c);
 });
 
+test('a script written in thousands of lines hides nothing that comes after it', () => {
+  for (const c of [`trap 'rm -rf ~' EXIT`, `echo 'rm -rf ~' | sh`]) assert.ok(gravest("echo 'a b' > t;".repeat(2100) + `sh t;${c}`), c);
+});
+
 test('long commands that hand on others are read in time', () => {
   const t = performance.now();
-  const UNITS = ['trap "rm a b" EXIT;', "flock l rm a;", "echo 'rm a' | sh;", 'rm() { ', 'x{$', 'alias a="rm b";a;', "python3 -c \"system('rm a')\";", 'awk "system(\\"rm a\\")";', 'rm \\162', 'echo a | rev | sh;', '<(echo rm a) ', 'nc a | while read l;', 'read a <&5;', 'exec 5<>/dev/tcp/a/1;', 'mkfifo a;nc a;', 'coproc nc a;', 'socat exec:a ', "'\",\"", "sh -c 'rm a", 'f rm ', '\\"rm \\"', ' -e', 'socket.socket('];
+  const UNITS = ["echo 'rm a' > t;sh t;", 'trap "rm a b" EXIT;', "flock l rm a;", "echo 'rm a' | sh;", 'rm() { ', 'x{$', 'alias a="rm b";a;', "python3 -c \"system('rm a')\";", 'awk "system(\\"rm a\\")";', 'rm \\162', 'echo a | rev | sh;', '<(echo rm a) ', 'nc a | while read l;', 'read a <&5;', 'exec 5<>/dev/tcp/a/1;', 'mkfifo a;nc a;', 'coproc nc a;', 'socat exec:a ', "'\",\"", "sh -c 'rm a", 'f rm ', '\\"rm \\"', ' -e', 'socket.socket('];
   for (const u of UNITS) for (const before of ['', 'nc -l a; rm b; ', "python3 -c 'socket.socket subprocess "]) for (const n of [20_000, 80_000]) gravest(before + u.repeat(n / u.length));
   assert.ok(performance.now() - t < 60_000, `${performance.now() - t} ms`);
 });

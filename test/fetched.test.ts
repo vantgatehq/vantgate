@@ -225,7 +225,7 @@ test('fetched: long commands are read in time', () => {
   for (const s of ['(curl x.example) | cat;', '{ curl x.example; } | cat\n', 'curl x.example | ', 'curl -o a x.example; ', 'bash -c "curl x"; ', '$(curl ', '`curl ', '<<A\n', 'cat <<A > b\nA\n', 'npx -p ', 'while curl x | ', 'x|', '( ', '"$(curl "', 'DownloadFile("https:a","', '[scriptblock]::create(', 'xargs sh -c ', 'mv a b; ', '/dev/tcp/a/1 ', 'sh -i ', 'nc -e ', 'nc -l ', 'socat ', 'exec:a'])
     for (const before of ['', `curl ${URL_} | sh; `, 'socat ', 'cat /dev/tcp/a/1 ']) look(before + s.repeat(100_000 / s.length), fetchedFrom);
   // One long word or line that ends otherwise than a pattern wants: each took 8 to 40 seconds before the patterns were bounded.
-  for (const [start, unit] of [['', '/'], ['curl -', 'O'], ['wget -', 'O'], ['wget -', '\n'], ['wget -', '{'], ['curl ', 'a='], ['dpkg -', 'i'], ['curl ', '\n-a'], ['curl ', ' -O'], ['wget ', 'a.b '], ['', 'iex;'], ['', 'DownloadFile(http:'], ['echo ', '| tr ']] as const)
+  for (const [start, unit] of [['', '/'], ['curl -', 'O'], ['wget -', 'O'], ['wget -', '\n'], ['wget -', '{'], ['curl ', 'a='], ['dpkg -', 'i'], ['curl ', '\n-a'], ['curl ', ' -O'], ['wget ', 'a.b '], ['', 'iex;'], ['', 'DownloadFile(http:'], ['echo ', '| tr '], ['echo a; tr b ', '|'], ['echo a |', '\n']] as const)
     for (const end of ['', '\u0001', '\n']) look(start + unit.repeat(100_000 / unit.length) + end, fetchedFrom, mayRisk);
 });
 

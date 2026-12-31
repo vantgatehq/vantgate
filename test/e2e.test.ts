@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { parsePolicy } from '../src/policy.ts';
 
 const root = join(import.meta.dirname, '..');
 // npm run test:dist points this at the built dist/cli.js.
@@ -132,32 +131,6 @@ test('cli: init writes a starting policy once, and --version prints the version'
   assert.equal((await run(['--version'])).out.trim(), version);
 });
 
-test('cli: init --preset writes a verified preset, and every preset is a valid deny-by-default policy', async () => {
-  const run = async (args: string[]) => {
-    const p = spawn(process.execPath, [CLI, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (out += d));
-    const [code] = await once(p, 'close');
-    return { code, out };
-  };
-  const names = readdirSync(join(root, 'presets')).filter((f) => f.endsWith('.yaml'));
-  assert.ok(names.length >= 3);
-  for (const file of names) {
-    const text = readFileSync(join(root, 'presets', file), 'utf8');
-    const policy = parsePolicy(text);
-    assert.equal(policy.default, 'deny', file);
-    assert.match(text, /Verified by the vantgate maintainers against version \d+\.\d+\.\d+/, file);
-    const dir = join(mkdtempSync(join(tmpdir(), 'vantgate-e2e-')), 'state');
-    const r = await run(['init', '--preset', file.slice(0, -5), '--dir', dir]);
-    assert.equal(r.code, 0);
-    assert.equal(readFileSync(join(dir, 'policy.yaml'), 'utf8'), text);
-  }
-  const bad = await run(['init', '--preset', '../package', '--dir', join(mkdtempSync(join(tmpdir(), 'vantgate-e2e-')), 'state')]);
-  assert.equal(bad.code, 2);
-  assert.match(bad.out, /unknown preset/);
-});
-
 test('cli: bug-report includes the checks and audit entries but no secrets or argument patterns', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-e2e-'));
   writeFileSync(join(dir, 'policy.yaml'), 'default: deny\nserver: { secrets: [TOKEN] }\ntools:\n  read_file: { args: { path: { pattern: "^/very/private/path/" } } }\n');
@@ -236,6 +209,7 @@ test('cli: doctor talks to servers of both protocol eras', async () => {
     const q = spawnSync(process.execPath, [CLI, 'doctor', '--dir', dir, '--', process.execPath, join(root, 'test/fake-server.ts')], { encoding: 'utf8', env: { ...process.env, FAKE_MODERN: modern ? '1' : '0' } });
     assert.match(q.stdout, /tool delete_all: not in the policy; allowed and recorded while learning mode is on/);
     assert.match(out, /tool delete_all: not in the policy, so blocked and hidden/);
+    assert.match(q.stdout, /\[warn\] tool add: hidden \(/); // held back while learning too: not for want of a policy line
   }
 });
 
@@ -299,14 +273,30 @@ test('cli: untrusted content read through one server blocks sink tools of anothe
 
 test('cli: an error prints its reason without the list of commands', () => {
   const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
-  const wrong = run('pack', 'nope');
+  const wrong = run('explain');
   assert.equal(wrong.status, 2);
-  assert.equal(wrong.stderr.trim(), 'vantgate: unknown pack command "nope"');
+  assert.equal(wrong.stderr.trim(), 'vantgate: explain takes a tool name and, if you like, its arguments as JSON in quotes');
   assert.equal(wrong.stdout, '');
   const args = run('--bogus');
   assert.match(args.stderr, /Unknown option '--bogus'/);
   assert.match(args.stderr, /Run "vantgate --help" for the commands\.\s*$/);
   assert.doesNotMatch(args.stderr, /vantgate setup/);
+});
+
+test('cli: a command taken out in 0.9.0 says what to use instead', () => {
+  for (const [args, instead] of [
+    ['init --preset memory', /vantgate setup/],
+    ['init --preset=memory', /vantgate setup/],
+    ['pack update', /part of vantgate/],
+    ['probe https://a.example', /vantgate doctor --url/],
+    ['bugs send', /vantgate feedback --bug/],
+    ['bugs share on --endpoint https://a.example', /vantgate feedback --bug/],
+  ] as const) {
+    const gone = spawnSync(process.execPath, [CLI, ...args.split(' ')], { encoding: 'utf8' });
+    assert.equal(gone.status, 2, args);
+    assert.match(gone.stderr, /removed in 0\.9\.0/, args);
+    assert.match(gone.stderr, instead, args);
+  }
 });
 
 test('cli: doctor prints no escape sequence a server puts in a tool name or in its own name', () => {

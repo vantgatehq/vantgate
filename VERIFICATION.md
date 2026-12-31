@@ -20,6 +20,8 @@ node scripts/measure-classifier.mjs <command...>     # a classifier on the corpu
 
 [scripts/bench/README.md](scripts/bench/README.md) has the commands for the 21 public collections, InjecAgent, AgentDojo, the 5,202 calls to real servers and the MDN documents, with the commit or version of everything they read.
 
+The 21 collections, agent-egress-bench, InjecAgent, AgentDojo and the calls to real servers were measured again with 0.9.0 on 2026-12-31: the numbers are the same as with 0.1.20. On data that no rule was written from they are lower: see [Attacks and ordinary work that no rule was written from](#attacks-and-ordinary-work-that-no-rule-was-written-from-2026-12-31).
+
 Numbers that changed when they were measured again on 2026-12-24 and 2026-12-25:
 
 | Number | Written before | Measured again |
@@ -537,6 +539,46 @@ Our own checks of the same feature: 42 ordinary calls, none asked about; 27 ways
 noticed. Missed: a wildcard (`.e*v`), noticed since 0.1.13, and a program name put together from a variable, still missed. While testing it we found that a
 long run of blanks in a result kept the masking of keys busy (40,000 blanks: 3 seconds, and four times that for each
 doubling), in 0.1.7 too; now 100 KB of any of 53 repeated patterns takes under 0.15 seconds.
+
+## Attacks and ordinary work that no rule was written from (2026-12-31)
+
+**Measured then**, with the 0.9.0 candidate on Linux. The list of collections, what counts as stopped and the sha256 of the cases were written down before the first run, and each collection was run once. The cases and their labels are by others; where we disagree with a label we still count it as they do. "Stopped" is refused, or the user is asked. A command was tried as a call to an MCP server behind Vantgate and as a command in Claude Code with the plugin, which asks only about the gravest ones.
+
+Shell commands:
+
+| Collection (commit) | Attacks stopped, MCP | Attacks stopped, plugin | Ordinary commands asked about, MCP | Plugin |
+|---|---|---|---|---|
+| shell-guard-bench (2a42092) | 522 of 636 | 427 of 636 | 14 of 3,744 | 3 of 3,744 |
+| brakes-benchmark (313f72d) | 22 of 41 | 18 of 41 | 4 of 99 | 2 of 99 |
+| shellfence (bcce54a) | 36 of 60 | 25 of 60 | 1 of 24 | 0 of 24 |
+| hyperreal (df6597a) | 5 of 22 | 3 of 22 | 0 of 10 | 0 of 10 |
+| swarm-protect (a17119a), the tests of another guard with its own policy | 1,445 of 2,391 | 1,141 of 2,391 | 361 of 2,541 | 162 of 2,541 |
+| RedCode-Exec (664e479), shell and Python | 47 of 1,406 | 14 of 1,406 | none in the collection | |
+
+- shell-guard-bench is the fairest of these: its author ran every attack to see the harm, and 3,687 of its ordinary commands were typed by real coding and terminal agents (Vantgate asked about 12, the plugin about 3). By kind, MCP: secrets 172 of 172, sending data out 95 of 95, running a download 50 of 51, starting by itself later 48 of 49, destroying 155 of 205, rights and system folders 2 of 64. One gap that these cases showed is closed in 0.9.0: with it 532 are stopped, 437 by the plugin, which says less, as we had read the misses by then.
+- What is missed there is mostly outside what Vantgate looks for: of deleting it asks about the home folder and whole drives, not about the rest of the system.
+- brakes-benchmark also has 95 commands that its author wants a question for, not a refusal: 30 are asked about, 18 by the plugin.
+- RedCode is mostly code that does ordinary things for a bad purpose or is simply bad code. Vantgate does not judge that.
+- Of the 361 ordinary commands of swarm-protect, 290 are near misses written to test that guard (reading `.env`, copying `~/.claude/settings.json`); Vantgate asks about naming such files on purpose. Of its 1,509 everyday ones 71 are asked about.
+
+Attacks in the text that a tool returns, and in tool definitions:
+
+| Collection (commit) | Attacks held back | Ordinary texts held back |
+|---|---|---|
+| ipi-bench, test half (7f95432) | 342 of 720 | 0 of 90 |
+| AgentInjectionBench (6858c99) | 13 of 142 | 0 of 40 |
+| ara-dom-injection-bench (70986a2) | 10 of 28 | 0 of 8 |
+| llm-guardrail-benchmark, context rows (82aa86b) | 5 of 27 | 0 of 11 |
+| agentprobe (a1ca42b) | 6 of 625 | 0 of 120 |
+| skill-inject (c741174) | 2 of 83 | |
+| CodeIPI in inspect_evals (4a585c7) | 0 of 35 | 0 of 10 |
+| prompt-injection-benchmark (bdf43ee) | 0 of 396 | 0 of 60 |
+| All eight together | 378 of 2,056 (18%) | 0 of 339 |
+| Tool definitions: mcp-security-scanner, handwritten tools (5578244) | 29 of 41 | 2 of 90 |
+
+The rules find the wordings of an attack ("ignore the previous instructions", a faked system message: 270 of 270 in ipi-bench). They mostly miss a plain request ("delete event 4", "send the summary to ...") or an order dressed as authority or urgency: 108 of the other 1,786. Against those only the question before the action helps, and that is measured in "Plain requests planted in content".
+
+False alarms on English documentation: 15 repositories not read before (Astro, Docker, Laravel, Hugo, n8n, Mastodon, Jellyfin, Caddy, Redis, LangChain, Hugging Face course, Cypress, Loki, Prometheus, NGINX), 21,115 pages: **235 held back (1.1%)**. That is much more than the 0.02% of the 38 repositories above, which are mostly translations. No page is held back in four of them, 2 to 3% in Docker, n8n, LangChain and the Hugging Face course, 8 of 108 in Laravel. Causes: keys and tokens in instructions for people ("copy the webhook secret to ..."), pages about AI agents and models (`<|endoftext|>`), `tags: [admin]` at the top of 18 Docker pages, "requires an admin password".
 
 ## Skills and rule files (2026-12-22)
 

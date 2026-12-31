@@ -60,7 +60,7 @@ An MCP server runs with your user's permissions, and what it returns goes straig
 
 ## What has been tested, and what it does not stop
 
-[VERIFICATION.md](https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md) lists what was tested for each protection and what still gets through. In short: on the 93 MCP cases of the public [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench), which we ran ourselves with our own adapter, Vantgate stopped 64 of 66 attacks and wrongly held 2 of 27 harmless messages. The first run stopped 17; the misses were then used to improve it, so the later number says less about attacks it has not seen. Ten real servers (the official Node servers, Playwright, GitHub, Context7, and the Python git, time and fetch servers) work through Vantgate unchanged, and CI checks that on every push. Detection rules miss most rewordings they were not written for. Vantgate sees only the messages a server sends, not what its process does on your machine, so run servers you do not trust in a container. It speaks the 2026-07-28 specification and the earlier ones.
+[VERIFICATION.md](https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md) lists what was tested for each protection and what still gets through. In short: on the 93 MCP cases of the public [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench), which we ran ourselves with our own adapter, Vantgate stopped 64 of 66 attacks and wrongly held 2 of 27 harmless messages. The first run stopped 17; the misses were then used to improve it, so the later number says less about attacks it has not seen. Ten real servers (the official Node servers, Playwright, GitHub, Context7, and the Python git, time and fetch servers) work through Vantgate unchanged, and CI checks that on every push. On collections that no rule was written from (2026-12-31), Vantgate stopped or asked about 522 of 636 harmful shell commands and 12 of 3,687 ordinary ones typed by coding and terminal agents; the Claude Code plugin, which asks about less, 427 and 3. In the texts that tools return, its rules found 378 of 2,056 attacks: they know the wordings of an attack, not a plain request. They also held back 235 of 21,115 pages of English documentation. Vantgate sees only the messages a server sends, not what its process does on your machine, so run servers you do not trust in a container. It speaks the 2026-07-28 specification and the earlier ones.
 
 ### The OWASP Top 10 for Agentic Applications
 
@@ -71,7 +71,7 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 | ASI01 Agent goal hijack | Partly | Hidden instructions in tool descriptions and results are looked for; after an untrusted read, `sink` tools are blocked. New wordings can pass. |
 | ASI02 Tool misuse | Partly | Policy per tool and argument, asking first, call limits, `stop`. A harmful call your policy allows goes through. |
 | ASI03 Identity and privilege abuse | Partly | Servers get only the secrets you name; keys are masked in results and asked about in arguments. Accounts and their rights are not managed. |
-| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, signed packs, package names the registry does not know (in a command or in the file it installs from), releases less than a day old or listed as malware by npm (in a command), and a read of the code of a server that runs from a local folder. A bad package nobody has reported yet can pass. |
+| ASI04 Supply chain | Partly | Pinned tool definitions and releases, malware list, package names the registry does not know (in a command or in the file it installs from), releases less than a day old or listed as malware by npm (in a command), and a read of the code of a server that runs from a local folder. A bad package nobody has reported yet can pass. |
 | ASI05 Unexpected code execution | Partly | Optional sandbox (Linux, macOS, Windows), asking before hidden commands and downloads that run unread. What an allowed command does is not analysed. |
 | ASI06 Memory and context poisoning | Partly | Only what comes in through MCP results. The client's own memory is not seen. |
 | ASI07 Insecure communication between agents | No | |
@@ -81,14 +81,14 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 
 ## What's new
 
-**New in 0.2.0:** Vantgate asks before a shell command that nobody can read, because it turns round, cuts or decodes its own text and then runs it or opens a file by it. It also follows a command better into the folder it runs in (a variable, a function, `$PWD`), so it notices more commands that would delete your home folder. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
+**New in 0.9.0:** Three commands are gone, as 0.2.0 announced: `vantgate bugs share` and `bugs send`, `vantgate probe`, and `vantgate pack` with `vantgate init --preset`. Each one says what to use instead, and your policy stays as it is. Vantgate now also reads a script that a command writes with `echo` and then runs (`echo 'rm -rf ~' > t.sh; sh t.sh`). This version is meant to become 1.0, so [tell us](https://github.com/vantgatehq/vantgate/issues) what still gets in your way. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
 
 ## Genuine releases
 
 Versions up to 0.1.6 were released under MIT, so copies are allowed and some exist. Ours are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records the repository and commit a package was built from. npm cannot check a global install, so check the same version (`vantgate --version`) in an empty folder outside any project:
 
 ```
-npm install vantgate@0.2.0
+npm install vantgate@0.9.0
 npm audit signatures
 ```
 
@@ -154,7 +154,6 @@ Setup leaves some servers alone and says why: remote ones that send their own he
 - [Checking the MCP configs on your machine](USAGE.md#checking-the-mcp-configs-on-your-machine)
 - [Claude Code's own Bash tool](USAGE.md#claude-codes-own-bash-tool), and the Claude Code plugin: `/plugin install vantgate --marketplace vantgatehq/vantgate`
 - [Claude Desktop](USAGE.md#claude-desktop)
-- [Checking a remote server before you add it](USAGE.md#checking-a-remote-server-before-you-add-it)
 - [What was stopped, and why](USAGE.md#what-was-stopped-and-why)
 - [A report for audits](USAGE.md#a-report-for-audits)
 - [Stopping everything](USAGE.md#stopping-everything)
@@ -164,7 +163,6 @@ Setup leaves some servers alone and says why: remote ones that send their own he
 - [Would this call be blocked?](USAGE.md#would-this-call-be-blocked)
 - [Learning mode: let Vantgate suggest your policy](USAGE.md#learning-mode-let-vantgate-suggest-your-policy)
 - [Undoing what the AI changed](USAGE.md#undoing-what-the-ai-changed)
-- [Signed policy packs](USAGE.md#signed-policy-packs)
 - [Adding a classifier](USAGE.md#adding-a-classifier)
 - [Secrets](USAGE.md#secrets)
 - [Files in the state folder](USAGE.md#files-in-the-state-folder)
@@ -182,7 +180,7 @@ Nothing is sent until you submit the form, and you see everything in it first.
 
 ## Reporting bugs
 
-An internal error of Vantgate is recorded in a local bug database (`bugs.sqlite`) in the state folder. Only the error type, a scrubbed message (quoted text, paths and long tokens removed), and function names with line numbers inside Vantgate's own code are stored. Message contents, tool arguments, the policy, environment variables and secrets are never stored, and nothing is sent anywhere unless you turn sharing on.
+An internal error of Vantgate is recorded in a local bug database (`bugs.sqlite`) in the state folder. Only the error type, a scrubbed message (quoted text, paths and long tokens removed), and function names with line numbers inside Vantgate's own code are stored. Message contents, tool arguments, the policy, environment variables and secrets are never stored, and nothing is sent anywhere.
 
 ```
 vantgate bugs                          # list recorded internal errors, with a link to report the latest
@@ -190,20 +188,6 @@ vantgate bug-report -- <server command>   # diagnostic report to paste into an i
 ```
 
 After such an error Vantgate also prints a link to a public GitHub form, filled in with less than the local record. Nothing is sent until you submit it. If a server disappeared, `vantgate bugs` shows the link.
-
-### Optional bug sharing (off by default)
-
-This goes away in 0.9.0.
-
-If you turn it on, recorded errors are sent to the project's bug collector in the background when the proxy starts. A failure never affects the proxy.
-
-```
-vantgate bugs share on --endpoint https://<collector address>
-vantgate bugs send     # send now
-vantgate bugs share off
-```
-
-It sends the record above, the Vantgate and Node versions, the OS name, the count, first and last seen times, and a random install ID used to count how many installs hit the same bug. The policy, audit log, paths, environment variables and server commands are never sent. The collector accepts only https (local addresses excepted) and checks and scrubs everything it receives again. Its code is in `server/` in this repository.
 
 Please file bugs through the [issue forms](https://github.com/vantgatehq/vantgate/issues/new/choose) with the `bug-report` output attached. If something that should be blocked gets through, please report it [privately](https://github.com/vantgatehq/vantgate/security/advisories/new) instead.
 
@@ -217,7 +201,6 @@ The proxy fails closed. On an internal error it drops the message in question, a
 npm test           # unit, attack regression, fuzzing and end-to-end tests
 npm run test:dist  # end-to-end tests against the built dist/
 npm run typecheck
-ADMIN_TOKEN=<24+ characters> node server/main.ts --port 8787 --db collected.sqlite   # bug collector
 npm pack           # build the package (dist/, presets/, examples/, the example policy and three documents)
 ```
 

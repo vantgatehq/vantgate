@@ -33,8 +33,6 @@ const DATA = join(SERVERS, 'data');
 const NODE_MODS = `${SERVERS}/node/node_modules`;
 const PY = `${SERVERS}/py/bin`;
 const { scan, strings } = await import(join(REPO, 'src', 'detect.ts'));
-// The rules of the pack shipped with the repo fire in the proxy too (ids "pack:..."); needed to find what they matched.
-const PACK = await import(join(REPO, 'src', 'pack.ts')).then((m) => m.currentPack(REPO, join(tmpdir(), 'no-installed-pack')).rules).catch(() => []);
 const n = (x) => Math.max(1, Math.round(x * SCALE));
 
 // name -> [github repo, commit, docs quota, code quota]
@@ -308,7 +306,7 @@ function policyText(pass, state) {
 
 /** Where in `text` the rule `id` fires: the smallest end, then the latest start that still fires. Uses only scan(). */
 function locate(text, id) {
-  const has = (s) => scan(s, 'result', PACK).includes(id);
+  const has = (s) => scan(s, 'result').includes(id);
   if (!has(text)) return undefined;
   let lo = 0;
   let hi = text.length;

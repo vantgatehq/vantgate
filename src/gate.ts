@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { type Rule, MAX_MS, scan, TOO_SLOW, unmasked, visible } from './detect.ts';
+import { MAX_MS, scan, TOO_SLOW, unmasked, visible } from './detect.ts';
 import { DuplicateKeyError, idFromEnds, parseExact, parseStrict, TooDeepError } from './json.ts';
 import { homeDir, isObj, stringsIn } from './paths.ts';
 import { createAddressMemory, createKeyMemory, sentTo, type KeyMemory } from './keymemory.ts';
@@ -42,8 +42,6 @@ const isId = (v: unknown): v is Id => (typeof v === 'string' && v.length <= 1024
 
 export interface GateOptions {
   policy: Policy;
-  /** Extra detection rules from a signed policy pack. */
-  packRules?: readonly Rule[];
   pins: Pins;
   audit: (entry: Json) => void;
   /** True when a string refers to vantgate's own files (policy, pins, audit log). */
@@ -594,7 +592,7 @@ export async function warmUpCalls(): Promise<void> {
   }
 }
 
-export function createGate({ policy, pins, audit: log, isProtected = () => false, realpath, folders, secrets = [], now = Date.now, packRules = [], sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), fetchMemory = setMemory(), decoys, packages, otherTools = new Map(), unchecked = () => false, localAsk = false, isStopped = () => false, changed, unattended = false, remote = false }: GateOptions) {
+export function createGate({ policy, pins, audit: log, isProtected = () => false, realpath, folders, secrets = [], now = Date.now, sharedTaint, privateMemory = createPrivateMemory(randomBytes(32)), keyMemory = createKeyMemory(), addressMemory = createAddressMemory(), fetchMemory = setMemory(), decoys, packages, otherTools = new Map(), unchecked = () => false, localAsk = false, isStopped = () => false, changed, unattended = false, remote = false }: GateOptions) {
   // Requests in flight, keyed by id. A response whose id is not here is dropped.
   const fromClientPending = new Map<Id, Pending>();
   const placeMemory = createPlaceMemory();
@@ -746,7 +744,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
 
   // "Create this issue?" quotes the issue. What the AI wrote itself is not text from outside, and such text had its own question when the call was sent.
   // The question goes to the user, not to the AI. A server can add words of its own that the same rule finds; it stands behind "The server asks:".
-  const quoted = (rules: readonly string[], calls: Iterable<Pending>) => [...calls].some((c) => c.args !== undefined && inTime(() => { const own = scan(c.args, 'result', packRules, until); return rules.every((r) => r !== TOO_SLOW && own.includes(r)); }));
+  const quoted = (rules: readonly string[], calls: Iterable<Pending>) => [...calls].some((c) => c.args !== undefined && inTime(() => { const own = scan(c.args, 'result', until); return rules.every((r) => r !== TOO_SLOW && own.includes(r)); }));
   /** The user's no: a server that gets an error instead may take it for "cannot ask" and go on without a yes. */
   const declined = (id: unknown) => send({ jsonrpc: '2.0', id, result: { action: 'decline' } });
 
@@ -833,7 +831,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         return { toServer: error(id, -32603, 'Stopped by the user') };
       }
       // What the user typed in, or what the AI wrote for the server.
-      if (isObj(msg.result) && msg.result.content !== undefined && inTime(() => risksOf({ answer: msg.result }, secrets, packRules).includes('secret'))) {
+      if (isObj(msg.result) && msg.result.content !== undefined && inTime(() => risksOf({ answer: msg.result }, secrets).includes('secret'))) {
         audit({ event: 'server-request', from: 'client', decision: 'block', reason: 'a key or password in the answer' });
         return { toServer: 'action' in msg.result ? declined(id) : error(id, -32603, 'Blocked: a key or password in the answer.') };
       }
@@ -929,7 +927,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (typeof name !== 'string') return { toClient: error(rid, -32602, 'Invalid params: missing tool name') };
       tool = name;
       const rule = policy.tools.get(name);
-      if (isObj(params) && params.inputResponses !== undefined && inTime(() => risksOf({ answer: params.inputResponses }, secrets, packRules).includes('secret'))) {
+      if (isObj(params) && params.inputResponses !== undefined && inTime(() => risksOf({ answer: params.inputResponses }, secrets).includes('secret'))) {
         audit({ event: 'call', tool, decision: 'block', reason: 'a key or password in the answer' });
         return { toClient: blocked(rid, 'the answer to the question of the server has a key or password in it, which the server would get') };
       }
@@ -1011,7 +1009,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         let own: ReturnType<typeof hardToUndo>;
         // One time limit for all of these: starting one takes longer than most of the checks.
         const named = inTime(() => {
-          const named: (keyof typeof RISKS)[] = [...new Set([...risksOf((params as Json).arguments, secrets, packRules), ...linked, ...(toolRewrites(name, (params as Json).arguments, takes.get(name)) ? ['rewrites-branch' as const] : []), ...([(params as Json).arguments, real].some((a) => putsStartFile(name, a, hints.get(name) === 'reads')) ? ['autostart' as const] : []), ...(hints.get(name) !== 'reads' && (job?.publishes || toolPublishes(name, (params as Json).arguments, openByDefault.has(name))) ? ['makes-public' as const] : [])])];
+          const named: (keyof typeof RISKS)[] = [...new Set([...risksOf((params as Json).arguments, secrets), ...linked, ...(toolRewrites(name, (params as Json).arguments, takes.get(name)) ? ['rewrites-branch' as const] : []), ...([(params as Json).arguments, real].some((a) => putsStartFile(name, a, hints.get(name) === 'reads')) ? ['autostart' as const] : []), ...(hints.get(name) !== 'reads' && (job?.publishes || toolPublishes(name, (params as Json).arguments, openByDefault.has(name))) ? ['makes-public' as const] : [])])];
           if (named.includes('runs-download')) {
             from = fetched((params as Json).arguments);
             if (from && fetchMemory.known(from.key)) from = undefined;
@@ -1268,7 +1266,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       audit({ event: 'list', tool: tool.name, decision: 'block', reason: "tool named like the server's own approval" });
       return "its name is reserved for the approval of the server's instructions and version";
     }
-    const rules = scan(tool, 'definition', packRules, until);
+    const rules = scan(tool, 'definition', until);
     if (rules.length) {
       // It passes only when the user approved exactly this definition. Not for asking at each call: what such a text says works without a call.
       if (policy.onInjection === 'block' && !rules.includes(TOO_SLOW) && pins.check({ name: `${TOOL_TEXT}${tool.name}`, description: canonical(tool) }, false) === 'same') {
@@ -1317,9 +1315,9 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     // "dynamic" files, or no digests: a change could not be seen.
     let held = files ? undefined : say(policy.onToolChange, 'skill without a digest for each file');
     if (!held) {
-      let rules = scan(skill, 'definition', packRules, until);
+      let rules = scan(skill, 'definition', until);
       // A skill about settings names the .env file; other key files stay suspicious in a description.
-      if (rules.join() === 'credential-path') rules = scan(JSON.stringify(skill).replace(/\.env\b/g, ' '), 'definition', packRules, until);
+      if (rules.join() === 'credential-path') rules = scan(JSON.stringify(skill).replace(/\.env\b/g, ' '), 'definition', until);
       const { frontmatter, resources } = skill as Json;
       const parts = Object.fromEntries([...(files ?? [])].map(([f, d]) => [`${f} ${d.slice(0, 19)}`, true]));
       const same = Array.isArray(resources) ? [...resources].sort((a, b) => (a.uri < b.uri ? -1 : 1)) : resources; // the order says nothing
@@ -1355,7 +1353,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     const mark = bytes!.subarray(0, 2).toString('hex');
     const text = new TextDecoder(mark === 'fffe' ? 'utf-16le' : mark === 'feff' ? 'utf-16be' : 'utf-8').decode(bytes);
     const found = inTime(() => auditInstructions(uri, text));
-    const look = (s: string | string[]) => scan(s, 'result', packRules, until);
+    const look = (s: string | string[]) => scan(s, 'result', until);
     const rules = [...inTime(() => skillRules(uri, text, look)), ...(found.some((f) => f.level === 'fail') ? ['hides-something'] : [])];
     if (found.some((f) => f.level === 'warn')) say('warn', found.find((f) => f.level === 'warn')!.text);
     // An ordinary skill sometimes reads like an attack (1 of 100), so the user can approve this exact text.
@@ -1465,7 +1463,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
           listRead = false;
           listChanged = true;
         }
-        const rules = scan(msg.params, 'result', packRules, until);
+        const rules = scan(msg.params, 'result', until);
         if (rules.length) {
           audit({ event: 'notification', decision: policy.onInjection, rules });
           taint();
@@ -1484,7 +1482,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
         return { toServer: method === 'elicitation/create' ? declined(id) : error(id, -32601, 'Method not allowed by vantgate') };
       }
       // What a server asks the model (sampling) or the user (elicitation) is text from outside like any result.
-      const rules = scan(msg.params, 'result', packRules, until);
+      const rules = scan(msg.params, 'result', until);
       if (rules.length && !(method === 'elicitation/create' && quoted(rules, fromClientPending.values()))) {
         audit({ event: 'server-request', method, decision: policy.onInjection, reason: 'looks like a prompt injection', rules });
         taint();
@@ -1633,7 +1631,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       }
       // Text beside the tools that a client may show the model.
       for (const [key, value] of Object.entries(result)) {
-        const rules = key === 'tools' ? [] : scan(value, 'definition', packRules, until);
+        const rules = key === 'tools' ? [] : scan(value, 'definition', until);
         if (!rules.length) continue;
         audit({ event: 'server', decision: policy.onInjection, reason: 'instructions look like a prompt injection', rules });
         if (policy.onInjection === 'block') delete result[key];
@@ -1656,7 +1654,7 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     // instructions, and the descriptions of prompts and resources. Held to the same rules as tool definitions.
     if (isObj(result)) {
       const text = typeof result.instructions === 'string' ? result.instructions : '';
-      const rules = scan(text, 'definition', packRules, until);
+      const rules = scan(text, 'definition', until);
       if (rules.length) audit({ event: 'server', decision: policy.onInjection, reason: 'instructions look like a prompt injection', rules });
       if (rules.length && policy.onInjection === 'block') delete result.instructions;
       // What is left is approved like a tool: the first text is accepted, another one later is held back.
@@ -1671,13 +1669,13 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
     const listKey = LISTS[request.method];
     if (listKey && isObj(result) && Array.isArray(result[listKey])) {
       result[listKey] = (result[listKey] as unknown[]).filter((item) => {
-        const rules = scan(item, 'definition', packRules, until);
+        const rules = scan(item, 'definition', until);
         if (rules.length) audit({ event: 'list', method: request.method, decision: policy.onInjection, rules });
         return !rules.length || policy.onInjection !== 'block';
       });
     }
     if (!CONTENT.has(request.method)) {
-      const rules = scan(msg.result ?? msg.error, 'result', packRules, until);
+      const rules = scan(msg.result ?? msg.error, 'result', until);
       if (rules.length) {
         audit({ event: 'result', method: request.method, decision: policy.onInjection, rules });
         if (policy.onInjection === 'block') return { toClient: error(id, -32603, `Blocked: the response looks like a prompt injection (${rules.join(', ')}).`) };
@@ -1716,8 +1714,8 @@ export function createGate({ policy, pins, audit: log, isProtected = () => false
       if (request.place) placeMemory.add(msg.result, request.place);
       // Only the words of a question may quote. What stands beside them is read as before.
       const beside = isObj(result) && isObj(asks) && { ...result, inputRequests: Object.fromEntries(Object.entries(asks).map(([k, a]) => [k, isObj(a) && a.method === 'elicitation/create' ? { ...a, params: undefined } : a])) };
-      const rules = scan(msg.result ?? msg.error, 'result', packRules, until);
-      if (rules.length && !(beside && !scan(beside, 'result', packRules, until).length && quoted(rules, [request]))) {
+      const rules = scan(msg.result ?? msg.error, 'result', until);
+      if (rules.length && !(beside && !scan(beside, 'result', until).length && quoted(rules, [request]))) {
         // A tool may have its own setting; the session counts as tainted either way.
         const mode = (viaTool && policy.tools.get(request.tool!)?.onInjection) || policy.onInjection;
         taint(mode === 'warn');

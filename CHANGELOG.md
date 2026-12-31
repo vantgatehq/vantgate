@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.0 (beta, 2026-12-31)
+
+**What you may notice after the update.** Nothing, unless you used one of the three commands below: then a line says what to use instead. One more kind of command is asked about, the first point under "Fixed"; of 46,324 ordinary commands none is newly asked about. This version is meant to become 1.0.
+
+### Removed
+
+- `vantgate bugs share` and `vantgate bugs send`. There was no collector to send to. `vantgate bugs` still lists the errors, with a link to report the latest. If you had turned sharing on, nothing is sent any more, and you can delete `bug-sharing.json` from the state folder.
+- `vantgate probe`. Add the server, then check it with `vantgate doctor --url <url>`.
+- `vantgate init --preset` and `vantgate pack`. A policy made from a preset stays as it is. For a new one use `vantgate setup` and `vantgate learn`. The two detection rules of the pack are part of Vantgate now, so they work without it; a pack you installed is no longer read. In the log their names are `send-secrets` and `data-in-image`.
+
+### Fixed
+
+- A script that a command writes with `echo` or `printf` and then runs itself (`echo 'rm -rf ~' > t.sh; sh t.sh`) is now read too, and you are asked about it, as when the text goes through a pipe or a heredoc.
+- A command of 100,000 `|`, `>`, `{` or line breaks in a row no longer takes the check several seconds.
+- While learning mode is on, `vantgate doctor` said "not in the policy" about a tool that was held back because its definition looks like an injection. It names that reason now.
+
+### Measured
+
+- New numbers on attacks and ordinary work that no rule was written from, good and bad, are in [VERIFICATION.md](https://github.com/vantgatehq/vantgate/blob/main/VERIFICATION.md).
+
 ## 0.2.0 (beta, 2026-12-29)
 
 **What you may notice after the update.** You are asked about a few more shell commands. Of 39,906 commands collected from public projects 0.1.21 asked about 347, this version 356. The nine new ones are long scripts that cut a file name or a version out of a variable and then open or move a file by it.

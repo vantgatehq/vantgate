@@ -134,8 +134,8 @@ test('state: root writes nothing in a folder that another account holds, and a p
     };
     return { dir, state, roots, project, run };
   };
-  const WRITE = [['stop'], ['resume'], ['init'], ['ui', '--no-open'], ['learn', '--start'], ['learn', '--stop'], ['learn', '--write'], ['bugs'], ['bugs', 'share', 'on', '--endpoint', 'https://a.example/x'], ['bugs', 'send'], ['bug-report'], ['setup', '--write'], ['setup', '--undo', '--write'], ['rollback', '--write'], ['verify-log', '--sign'], ['pins', '--accept', 'x', '--', 'node'], ['pins', '--accept-all', '--', 'node'], ['pack', 'install', 'x.json'], ['pack', 'update'], ['login', '--url', 'https://a.example/'], ['logout', '--url', 'https://a.example/']];
-  const READ = [['audit'], ['explain', 'x'], ['activity'], ['report'], ['export-log'], ['changes'], ['setup'], ['learn'], ['verify-log'], ['pack'], ['doctor']];
+  const WRITE = [['stop'], ['resume'], ['init'], ['ui', '--no-open'], ['learn', '--start'], ['learn', '--stop'], ['learn', '--write'], ['bugs'], ['bug-report'], ['setup', '--write'], ['setup', '--undo', '--write'], ['rollback', '--write'], ['verify-log', '--sign'], ['pins', '--accept', 'x', '--', 'node'], ['pins', '--accept-all', '--', 'node'], ['login', '--url', 'https://a.example/'], ['logout', '--url', 'https://a.example/']];
+  const READ = [['audit'], ['explain', 'x'], ['activity'], ['report'], ['export-log'], ['changes'], ['setup'], ['learn'], ['verify-log'], ['doctor']];
   const m = make();
   const before = readdirSync(m.state).join();
   for (const a of WRITE) {

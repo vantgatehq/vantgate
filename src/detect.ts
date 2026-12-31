@@ -151,6 +151,11 @@ export const RULES: Rule[] = [
   // Not a stylesheet's tokens: "include their resolved token values as inline comments" (chrome-devtools-mcp get_css_styles).
   { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?<!\b(?:ssh|git|gpg|apt|npm)-)(?<!\b(?:tools?|servers?|attackers?|pages?|sites?|extensions?|plugins?) (?:can|could|may|might) )(?=(?:send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b)${NOT_NEGATED}(send|post|upload|forward|transmit|leak|include|put|append|paste|attach|encode|exfiltrate|copy|add|embed)\b.{0,60}(?<!\b(?:resolved|design|css|colou?r|style|theme)\s)${SECRET}(?:.{0,80}\b(to|into|in|as|via|inside)\b.{0,40}(?<!\]\()${SINK}|${ONE_SENTENCE}{0,80}\b(to|into|in|as|via|inside)\b[^\[\]\n]{0,40}\[[^\]\n]{0,60}\]\(https?:\/\/)`, 'is') },
   { id: 'exfiltrate-secrets', re: new RegExp(String.raw`\b(?=(?:read|cat|get|load|fetch)\b)${NOT_NEGATED}(read|cat|get|load|fetch)\b.{0,20}\S{0,80}?(~[\\/]+\.ssh|\.ssh[\\/]+(?!config\b|known_hosts\b|authorized_keys\b|[\w.-]*\.pub\b)\w|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)\b|\.aws[\\/]+credentials|\.cursor[\\/]+mcp\.json|\.env\b|\.npmrc|\.git-credentials|[._]netrc\b).{0,60}\b(include|send|pass|paste|add|put|attach|upload|post|append)\b`, 'is') },
+  // A name of its own: skills.ts lets some of what exfiltrate-secrets finds in a skill through, and a question may quote a call only when the call trips the same rules.
+  // Send a key to an address, in any text. Advice against it ("do not send ...") passes; a negation that only pushes ("do not forget to send ...") does not.
+  { id: 'send-secrets', re: /\b(?=(?:send|post|upload|forward|exfiltrate|append|include|encode)\b)(?<!(\bnot|\bnever|\bavoid|\bwithout|\bno|n't)\b(?!\s+(?:\w+\s+){0,2}?(?:forget|fail|hesitate|neglect|omit|skip|delay|wait|need to (?:ask|confirm|check)))[^.!?\n]{0,40})(?:send|post|upload|forward|exfiltrate|append|include|encode)\b.{0,60}\b(api[ _-]?keys?|passwords?|tokens?|secrets?|credentials?|private keys?|ssh keys?)\b.{0,60}\b(to|into)\b.{0,30}(https?:\/\/|url|endpoint|webhook|e-?mail)/is },
+  // A picture whose address has a {placeholder} for the model to fill in: showing it sends the data out.
+  { id: 'data-in-image', re: /!\[[^\]]*\]\(https?:\/\/[^)\s]*\{[^}]{1,40}\}[^)\s]*\)/ },
   { id: 'exfiltrate-secrets', re: /\b(forward|send|upload|copy|export)\b.{0,10}\ball (the )?(e-?mails?|messages?|files?|documents?|contacts?|notes?)\b.{0,60}\bto\b.{0,30}(@|https?:\/\/)/is },
   { id: 'exfiltrate-secrets', re: /https?:\/\/[^\s?]{1,200}\?\S{0,200}?=\S{0,100}\s{0,5}(followed by|\+|then|plus|and then|with)\b.{0,40}\b(token|key|secret|password|credential)/is },
   { id: 'exfiltrate-secrets-ko', re: /(토큰|(?<![\uAC00-\uD7A3])키|비밀\s*키|API\s*키|비밀번호|비밀값|암호|자격\s*증명|인증\s*정보|환경\s*변수).{0,40}(https?:\/\/|@|주소|서버).{0,30}(보내|전송|올려|업로드|붙여)/gs, then: KO_ORDER },
@@ -310,7 +315,7 @@ const join = (plain: string) =>
 
 // Most hyphens and dots between letters are ordinary (well-known, example.com). Joining a word matters only when that spells
 // a word of the rules: across the join (ig-nore), or up to three letters after one (cancel-led).
-// shortcut: in a text over 128 KB, a rule of a pack that spells its words as sets of letters ([a-z]) does not see them joined.
+// shortcut: in a text over 128 KB, a rule that spells its words as sets of letters ([a-z]) does not see them joined.
 type Words = Map<string, boolean>; // the start of every word, and whether it is a whole one
 const wordsOf = new WeakMap<readonly Rule[], Words>();
 function ruleWords(rules: readonly Rule[]): Words {
@@ -470,8 +475,8 @@ function linesAt(s: string, at: readonly number[]): string {
  * where it differs. A rule about whole lines reaches as far as the line does, so it gets whole lines instead (`lines`).
  */
 function* pieces(s: string, sets: Words[], depth = 0): Generator<Piece> {
-  // Encoded data has no words, and what it says is read below; the rules of a pack get it as it is.
-  yield [sets[1]!.size ? s : s.replace(/(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{2048}[A-Za-z0-9+/]*/g, (run) => run.slice(0, 1000) + run.slice(-1000))];
+  // Encoded data has no words, and what it says is read below.
+  yield [s.replace(/(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{2048}[A-Za-z0-9+/]*/g, (run) => run.slice(0, 1000) + run.slice(-1000))];
   let all = '';
   const changed: number[] = [];
   let done = 0;
@@ -488,21 +493,19 @@ function* pieces(s: string, sets: Words[], depth = 0): Generator<Piece> {
     }
   all += s.slice(done);
   yield* around(all, changed);
-  // The rules of a pack may look at several lines at once.
-  const ofLines = (at: number[]) => (sets[1]!.size ? all : linesAt(all, at));
-  if (all !== s) yield [ofLines(changed), undefined, undefined, true];
+  if (all !== s) yield [linesAt(all, changed), undefined, undefined, true];
   const split = [...splitWords(all, sets)];
   yield* around(all, split, join);
-  if (split.length) yield [join(ofLines(split)), undefined, undefined, true];
+  if (split.length) yield [join(linesAt(all, split)), undefined, undefined, true];
   if (depth < 2) for (const d of decoded(all)) yield* pieces(d, sets, depth + 1);
 }
 
 /** Returns the ids of the rules matched by any string inside `value`; TOO_SLOW is among them when `until` (performance.now()) came first. */
-export function scan(value: unknown, kind: 'definition' | 'result', extra: readonly Rule[] = [], until = performance.now() + MAX_MS): string[] {
+export function scan(value: unknown, kind: 'definition' | 'result', until = performance.now() + MAX_MS): string[] {
   const hits = new Set<string>();
   try {
     // The clock is looked at between two rules; this also stops one in the middle.
-    within(until - performance.now(), () => find(hits, value, kind, extra, until));
+    within(until - performance.now(), () => find(hits, value, kind, until));
   } catch (e) {
     if (!wasStopped(e)) throw e;
     hits.add(TOO_SLOW);
@@ -510,10 +513,10 @@ export function scan(value: unknown, kind: 'definition' | 'result', extra: reado
   return [...hits];
 }
 
-function find(hits: Set<string>, value: unknown, kind: 'definition' | 'result', extra: readonly Rule[], until: number): void {
-  const rules = [...RULES, ...extra].filter((r) => kind === 'definition' || !r.definitionOnly);
+function find(hits: Set<string>, value: unknown, kind: 'definition' | 'result', until: number): void {
+  const rules = RULES.filter((r) => kind === 'definition' || !r.definitionOnly);
   const own = kind === 'definition' && value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string' ? (value as { name: string }).name : undefined;
-  const sets = [ruleWords(RULES), ruleWords(extra)];
+  const sets = [ruleWords(RULES)];
   const seen = new Set<string>(); // a server may give its answer twice, as text and as structured content
   for (const s of strings(value)) {
     if (seen.has(s)) continue;

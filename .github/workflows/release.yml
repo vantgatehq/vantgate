@@ -83,7 +83,7 @@ jobs:
             npm publish "./$TARBALL" --ignore-scripts --provenance --access public
           fi
 
-  # Once npm shows the version: the GitHub release with the signed pack, and the branch of the Claude Code plugin.
+  # Once npm shows the version: the GitHub release, and the branch of the Claude Code plugin.
   after:
     needs: [build, publish]
     runs-on: ubuntu-latest
@@ -97,20 +97,16 @@ jobs:
         env:
           INTEGRITY: ${{ needs.build.outputs.integrity }}
         run: node scripts/on-npm.mjs "${GITHUB_REF_NAME#v}" "$INTEGRITY" "$GITHUB_SHA" 20
-      - name: GitHub release with the signed pack, so "vantgate pack update" finds it
+      - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The notes are that version's CHANGELOG section. It must be a full release marked latest: "vantgate pack update"
-          # fetches releases/latest/download/, which skips pre-releases (it returned 404 while every release was a pre-release).
-          # The pack goes in with the release, and is never replaced later: an immutable release takes no more files.
+          # The notes are that version's CHANGELOG section.
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             v="${GITHUB_REF_NAME#v}"
             awk -v v="$v" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
-            gh release create "$GITHUB_REF_NAME" presets/vantgate-pack.json --verify-tag --latest --title "$GITHUB_REF_NAME" --notes-file notes.md
+            gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "$GITHUB_REF_NAME" --notes-file notes.md
           fi
-          gh release download "$GITHUB_REF_NAME" -p vantgate-pack.json -O released-pack.json
-          cmp released-pack.json presets/vantgate-pack.json
       # Last: users of the Claude Code plugin get the new version only now that npm has it (see the script).
       - name: Move the plugin branch to this release
         env:

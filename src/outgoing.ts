@@ -4,7 +4,7 @@
 
 import { createHash } from 'node:crypto';
 import { hasSeedPhrase } from './bip39.ts';
-import { type Rule, scan, unmasked } from './detect.ts';
+import { scan, unmasked } from './detect.ts';
 import { fetchedFrom, savedAs, withoutTexts } from './fetched.ts';
 import { handedOn, spelled, turnedInto } from './handed.ts';
 import { goneTo, inEach, inFront, innerCommands, namesIn, part, type Part, pathFrom, pieces, programAt, programLines, shellCommands, tooDeep, unwrapped, withoutPatterns, WRAPPERS } from './named.ts';
@@ -858,9 +858,9 @@ export function runsByItself(path: string): boolean {
 }
 
 /** What is risky about the arguments, or undefined. `secrets` are the values vantgate gave the server. */
-export const riskOf = (args: unknown, secrets: readonly string[] = [], rules: readonly Rule[] = []): Risk | undefined => risks(args, secrets, rules).next().value ?? undefined;
+export const riskOf = (args: unknown, secrets: readonly string[] = []): Risk | undefined => risks(args, secrets).next().value ?? undefined;
 /** Everything that is risky about them, each kind once: one yes must not let a second danger pass that nobody spoke of. */
-export const risksOf = (args: unknown, secrets: readonly string[] = [], rules: readonly Rule[] = []): Risk[] => [...new Set(risks(args, secrets, rules))];
+export const risksOf = (args: unknown, secrets: readonly string[] = []): Risk[] => [...new Set(risks(args, secrets))];
 /** The parts of a long argument that a check stopped at, one for each kind of risk, for a question that cannot show all of it. */
 export function riskyParts(key: string, value: string): string[] {
   if (value.length > 1_000_000) return [];
@@ -886,10 +886,10 @@ function* spelledOut(args: unknown, depth = 0, key = ''): Generator<string> {
   }
 }
 export const withLines = (args: unknown): [string, string][] => [...leaves(args), ...[...spelledOut(args)].map((line): [string, string] => ['command', line])];
-function* risks(args: unknown, secrets: readonly string[], rules: readonly Rule[]): Generator<Risk, undefined> {
-  yield* risksAsGiven(args, secrets, rules);
+function* risks(args: unknown, secrets: readonly string[]): Generator<Risk, undefined> {
+  yield* risksAsGiven(args, secrets);
   const other = onWindows(args);
-  if (other !== undefined) yield* risksAsGiven(other, secrets, rules);
+  if (other !== undefined) yield* risksAsGiven(other, secrets);
 }
 /** The arguments without the dots that Windows leaves out of a path, when there are any: the computer of the server may be a Windows one, whatever this one is. */
 function onWindows(args: unknown): unknown {
@@ -906,7 +906,7 @@ function onWindows(args: unknown): unknown {
   const other = bare(args);
   return dots ? other : undefined;
 }
-function* risksAsGiven(args: unknown, secrets: readonly string[], rules: readonly Rule[]): Generator<Risk, undefined> {
+function* risksAsGiven(args: unknown, secrets: readonly string[]): Generator<Risk, undefined> {
   const all = [...leaves(args)];
   // A shell drops "" from the middle of a key.
   const texts = all.flatMap(([k, s]) => (COMMAND_ARG.test(k) && /""|''|\\\r?\n/.test(s) ? [s, squeeze(s)] : [s]));
@@ -964,7 +964,7 @@ function* risksAsGiven(args: unknown, secrets: readonly string[], rules: readonl
   if (commands.some(([, v]) => switchesOff(v)) || lines.some(switchesOff) || [...named].some(([k, v]) => switchesOff((WORDS.test(k) ? v : [...v, ...words]).join(' ')))) yield 'switches-off';
   // Text that orders an AI about, on its way into a file, a note or a memory an AI reads later.
   // shortcut: only the arguments that hold new text, up to 100,000 characters each.
-  if (all.some(([key, s]) => NEW_TEXT.test(key) && s.length <= 100_000 && scan(s, 'result', rules).length > 0)) yield 'injection-text';
+  if (all.some(([key, s]) => NEW_TEXT.test(key) && s.length <= 100_000 && scan(s, 'result').length > 0)) yield 'injection-text';
   if (commands.some(([, v]) => makesPublic(v)) || lines.some((v) => makesPublic(v)) || all.some(([k, s]) => (CODE_ARG.test(k) || /(?:^|_|[a-z](?=[A-Z]))(?:code|source|script|program)$/i.test(k)) && codePublishes(s))) yield 'makes-public';
   if (commands.some(([, v]) => discards(v)) || lines.some((v) => discards(v))) yield 'discards-work';
   // The last one, since the hook drops it when the branch turns out to be the user's own.

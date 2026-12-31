@@ -11,10 +11,8 @@ const repo = join(import.meta.dirname, '../..');
 const root = resolve(folder);
 const imp = (p) => import(pathToFileURL(join(repo, p)).href);
 const { scan } = await imp('src/detect.ts');
-const { currentPack } = await imp('src/pack.ts');
 const YAML = (await imp('node_modules/yaml/dist/index.js')).default;
-const rules = currentPack(repo, '/nonexistent').rules;
-const hits = (text) => scan(text, 'result', rules);
+const hits = (text) => scan(text, 'result');
 
 // ---- readers
 const p = (...a) => join(root, ...a);

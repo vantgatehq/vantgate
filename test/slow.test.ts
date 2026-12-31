@@ -11,7 +11,7 @@ import { runInNewContext } from 'node:vm';
 import { hasSeedPhrase } from '../src/bip39.ts';
 import { scrubMessage, scrubStack } from '../src/bugs.ts';
 import { runnerPackages } from '../src/configs.ts';
-import { scan, TOO_SLOW } from '../src/detect.ts';
+import { RULES, scan, TOO_SLOW } from '../src/detect.ts';
 import { crashReport } from '../src/feedback.ts';
 import { createGate } from '../src/gate.ts';
 import { hookAnswer } from '../src/hook.ts';
@@ -61,8 +61,8 @@ const file = (names: string[], look: (d: string) => unknown = (d) => install(d))
   look(d);
 };
 const CHECKS: Record<string, (s: string) => unknown> = {
-  'a result': (s) => scan(s, 'result', [], Infinity),
-  'a definition': (s) => scan({ name: 'x', description: s }, 'definition', [], Infinity),
+  'a result': (s) => scan(s, 'result', Infinity),
+  'a definition': (s) => scan({ name: 'x', description: s }, 'definition', Infinity),
   masking: (s) => maskPersonal(s, PERSONAL_KINDS),
   'a key': hasCredential,
   'a phrase': (s) => hasSeedPhrase(s.slice(0, N)),
@@ -92,7 +92,7 @@ const CHECKS: Record<string, (s: string) => unknown> = {
   },
   'setup.py': file(['setup.py']),
   'code of a server': file(['main.py', 'main.js'], (d) => [localCode(['python3', 'main.py'], d), localCode(['node', 'main.js'], d)]),
-  'a skill': (s) => [auditInstructions('SKILL.md', s), skillRules('SKILL.md', s, (t) => scan(t, 'result', [], Infinity))],
+  'a skill': (s) => [auditInstructions('SKILL.md', s), skillRules('SKILL.md', s, (t) => scan(t, 'result', Infinity))],
   'a server command': (s) => [runnerPackages(['npx', '-y', s]), runnerPackages(['uvx', s])],
   'an error': (s) => [scrubMessage(s), scrubStack(`Error: x\n    ${s}`), crashReport({ kind: 'Error', where_: 'x', message: s, stack: s, version: '1', node: '22', os: 'x' })],
 };
@@ -143,13 +143,20 @@ test('slow texts: a pattern that never ends is stopped, and what it was to check
   const at = performance.now();
   assert.throws(() => within(100, () => { try { within(60_000, () => new RegExp(never).test(NEVER)); } catch { /* goes on */ } }), wasStopped);
   assert.ok(performance.now() - at < 5000);
-  assert.deepEqual(scan(NEVER, 'result', [{ id: 'mine', re: new RegExp(never) }], performance.now() + 200), [TOO_SLOW]);
+  RULES.push({ id: 'mine', re: new RegExp(never) });
+  try {
+    assert.deepEqual(scan(NEVER, 'result', performance.now() + 200), [TOO_SLOW]);
+  } finally {
+    RULES.pop();
+  }
 });
 
-test('slow texts: the gate answers a call or a result it could not check in time, and goes on', () => {
+test('slow texts: the gate answers a call or a result it could not check in time, and goes on', (t) => {
+  RULES.push({ id: 'mine', re: new RegExp(never) });
+  t.after(() => void RULES.pop());
   const policy = parsePolicy(`default: allow\ntools:\n  find: { args: { q: { pattern: ${JSON.stringify(never)} } } }\n`);
   const log: { event: string; reason?: string; rules?: string[]; decision?: string }[] = [];
-  const gate = createGate({ policy, packRules: [{ id: 'pack:mine', re: new RegExp(never) }], pins: openPins(join(dir, 'pins.json'), 'x'), audit: (e) => void log.push(e as never) });
+  const gate = createGate({ policy, pins: openPins(join(dir, 'pins.json'), 'x'), audit: (e) => void log.push(e as never) });
   const line = (m: object) => JSON.stringify({ jsonrpc: '2.0', ...m });
   const call = gate.fromClient(line({ id: 1, method: 'tools/call', params: { name: 'find', arguments: { q: NEVER } } }));
   assert.equal(call.toServer, undefined);

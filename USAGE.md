@@ -14,14 +14,6 @@ The short version is in the [README](README.md). This page has every command in 
 
    Open the generated `policy.yaml` and adjust it to the tools of the servers you use.
 
-   For some official servers there are ready-made presets that the maintainers have tested against a real server. Each preset names the server version it was checked with:
-
-   ```
-   vantgate init --preset filesystem            # read-only; writes denied until you allow them
-   vantgate init --preset memory                # deleting from the graph denied
-   vantgate init --preset sequential-thinking
-   ```
-
    | OS | Default state folder |
    |---|---|
    | Windows | `%APPDATA%\vantgate` |
@@ -212,12 +204,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: vantgatehq/vantgate@v0.2.0
+      - uses: vantgatehq/vantgate@v0.9.0
 ```
 
 - The job fails on a dangerous finding, and when the check itself could not run. Risky findings are shown and do not fail it. What the project runs by itself is shown as a note, so that you see when a pull request adds a hook.
 - Private repositories have code scanning only with GitHub Code Security. Without it the upload fails and so does the job: add `with: { upload: 'false' }`, take the line `security-events: write` out, and read the findings in the log.
-- A tag can be moved. To run exactly the code you looked at, write the full commit hash in place of `v0.2.0`.
+- A tag can be moved. To run exactly the code you looked at, write the full commit hash in place of `v0.9.0`.
 
 **Pull requests from people you do not know.** Nothing of the pull request is run, and it gets no secrets from this job. But GitHub takes the workflow file for `pull_request` from the pull request itself, so its author can take the check out or have a job of the same name do nothing. Look at changes under `.github/workflows` before you merge, or let GitHub hold them for you: a ruleset with "Require workflows to pass" (organizations) runs your version of the file, and "Require code scanning results" with Vantgate as the tool blocks a pull request without results. There you can also have risky findings block (security alerts: medium or higher). Do not use `pull_request_target` to get around this.
 
@@ -324,16 +316,6 @@ Skills that MCP servers offer (Claude Code 2.1.331 and later, extension `io.mode
 ## Claude Desktop
 
 `vantgate setup --write` covers Claude Desktop too: quit it first, then start it again. Servers installed as desktop extensions are not in `claude_desktop_config.json`, so setup does not reach them.
-
-## Checking a remote server before you add it
-
-`vantgate probe` goes away in 0.9.0; `vantgate doctor --url <url>` checks a server once you added it.
-
-```
-vantgate probe --url https://mcp.example.com/mcp > report.md
-```
-
-This checks a remote MCP server from outside, as a client would meet it, and prints a one-page report in Markdown: whether it needs a login, how its OAuth login is set up (PKCE, how clients register), its protocol version, and, when it answers without a login, which of its tools Vantgate would hold back and which say whether they only read. It calls no tool and saves nothing. It exits with 1 when it found a problem. It does not show what the tools do when called or anything behind the login.
 
 ## What was stopped, and why
 
@@ -487,20 +469,6 @@ vantgate rollback --write         # restores changed or deleted files and remove
 ```
 
 If a backup fails, the call is blocked rather than sent unprotected. Vantgate never changes or deletes your files on its own; only a rollback you run does. Backups work for local servers only, cover files up to 20 MB, and are kept in the state folder.
-
-## Signed policy packs
-
-`vantgate pack` and `vantgate init --preset` go away in 0.9.0. A policy made from a preset stays as it is, and the rules of the pack become part of Vantgate.
-
-Presets and extra detection rules come in a pack signed with the Vantgate maintainers' Ed25519 key. `vantgate init --preset` and the proxy only use a pack whose signature checks out against the key built into Vantgate, and a tampered installed pack stops the proxy from starting.
-
-```
-vantgate pack                     # the pack in use
-vantgate pack update              # downloads the latest pack from the GitHub release
-vantgate pack install <file>      # installs a pack file
-```
-
-A pack is installed only if it is newer than the one in use.
 
 ## Adding a classifier
 

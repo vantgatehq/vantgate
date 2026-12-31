@@ -173,7 +173,7 @@ function texts(s: string): [number, number][] {
   return out;
 }
 /** The words that a program gets: without files it reads or writes. */
-const given = (c: Command): string[] => c.words.filter((w) => !w.redirect).map((w) => w.text);
+export const given = (c: Command): string[] => c.words.filter((w) => !w.redirect).map((w) => w.text);
 /** How many letters may still be filled in; past them $1 stays as it is written. shortcut: functions that call each other with "$1$1" would grow without end, so the worth of one long command. */
 const ROOM = 200_000;
 /** A text with $0, $1 and $@ filled in, where these words are given. `quoted`: a shell reads the text again. */

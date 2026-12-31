@@ -3,7 +3,7 @@
 import { createGate, type GateOptions } from './gate.ts';
 import type { Policy } from './policy.ts';
 
-export function explain(policy: Policy, tool: string, args: unknown, options: Pick<GateOptions, 'isProtected' | 'realpath' | 'packRules' | 'isStopped' | 'secrets'> = {}): { verdict: 'ALLOWED' | 'ASKS YOU' | 'BLOCKED'; why: string } {
+export function explain(policy: Policy, tool: string, args: unknown, options: Pick<GateOptions, 'isProtected' | 'realpath' | 'isStopped' | 'secrets'> = {}): { verdict: 'ALLOWED' | 'ASKS YOU' | 'BLOCKED'; why: string } {
   let warned: string | undefined;
   const gate = createGate({
     ...options,

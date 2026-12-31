@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGate } from '../src/gate.ts';
-import { currentPack } from '../src/pack.ts';
 import { openPins } from '../src/pins.ts';
 import { parsePolicy } from '../src/policy.ts';
 
@@ -13,7 +12,6 @@ const gate = createGate({
   policy: parsePolicy('default: deny\ntools: { read_note: { args: { name: { pattern: "^[a-z0-9-]+$" } } } }'),
   pins: openPins(join(dir, 'pins.json'), 'speed'),
   audit: () => {},
-  packRules: currentPack(join(import.meta.dirname, '..'), dir).rules,
 });
 const line = (o: unknown) => JSON.stringify({ jsonrpc: '2.0', ...(o as object) });
 gate.fromClient(line({ id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 's', version: '0' } } }));

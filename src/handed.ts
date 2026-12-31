@@ -3,7 +3,7 @@
  * Read only for what nobody types by accident (a whole home folder, main overwritten, a download run unseen), for here a text is easily taken for a command.
  * A program that only looks at its words (grep, git commit -m, a test runner) hands nothing on: only the ones below do.
  */
-import { type Command, innerCommands, programAt, shellCommands } from './named.ts';
+import { type Command, given, innerCommands, programAt, shellCommands } from './named.ts';
 
 const nameOf = (w = '') => w.slice(-300).replace(/^.*[\\/]/s, '').replace(/\.exe$/i, '');
 const SHELL = /^(?:ba|z|k|da|a|mk)?sh$/;
@@ -59,6 +59,15 @@ function once(s: string): string[] {
     let n = 0;
     for (let i = from; i < c.words.length - 1 && n < 20; i++) if (STARTS.test(c.words[i]!.text)) n++, out.push(source(c, i).replace(/\s*(?:\\;|';'|\{\} \+)$/, ''));
   };
+  /** The files that a command runs, each with the last one that does: sh t.sh, . t.sh, ./t.sh. shortcut: by the same name as where it was written, not through a variable or a cd. */
+  const plain = (file: string) => file.replace(/^(?:\.\/)+/, '');
+  const runs = new Map<string, number>();
+  const written: string[] = []; // after the others, for handedOn reads the first 2000 of all
+  if (/>/.test(s)) for (const [k, c] of commands.entries()) {
+    const own = c.words.filter((w) => !w.redirect || w.redirect === '<').map((w) => w.text);
+    const [first = '', ...rest] = own.slice(programAt(own));
+    for (const f of SHELL.test(nameOf(first)) || /^(?:\.|source)$/.test(first) ? [rest.find((w) => !/^[-+]/.test(w)) ?? ''] : [first]) runs.set(plain(f), k);
+  }
   for (const [k, c] of commands.entries()) {
     const words = c.words.map((w) => w.text);
     const at = programAt(words);
@@ -78,6 +87,8 @@ function once(s: string): string[] {
         if (how === 'code') texts(text).forEach(line);
         else line(text), how === 'rest' && line(`${((own) => own.slice(own.findIndex((w) => /^[a-z/.]/i.test(w))).join(' '))(to.slice(programAt(to) + 1))} ${text}`);
       }
+      // echo '...' > t.sh; sh t.sh
+      if (c.words.some((w) => /^>/.test(w.redirect ?? '') && (runs.get(plain(w.text)) ?? -1) > k)) written.push(given(c).slice(at + 1).filter((a) => a !== '-e' && a !== '-n').join(' ').replace(/^(?:%[sb](?:\\n)?|--)\s+/, '').replace(/\\n/g, '\n'));
       if (/(?:^|[\s;|&(])(?:(?:ba|z|k|da)?sh(?:\s+-\w+)*|\.|source)\s+(?:\/dev\/stdin\s+)?(?:<\(|<<<\s*["']?\$\()\s*$/.test(s.slice(Math.max(0, c.words[0]!.start - 60), c.words[0]!.start))) line(said.replace(/^%[sb](?:\\n)?\s+/, ''));
     } else if (name === 'git') {
       for (const [i, w] of args.entries()) if (GIT_KEY.test(w)) line(args[i + 1]);
@@ -120,6 +131,7 @@ function once(s: string): string[] {
       tails(c, at + 1);
     } else if (args.length > 1 && passOn.has(name)) tails(c, at + 1);
   }
+  written.forEach(line);
   return out;
 }
 
@@ -172,7 +184,8 @@ function inTexts(s: string): string[] {
   return out;
 }
 
-const WORTH = /\b(?:rm|rmdir|push|find|curl|wget|nc|ncat|socat|reset|checkout|restore|clean|stash|switch)\b/;
+// printf 'a\nrm b': the n is no letter of the name.
+const WORTH = /(?:\b|\\[nrt])(?:rm|rmdir|push|find|curl|wget|nc|ncat|socat|reset|checkout|restore|clean|stash|switch)\b/;
 /** Everything handed on, also inside what is handed on. `any`: also what holds no word of a grave command. Each text once: of git submodule foreach git submodule foreach ... every end is one. */
 export function handedOn(command: string, any = false): string[] {
   const all = new Set<string>(); // what one program hands to another

@@ -28,7 +28,7 @@ async function run(args: string[], input: string, gone: boolean) {
 }
 
 test('a command whose reader left early ends as it would have, without an error', async () => {
-  for (const args of [['doctor', '--', process.execPath, '-e', '0'], ['activity'], ['audit', project], ['audit', '--sarif', project], ['verify-log'], ['report'], ['setup'], ['bugs'], ['bug-report'], ['changes'], ['pack'], ['wrap', '.mcp.json']]) {
+  for (const args of [['doctor', '--', process.execPath, '-e', '0'], ['activity'], ['audit', project], ['audit', '--sarif', project], ['verify-log'], ['report'], ['setup'], ['bugs'], ['bug-report'], ['changes'], ['wrap', '.mcp.json']]) {
     assert.deepEqual(await run([START, ...args], '', true), await run([START, ...args], '', false), args[0]);
   }
   // audit has a finding here: its verdict is not lost with its text.
