@@ -500,14 +500,15 @@ function* pieces(s: string, sets: Words[], depth = 0): Generator<Piece> {
   if (depth < 2) for (const d of decoded(all)) yield* pieces(d, sets, depth + 1);
 }
 
-/** Returns the ids of the rules matched by any string inside `value`; TOO_SLOW is among them when `until` (performance.now()) came first. */
+/** Returns the ids of the rules matched by any string inside `value`; TOO_SLOW is among them when `until` (performance.now()) came first, or the text was too much for the engine. */
 export function scan(value: unknown, kind: 'definition' | 'result', until = performance.now() + MAX_MS): string[] {
   const hits = new Set<string>();
   try {
     // The clock is looked at between two rules; this also stops one in the middle.
     within(until - performance.now(), () => find(hits, value, kind, until));
   } catch (e) {
-    if (!wasStopped(e)) throw e;
+    // A search over millions of characters may also run out of the engine's own stack, which is a RangeError.
+    if (!wasStopped(e) && !(e instanceof RangeError)) throw e;
     hits.add(TOO_SLOW);
   }
   return [...hits];
