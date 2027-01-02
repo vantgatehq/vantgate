@@ -83,14 +83,14 @@ Which of the [ten risks (2026)](https://genai.owasp.org/top-10-for-agentic-appli
 
 ## What's new
 
-**New in 0.9.0:** Three commands are gone, as 0.2.0 announced: `vantgate bugs share` and `bugs send`, `vantgate probe`, and `vantgate pack` with `vantgate init --preset`. Each one says what to use instead, and your policy stays as it is. Vantgate now also reads a script that a command writes with `echo` and then runs (`echo 'rm -rf ~' > t.sh; sh t.sh`). This version is meant to become 1.0, so [tell us](https://github.com/vantgatehq/vantgate/issues) what still gets in your way. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
+**New in 0.10.0:** What your AI app reads with its own tools (files, web pages, command output) is checked for hidden instructions too, in Claude Code, Codex, Gemini CLI, Copilot CLI and VS Code's Copilot agent. Codex's own web search is not covered. A text that is held back by mistake passes after you type one line. [What else is covered and what is not](USAGE.md#what-the-ai-app-reads-by-itself). This version is meant to become 1.0, so [tell us](https://github.com/vantgatehq/vantgate/issues) what still gets in your way. The [changelog](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md) has the rest.
 
 ## Genuine releases
 
 Versions up to 0.1.6 were released under MIT, so copies are allowed and some exist. Ours are published to npm as `vantgate` from this repository's release workflow with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), which records the repository and commit a package was built from. npm cannot check a global install, so check the same version (`vantgate --version`) in an empty folder outside any project:
 
 ```
-npm install vantgate@0.9.0
+npm install vantgate@0.10.0
 npm audit signatures
 ```
 

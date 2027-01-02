@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 (beta, RELEASE-DATE)
+## 0.10.0 (beta, 2027-01-02)
 
 **What you may notice after the update.** With the Claude Code plugin, a file, page or command output that looks like an attack is now held back from the AI, with a line to type if you trust it. That was 0.18% of 46,319 ordinary files. Each read and each command takes about 0.2 seconds longer. An answer that `onInjection: warn` in your policy lets through can be held back by the plugin too. This version is meant to become 1.0.
 

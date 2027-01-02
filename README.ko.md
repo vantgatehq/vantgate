@@ -65,7 +65,7 @@ MCP 규격은 2025-11-25 이전 방식(`initialize`로 시작)과 2026-07-28 방
 
 ## 새 기능
 
-**0.9.0에서 달라진 것:** 0.2.0에서 알린 대로 명령 세 가지를 뺐습니다. `vantgate bugs share`와 `bugs send`, `vantgate probe`, 그리고 `vantgate pack`과 `vantgate init --preset`입니다. 치면 대신 무엇을 쓸지 알려 주고, 쓰던 정책은 그대로 남습니다. 명령이 `echo`로 적고 바로 실행하는 스크립트(`echo 'rm -rf ~' > t.sh; sh t.sh`)도 이제 읽고 물어봅니다. 이 판을 1.0으로 만들 생각이니 불편한 점이 있으면 [알려 주세요](https://github.com/vantgatehq/vantgate/issues). 전체 목록은 [변경 내역](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md)에 있습니다.
+**0.10.0에서 달라진 것:** AI 앱이 자기 도구로 읽는 것(파일, 웹 페이지, 명령 결과)에서도 숨은 지시를 찾습니다. Claude Code, Codex, Gemini CLI, Copilot CLI, VS Code의 Copilot 에이전트에서 됩니다. 다만 Codex의 웹 검색은 검사하지 못합니다. 잘못 막은 글은 한 줄을 치면 지나갑니다. 이 판을 1.0으로 만들 생각이니 불편한 점이 있으면 [알려 주세요](https://github.com/vantgatehq/vantgate/issues). 전체 목록은 [변경 내역](https://github.com/vantgatehq/vantgate/blob/main/CHANGELOG.md)에 있습니다.
 
 ## 바로 시연해 보기
 
