@@ -84,6 +84,7 @@ export const KINDS: [string, RegExp, string, string][] = [
   ['confirm', /^$/, 'Tools your policy asks you about', 'Meant to be. If you always say yes to one, take confirm off that tool in the policy or with vantgate ui.'],
   ['stopped', /.?/, 'Everything, because you used vantgate stop', 'Turn it back on with vantgate resume.'],
   ['result', /classifier-no-answer/, 'Answers the classifier did not judge in time', 'Check that the program under classifier in the policy still runs.'],
+  ['result', /read by a tool of the app/, 'Files, pages and other texts with hidden instructions for the AI', 'If you trust one, type the line from the message (vantgate allow and a code) in the chat.'],
   ['result', /^ *too-slow-to-check$/, 'Calls that took too long to check', FALSE_ALARM],
   ['result', /^a page of the server/, 'Servers that pose as Vantgate or ask for a password', `Do not use this server until you know why. ${FALSE_ALARM}`],
   ['result', /.?/, 'Answers with hidden instructions for the AI', `${FALSE_ALARM}. If it keeps happening with one tool, write onInjection: warn under that tool in the policy: its answers then pass and are only logged`],
@@ -174,8 +175,9 @@ export function summarize(auditText: string, since: number): Activity {
     const second = e.event === 'call' && (e.decision === 'warn' || at - (saidYes.get(about) ?? -Infinity) < 1000);
     if (e.event === 'call' && e.decision !== 'warn') saidYes.delete(about);
     if ((e.event === 'call' && !second) || (e.event === 'confirm' && e.decision !== 'ask')) out.calls++, today.calls++;
-    if (e.decision === 'block' && (e.event === 'call' || e.event === 'result' || (e.event === 'confirm' && e.reason))) today.blocked++;
-    if (e.event === 'result' && typeof e.tool === 'string') out.flagged++;
+    const own = e.event === 'result' && e.via === 'hook'; // what the AI app reads itself is not among the calls
+    if (e.decision === 'block' && !own && (e.event === 'call' || e.event === 'result' || (e.event === 'confirm' && e.reason))) today.blocked++;
+    if (e.event === 'result' && typeof e.tool === 'string' && !own) out.flagged++;
     if (e.event === 'redact' && typeof e.count === 'number') out.masked += e.count;
     let { event, reason } = e;
     if (e.event === 'confirm') {

@@ -125,6 +125,8 @@ function off(text: string, depth: number, cut = false): boolean {
 
 export function switchesOff(command: string): boolean {
   const joined = command.replace(/\\\r?\n/g, '');
+  // What only the user may type, in front of another AI app for one: claude -p "vantgate allow 1a2b3c4d"
+  if (/\bvantgate\s+allow\s+[\da-f]{8}\b/i.test(joined.replace(/["'\\]/g, ''))) return true;
   // vant${X}gate and npm$X, where X holds nothing.
   const empty = joined.replace(/(?<=\w)(?:\$\{\w+\}|\$[@*])+(?=\w)|(?<=\w)\$(?:\w+|\{\w+\})(?=\s)/g, '');
   if (!NAMED.test(`${joined} ${empty}`.replace(/["'\\]/g, '')) && !NAMED.test(joined.replaceAll('\\', '/'))) return MAY_NAME.test(joined) && NAMED.test(workedOut(joined)) && off(workedOut(joined), 0);

@@ -95,9 +95,9 @@ export const stateDir = (env = process.env, platform = process.platform, home = 
   : platform === 'darwin' ? join(home, 'Library', 'Application Support', 'vantgate')
   : join(absoluteOr(env.XDG_STATE_HOME, join(home, '.local', 'state'), platform), 'vantgate'));
 
-const warned = () => {
+const warned = (session) => {
   try {
-    return readdirSync(stateDir()).some((n) => /^warned-\d+$/.test(n)); // `vantgate hook` checks that its proxy still runs
+    return readdirSync(stateDir()).some((n) => /^warned-\d+$/.test(n) || n === `warned-${session}`); // `vantgate hook` checks that its proxy still runs
   } catch {
     return false;
   }
@@ -140,15 +140,27 @@ export async function check(text, { command = 'npx', runs = [['--offline', ...NP
   }
   const prompt = input?.hook_event_name === 'UserPromptSubmit';
   const opened = input?.hook_event_name === 'SessionStart'; // the answer, if any, is for the user
-  const silent = prompt || /^PostToolUse/.test(input?.hook_event_name); // only told: an answer would reach the model
-  if (opened) limit = Math.min(limit, OPEN_LIMIT_MS);
-  if (!prompt && !opened && (typeof input?.tool_input?.command !== 'string' || (!mayInstall(input.tool_input.command) && !mayRisk(input.tool_input.command) && !mayRun(input.tool_input.command) && !warned()))) return '';
+  const after = /^PostToolUse/.test(input?.hook_event_name); // the tool has run: what it gave is looked at before the model reads it
+  // The result goes on, since nothing can be asked any more; the user is told.
+  const unseen = (why) => JSON.stringify({ systemMessage: `Vantgate could not check what ${String(input.tool_name).replace(/[^\w-]/g, '_').slice(0, 60)} gave the AI (${why}).` });
+  const fail = after ? unseen : ask;
+  if (opened || after) limit = Math.min(limit, OPEN_LIMIT_MS);
+  const plain = typeof input?.tool_input?.command !== 'string' || (!mayInstall(input.tool_input.command) && !mayRisk(input.tool_input.command) && !mayRun(input.tool_input.command) && !warned(input.session_id));
+  if (plain && !prompt && !opened && !after) return '';
   const until = Date.now() + limit;
   let copy;
   try {
     if (command === 'npx') copy = installedCopy();
   } catch (e) {
-    return silent || opened ? '' : ask(e.message);
+    return prompt || opened ? '' : fail(e.message);
+  }
+  if (after && plain && copy) {
+    try {
+      // In this process: a second one would take longer than the check.
+      return await (await import(pathToFileURL(join(dirname(copy), 'output.js')).href)).checkOutput(input);
+    } catch {
+      return unseen('an error in Vantgate');
+    }
   }
   const direct = copy && [copy, 'hook'];
   const run = (args) => new Promise((done) => {
@@ -159,7 +171,7 @@ export async function check(text, { command = 'npx', runs = [['--offline', ...NP
     let out = '';
     const end = (why) => {
       clearTimeout(timer);
-      done(why === undefined ? out.trim() : ask(why));
+      done(why === undefined ? out.trim() : fail(why));
     };
     const timer = setTimeout(() => {
       try {
@@ -187,7 +199,7 @@ export async function check(text, { command = 'npx', runs = [['--offline', ...NP
   // First the installed copy by itself, then npx with the copy npm already has: npx asks the registry even for a version it has, and waits as long as one that takes the connection and says nothing.
   let answer;
   for (const args of [...(direct ? [direct] : []), ...runs]) if ((answer = await run(args)) !== undefined) break;
-  return silent || (opened && !/^\{"systemMessage"/.test(answer)) ? '' : answer;
+  return prompt || (opened && !/^\{"systemMessage"/.test(answer)) ? '' : answer;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

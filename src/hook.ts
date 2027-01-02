@@ -133,7 +133,9 @@ export async function bashHook(input: unknown, doFetch: typeof fetch = netFetch,
  * says so: a finished background task, whose name the AI wrote, comes in tags; a prompt the AI scheduled looks just like a typed one,
  * but the call that scheduled it is in the transcript, or in the project's scheduled_tasks.json. In doubt it is not the user's.
  */
-export function typed(input: { prompt?: unknown; transcript_path?: unknown; cwd?: unknown }): string | undefined {
+export function typed(input: { prompt?: unknown; transcript_path?: unknown; cwd?: unknown; agent_id?: unknown }): string | undefined {
+  // Codex and Copilot CLI run this hook on what the AI tells a helper of its own too.
+  if (input.agent_id !== undefined) return undefined;
   const { prompt, transcript_path: path, cwd } = input;
   if (typeof prompt !== 'string' || /<\/?[a-z][\w-]*[\s>]/i.test(prompt)) return undefined;
   const transcript = typeof path === 'string' ? fromDisk(path) : '';
@@ -182,6 +184,6 @@ export function hookAnswer(text: string, ms = 30_000, dir?: string): Promise<obj
       const o = (out as Partial<ReturnType<typeof answer>> | undefined)?.hookSpecificOutput;
       done(input?.turn_id !== undefined && o?.permissionDecision === 'ask' ? refused(o.permissionDecisionReason) : out);
     };
-    bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir === undefined ? 0 : warnedSince(dir), ms).then(end, (e) => (wasStopped(e) ? late() : end(unchecked('an error in Vantgate'))));
+    bashHook(input, netFetch, dir ? openAnswers(dir) : undefined, dir ? openAsked(dir, input) : undefined, dir === undefined ? 0 : warnedSince(dir, (input as { session_id?: unknown }).session_id), ms).then(end, (e) => (wasStopped(e) ? late() : end(unchecked('an error in Vantgate'))));
   });
 }

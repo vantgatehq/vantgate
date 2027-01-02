@@ -18,6 +18,17 @@ export function markWarned(dir: string) {
   process.on('exit', () => rmSync(file, { force: true }));
 }
 
+const DAY_MS = 864e5;
+/** The same for one session of a client, when a hook let a flagged result through (output.ts): no proxy runs there that could stand for it. */
+export function markSession(dir: string, session: unknown) {
+  if (typeof session !== 'string' || !/^[\w-]{8,64}$/.test(session) || /^\d+$/.test(session)) return;
+  try {
+    writeFileSync(join(dir, `warned-${session}`), '', { mode: 0o600, flag: 'wx' });
+  } catch {
+    // marked already, or no state folder
+  }
+}
+
 const runs = (pid: number) => {
   try {
     return process.kill(pid, 0);
@@ -26,11 +37,11 @@ const runs = (pid: number) => {
   }
 };
 
-/** When a proxy that runs now first let a flagged text through (ms), or 0. Clears what stopped proxies left behind. */
-export function warnedSince(dir: string): number {
+/** When a proxy that runs now, or a hook in this session, first let a flagged text through (ms), or 0. Clears what stopped proxies and old sessions left behind. */
+export function warnedSince(dir: string, session?: unknown): number {
   let names: string[];
   try {
-    names = readdirSync(dir).filter((n) => /^warned-\d+$/.test(n));
+    names = readdirSync(dir).filter((n) => /^warned-[\w-]+$/.test(n));
   } catch {
     return 0; // no state folder: no proxy
   }
@@ -40,6 +51,11 @@ export function warnedSince(dir: string): number {
     try {
       // After a restart of the computer the number belongs to another program.
       const at = statSync(file).mtimeMs;
+      if (/\D/.test(n.slice(7))) {
+        if (at < Date.now() - DAY_MS) rmSync(file, { force: true });
+        else if (n.slice(7) === session && (!first || at < first)) first = at;
+        continue;
+      }
       if (!runs(Number(n.slice(7))) || at <= Date.now() - uptime() * 1000 - 60_000) rmSync(file, { force: true });
       else if (!first || at < first) first = at;
     } catch {

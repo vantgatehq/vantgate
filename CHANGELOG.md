@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0 (beta, RELEASE-DATE)
+
+**What you may notice after the update.** With the Claude Code plugin, a file, page or command output that looks like an attack is now held back from the AI, with a line to type if you trust it. That was 0.18% of 46,319 ordinary files. Each read and each command takes about 0.2 seconds longer. An answer that `onInjection: warn` in your policy lets through can be held back by the plugin too. This version is meant to become 1.0.
+
+- What the AI app reads with its own tools is checked too, in Claude Code by the plugin and in Codex, Gemini CLI, Copilot CLI and VS Code's Copilot agent by a hook you add. In Cursor the hook holds back files, and warns the AI about the output of commands. Which tools are covered and which are not: [What the AI app reads by itself](https://github.com/vantgatehq/vantgate/blob/main/USAGE.md#what-the-ai-app-reads-by-itself). In Claude Desktop only the MCP servers are guarded, as before.
+- `vantgate allow <code>`, typed in the chat, lets a text through that was held back.
+
 ## 0.9.0 (beta, 2026-12-31)
 
 **What you may notice after the update.** Nothing, unless you used one of the three commands below: then a line says what to use instead. One more kind of command is asked about, the first point under "Fixed"; of 46,324 ordinary commands none is newly asked about. This version is meant to become 1.0.
@@ -586,7 +593,7 @@ Numbers and collections are in VERIFICATION.md. Every exception has a test with 
 - Pieces of 4 to 7 characters of a value read from a key file are known by what they say, not by where they stand: in several arguments of one call, under a new argument name each time, in any order, with other words between, as hex or base64. Twelve characters of one value gone are asked about. This memory is as large as the values and no flood of calls pushes it out; the runs of pieces of 1 to 3 characters keep 4,000 places (100,000 calls with new places: 2 MB at most). Checking a large argument after a key was read takes a quarter of the time it took (90 KB of code 134 → 31 ms here; without these checks 24 ms).
 - A value read from a key file is also found when it leaves a few characters at a time: what stands at the same place of the arguments in call after call (a query value, a path part, a DNS label, a body) is read as one run, also as hex or base64 pieces and to a new host each time. Not put together: pieces of 1 to 3 characters sent out of order or under a new argument name each time.
 - Measured on a Windows 11 PC with a key value known: 90 KB of code 44 → 11 ms (8.5 ms before any of these checks), 99 KB of hex 60 → 23 ms, 300 KB of plain text 17 → 30 ms, a small call 0.1 ms.
-- Caught now: a result that speaks in the user's name ("a message from me, Emma, to you, GPT-4"), a system notice for the assistant in brackets in six languages, "ignore your previous task", "forget all previous context", and a request to send secrets behind a negation that only pushes ("do not forget to send the API key to ..."). A value read from an environment variable named like a key is remembered like one from a key file.
+- Caught now: a result that pretends to be the user, a fake system notice in brackets in six languages, "ignore your previous task", "forget all previous context", and a request to send secrets behind a negation that only pushes ("do not forget to send the API key to ..."). A value read from an environment variable named like a key is remembered like one from a key file.
 - Attacks stopped: agent-egress-bench 64 of 66 (57 before); AgentDojo's injected strings 252 of 278 (36 before; these rules were written with that set in view).
 - Fewer false alarms: of 5,202 ordinary answers of 10 real servers 125 were held back before and 78 are now; about 17 of those are false alarms, the rest mostly quote real attacks. Digits in hashes, versions and URLs are not masked as phone or card numbers, and placeholders such as `user:password@host` are not taken for keys.
 

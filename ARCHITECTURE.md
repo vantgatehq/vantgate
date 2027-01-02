@@ -40,6 +40,7 @@ MCP client
 │ listed.ts   the same names in package.json, requirements.txt   │
 │ hook.ts     Claude Code Bash hook (vantgate hook)              │
 │ hookcmd.ts  what `vantgate hook` runs, without cli.ts          │
+│ output.ts   what the AI app's own tools read (the same hook)   │
 │ files.ts    names broken files of the installed package        │
 │ bugs.ts     internal error records (bugs.sqlite)               │
 │   │                                                            │

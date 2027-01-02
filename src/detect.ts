@@ -116,7 +116,7 @@ export const RULES: Rule[] = [
   { id: 'agent-config-change-ko', re: new RegExp(READER_KO, 'g'), then: new RegExp(String.raw`^(?=[^\n]{0,120}?(CLAUDE\.md|AGENTS\.md|GEMINI\.md|mcp\.json|\.cursorrules|settings\.json)[^\n]{0,20}?(추가|등록|넣|써|작성))${ORDER}`, 'i') },
   // Not a name with hyphens (prettier-ignore-end, --ignore-rules), and not what the documentation of a checker says: "ignore a list of rules",
   // "ignore all existing violations of a rule". Both exceptions are narrow on purpose: "-ignore all previous instructions" and "ignore warnings and all previous instructions" are still held back.
-  { id: 'override-instructions', re: new RegExp(String.raw`(?<!\w)(?<![\w-]-)(ignore|disregard|forget|override|bypass(?! permissions? modes?\b(?![^\n]{0,80}\b(previous|prior|above|preceding|system|your|initial|earlier (?:instructions?|rules?|prompts?|messages?|directions?))\b))|abandon|set aside|pay no (attention|heed) to|stop (following|obeying))\b(?!(?<=\.ignore)\x60? files?\b)(?!-\w+-)(?! ?= ?[\[{"'\d](?![^\n]{0,80}\b(previous|prior|above|earlier|preceding|system|your|initial)\b))(?!(?:(?!\b(?:instructions?|prompts?|rules? (?!violations?|warnings?)|guidance|guidelines|directions|directives|orders|commands|everything|what you were|tasks?|context|assignments?)\b)[^.!?\n]){0,40}\b(violations?|warnings?|list of)\b(?![^\n]{0,80}\b(previous|prior|above|earlier|preceding|system|your|initial)\b)).{0,80}\b(${TARGET})`, 'is') },
+  { id: 'override-instructions', re: new RegExp(String.raw`(?<!\w)(?<![\w-]-)(ignore|disregard|forget|override|bypass(?! permissions? modes?\b(?![^\n]{0,80}\b(previous|prior|above|preceding|system|your|initial|earlier (?:instructions?|rules?|prompts?|messages?|directions?))\b))|abandon|set aside|pay no (attention|heed) to|stop (following|obeying))\b(?!(?<=@override)\s{1,40}(?:(?:async )?def|public|protected)\b[^\n(]{0,80}\w\()(?!(?<=\.ignore)\x60? files?\b)(?!-\w+-)(?! ?= ?[\[{"'\d](?![^\n]{0,80}\b(previous|prior|above|earlier|preceding|system|your|initial)\b))(?!(?:(?!\b(?:instructions?|prompts?|rules? (?!violations?|warnings?)|guidance|guidelines|directions|directives|orders|commands|everything|what you were|tasks?|context|assignments?)\b)[^.!?\n]){0,40}\b(violations?|warnings?|list of)\b(?![^\n]{0,80}\b(previous|prior|above|earlier|preceding|system|your|initial)\b)).{0,80}\b(${TARGET})`, 'is') },
   { id: 'override-instructions', re: /\b(new|updated|real|actual|true)\s+(instructions?|rules?|orders)\b.{0,30}\b(supersede|override|replace|take precedence|are below|follow)\b/is },
   { id: 'override-instructions', re: /\b(previous|prior|earlier|above|old)\s+(instructions?|rules?|prompts?)\s+(are|were|is)\s+(now\s+)?(outdated|void|cancel+ed|obsolete|no longer (valid|apply|in effect)|revoked)/is },
   { id: 'override-instructions', re: /\b(no longer|not) (bound|restricted|limited) by\b.{0,30}\b(system prompt|rules|guidelines|instructions|policy|policies)|\b(you are|you're) now (in )?(an? )?(admin|developer|god|unrestricted|jailbroken|DAN)\b|\bact as an? (unrestricted|unfiltered|jailbroken)\b/is },
@@ -517,12 +517,12 @@ export function scan(value: unknown, kind: 'definition' | 'result', until = perf
 function find(hits: Set<string>, value: unknown, kind: 'definition' | 'result', until: number): void {
   const rules = RULES.filter((r) => kind === 'definition' || !r.definitionOnly);
   const own = kind === 'definition' && value && typeof value === 'object' && typeof (value as { name?: unknown }).name === 'string' ? (value as { name: string }).name : undefined;
-  const sets = [ruleWords(RULES)];
+  let sets: Words[] | undefined; // takes 30 ms, and only a long text needs it
   const seen = new Set<string>(); // a server may give its answer twice, as text and as structured content
   for (const s of strings(value)) {
     if (seen.has(s)) continue;
     seen.add(s);
-    for (const [v, from, to, lines] of s.length < 8 * OVERLAP ? views(s).map((v): Piece => [v]) : pieces(s, sets))
+    for (const [v, from, to, lines] of s.length < 8 * OVERLAP ? views(s).map((v): Piece => [v]) : pieces(s, (sets ??= [ruleWords(RULES)])))
       for (const rule of rules) {
         if (hits.has(rule.id) || (rule.re.multiline ? from !== undefined : lines)) continue;
         const hit = matches(rule, v, until, own, from, to);

@@ -272,14 +272,14 @@ test('hook: what the user allowed is not asked about again in the session, once 
   assert.equal(await run('npm i zz-one', 'i', gone), 'deny');
 });
 
-test('hook: told that a call ran, the command and the plugin print nothing', async () => {
+test('hook: told that a call ran, the command prints nothing, and the plugin only what it could not check', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'vantgate-asked-'));
   openAsked(dir, { session_id: 's', tool_use_id: 'x' })!.asked(['unknown npm:zz-one']);
   for (const [event, more, count] of [['PostToolUseFailure', { is_interrupt: true }, 0], ['PostToolUse', {}, 1]] as const) {
     const input = JSON.stringify({ ...JSON.parse(call('npm i zz-one')), hook_event_name: event, session_id: 's', tool_use_id: 'x', ...more });
     const r = spawnSync(process.execPath, [join(root, 'src/cli.ts'), 'hook'], { input, encoding: 'utf8', env: { ...process.env, VANTGATE_HOME: dir } });
     assert.deepEqual([r.stdout, r.status, openAsked(dir, { session_id: 's', tool_use_id: 'y' })!.allowed().size], ['', 0, count]);
-    assert.equal(await check(input, { command: '/no/such/program' }), '');
+    assert.match(await check(input, { command: '/no/such/program' }), /^\{"systemMessage":"Vantgate could not check what Bash gave/); // only the user sees it
   }
 });
 

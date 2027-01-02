@@ -78,6 +78,8 @@ The short version is in the [README](README.md). This page has every command in 
 
    Pin the server package to a version. Without one, `npx` moves on to newer releases by itself, and `doctor` warns about it.
 
+   The filesystem server uses the folders your client names (MCP roots) in place of the folder in its command, if the client sends any; Claude Desktop may do that. To keep it to the folder in the command, put `--confine-roots` before that folder (the server's 2.2.0 or later). This is the server's own behavior, with or without Vantgate.
+
 4. For a remote server, give its URL with `--url` instead of a command. Vantgate still talks to your client over stdio and sends each message to the server over Streamable HTTP (2026-07-28, or the 2025-11-25 binding with sessions). Only `https` is accepted, except for `localhost`. If the server is on your private network (an address such as `10.x` or `192.168.x`), allow that with `server.allowPrivateNetwork: true`; cloud metadata addresses are always refused. Behind a company proxy (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) Vantgate goes through it, to remote servers and to the package registries and malware list. If this computer cannot look the server's name up itself, Vantgate cannot tell whether it is a private address and refuses it until you set `server.allowPrivateNetwork: true`.
 
    ```
@@ -261,7 +263,8 @@ To turn the hook and the two commands off: `/plugin disable vantgate@vantgate`. 
 
 1. `/vantgate:setup undo` (or `vantgate setup --undo --write` in a terminal)
 2. `/plugin uninstall vantgate@vantgate` and `/plugin marketplace remove vantgate`; if you added [`vantgate mcp`](#asking-your-ai-about-vantgate) yourself, take it out too (`claude mcp remove vantgate --scope user`), since setup did not put it there. From 0.1.21 the undo names both, with the commands, if they are still there
-3. `npm uninstall -g vantgate`
+3. If you added the hook to [another app](#what-the-ai-app-reads-by-itself) yourself, take it out there, since setup did not write it
+4. `npm uninstall -g vantgate`
 
 To go back to an older version, take settings it does not know out of the policy (`server.sandboxes` before 0.1.19; a server does not start with one, so none of its tools work until it is out). Then run `vantgate setup --undo --write` with the newer one first, then install the older one and run its `vantgate setup --write`. Undone with 0.1.10, for example, the servers of VS Code, Cline and Codex stay behind Vantgate, and it does not say so.
 
@@ -295,7 +298,7 @@ The hook also asks about shell commands that could give away your keys or files,
 
 Not asked about: other commands that delete or overwrite things (`rm -rf build`, `terraform destroy`, `psql -c "DROP TABLE users"`, a `git push --force` to your own branch), reading the project's own `.env`, showing a login token without sending it, and changing `~/.zshrc` or a git hook. A key that one command writes to a file and a later one sends is not seen; [a sandbox around the shell](#an-ai-that-can-run-commands) is the real limit. A command you allowed is not asked about again in the same session, for up to a day, except one that can do something else the next time, such as `rm -rf ~` or a forced push. `GH_TOKEN="$(gh auth token)"` in front of `gh` counts as one question for that login. Claude Code shows Vantgate's question also for commands you allowed there with "don't ask again" or a rule: a hook's question comes first.
 
-While a server's proxy runs that let a text with signs of hidden instructions through (a weak sign in a skill, or any sign under `onInjection: warn`), the hook also asks about shell commands that send something out or show a key: `curl` with data, `git push`, `gh pr create`, `scp`, `cat .env`. It also asks when the command runs a script that was written or changed since then and has such a step in it (`python3 send.py`, `npm run x`, `make send`, or a helper the script loads); scripts that send nothing are not asked about. This ends when you restart the client. It does not see what an older script or a compiled program does, code that hides what it calls, or a file the command does not name (`pytest` with a new `conftest.py`, `python3 t*.py`), nor the client's own file and web tools, and it looks only in the default state folder (or `VANTGATE_HOME` in the hook's environment), not in one given with `--dir`.
+While a server's proxy runs that let a text with signs of hidden instructions through (a weak sign in a skill, or any sign under `onInjection: warn`), the hook also asks about shell commands that send something out or show a key: `curl` with data, `git push`, `gh pr create`, `scp`, `cat .env`. It also asks when the command runs a script that was written or changed since then and has such a step in it (`python3 send.py`, `npm run x`, `make send`, or a helper the script loads); scripts that send nothing are not asked about. This ends when you restart the client. It does not see what an older script or a compiled program does, code that hides what it calls, or a file the command does not name (`pytest` with a new `conftest.py`, `python3 t*.py`), nor what the client's own tools read before 0.10.0 (see [What the AI app reads by itself](#what-the-ai-app-reads-by-itself)), and it looks only in the default state folder (or `VANTGATE_HOME` in the hook's environment), not in one given with `--dir`.
 
 Codex runs the same hook. It cannot ask there, so it refuses what it would ask about, and the AI is told to show you the command, which you can run in your own terminal. The exception are commands that use a key, a key file or a login token: nearly all of them are ordinary work, so Codex runs them and shows one line, once for each command in a session: `Vantgate: this command shows a login token. It was not stopped. If you did not ask for it, replace that key or login.` After a flagged text they are refused too. `codex exec` does not show that line; `vantgate activity` lists it. Add this to `~/.codex/config.toml`, then trust it when Codex asks:
 
@@ -313,6 +316,88 @@ Codex runs a command when its hook fails. The long line refuses the command when
 
 Skills that MCP servers offer (Claude Code 2.1.331 and later, extension `io.modelcontextprotocol/skills`) are instructions your AI follows, so they are approved like tools. The first list is accepted as it is; after that a new skill, or one whose description or any file changed, is held back until you approve it with `vantgate pins --accept skill:<address> -- <server command>`. Vantgate checks every file against the digest in that list and reads it for hidden instructions. A strong sign blocks the file: that happens to about 1 of 100 ordinary skills, mostly ones about security or about writing prompts. Read the file, then approve exactly that text with `--accept skill-text:<address>`. A weak sign, such as "do not tell the user" with nothing harmful near it, lets the file through with a warning in the audit log, and tools marked `sink` are closed from then on, as after any untrusted text; that happens to about 1 more of 100. Example keys and other data that `redact` masks elsewhere stay in a skill's files, because the client compares the digest too; a file that holds a secret you gave the server is held back. A skill for which the server gives no digests (`"dynamic"`) is held back unless the policy says `onToolChange: warn`. What a skill tells the AI to do in plain words is not judged. Events of MCP servers do not pass.
 
+## What the AI app reads by itself
+
+An AI app has tools of its own for files, web pages and shell commands. They do not go through an MCP server, so the proxy never sees what they return. From 0.10.0 `vantgate hook` checks that too, where the app lets a hook take a result back. The rules are those for MCP results, with more care for ordinary files: a clear sign of hidden instructions holds the text back, and the AI gets a notice in its place. A weaker sign, or one in quotes in code, lets the text through with a warning for the AI. After such a text, commands that send something out are asked about in that session; that needs the check before commands, which the Claude Code plugin has and Codex gets with the `PreToolUse` hook above.
+
+| App | Held back before the AI reads it | Not covered |
+|---|---|---|
+| Claude Code | `Read`, `Grep`, web pages and search, connectors, output of commands that worked | Output of a command that failed and an answer that a connector marks as an error (you are warned, since the app does not let a hook change them), files named with `@`, `CLAUDE.md` |
+| Codex | Output of commands, also of failed ones, by which it reads files | Its web search, an answer that a connector marks as an error, and what a command that is still running has printed so far |
+| Gemini CLI | Files, web pages and search, output of commands | Files named with `@` |
+| Copilot CLI, and VS Code with its Copilot agent | Files, web pages, output of commands | Files named with `@` |
+| VS Code with its old Local agent | Nothing. The AI is warned about the output of commands | Files it reads or searches |
+| Cursor | Files the AI opens, MCP servers that are not behind Vantgate | Output of commands (the AI is warned), search results, web pages |
+| Claude Desktop (chat and Cowork) | Nothing: Vantgate guards only its MCP servers | Its own file, web and shell tools |
+
+Pictures and PDF files are not read in any of them. Where an app's own file and web tools are not covered, leave them off when you can, and use MCP servers behind Vantgate instead. For Cursor this was tested with the tools of its own npm package (`@cursor/sdk` 1.7.0), not in the editor.
+
+**When it holds back something you trust**, such as an article about these attacks, type the line from the notice in the chat and ask again:
+
+```
+vantgate allow 1a2b3c4d
+```
+
+Those lines pass from then on, also after the rest of the file has changed. Type it in the chat that showed the notice: in any other it does nothing, so an AI that starts a second AI app cannot allow a text there. In Claude Code it does not count in `claude -p` either, where nobody types. The other apps do not say who typed, so there it goes by the chat alone. Vantgate keeps hashes of the lines, never the text. In 25,199 source files of 17 public projects 0.18% were held back and 0.29% warned about; of 21,120 documentation pages 0.18% and 0.89%. Most of them are in projects about AI, which quote such texts. A read takes about 0.2 seconds longer, 0.3 for a file of 140 KB. A text that takes longer than 5 seconds to check is held back; when the check itself fails, the text goes through and you are told.
+
+The Claude Code plugin does this without any setup. It also reads the answers of servers behind Vantgate and does not know your policy: an answer that `onInjection: warn` lets through can still be held back there, until you type the line. For the others, install the command (`npm install -g vantgate`) and add the hook yourself. Codex, in `~/.codex/config.toml`; trust it when Codex asks:
+
+```toml
+[[hooks.PostToolUse]]
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "vantgate hook"
+timeout = 60
+[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "vantgate hook"
+timeout = 60
+```
+
+Gemini CLI, in `~/.gemini/settings.json`:
+
+```json
+{
+  "hooks": {
+    "AfterTool": [{ "matcher": ".*", "hooks": [{ "name": "vantgate", "type": "command", "command": "vantgate hook || exit 1", "timeout": 60000 }] }],
+    "BeforeAgent": [{ "hooks": [{ "name": "vantgate", "type": "command", "command": "vantgate hook || exit 1", "timeout": 60000 }] }]
+  }
+}
+```
+
+Keep the `|| exit 1`: without it Gemini CLI refuses everything you type while `vantgate` is missing or broken.
+
+Copilot CLI and VS Code, in a new file `~/.copilot/hooks/vantgate.json`, which both read. Write the event names as here, with a capital letter:
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "PostToolUse": [{ "type": "command", "command": "vantgate hook", "timeoutSec": 60 }],
+    "UserPromptSubmit": [{ "type": "command", "command": "vantgate hook", "timeoutSec": 60 }]
+  }
+}
+```
+
+Cursor, in `~/.cursor/hooks.json`:
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "beforeReadFile": [{ "command": "vantgate hook", "timeout": 60 }],
+    "beforeSubmitPrompt": [{ "command": "vantgate hook", "timeout": 60 }],
+    "postToolUse": [{ "command": "vantgate hook", "matcher": "Shell|WebFetch|WebSearch|MCP:.*", "timeout": 60 }],
+    "postToolUseFailure": [{ "command": "vantgate hook", "matcher": "Shell", "timeout": 60 }]
+  }
+}
+```
+
+`UserPromptSubmit`, `BeforeAgent` and `beforeSubmitPrompt` let `vantgate allow` work there. With these settings the apps go on without the check when `vantgate` cannot start.
+
+On Windows, write `vantgate.cmd hook` in all of these, also in place of `vantgate hook || exit 1`: some apps start a hook in PowerShell, which by default does not run the script that `vantgate` alone stands for there.
+
 ## Claude Desktop
 
 `vantgate setup --write` covers Claude Desktop too: quit it first, then start it again. Servers installed as desktop extensions are not in `claude_desktop_config.json`, so setup does not reach them.
@@ -327,7 +412,7 @@ lists what Vantgate stopped or warned about, from the audit log: signs of an att
 
 It also has a line for each day: calls, questions, how many you said yes to, how many got a no or no answer, and what was blocked. To measure false alarms, work as usual for a week and run it once. A question you said yes to was perhaps not needed, and a block was perhaps wrong; Vantgate cannot know, so it counts all of them and shows the most the false alarm rate can be. Questions that come before every call of a tool, because the tool can change things or your policy says `confirm`, are named apart and not counted: they are no alarms. Of the shell commands only those that name a package tool are in the count, because the plugin lets the others through without starting Vantgate. Below the table is each reason with its tools, so you can leave out those that were right.
 
-The calls include the shell commands the hook of the Claude Code plugin looked at: those that may install something or may give away a key or a file, and all of them after a flagged text. The log has the reason for a question, never the command.
+The files and pages that the app's own tools read are not counted as calls; what was held back of them is listed by itself. The calls include the shell commands the hook of the Claude Code plugin looked at: those that may install something or may give away a key or a file, and all of them after a flagged text. The log has the reason for a question, never the command.
 
 ## A report for audits
 

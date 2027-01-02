@@ -4,10 +4,9 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openAudit } from './audit.ts';
 import { openCrashNotes } from './feedback.ts';
-import { rootProblem } from './held.ts';
 import { hookAnswer, logged, typed } from './hook.ts';
 import { openAsked } from './listed.ts';
-import { defaultStateDir, homeDir } from './paths.ts';
+import { allowTyped, chatOf, logTo, outputAnswer, stateFolder } from './output.ts';
 import { openAddressMemory } from './private.ts';
 
 // What no code expected, as in cli.ts, which has its own handlers in place before these when it loads this file.
@@ -43,9 +42,7 @@ async function stdin() {
 /** One call as the client sends it on stdin; start.ts has read it already, so that it can answer when this file fails. Ends the program. */
 export async function hookCommand(given?: string) {
   const text = given ?? (await stdin());
-  const state = defaultStateDir({ cwd: process.cwd(), home: homeDir(), platform: process.platform, env: process.env });
-  // Where root would write through a link of another account, the answer is given without the folder.
-  const dir = rootProblem(state) ? undefined : state;
+  const dir = stateFolder();
   let prompt = false;
   let ran = false;
   let input: any;
@@ -61,14 +58,18 @@ export async function hookCommand(given?: string) {
   };
   try {
     input = JSON.parse(text);
-    if (input?.hook_event_name === 'UserPromptSubmit') prompt = true;
+    if (/^(UserPromptSubmit|BeforeAgent|beforeSubmitPrompt)$/.test(input?.hook_event_name)) prompt = true;
     ran = /^PostToolUse(Failure)?$/.test(input?.hook_event_name);
     const shell = /^(Bash|PowerShell)$/.test(input?.tool_name);
     // The call ran, so the user said yes if there was a question about it. Not when the user stopped it.
     if (ran && shell && input.is_interrupt !== true) log({ event: dir !== undefined && openAsked(dir, input)?.ran() ? 'confirm' : 'call', decision: 'allow' });
     // What the user typed: an address in it is the user's own, so sending to it is not asked about. Prints nothing: output would reach the model.
     const own = prompt ? typed(input) : undefined;
-    if (own && dir !== undefined) openAddressMemory(dir, 0).trust?.(own);
+    if (own && dir !== undefined) {
+      // Nobody types in "claude -p", in which the AI could go on with this very chat: claude -p -c < file.
+      if (process.env.CLAUDE_CODE_ENTRYPOINT !== 'sdk-cli') allowTyped(own, dir, chatOf(input));
+      openAddressMemory(dir, 0).trust?.(own);
+    }
   } catch {
     // an address not remembered is asked about; a call that cannot be read is answered below
   }
@@ -78,13 +79,14 @@ export async function hookCommand(given?: string) {
     if (systemMessage) await new Promise<void>((done) => process.stdout.write(JSON.stringify({ systemMessage }) + '\n', () => done()));
     process.exit(0);
   }
-  waiting = !prompt && !ran;
-  const out = !prompt && !ran ? await hookAnswer(text, undefined, dir) : undefined;
+  const after = ran || /^(AfterTool|beforeReadFile|postToolUse(Failure)?)$/.test(input?.hook_event_name);
+  waiting = !prompt && !after;
+  const out = after ? await outputAnswer(input, logTo(dir, input), dir) : prompt ? undefined : await hookAnswer(text, undefined, dir);
   // Half an answer would let the call go on, so exit only when all of it is written.
   if (out) await new Promise<void>((done) => process.stdout.write(JSON.stringify(out) + '\n', (e) => (e ? crashed('answer')(e) : done()))); // an error: nobody got it
   waiting = false;
   process.exitCode = 0; // answered, for start.ts
-  if (out && input) {
+  if (out && input && !after) {
     const entry = logged(out);
     // Also what was asked for want of an answer in time, so that the user's yes to it is known.
     if (entry.decision === 'ask' && dir !== undefined) openAsked(dir, input)?.asked([]);
